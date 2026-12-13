@@ -571,6 +571,43 @@ void main() {
     expect(rules, contains('missing_asset'));
   });
 
+  test('PageAudit duplicate_html_id flags duplicate non-empty HTML IDs', () {
+    CanvasNode withHtmlId(String id, String name, String htmlId) => CanvasNode(
+      id: id,
+      type: NodeType.frame,
+      name: name,
+      x: 0,
+      y: 0,
+      width: 100,
+      height: 100,
+      payload: FramePayload(name: name).withStackiStyle(
+        StackiStyle(
+          settingsAttributes: StackiSettingsAttributes(htmlId: htmlId),
+        ),
+      ),
+    );
+
+    final issues = PageAudit.audit(
+      nodes: [
+        withHtmlId('n1', 'Hero', 'hero-section'),
+        withHtmlId('n2', 'HeroCopy', 'hero-section'),
+        withHtmlId('n3', 'Unique', 'footer'),
+        withHtmlId('n4', 'Blank1', ''),
+        withHtmlId('n5', 'Blank2', ''),
+      ],
+      tokenSet: const DesignTokenSet(),
+      manifest: const DocumentAssetManifest(),
+    );
+
+    final dupIssues = issues
+        .where((issue) => issue.rule == 'duplicate_html_id')
+        .toList();
+    expect(dupIssues, hasLength(1));
+    expect(dupIssues.single.severity, PageAuditSeverity.warning);
+    expect(dupIssues.single.nodeId, 'n2');
+    expect(dupIssues.single.message, contains('hero-section'));
+  });
+
   testWidgets('Project settings panel: import writes; read-only disables', (
     tester,
   ) async {

@@ -7,6 +7,7 @@ import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/design_tokens.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/domain/models/prototype_interaction.dart';
 import 'package:varian/domain/models/stacki_style.dart';
 import 'package:varian/features/canvas/data/canvas_style_mutation_adapter.dart';
 import 'package:varian/features/canvas/domain/font_catalog.dart';
@@ -92,12 +93,26 @@ class StackiStylePanel2 extends ConsumerStatefulWidget {
   /// TARGET visibility. Null disables the control (embedded/tests).
   final ValueChanged<bool>? onToggleNodeVisible;
 
+  /// Interactions-tab editor callback: opens the prototype
+  /// interaction editor dialog for the selected node.
+  final VoidCallback? onEditInteractions;
+
+  /// Settings-tab Page settings callback: opens the active page's
+  /// settings dialog.
+  final VoidCallback? onOpenPageSettings;
+
+  /// Style-tab Variables callback: opens the design token manager.
+  final VoidCallback? onOpenVariables;
+
   const StackiStylePanel2({
     super.key,
     required this.selectedNode,
     this.readOnly = false,
     this.onPreviewStyle,
     this.onToggleNodeVisible,
+    this.onEditInteractions,
+    this.onOpenPageSettings,
+    this.onOpenVariables,
   });
 
   @override
@@ -111,7 +126,7 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
   /// Bumped when a pending plan resolves so text fields rebuild from the
   /// node's committed value instead of keeping discarded edit text.
   int _reviewEpoch = 0;
-  int _tab = 0; // 0 = Style, 1 = Settings (mirrors stackiPanelTabProvider)
+  int _tab = 0; // 0 = Style, 1 = Settings, 2 = Interactions
 
   /// Mirrors external tab changes (bare S/D shortcuts in Stacki mode,
   /// batch 6) into [_tab]; the tab bar writes back to the provider.
@@ -157,7 +172,7 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
   @override
   void initState() {
     super.initState();
-    _tab = ref.read(stackiPanelTabProvider);
+    _tab = ref.read(stackiPanelTabProvider).clamp(0, 2);
   }
 
   @override
@@ -320,7 +335,7 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
     // before the empty-state branch so the empty panel also rebuilds
     // on tab changes (and never without a ProviderScope above us —
     // the empty state itself is provider-free).
-    final providerTab = ref.watch(stackiPanelTabProvider);
+    final providerTab = ref.watch(stackiPanelTabProvider).clamp(0, 2);
     if (!_syncingTab && providerTab != _tab) {
       _syncingTab = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -378,16 +393,31 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
     final update = _styleUpdater(node);
     final combined = _combinedUpdater(node);
     final pendingPlan = _pendingPlan;
+    final activeTab = _tab.clamp(0, 2);
 
-    final body = _tab == 0
-        ? KeyedSubtree(
-            key: ValueKey('stacki-style-tab-$_reviewEpoch'),
-            child: _buildStyleTab(node, style, update, combined),
-          )
-        : KeyedSubtree(
-            key: ValueKey('stacki-settings-tab-$_reviewEpoch'),
-            child: _buildSettingsTab(node, style, update),
-          );
+    Widget? baseConnectFor(String fieldKey) {
+      if (update == null) return null;
+      return StackiConnectButton(
+        fieldKey: fieldKey,
+        current: style,
+        onUpdate: update,
+      );
+    }
+
+    final body = switch (activeTab) {
+      0 => KeyedSubtree(
+        key: ValueKey('stacki-style-tab-$_reviewEpoch'),
+        child: _buildStyleTab(node, style, update, combined),
+      ),
+      1 => KeyedSubtree(
+        key: ValueKey('stacki-settings-tab-$_reviewEpoch'),
+        child: _buildSettingsTab(node, style, update, baseConnectFor),
+      ),
+      _ => KeyedSubtree(
+        key: ValueKey('stacki-interactions-tab-$_reviewEpoch'),
+        child: _buildInteractionsTab(node),
+      ),
+    };
 
     return Container(
       decoration: BoxDecoration(
@@ -407,14 +437,37 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
             ),
             child: UiTabs(
               key: const ValueKey('stacki-panel-tabs'),
-              index: _tab,
+              index: activeTab,
               onChanged: (i) {
-                setState(() => _tab = i);
-                ref.read(stackiPanelTabProvider.notifier).state = i;
+                final clamped = i.clamp(0, 2);
+                setState(() => _tab = clamped);
+                ref.read(stackiPanelTabProvider.notifier).state = clamped;
               },
               tabs: const [
-                UiTabEntry(label: Text('Style'), child: SizedBox.shrink()),
-                UiTabEntry(label: Text('Settings'), child: SizedBox.shrink()),
+                UiTabEntry(
+                  label: Text(
+                    'Style',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  child: SizedBox.shrink(),
+                ),
+                UiTabEntry(
+                  label: Text(
+                    'Settings',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  child: SizedBox.shrink(),
+                ),
+                UiTabEntry(
+                  label: Text(
+                    'Interactions',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  child: SizedBox.shrink(),
+                ),
               ],
             ),
           ),
@@ -543,6 +596,7 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
             upd: upd,
             fullStyle: style,
             hasPendingChanges: _pendingPlan != null,
+            onOpenVariables: widget.onOpenVariables,
           ),
         ),
         const SizedBox(height: AppSpacing.lg),
@@ -851,6 +905,7 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
     CanvasNode node,
     StackiStyle style,
     StackiStyleUpdate? update,
+    Widget? Function(String fieldKey) connectFor,
   ) {
     final attrs = style.settingsAttributes;
     void su(StackiSettingsAttributes next) {
@@ -907,6 +962,7 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
                 label: 'ID',
                 value: attrs.htmlId,
                 isExpression: false,
+                trailing: connectFor('settingsAttributes.htmlId'),
                 onChanged: update == null
                     ? null
                     : (v) => su(attrs.copyWith(htmlId: v)),
@@ -948,18 +1004,10 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
                       ),
                     ),
                   ),
-                  UiSelect<String>(
-                    key: const ValueKey('stacki-settings-visibility'),
-                    label: null,
-                    value: node.visible ? 'visible' : 'hidden',
-                    items: const {'Visible': 'visible', 'Hidden': 'hidden'},
-                    enabled: widget.onToggleNodeVisible != null,
-                    onChanged: (v) {
-                      if (v == null || widget.onToggleNodeVisible == null) {
-                        return;
-                      }
-                      widget.onToggleNodeVisible!(v == 'visible');
-                    },
+                  _SettingsVisibilityToggle(
+                    visible: node.visible,
+                    enabled: _editable && widget.onToggleNodeVisible != null,
+                    onChanged: (v) => widget.onToggleNodeVisible?.call(v),
                   ),
                 ],
               ),
@@ -1067,8 +1115,137 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
                     ? null
                     : (v) => su(attrs.copyWith(excludeFromSearch: v)),
               ),
+              Padding(
+                padding: const EdgeInsets.only(top: AppSpacing.xs),
+                child: Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: AppSpacing.xxs,
+                  runSpacing: AppSpacing.xxs,
+                  children: [
+                    Text(
+                      'To exclude the whole page, go to its',
+                      style: TextStyle(
+                        color: context.appTokens.textMuted,
+                        fontSize: AppTypography.metadataSize,
+                      ),
+                    ),
+                    UiButton(
+                      key: const ValueKey('stacki-settings-open-page-settings'),
+                      variant: UiButtonVariant.ghost,
+                      size: UiButtonSize.xs,
+                      onPressed: _editable ? widget.onOpenPageSettings : null,
+                      child: const Text('Page settings'),
+                    ),
+                  ],
+                ),
+              ),
             ],
           ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildInteractionsTab(CanvasNode node) {
+    final tokens = context.appTokens;
+    final canEdit = _editable && widget.onEditInteractions != null;
+    final interactions = node.prototypeInteractions;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        UiCard(
+          padding: const EdgeInsets.all(AppSpacing.md),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Container(
+                width: AppControlSize.compact,
+                height: AppControlSize.compact,
+                decoration: BoxDecoration(
+                  color: tokens.accentSoft,
+                  borderRadius: BorderRadius.circular(AppRadius.control),
+                ),
+                alignment: Alignment.center,
+                child: Icon(
+                  LucideIcons.zap,
+                  size: AppIconSize.regular,
+                  color: tokens.accent,
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Add interactive triggers',
+                      style: TextStyle(
+                        color: tokens.text,
+                        fontSize: AppTypography.labelSize,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.xxs),
+                    Text(
+                      'Configure tap, hover, press, and drag behaviors on this element.',
+                      style: TextStyle(
+                        color: tokens.textMuted,
+                        fontSize: AppTypography.metadataSize,
+                        height: 1.35,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (interactions.isNotEmpty) ...[
+          const SizedBox(height: AppSpacing.lg),
+          StackiSectionShell(
+            heading: 'Configured (${interactions.length})',
+            children: [
+              for (var i = 0; i < interactions.length; i++)
+                _ConfiguredInteractionRow(
+                  interaction: interactions[i],
+                  onTap: canEdit ? widget.onEditInteractions : null,
+                ),
+            ],
+          ),
+        ],
+        const SizedBox(height: AppSpacing.lg),
+        StackiSectionShell(
+          heading: 'Trigger on…',
+          children: [
+            for (final trigger in PrototypeTrigger.values)
+              _TriggerPresetRow(
+                trigger: trigger,
+                count: interactions
+                    .where((item) => item.trigger == trigger)
+                    .length,
+                onTap: canEdit ? widget.onEditInteractions : null,
+              ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.md),
+        UiButton(
+          key: const ValueKey('stacki-interactions-edit'),
+          variant: UiButtonVariant.secondary,
+          onPressed: canEdit ? widget.onEditInteractions : null,
+          prefix: const Icon(
+            LucideIcons.slidersHorizontal,
+            size: AppIconSize.compact,
+          ),
+          child: const Text('Edit interactions'),
+        ),
+        const SizedBox(height: AppSpacing.md),
+        Text(
+          'Page-load, scroll, and mouse-move timeline triggers are not supported.',
+          style: TextStyle(
+            color: tokens.textMuted,
+            fontSize: AppTypography.metadataSize,
+            height: 1.35,
+          ),
         ),
       ],
     );
@@ -1160,12 +1337,287 @@ List<MapEntry<String, String>> _withTagTextAttribute(
   return [...kept, MapEntry('data-text', text)];
 }
 
+class _SettingsVisibilityToggle extends StatelessWidget {
+  final bool visible;
+  final bool enabled;
+  final ValueChanged<bool> onChanged;
+
+  const _SettingsVisibilityToggle({
+    required this.visible,
+    required this.enabled,
+    required this.onChanged,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return Container(
+      key: const ValueKey('stacki-settings-visibility'),
+      width: 148,
+      padding: const EdgeInsets.all(AppSpacing.xxs),
+      decoration: BoxDecoration(
+        color: tokens.panel,
+        borderRadius: BorderRadius.circular(tokens.controlRadius),
+        border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: _VisibilitySegment(
+              key: const ValueKey('stacki-settings-vis-visible'),
+              label: 'Visible',
+              selected: visible,
+              enabled: enabled,
+              onTap: enabled && !visible ? () => onChanged(true) : null,
+            ),
+          ),
+          const SizedBox(width: AppSpacing.xxs),
+          Expanded(
+            child: _VisibilitySegment(
+              key: const ValueKey('stacki-settings-vis-hidden'),
+              label: 'Hidden',
+              selected: !visible,
+              enabled: enabled,
+              onTap: enabled && visible ? () => onChanged(false) : null,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _VisibilitySegment extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final bool enabled;
+  final VoidCallback? onTap;
+
+  const _VisibilitySegment({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.enabled,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return Semantics(
+      button: true,
+      selected: selected,
+      enabled: enabled,
+      label: label,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppRadius.control - 2),
+        child: Container(
+          constraints: const BoxConstraints(
+            minHeight: AppControlSize.extraSmall,
+          ),
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+          decoration: BoxDecoration(
+            color: selected ? tokens.accentSoft : Colors.transparent,
+            borderRadius: BorderRadius.circular(AppRadius.control - 2),
+            border: selected
+                ? Border.all(color: tokens.accent, width: AppBorder.thin)
+                : null,
+          ),
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: !enabled
+                  ? tokens.textMuted.withValues(alpha: 0.55)
+                  : selected
+                  ? tokens.text
+                  : tokens.textMuted,
+              fontSize: AppTypography.labelSize,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ConfiguredInteractionRow extends StatelessWidget {
+  final PrototypeInteraction interaction;
+  final VoidCallback? onTap;
+
+  const _ConfiguredInteractionRow({
+    required this.interaction,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final triggerLabel = _prototypeTriggerLabel(interaction.trigger);
+    final actionLabel = _prototypeActionLabel(interaction.action);
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(tokens.controlRadius),
+      child: Container(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.sm,
+          vertical: AppSpacing.sm,
+        ),
+        decoration: BoxDecoration(
+          color: tokens.panel,
+          borderRadius: BorderRadius.circular(tokens.controlRadius),
+          border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
+        ),
+        child: Row(
+          children: [
+            Icon(
+              _prototypeTriggerIcon(interaction.trigger),
+              size: AppIconSize.compact,
+              color: interaction.enabled ? tokens.accent : tokens.textMuted,
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '$triggerLabel → $actionLabel',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: tokens.text,
+                      fontSize: AppTypography.labelSize,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  Text(
+                    interaction.enabled ? 'Enabled' : 'Disabled',
+                    style: TextStyle(
+                      color: tokens.textMuted,
+                      fontSize: AppTypography.metadataSize,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: AppSpacing.xs),
+            UiBadge(
+              interaction.isValid ? 'Valid' : 'Incomplete',
+              variant: interaction.isValid
+                  ? UiBadgeVariant.success
+                  : UiBadgeVariant.warning,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _TriggerPresetRow extends StatelessWidget {
+  final PrototypeTrigger trigger;
+  final int count;
+  final VoidCallback? onTap;
+
+  const _TriggerPresetRow({
+    required this.trigger,
+    required this.count,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return InkWell(
+      key: ValueKey('stacki-interaction-trigger-${trigger.name}'),
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(tokens.controlRadius),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          minHeight: AppControlSize.minimumHitTarget,
+        ),
+        child: Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.sm,
+            vertical: AppSpacing.xs,
+          ),
+          decoration: BoxDecoration(
+            color: tokens.panel,
+            borderRadius: BorderRadius.circular(tokens.controlRadius),
+            border: Border.all(
+              color: tokens.panelBorder,
+              width: AppBorder.thin,
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                _prototypeTriggerIcon(trigger),
+                size: AppIconSize.compact,
+                color: count > 0 ? tokens.accent : tokens.textMuted,
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Text(
+                  _prototypeTriggerLabel(trigger),
+                  style: TextStyle(
+                    color: onTap == null
+                        ? tokens.textMuted.withValues(alpha: 0.55)
+                        : tokens.text,
+                    fontSize: AppTypography.labelSize,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+              if (count > 0) ...[
+                UiBadge('$count', variant: UiBadgeVariant.secondary),
+                const SizedBox(width: AppSpacing.xs),
+              ],
+              Icon(
+                LucideIcons.chevronRight,
+                size: AppIconSize.compact,
+                color: tokens.textMuted,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+String _prototypeTriggerLabel(PrototypeTrigger trigger) => switch (trigger) {
+  PrototypeTrigger.tap => 'Tap / Click',
+  PrototypeTrigger.hover => 'Hover',
+  PrototypeTrigger.press => 'Press',
+  PrototypeTrigger.drag => 'Drag',
+};
+
+IconData _prototypeTriggerIcon(PrototypeTrigger trigger) => switch (trigger) {
+  PrototypeTrigger.tap => LucideIcons.mousePointer,
+  PrototypeTrigger.hover => LucideIcons.pointer,
+  PrototypeTrigger.press => LucideIcons.hand,
+  PrototypeTrigger.drag => LucideIcons.moveHorizontal,
+};
+
+String _prototypeActionLabel(PrototypeAction action) => switch (action) {
+  PrototypeAction.navigate => 'Navigate',
+  PrototypeAction.overlay => 'Open overlay',
+  PrototypeAction.setState => 'Set state',
+  PrototypeAction.openUrl => 'Open URL',
+  PrototypeAction.back => 'Back',
+};
+
 /// Tag row for the Settings tab (batch 10): dropdown over the
 /// semantic tag list (custom typed tags still listed) with the
-/// per-tag description below, plus the fx-expression toggle the
-/// free-text row used to carry. Expression mode disables the
-/// dropdown (the tag is computed, not chosen).
-class _SettingsTagRow extends StatelessWidget {
+/// per-tag description shown inside the menu and below the row,
+/// plus the fx-expression toggle the free-text row used to carry.
+/// Expression mode disables the dropdown (the tag is computed, not chosen).
+class _SettingsTagRow extends StatefulWidget {
   final String value;
   final List<String> options;
   final bool isExpression;
@@ -1181,42 +1633,177 @@ class _SettingsTagRow extends StatelessWidget {
   });
 
   @override
+  State<_SettingsTagRow> createState() => _SettingsTagRowState();
+}
+
+class _SettingsTagRowState extends State<_SettingsTagRow> {
+  final MenuController _menuController = MenuController();
+
+  @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
+    final enabled = widget.onChanged != null && !widget.isExpression;
+    final currentValue = widget.isExpression ? '' : widget.value;
+    final selectedLabel = currentValue.isEmpty
+        ? '(unset)'
+        : _capitalizeTag(currentValue);
+    final screenHeight = MediaQuery.sizeOf(context).height;
+    final menuMaxHeight = screenHeight > 400 ? 360.0 : screenHeight * 0.7;
+
     return Row(
       children: [
         Expanded(
           child: Text(
-            isExpression ? 'Tag (expression)' : 'Tag',
+            widget.isExpression ? 'Tag (expression)' : 'Tag',
             style: TextStyle(
               color: tokens.textMuted,
               fontSize: AppTypography.labelSize,
             ),
           ),
         ),
-        if (onToggleExpression != null)
+        if (widget.onToggleExpression != null)
           UiIconButton(
             key: const ValueKey('stacki-attr-fx-Tag'),
             tooltip: 'Write an expression',
             icon: LucideIcons.squareFunction,
-            onPressed: () => onToggleExpression!(!isExpression),
+            onPressed: () => widget.onToggleExpression!(!widget.isExpression),
           ),
-        UiSelect<String>(
-          key: const ValueKey('stacki-settings-tag'),
-          label: null,
-          value: isExpression ? '' : value,
-          items: {
-            for (final option in options)
-              if (option.isEmpty)
-                '(unset)': ''
-              else
-                _capitalizeTag(option): option,
-          },
-          enabled: onChanged != null && !isExpression,
-          onChanged: (v) {
-            if (v == null || onChanged == null) return;
-            onChanged!(v);
-          },
+        ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 112, maxWidth: 148),
+          child: MenuAnchor(
+            controller: _menuController,
+            style: MenuStyle(
+              backgroundColor: WidgetStatePropertyAll(tokens.panelElevated),
+              surfaceTintColor: const WidgetStatePropertyAll(
+                Colors.transparent,
+              ),
+              minimumSize: const WidgetStatePropertyAll(Size(240, 0)),
+              maximumSize: WidgetStatePropertyAll(Size(280, menuMaxHeight)),
+              shape: WidgetStatePropertyAll(
+                RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(tokens.panelRadius),
+                  side: BorderSide(
+                    color: tokens.panelBorder,
+                    width: AppBorder.thin,
+                  ),
+                ),
+              ),
+            ),
+            menuChildren: [
+              for (final option in widget.options)
+                MenuItemButton(
+                  leadingIcon: SizedBox(
+                    width: AppControlSize.extraSmall,
+                    child: option == currentValue
+                        ? Icon(
+                            LucideIcons.check,
+                            size: AppIconSize.regular,
+                            color: tokens.accent,
+                          )
+                        : null,
+                  ),
+                  onPressed: enabled ? () => widget.onChanged!(option) : null,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        option.isEmpty ? '(unset)' : _capitalizeTag(option),
+                        style: TextStyle(
+                          color: tokens.text,
+                          fontSize: AppTypography.labelSize,
+                          fontWeight: option == currentValue
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                        ),
+                      ),
+                      if (_semanticTagDescriptions[option.toLowerCase()]
+                          case final desc?)
+                        Padding(
+                          padding: const EdgeInsets.only(top: AppSpacing.xxs),
+                          child: Text(
+                            desc,
+                            softWrap: true,
+                            style: TextStyle(
+                              color: tokens.textMuted,
+                              fontSize: AppTypography.metadataSize,
+                              height: 1.25,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+            ],
+            builder: (context, controller, _) => Semantics(
+              button: true,
+              label: 'Tag',
+              value: selectedLabel,
+              expanded: controller.isOpen,
+              enabled: enabled,
+              child: InkWell(
+                key: const ValueKey('stacki-settings-tag'),
+                onTap: enabled
+                    ? () {
+                        if (controller.isOpen) {
+                          controller.close();
+                        } else {
+                          controller.open();
+                        }
+                      }
+                    : null,
+                borderRadius: BorderRadius.circular(tokens.controlRadius),
+                child: Container(
+                  constraints: const BoxConstraints(
+                    minHeight: AppControlSize.input,
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md,
+                    vertical: AppSpacing.sm,
+                  ),
+                  decoration: BoxDecoration(
+                    color: enabled ? tokens.panelElevated : tokens.panel,
+                    borderRadius: BorderRadius.circular(tokens.controlRadius),
+                    border: Border.all(
+                      color: controller.isOpen
+                          ? tokens.selection
+                          : tokens.panelBorder,
+                      width: controller.isOpen
+                          ? AppBorder.focus
+                          : AppBorder.thin,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          selectedLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: enabled
+                                ? tokens.text
+                                : tokens.textMuted.withValues(
+                                    alpha: AppOpacity.disabled,
+                                  ),
+                            fontSize: AppTypography.labelSize,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                      Icon(
+                        controller.isOpen
+                            ? LucideIcons.chevronUp
+                            : LucideIcons.chevronDown,
+                        size: AppIconSize.regular,
+                        color: tokens.textMuted,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
         ),
       ],
     );
@@ -1517,12 +2104,16 @@ class _BaseSection extends ConsumerWidget {
   /// `_pendingPlan != null`, not by the document store.
   final bool hasPendingChanges;
 
+  /// Opens the project Variables / design token manager.
+  final VoidCallback? onOpenVariables;
+
   const _BaseSection({
     required this.node,
     required this.style,
     required this.upd,
     this.fullStyle,
     this.hasPendingChanges = false,
+    this.onOpenVariables,
   });
 
   @override
@@ -1539,7 +2130,10 @@ class _BaseSection extends ConsumerWidget {
     // Project keep-list (batch 9 completion) is the project-level
     // twin: selectors the project always keeps visible survive
     // hide-globals regardless of per-node pin state.
-    final projectConfig = ref.watch(designTokenSetProvider).stackiProject;
+    final tokenSet = ref.watch(designTokenSetProvider);
+    final projectConfig = tokenSet.stackiProject;
+    final tokenCount = tokenSet.entries.length;
+    final modeCount = tokenSet.modes.length;
     final selectorKept = projectConfig.keepsSelector(style.selectorCss);
     final chips = hideGlobals && !style.selectorPinned && !selectorKept
         ? const <String>[]
@@ -1710,6 +2304,49 @@ class _BaseSection extends ConsumerWidget {
                 ),
             ],
           ),
+        Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.sm,
+            vertical: AppSpacing.xs,
+          ),
+          decoration: BoxDecoration(
+            color: tokens.panel,
+            borderRadius: BorderRadius.circular(tokens.controlRadius),
+            border: Border.all(
+              color: tokens.panelBorder,
+              width: AppBorder.thin,
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                LucideIcons.database,
+                size: AppIconSize.compact,
+                color: tokens.textMuted,
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              Expanded(
+                child: Text(
+                  '$tokenCount ${tokenCount == 1 ? 'variable' : 'variables'} · $modeCount ${modeCount == 1 ? 'mode' : 'modes'}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: tokens.textMuted,
+                    fontSize: AppTypography.metadataSize,
+                  ),
+                ),
+              ),
+              UiButton(
+                key: const ValueKey('stacki-variable-modes-open'),
+                variant: UiButtonVariant.ghost,
+                size: UiButtonSize.xs,
+                onPressed: onOpenVariables,
+                prefix: const Icon(LucideIcons.plus, size: AppIconSize.small),
+                child: const Text('Variables'),
+              ),
+            ],
+          ),
+        ),
         _HideFilterRow(
           key: const ValueKey('stacki-hide-global-selectors'),
           label: 'Hide global selectors ($globalCount)',
@@ -2925,54 +3562,6 @@ class _SizeSection extends StatelessWidget {
               ? (v) => upd((s) => s.copyWith(heightCss: v))
               : null,
         ),
-        StackiCssTextRow(
-          label: 'Min W',
-          value: style.minWidthCss,
-          hint: '0px',
-          fieldKey: 'stacki-min-width',
-          provenance: provenanceOf?.call('minWidthCss'),
-          onReset: resetFor?.call('minWidthCss'),
-          trailing: connectFor?.call('minWidthCss'),
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(minWidthCss: v))
-              : null,
-        ),
-        StackiCssTextRow(
-          label: 'Min H',
-          value: style.minHeightCss,
-          hint: '0px',
-          fieldKey: 'stacki-min-height',
-          provenance: provenanceOf?.call('minHeightCss'),
-          onReset: resetFor?.call('minHeightCss'),
-          trailing: connectFor?.call('minHeightCss'),
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(minHeightCss: v))
-              : null,
-        ),
-        StackiCssTextRow(
-          label: 'Max W',
-          value: style.maxWidthCss,
-          hint: 'None',
-          fieldKey: 'stacki-max-width',
-          provenance: provenanceOf?.call('maxWidthCss'),
-          onReset: resetFor?.call('maxWidthCss'),
-          trailing: connectFor?.call('maxWidthCss'),
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(maxWidthCss: v))
-              : null,
-        ),
-        StackiCssTextRow(
-          label: 'Max H',
-          value: style.maxHeightCss,
-          hint: 'None',
-          fieldKey: 'stacki-max-height',
-          provenance: provenanceOf?.call('maxHeightCss'),
-          onReset: resetFor?.call('maxHeightCss'),
-          trailing: connectFor?.call('maxHeightCss'),
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(maxHeightCss: v))
-              : null,
-        ),
         // Overflow eye pictograms (batch 9; per-axis rows batch 9
         // completion): the unified row drives `overflow`; the X/Y
         // rows drive `overflow-x/y` independently (null follows the
@@ -3002,102 +3591,6 @@ class _SizeSection extends StatelessWidget {
           trailing: connectFor?.call('overflow'),
           onChanged: editable
               ? (v) => upd((s) => s.copyWith(overflow: v))
-              : null,
-        ),
-        StackiPictogramRow<StackiOverflow>(
-          key: const ValueKey('stacki-overflow-x'),
-          label: 'Overflow X',
-          value: style.overflowX ?? style.overflow,
-          icons: const {
-            StackiOverflow.visible: Icons.visibility_outlined,
-            StackiOverflow.hidden: Icons.visibility_off_outlined,
-            StackiOverflow.clip: Icons.content_cut,
-            StackiOverflow.scroll: Icons.swap_vert,
-            StackiOverflow.auto: Icons.open_in_full,
-          },
-          labels: const {
-            StackiOverflow.visible: 'Visible',
-            StackiOverflow.hidden: 'Hidden',
-            StackiOverflow.clip: 'Clip',
-            StackiOverflow.scroll: 'Scroll',
-            StackiOverflow.auto: 'Auto',
-          },
-          provenance: provenanceOf?.call('overflowX'),
-          onReset: resetFor?.call('overflowX'),
-          trailing: connectFor?.call('overflowX'),
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(overflowX: v))
-              : null,
-        ),
-        StackiPictogramRow<StackiOverflow>(
-          key: const ValueKey('stacki-overflow-y'),
-          label: 'Overflow Y',
-          value: style.overflowY ?? style.overflow,
-          icons: const {
-            StackiOverflow.visible: Icons.visibility_outlined,
-            StackiOverflow.hidden: Icons.visibility_off_outlined,
-            StackiOverflow.clip: Icons.content_cut,
-            StackiOverflow.scroll: Icons.swap_vert,
-            StackiOverflow.auto: Icons.open_in_full,
-          },
-          labels: const {
-            StackiOverflow.visible: 'Visible',
-            StackiOverflow.hidden: 'Hidden',
-            StackiOverflow.clip: 'Clip',
-            StackiOverflow.scroll: 'Scroll',
-            StackiOverflow.auto: 'Auto',
-          },
-          provenance: provenanceOf?.call('overflowY'),
-          onReset: resetFor?.call('overflowY'),
-          trailing: connectFor?.call('overflowY'),
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(overflowY: v))
-              : null,
-        ),
-        StackiFieldRow(
-          label: 'Ratio',
-          child: UiSelect<String>(
-            key: const ValueKey('stacki-ratio'),
-            label: null,
-            value: style.aspectRatioCss ?? 'auto',
-            items: const {
-              'Auto': 'auto',
-              'Anamorphic (2.39:1)': '2.39',
-              'Univisium/Netflix (2:1)': '2',
-              'Widescreen (16:9)': '16/9',
-              'Landscape (3:2)': '3/2',
-              'Portrait (2:3)': '2/3',
-              'Square (1:1)': '1',
-            },
-            enabled: editable,
-            onChanged: (v) {
-              if (!editable || v == null) return;
-              upd((s) => s.copyWith(aspectRatioCss: v));
-            },
-          ),
-        ),
-        StackiCssTextRow(
-          label: 'Ratio custom…',
-          value: style.aspectRatioCss,
-          hint: 'e.g. 4/3',
-          fieldKey: 'stacki-ratio-custom',
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(aspectRatioCss: v))
-              : null,
-        ),
-        StackiPictogramRow<StackiBoxSizing>(
-          label: 'Box sizing',
-          value: style.boxSizing,
-          icons: const {
-            StackiBoxSizing.borderBox: Icons.border_all,
-            StackiBoxSizing.contentBox: Icons.crop_free,
-          },
-          labels: const {
-            StackiBoxSizing.borderBox: 'Border box',
-            StackiBoxSizing.contentBox: 'Content box',
-          },
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(boxSizing: v))
               : null,
         ),
         StackiPictogramRow<StackiObjectFit>(
@@ -3161,6 +3654,167 @@ class _SizeSection extends StatelessWidget {
           onChanged: editable
               ? (v) => upd((s) => s.copyWith(objectPositionCss: v))
               : null,
+        ),
+        StackiDisclosure(
+          title: 'More size options',
+          initiallyExpanded: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              StackiCssTextRow(
+                label: 'Min W',
+                value: style.minWidthCss,
+                hint: '0px',
+                fieldKey: 'stacki-min-width',
+                provenance: provenanceOf?.call('minWidthCss'),
+                onReset: resetFor?.call('minWidthCss'),
+                trailing: connectFor?.call('minWidthCss'),
+                onChanged: editable
+                    ? (v) => upd((s) => s.copyWith(minWidthCss: v))
+                    : null,
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              StackiCssTextRow(
+                label: 'Min H',
+                value: style.minHeightCss,
+                hint: '0px',
+                fieldKey: 'stacki-min-height',
+                provenance: provenanceOf?.call('minHeightCss'),
+                onReset: resetFor?.call('minHeightCss'),
+                trailing: connectFor?.call('minHeightCss'),
+                onChanged: editable
+                    ? (v) => upd((s) => s.copyWith(minHeightCss: v))
+                    : null,
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              StackiCssTextRow(
+                label: 'Max W',
+                value: style.maxWidthCss,
+                hint: 'None',
+                fieldKey: 'stacki-max-width',
+                provenance: provenanceOf?.call('maxWidthCss'),
+                onReset: resetFor?.call('maxWidthCss'),
+                trailing: connectFor?.call('maxWidthCss'),
+                onChanged: editable
+                    ? (v) => upd((s) => s.copyWith(maxWidthCss: v))
+                    : null,
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              StackiCssTextRow(
+                label: 'Max H',
+                value: style.maxHeightCss,
+                hint: 'None',
+                fieldKey: 'stacki-max-height',
+                provenance: provenanceOf?.call('maxHeightCss'),
+                onReset: resetFor?.call('maxHeightCss'),
+                trailing: connectFor?.call('maxHeightCss'),
+                onChanged: editable
+                    ? (v) => upd((s) => s.copyWith(maxHeightCss: v))
+                    : null,
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              StackiPictogramRow<StackiOverflow>(
+                key: const ValueKey('stacki-overflow-x'),
+                label: 'Overflow X',
+                value: style.overflowX ?? style.overflow,
+                icons: const {
+                  StackiOverflow.visible: Icons.visibility_outlined,
+                  StackiOverflow.hidden: Icons.visibility_off_outlined,
+                  StackiOverflow.clip: Icons.content_cut,
+                  StackiOverflow.scroll: Icons.swap_vert,
+                  StackiOverflow.auto: Icons.open_in_full,
+                },
+                labels: const {
+                  StackiOverflow.visible: 'Visible',
+                  StackiOverflow.hidden: 'Hidden',
+                  StackiOverflow.clip: 'Clip',
+                  StackiOverflow.scroll: 'Scroll',
+                  StackiOverflow.auto: 'Auto',
+                },
+                provenance: provenanceOf?.call('overflowX'),
+                onReset: resetFor?.call('overflowX'),
+                trailing: connectFor?.call('overflowX'),
+                onChanged: editable
+                    ? (v) => upd((s) => s.copyWith(overflowX: v))
+                    : null,
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              StackiPictogramRow<StackiOverflow>(
+                key: const ValueKey('stacki-overflow-y'),
+                label: 'Overflow Y',
+                value: style.overflowY ?? style.overflow,
+                icons: const {
+                  StackiOverflow.visible: Icons.visibility_outlined,
+                  StackiOverflow.hidden: Icons.visibility_off_outlined,
+                  StackiOverflow.clip: Icons.content_cut,
+                  StackiOverflow.scroll: Icons.swap_vert,
+                  StackiOverflow.auto: Icons.open_in_full,
+                },
+                labels: const {
+                  StackiOverflow.visible: 'Visible',
+                  StackiOverflow.hidden: 'Hidden',
+                  StackiOverflow.clip: 'Clip',
+                  StackiOverflow.scroll: 'Scroll',
+                  StackiOverflow.auto: 'Auto',
+                },
+                provenance: provenanceOf?.call('overflowY'),
+                onReset: resetFor?.call('overflowY'),
+                trailing: connectFor?.call('overflowY'),
+                onChanged: editable
+                    ? (v) => upd((s) => s.copyWith(overflowY: v))
+                    : null,
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              StackiFieldRow(
+                label: 'Ratio',
+                child: UiSelect<String>(
+                  key: const ValueKey('stacki-ratio'),
+                  label: null,
+                  value: style.aspectRatioCss ?? 'auto',
+                  items: const {
+                    'Auto': 'auto',
+                    'Anamorphic (2.39:1)': '2.39',
+                    'Univisium/Netflix (2:1)': '2',
+                    'Widescreen (16:9)': '16/9',
+                    'Landscape (3:2)': '3/2',
+                    'Portrait (2:3)': '2/3',
+                    'Square (1:1)': '1',
+                  },
+                  enabled: editable,
+                  onChanged: (v) {
+                    if (!editable || v == null) return;
+                    upd((s) => s.copyWith(aspectRatioCss: v));
+                  },
+                ),
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              StackiCssTextRow(
+                label: 'Ratio custom…',
+                value: style.aspectRatioCss,
+                hint: 'e.g. 4/3',
+                fieldKey: 'stacki-ratio-custom',
+                onChanged: editable
+                    ? (v) => upd((s) => s.copyWith(aspectRatioCss: v))
+                    : null,
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              StackiPictogramRow<StackiBoxSizing>(
+                label: 'Box sizing',
+                value: style.boxSizing,
+                icons: const {
+                  StackiBoxSizing.borderBox: Icons.border_all,
+                  StackiBoxSizing.contentBox: Icons.crop_free,
+                },
+                labels: const {
+                  StackiBoxSizing.borderBox: 'Border box',
+                  StackiBoxSizing.contentBox: 'Content box',
+                },
+                onChanged: editable
+                    ? (v) => upd((s) => s.copyWith(boxSizing: v))
+                    : null,
+              ),
+            ],
+          ),
         ),
       ],
     );
@@ -3368,23 +4022,33 @@ class _PositionSection extends StatelessWidget {
               ? (v) => upd((s) => s.copyWith(zIndexCss: v))
               : null,
         ),
-        StackiCssTextRow(
-          label: 'Float',
-          value: style.floatCss,
-          hint: 'None',
-          fieldKey: 'stacki-float',
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(floatCss: v))
-              : null,
-        ),
-        StackiCssTextRow(
-          label: 'Clear',
-          value: style.clearCss,
-          hint: 'None',
-          fieldKey: 'stacki-clear',
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(clearCss: v))
-              : null,
+        StackiDisclosure(
+          title: 'Float and clear',
+          initiallyExpanded: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              StackiCssTextRow(
+                label: 'Float',
+                value: style.floatCss,
+                hint: 'None',
+                fieldKey: 'stacki-float',
+                onChanged: editable
+                    ? (v) => upd((s) => s.copyWith(floatCss: v))
+                    : null,
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              StackiCssTextRow(
+                label: 'Clear',
+                value: style.clearCss,
+                hint: 'None',
+                fieldKey: 'stacki-clear',
+                onChanged: editable
+                    ? (v) => upd((s) => s.copyWith(clearCss: v))
+                    : null,
+              ),
+            ],
+          ),
         ),
       ],
     );
@@ -3686,178 +4350,199 @@ class _TypographySection extends StatelessWidget {
                 : null,
           ),
         ),
-        StackiNumberRow(
-          label: 'Letter spacing',
-          value: style.letterSpacingCss ?? 0,
-          fieldKey: 'stacki-letter-spacing',
-          provenance: provenanceOf?.call('letterSpacingCss'),
-          onReset: resetFor?.call('letterSpacingCss'),
-          trailing: connectFor?.call('letterSpacingCss'),
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(letterSpacingCss: v))
-              : null,
-        ),
-        StackiNumberRow(
-          label: 'Text indent',
-          value: style.textIndentCss ?? 0,
-          fieldKey: 'stacki-text-indent',
-          provenance: provenanceOf?.call('textIndentCss'),
-          onReset: resetFor?.call('textIndentCss'),
-          trailing: connectFor?.call('textIndentCss'),
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(textIndentCss: v))
-              : null,
-        ),
-        _ColumnsEditor(
-          value: style.columnsCss,
-          editable: editable,
-          provenance: provenanceOf?.call('columnsCss'),
-          onReset: resetFor?.call('columnsCss'),
-          trailing: connectFor?.call('columnsCss'),
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(columnsCss: v))
-              : null,
-        ),
-        StackiPictogramRow<StackiFontStyleMode>(
-          label: 'Font style',
-          value: style.fontStyle,
-          provenance: provenanceOf?.call('fontStyle'),
-          onReset: resetFor?.call('fontStyle'),
-          trailing: connectFor?.call('fontStyle'),
-          icons: const {
-            StackiFontStyleMode.regular: Icons.format_clear,
-            StackiFontStyleMode.italic: Icons.format_italic,
-          },
-          labels: const {
-            StackiFontStyleMode.regular: 'Regular',
-            StackiFontStyleMode.italic: 'Italic',
-          },
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(fontStyle: v))
-              : null,
-        ),
-        StackiPictogramRow<StackiTextTransformMode>(
-          label: 'Text transform',
-          value: style.textTransform,
-          provenance: provenanceOf?.call('textTransform'),
-          onReset: resetFor?.call('textTransform'),
-          trailing: connectFor?.call('textTransform'),
-          icons: const {
-            StackiTextTransformMode.none: Icons.block,
-            StackiTextTransformMode.uppercase: Icons.title,
-            StackiTextTransformMode.capitalize: Icons.text_fields,
-            StackiTextTransformMode.lowercase: Icons.text_fields,
-          },
-          labels: const {
-            StackiTextTransformMode.none: 'None',
-            StackiTextTransformMode.uppercase: 'ALL CAPS',
-            StackiTextTransformMode.capitalize: 'Capitalize Every Word',
-            StackiTextTransformMode.lowercase: 'lowercase',
-          },
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(textTransform: v))
-              : null,
-        ),
-        StackiPictogramRow<StackiTextDirectionMode>(
-          label: 'Text direction',
-          value: style.textDirection,
-          provenance: provenanceOf?.call('textDirection'),
-          onReset: resetFor?.call('textDirection'),
-          trailing: connectFor?.call('textDirection'),
-          icons: const {
-            StackiTextDirectionMode.ltr: Icons.arrow_right_alt,
-            StackiTextDirectionMode.rtl: Icons.arrow_left,
-          },
-          labels: const {
-            StackiTextDirectionMode.ltr: 'Left to right',
-            StackiTextDirectionMode.rtl: 'Right to left',
-          },
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(textDirection: v))
-              : null,
-        ),
-        StackiCssTextRow(
-          label: 'Word breaking',
-          value: style.wordBreakingCss,
-          hint: 'normal',
-          fieldKey: 'stacki-word-breaking',
-          provenance: provenanceOf?.call('wordBreakingCss'),
-          onReset: resetFor?.call('wordBreakingCss'),
-          trailing: connectFor?.call('wordBreakingCss'),
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(wordBreakingCss: v))
-              : null,
-        ),
-        StackiCssTextRow(
-          label: 'Line breaking',
-          value: style.lineBreakingCss,
-          hint: 'auto',
-          fieldKey: 'stacki-line-breaking',
-          provenance: provenanceOf?.call('lineBreakingCss'),
-          onReset: resetFor?.call('lineBreakingCss'),
-          trailing: connectFor?.call('lineBreakingCss'),
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(lineBreakingCss: v))
-              : null,
-        ),
-        StackiCssTextRow(
-          label: 'Text wrap',
-          value: style.textWrapCss,
-          hint: 'wrap',
-          fieldKey: 'stacki-text-wrap',
-          provenance: provenanceOf?.call('textWrapCss'),
-          onReset: resetFor?.call('textWrapCss'),
-          trailing: connectFor?.call('textWrapCss'),
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(textWrapCss: v))
-              : null,
-        ),
-        StackiPictogramRow<StackiTruncateMode>(
-          label: 'Truncate',
-          value: style.truncate,
-          provenance: provenanceOf?.call('truncate'),
-          onReset: resetFor?.call('truncate'),
-          trailing: connectFor?.call('truncate'),
-          icons: const {
-            StackiTruncateMode.clip: Icons.content_cut,
-            StackiTruncateMode.ellipsis: Icons.more_horiz,
-          },
-          labels: const {
-            StackiTruncateMode.clip: 'Clip',
-            StackiTruncateMode.ellipsis: 'Ellipsis',
-          },
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(truncate: v))
-              : null,
-        ),
-        StackiNumberRow(
-          label: 'Stroke width',
-          value: style.textStrokeWidth,
-          fieldKey: 'stacki-stroke-width',
-          provenance: provenanceOf?.call('textStrokeWidth'),
-          onReset: resetFor?.call('textStrokeWidth'),
-          trailing: connectFor?.call('textStrokeWidth'),
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(textStrokeWidth: v))
-              : null,
-        ),
-        StackiColorRow(
-          label: 'Stroke color',
-          color: style.textStrokeColor,
-          emptyText: 'black',
-          provenance: provenanceOf?.call('textStrokeColor'),
-          onReset: resetFor?.call('textStrokeColor'),
-          trailing: connectFor?.call('textStrokeColor'),
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(textStrokeColor: v))
-              : null,
-        ),
-        _ShadowEditor(
-          label: 'Text shadow',
-          css: style.textShadowCss,
-          isText: true,
-          editable: editable,
-          onChanged: (v) => upd((s) => s.copyWith(textShadowCss: v)),
+        StackiDisclosure(
+          title: 'More type options',
+          initiallyExpanded: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              StackiNumberRow(
+                label: 'Letter spacing',
+                value: style.letterSpacingCss ?? 0,
+                fieldKey: 'stacki-letter-spacing',
+                provenance: provenanceOf?.call('letterSpacingCss'),
+                onReset: resetFor?.call('letterSpacingCss'),
+                trailing: connectFor?.call('letterSpacingCss'),
+                onChanged: editable
+                    ? (v) => upd((s) => s.copyWith(letterSpacingCss: v))
+                    : null,
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              StackiNumberRow(
+                label: 'Text indent',
+                value: style.textIndentCss ?? 0,
+                fieldKey: 'stacki-text-indent',
+                provenance: provenanceOf?.call('textIndentCss'),
+                onReset: resetFor?.call('textIndentCss'),
+                trailing: connectFor?.call('textIndentCss'),
+                onChanged: editable
+                    ? (v) => upd((s) => s.copyWith(textIndentCss: v))
+                    : null,
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              _ColumnsEditor(
+                value: style.columnsCss,
+                editable: editable,
+                provenance: provenanceOf?.call('columnsCss'),
+                onReset: resetFor?.call('columnsCss'),
+                trailing: connectFor?.call('columnsCss'),
+                onChanged: editable
+                    ? (v) => upd((s) => s.copyWith(columnsCss: v))
+                    : null,
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              StackiPictogramRow<StackiFontStyleMode>(
+                label: 'Font style',
+                value: style.fontStyle,
+                provenance: provenanceOf?.call('fontStyle'),
+                onReset: resetFor?.call('fontStyle'),
+                trailing: connectFor?.call('fontStyle'),
+                icons: const {
+                  StackiFontStyleMode.regular: Icons.format_clear,
+                  StackiFontStyleMode.italic: Icons.format_italic,
+                },
+                labels: const {
+                  StackiFontStyleMode.regular: 'Regular',
+                  StackiFontStyleMode.italic: 'Italic',
+                },
+                onChanged: editable
+                    ? (v) => upd((s) => s.copyWith(fontStyle: v))
+                    : null,
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              StackiPictogramRow<StackiTextTransformMode>(
+                label: 'Text transform',
+                value: style.textTransform,
+                provenance: provenanceOf?.call('textTransform'),
+                onReset: resetFor?.call('textTransform'),
+                trailing: connectFor?.call('textTransform'),
+                icons: const {
+                  StackiTextTransformMode.none: Icons.block,
+                  StackiTextTransformMode.uppercase: Icons.title,
+                  StackiTextTransformMode.capitalize: Icons.text_fields,
+                  StackiTextTransformMode.lowercase: Icons.text_fields,
+                },
+                labels: const {
+                  StackiTextTransformMode.none: 'None',
+                  StackiTextTransformMode.uppercase: 'ALL CAPS',
+                  StackiTextTransformMode.capitalize: 'Capitalize Every Word',
+                  StackiTextTransformMode.lowercase: 'lowercase',
+                },
+                onChanged: editable
+                    ? (v) => upd((s) => s.copyWith(textTransform: v))
+                    : null,
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              StackiPictogramRow<StackiTextDirectionMode>(
+                label: 'Text direction',
+                value: style.textDirection,
+                provenance: provenanceOf?.call('textDirection'),
+                onReset: resetFor?.call('textDirection'),
+                trailing: connectFor?.call('textDirection'),
+                icons: const {
+                  StackiTextDirectionMode.ltr: Icons.arrow_right_alt,
+                  StackiTextDirectionMode.rtl: Icons.arrow_left,
+                },
+                labels: const {
+                  StackiTextDirectionMode.ltr: 'Left to right',
+                  StackiTextDirectionMode.rtl: 'Right to left',
+                },
+                onChanged: editable
+                    ? (v) => upd((s) => s.copyWith(textDirection: v))
+                    : null,
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              StackiCssTextRow(
+                label: 'Word breaking',
+                value: style.wordBreakingCss,
+                hint: 'normal',
+                fieldKey: 'stacki-word-breaking',
+                provenance: provenanceOf?.call('wordBreakingCss'),
+                onReset: resetFor?.call('wordBreakingCss'),
+                trailing: connectFor?.call('wordBreakingCss'),
+                onChanged: editable
+                    ? (v) => upd((s) => s.copyWith(wordBreakingCss: v))
+                    : null,
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              StackiCssTextRow(
+                label: 'Line breaking',
+                value: style.lineBreakingCss,
+                hint: 'auto',
+                fieldKey: 'stacki-line-breaking',
+                provenance: provenanceOf?.call('lineBreakingCss'),
+                onReset: resetFor?.call('lineBreakingCss'),
+                trailing: connectFor?.call('lineBreakingCss'),
+                onChanged: editable
+                    ? (v) => upd((s) => s.copyWith(lineBreakingCss: v))
+                    : null,
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              StackiCssTextRow(
+                label: 'Text wrap',
+                value: style.textWrapCss,
+                hint: 'wrap',
+                fieldKey: 'stacki-text-wrap',
+                provenance: provenanceOf?.call('textWrapCss'),
+                onReset: resetFor?.call('textWrapCss'),
+                trailing: connectFor?.call('textWrapCss'),
+                onChanged: editable
+                    ? (v) => upd((s) => s.copyWith(textWrapCss: v))
+                    : null,
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              StackiPictogramRow<StackiTruncateMode>(
+                label: 'Truncate',
+                value: style.truncate,
+                provenance: provenanceOf?.call('truncate'),
+                onReset: resetFor?.call('truncate'),
+                trailing: connectFor?.call('truncate'),
+                icons: const {
+                  StackiTruncateMode.clip: Icons.content_cut,
+                  StackiTruncateMode.ellipsis: Icons.more_horiz,
+                },
+                labels: const {
+                  StackiTruncateMode.clip: 'Clip',
+                  StackiTruncateMode.ellipsis: 'Ellipsis',
+                },
+                onChanged: editable
+                    ? (v) => upd((s) => s.copyWith(truncate: v))
+                    : null,
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              StackiNumberRow(
+                label: 'Stroke width',
+                value: style.textStrokeWidth,
+                fieldKey: 'stacki-stroke-width',
+                provenance: provenanceOf?.call('textStrokeWidth'),
+                onReset: resetFor?.call('textStrokeWidth'),
+                trailing: connectFor?.call('textStrokeWidth'),
+                onChanged: editable
+                    ? (v) => upd((s) => s.copyWith(textStrokeWidth: v))
+                    : null,
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              StackiColorRow(
+                label: 'Stroke color',
+                color: style.textStrokeColor,
+                emptyText: 'black',
+                provenance: provenanceOf?.call('textStrokeColor'),
+                onReset: resetFor?.call('textStrokeColor'),
+                trailing: connectFor?.call('textStrokeColor'),
+                onChanged: editable
+                    ? (v) => upd((s) => s.copyWith(textStrokeColor: v))
+                    : null,
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              _ShadowEditor(
+                label: 'Text shadow',
+                css: style.textShadowCss,
+                isText: true,
+                editable: editable,
+                onChanged: (v) => upd((s) => s.copyWith(textShadowCss: v)),
+              ),
+            ],
+          ),
         ),
       ],
     );
@@ -4597,6 +5282,31 @@ class _BordersSection extends StatelessWidget {
                 )
               : null,
         ),
+        StackiFieldRow(
+          label: 'Radius slider',
+          child: UiSlider(
+            key: const ValueKey('stacki-border-radius-slider'),
+            value: style.borderRadius.clamp(0, 64).toDouble(),
+            min: 0,
+            max: 64,
+            divisions: 64,
+            semanticsLabel: 'Border radius ${style.borderRadius.round()}px',
+            onChanged: editable
+                ? (v) {
+                    final r = v.roundToDouble().clamp(0.0, 64.0);
+                    upd(
+                      (s) => s.copyWith(
+                        borderRadius: r,
+                        borderRadiusTopLeft: r,
+                        borderRadiusTopRight: r,
+                        borderRadiusBottomRight: r,
+                        borderRadiusBottomLeft: r,
+                      ),
+                    );
+                  }
+                : null,
+          ),
+        ),
         StackiNumberRow(
           label: 'Top-left radius',
           value: style.borderRadiusTopLeft ?? style.borderRadius,
@@ -4628,6 +5338,15 @@ class _BordersSection extends StatelessWidget {
           onChanged: editable
               ? (v) => upd((s) => s.copyWith(borderRadiusBottomRight: v))
               : null,
+        ),
+        StackiFieldRow(
+          label: 'Sides',
+          child: _BorderSideMiniDiagram(
+            value: style.borderSide,
+            onChanged: editable
+                ? (v) => upd((s) => s.copyWith(borderSide: v))
+                : null,
+          ),
         ),
         StackiPictogramRow<StackiBorderSideMode>(
           label: 'Side',
@@ -4692,6 +5411,117 @@ class _BordersSection extends StatelessWidget {
               : null,
         ),
       ],
+    );
+  }
+}
+
+class _BorderSideMiniDiagram extends StatelessWidget {
+  final StackiBorderSideMode value;
+  final ValueChanged<StackiBorderSideMode>? onChanged;
+
+  const _BorderSideMiniDiagram({required this.value, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final enabled = onChanged != null;
+    final allSelected = value == StackiBorderSideMode.all;
+    Widget region({
+      required Key regionKey,
+      required StackiBorderSideMode mode,
+      required String tooltip,
+      required IconData icon,
+      required bool active,
+    }) {
+      return Tooltip(
+        message: tooltip,
+        child: InkWell(
+          key: regionKey,
+          onTap: enabled ? () => onChanged!(mode) : null,
+          borderRadius: BorderRadius.circular(AppRadius.control - 2),
+          child: Container(
+            width: 24,
+            height: 24,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: active ? tokens.accentSoft : tokens.panel,
+              borderRadius: BorderRadius.circular(AppRadius.control - 2),
+              border: Border.all(
+                color: active
+                    ? tokens.accent
+                    : allSelected
+                    ? tokens.accent.withValues(alpha: 0.45)
+                    : tokens.panelBorder,
+                width: AppBorder.thin,
+              ),
+            ),
+            child: Icon(
+              icon,
+              size: AppIconSize.small,
+              color: active ? tokens.accent : tokens.textMuted,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      key: const ValueKey('stacki-border-side-diagram'),
+      padding: const EdgeInsets.all(AppSpacing.xs),
+      decoration: BoxDecoration(
+        color: tokens.panel,
+        borderRadius: BorderRadius.circular(tokens.controlRadius),
+        border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          region(
+            regionKey: const ValueKey('stacki-border-side-top'),
+            mode: StackiBorderSideMode.top,
+            tooltip: 'Top border',
+            icon: LucideIcons.arrowUp,
+            active: value == StackiBorderSideMode.top,
+          ),
+          const SizedBox(height: AppSpacing.xxs),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              region(
+                regionKey: const ValueKey('stacki-border-side-left'),
+                mode: StackiBorderSideMode.left,
+                tooltip: 'Left border',
+                icon: LucideIcons.arrowLeft,
+                active: value == StackiBorderSideMode.left,
+              ),
+              const SizedBox(width: AppSpacing.xxs),
+              region(
+                regionKey: const ValueKey('stacki-border-side-all'),
+                mode: StackiBorderSideMode.all,
+                tooltip: 'All borders',
+                icon: LucideIcons.square,
+                active: value == StackiBorderSideMode.all,
+              ),
+              const SizedBox(width: AppSpacing.xxs),
+              region(
+                regionKey: const ValueKey('stacki-border-side-right'),
+                mode: StackiBorderSideMode.right,
+                tooltip: 'Right border',
+                icon: LucideIcons.arrowRight,
+                active: value == StackiBorderSideMode.right,
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xxs),
+          region(
+            regionKey: const ValueKey('stacki-border-side-bottom'),
+            mode: StackiBorderSideMode.bottom,
+            tooltip: 'Bottom border',
+            icon: LucideIcons.arrowDown,
+            active: value == StackiBorderSideMode.bottom,
+          ),
+        ],
+      ),
     );
   }
 }
@@ -6083,6 +6913,7 @@ class _AttrTextRow extends StatefulWidget {
   final bool isExpression;
   final ValueChanged<String>? onChanged;
   final ValueChanged<bool>? onToggleExpression;
+  final Widget? trailing;
 
   /// Optional placeholder shown in the field (batch 10: the ID
   /// field's "For in-page linking" hint from the studied panel).
@@ -6095,6 +6926,7 @@ class _AttrTextRow extends StatefulWidget {
     required this.isExpression,
     required this.onChanged,
     required this.onToggleExpression,
+    this.trailing,
     this.hint,
   });
 
@@ -6158,6 +6990,7 @@ class _AttrTextRowState extends State<_AttrTextRow> {
                 label: label,
                 onInsert: (text) => onChanged(text),
               ),
+            if (widget.trailing != null) widget.trailing!,
           ],
         ),
         const SizedBox(height: AppSpacing.xxs),

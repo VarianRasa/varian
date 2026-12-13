@@ -4564,6 +4564,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   /// subtree alive (`KeepAlive`-style) while hidden so no remount
   /// occurs on toggle either.
   Widget _buildStackiStylePanel(CanvasNode? selectedNode) {
+    final canEditNode =
+        selectedNode != null &&
+        !selectedNode.locked &&
+        _canMutateCanvas &&
+        !_stackiInspectBlocksMutation;
+    final activePageId = _activeCanvasPage?.id;
     return StackiStylePanel2(
       key: _stackiPanelKey,
       selectedNode: selectedNode,
@@ -4592,6 +4598,38 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             .read(documentNodesProvider.notifier)
             .updateNode(latest.copyWith(visible: visible));
       },
+      onEditInteractions: canEditNode
+          ? () {
+              if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
+              final latest = ref
+                  .read(documentNodesProvider)
+                  .where((n) => n.id == selectedNode.id)
+                  .firstOrNull;
+              if (latest == null || latest.locked) return;
+              unawaited(_openPrototypeEditorForNode(latest.id));
+            }
+          : null,
+      onOpenPageSettings: canEditNode && activePageId != null
+          ? () {
+              if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
+              final latest = ref
+                  .read(documentNodesProvider)
+                  .where((n) => n.id == selectedNode.id)
+                  .firstOrNull;
+              if (latest == null || latest.locked) return;
+              final pageId = _activeCanvasPage?.id;
+              if (pageId == null) return;
+              unawaited(_openPageSettingsDialog(pageId));
+            }
+          : null,
+      onOpenVariables: !_collaborationReadOnly && !_stackiInspectBlocksMutation
+          ? () {
+              if (_collaborationReadOnly || _stackiInspectBlocksMutation) {
+                return;
+              }
+              _openDesignTokenManager();
+            }
+          : null,
     );
   }
 
@@ -4745,6 +4783,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       }
       if (!primaryModifier && !alt && key == LogicalKeyboardKey.keyD) {
         ref.read(stackiPanelTabProvider.notifier).state = 1;
+        return true;
+      }
+      if (!primaryModifier && !alt && key == LogicalKeyboardKey.keyI) {
+        ref.read(stackiPanelTabProvider.notifier).state = 2;
         return true;
       }
       if (primaryModifier &&

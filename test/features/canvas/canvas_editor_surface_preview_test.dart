@@ -1223,9 +1223,11 @@ void main() {
       await tester.pumpAndSettle();
     }
 
-    // D → Settings tab, S → Style tab.
+    // D → Settings tab, I → Interactions tab, S → Style tab.
     await key(LogicalKeyboardKey.keyD);
     expect(container.read(stackiPanelTabProvider), 1);
+    await key(LogicalKeyboardKey.keyI);
+    expect(container.read(stackiPanelTabProvider), 2);
     await key(LogicalKeyboardKey.keyS);
     expect(container.read(stackiPanelTabProvider), 0);
 

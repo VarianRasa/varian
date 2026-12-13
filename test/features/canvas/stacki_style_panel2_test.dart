@@ -2,11 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
+import 'package:varian/domain/models/design_tokens.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/domain/models/prototype_interaction.dart';
 import 'package:varian/domain/models/stacki_style.dart';
 import 'package:varian/features/canvas/presentation/widgets/stacki_style_panel2.dart';
+import 'package:varian/features/canvas/state/design_token_provider.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
+import 'package:varian/features/canvas/state/stacki_preview_provider.dart';
 
 import '../../test_app.dart';
 
@@ -1667,4 +1671,389 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'Interactions tab renders triggers and invokes onEditInteractions',
+    (tester) async {
+      final node = _frameNode().copyWith(
+        prototypeInteractions: const [
+          PrototypeInteraction(
+            id: 'i-1',
+            trigger: PrototypeTrigger.tap,
+            action: PrototypeAction.navigate,
+            targetFrameId: 'frame-2',
+          ),
+          PrototypeInteraction(
+            id: 'i-2',
+            trigger: PrototypeTrigger.hover,
+            action: PrototypeAction.openUrl,
+            url: '',
+            enabled: false,
+          ),
+        ],
+      );
+      final container = _container(node);
+      var editCalls = 0;
+      await tester.pumpWidget(
+        testApp(
+          UncontrolledProviderScope(
+            container: container,
+            child: StackiStylePanel2(
+              selectedNode: node,
+              onEditInteractions: () => editCalls++,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Interactions'));
+      await tester.pumpAndSettle();
+
+      expect(container.read(stackiPanelTabProvider), 2);
+      expect(find.text('Add interactive triggers'), findsOneWidget);
+      expect(find.text('Tap / Click → Navigate'), findsOneWidget);
+      expect(find.text('Hover → Open URL'), findsOneWidget);
+      expect(find.text('Valid'), findsOneWidget);
+      expect(find.text('Incomplete'), findsOneWidget);
+      expect(find.text('Tap / Click'), findsOneWidget);
+      expect(find.text('Hover'), findsOneWidget);
+      expect(find.text('Press'), findsOneWidget);
+      expect(find.text('Drag'), findsOneWidget);
+      expect(
+        find.textContaining(
+          'Page-load, scroll, and mouse-move timeline triggers are not supported.',
+        ),
+        findsOneWidget,
+      );
+
+      final triggerRow = find.byKey(
+        const ValueKey('stacki-interaction-trigger-press'),
+      );
+      await tester.ensureVisible(triggerRow);
+      await tester.tap(triggerRow);
+      await tester.pumpAndSettle();
+      expect(editCalls, 1);
+
+      final editButton = find.byKey(const ValueKey('stacki-interactions-edit'));
+      await tester.ensureVisible(editButton);
+      await tester.tap(editButton);
+      await tester.pumpAndSettle();
+      expect(editCalls, 2);
+
+      // Locked or readOnly disables editing callbacks.
+      await tester.pumpWidget(
+        testApp(
+          UncontrolledProviderScope(
+            container: container,
+            child: StackiStylePanel2(
+              selectedNode: node,
+              readOnly: true,
+              onEditInteractions: () => editCalls++,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(editButton);
+      await tester.pumpAndSettle();
+      expect(editCalls, 2);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Settings segmented visibility, page settings, ID connect, and tag menu descriptions',
+    (tester) async {
+      final node = _frameNode();
+      final container = _container(node);
+      container
+          .read(designTokenSetProvider.notifier)
+          .upsert(
+            DesignToken(
+              id: 'tok-id',
+              name: 'sectionAnchor',
+              type: DesignTokenType.string,
+              value: 'hero',
+              updatedAt: DateTime.utc(2026),
+            ),
+          );
+      final toggledTo = <bool>[];
+      var pageSettingsCalls = 0;
+      await tester.pumpWidget(
+        testApp(
+          UncontrolledProviderScope(
+            container: container,
+            child: StackiStylePanel2(
+              selectedNode: node,
+              onToggleNodeVisible: toggledTo.add,
+              onOpenPageSettings: () => pageSettingsCalls++,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Settings').last);
+      await tester.pumpAndSettle();
+
+      // Segmented Visible | Hidden control.
+      final hiddenSeg = find.byKey(
+        const ValueKey('stacki-settings-vis-hidden'),
+      );
+      final visibleSeg = find.byKey(
+        const ValueKey('stacki-settings-vis-visible'),
+      );
+      expect(hiddenSeg, findsOneWidget);
+      expect(visibleSeg, findsOneWidget);
+      await tester.tap(hiddenSeg);
+      await tester.pumpAndSettle();
+      expect(toggledTo, [false]);
+
+      // Tapping Page settings invokes callback.
+      final pageSettingsBtn = find.byKey(
+        const ValueKey('stacki-settings-open-page-settings'),
+      );
+      await tester.ensureVisible(pageSettingsBtn);
+      await tester.tap(pageSettingsBtn);
+      await tester.pumpAndSettle();
+      expect(pageSettingsCalls, 1);
+
+      // ID field exposes connect-to-variable button.
+      final connectId = find.byKey(
+        const ValueKey('stacki-connect-settingsAttributes.htmlId'),
+      );
+      await tester.ensureVisible(connectId);
+      await tester.tap(connectId);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('sectionAnchor').last);
+      await tester.pumpAndSettle();
+      final apply = find.byKey(const ValueKey('stacki2-review-apply'));
+      await tester.ensureVisible(apply);
+      await tester.tap(apply);
+      await tester.pumpAndSettle();
+      final stored = container.read(documentNodesProvider).single;
+      expect(
+        stored
+            .payload
+            .effectiveStackiStyle
+            .variableBindings['settingsAttributes.htmlId']
+            ?.tokenId,
+        'tok-id',
+      );
+
+      // Tag dropdown menu displays semantic tag descriptions inside options.
+      final tagPicker = find.byKey(const ValueKey('stacki-settings-tag'));
+      await tester.ensureVisible(tagPicker);
+      await tester.tap(tagPicker);
+      await tester.pumpAndSettle();
+      expect(find.text('The default, non-semantic tag'), findsOneWidget);
+      expect(
+        find.text('Specifies a header for a document or section'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('Style tab variable modes strip invokes onOpenVariables', (
+    tester,
+  ) async {
+    final node = _textNode();
+    final container = _container(node);
+    container
+        .read(designTokenSetProvider.notifier)
+        .upsert(
+          DesignToken(
+            id: 'tok-1',
+            name: 'brand',
+            type: DesignTokenType.color,
+            value: '#112233',
+            updatedAt: DateTime.utc(2026),
+          ),
+        );
+    var opened = 0;
+    await tester.pumpWidget(
+      testApp(
+        UncontrolledProviderScope(
+          container: container,
+          child: StackiStylePanel2(
+            selectedNode: node,
+            onOpenVariables: () => opened++,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('1 variable · 1 mode'), findsOneWidget);
+    final btn = find.byKey(const ValueKey('stacki-variable-modes-open'));
+    await tester.ensureVisible(btn);
+    await tester.tap(btn);
+    await tester.pumpAndSettle();
+    expect(opened, 1);
+
+    // Disabled when onOpenVariables is null.
+    await tester.pumpWidget(
+      testApp(
+        UncontrolledProviderScope(
+          container: container,
+          child: StackiStylePanel2(selectedNode: node, onOpenVariables: null),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(btn);
+    await tester.pumpAndSettle();
+    expect(opened, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'Borders mini-diagram switches borderSide and radius slider updates borderRadius',
+    (tester) async {
+      final node = _textNode();
+      final container = _container(node);
+      await tester.pumpWidget(_app(container, node));
+      await tester.pumpAndSettle();
+
+      Future<void> applyPending() async {
+        final apply = find.byKey(const ValueKey('stacki2-review-apply'));
+        expect(apply, findsOneWidget);
+        await tester.ensureVisible(apply);
+        await tester.pumpAndSettle();
+        await tester.tap(apply);
+        await tester.pumpAndSettle();
+        final applied = container.read(documentNodesProvider).single;
+        await tester.pumpWidget(_app(container, applied));
+        await tester.pumpAndSettle();
+      }
+
+      expect(
+        find.byKey(const ValueKey('stacki-border-side-diagram')),
+        findsOneWidget,
+      );
+      final topSide = find.byKey(const ValueKey('stacki-border-side-top'));
+      await tester.scrollUntilVisible(
+        topSide,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(topSide);
+      await tester.pumpAndSettle();
+      await applyPending();
+      var style = container
+          .read(documentNodesProvider)
+          .single
+          .payload
+          .effectiveStackiStyle;
+      expect(style.borderSide, StackiBorderSideMode.top);
+
+      final allSide = find.byKey(const ValueKey('stacki-border-side-all'));
+      await tester.ensureVisible(allSide);
+      await tester.tap(allSide);
+      await tester.pumpAndSettle();
+      await applyPending();
+      style = container
+          .read(documentNodesProvider)
+          .single
+          .payload
+          .effectiveStackiStyle;
+      expect(style.borderSide, StackiBorderSideMode.all);
+
+      final slider = find.byKey(const ValueKey('stacki-border-radius-slider'));
+      await tester.ensureVisible(slider);
+      await tester.pumpAndSettle();
+      // Tap near center of slider (~32px).
+      await tester.tap(slider);
+      await tester.pumpAndSettle();
+      await applyPending();
+      style = container
+          .read(documentNodesProvider)
+          .single
+          .payload
+          .effectiveStackiStyle;
+      expect(style.borderRadius, greaterThan(0));
+      expect(style.borderRadius, lessThanOrEqualTo(64));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Progressive disclosures collapse secondary Size, Position, and Typography rows until expanded',
+    (tester) async {
+      final node = _textNode();
+      final container = _container(node);
+      await tester.pumpWidget(_app(container, node));
+      await tester.pumpAndSettle();
+
+      // Primary controls remain immediately visible.
+      expect(find.byKey(const ValueKey('stacki-width')), findsOneWidget);
+      expect(find.byKey(const ValueKey('stacki-overflow')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('stacki-object-focus-bottom-right')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('stacki-position-custom')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('stacki-font-weight-custom')),
+        findsOneWidget,
+      );
+
+      // Secondary controls are collapsed initially.
+      expect(find.byKey(const ValueKey('stacki-min-width')), findsNothing);
+      expect(find.byKey(const ValueKey('stacki-float')), findsNothing);
+      expect(find.byKey(const ValueKey('stacki-letter-spacing')), findsNothing);
+
+      // Expand More size options.
+      final sizeDisc = find.byKey(
+        const ValueKey('stacki-disclosure-More size options'),
+      );
+      await tester.scrollUntilVisible(
+        sizeDisc,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(sizeDisc);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('stacki-min-width')), findsOneWidget);
+      expect(find.byKey(const ValueKey('stacki-overflow-x')), findsOneWidget);
+
+      // Expand Float and clear.
+      final floatDisc = find.byKey(
+        const ValueKey('stacki-disclosure-Float and clear'),
+      );
+      await tester.scrollUntilVisible(
+        floatDisc,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(floatDisc);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('stacki-float')), findsOneWidget);
+      expect(find.byKey(const ValueKey('stacki-clear')), findsOneWidget);
+
+      // Expand More type options.
+      final typeDisc = find.byKey(
+        const ValueKey('stacki-disclosure-More type options'),
+      );
+      await tester.scrollUntilVisible(
+        typeDisc,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(typeDisc);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('stacki-letter-spacing')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('stacki-stroke-width')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

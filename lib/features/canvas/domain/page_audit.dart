@@ -19,8 +19,8 @@ enum PageAuditSeverity { error, warning, info }
 /// unused tokens, …); the panel offers "select" only for node-bound
 /// findings. [rule] is the stable rule id (`'orphan_selector'`,
 /// `'unused_token'`, `'detached_instance'`, `'missing_asset'`,
-/// `'undefined_variable'`, or a forwarded a11y code like
-/// `'missing_alt_text'`).
+/// `'undefined_variable'`, `'duplicate_html_id'`, or a forwarded a11y code
+/// like `'missing_alt_text'`).
 @immutable
 class PageAuditIssue {
   final String id;
@@ -432,6 +432,30 @@ class PageAudit {
           suggestion:
               'Materialize the asset from the Assets panel so it '
               'persists.',
+        ),
+      );
+    }
+
+    // --- Duplicate HTML IDs -----------------------------------------
+    final seenHtmlIds = <String, CanvasNode>{};
+    for (final node in nodes) {
+      final htmlId = node.payload.effectiveStackiStyle.settingsAttributes.htmlId
+          .trim();
+      if (htmlId.isEmpty) continue;
+      final first = seenHtmlIds.putIfAbsent(htmlId, () => node);
+      if (first.id == node.id) continue;
+      issues.add(
+        PageAuditIssue(
+          id: '${node.id}:duplicate_html_id:$htmlId',
+          nodeId: node.id,
+          severity: PageAuditSeverity.warning,
+          rule: 'duplicate_html_id',
+          message:
+              'Element "${node.name ?? node.id}" duplicates HTML ID "#$htmlId" '
+              '(already used by "${first.name ?? first.id}").',
+          suggestion:
+              'Give each element a unique ID in Settings so in-page links '
+              'and anchors target the right element.',
         ),
       );
     }
