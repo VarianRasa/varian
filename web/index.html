@@ -30,31 +30,22 @@
   <link rel="manifest" href="manifest.json">
   <style>
     :root {
-      --bg: #080b12;
+      --bg: #070a13;
       --surface-elevated: rgba(250, 248, 245, 0.14);
       --text: #faf8f5;
-      --text-muted: rgba(250, 248, 245, 0.68);
-      --ghost-ink: rgba(250, 248, 245, 0.042);
-      --ghost-accent: rgba(18, 53, 239, 0.16);
       --accent: #1235ef;
     }
     @media (prefers-color-scheme: light) {
       :root {
         --bg: #faf8f5;
-        --surface-elevated: rgba(9, 9, 9, 0.12);
+        --surface-elevated: rgba(9, 9, 9, 0.1);
         --text: #090909;
-        --text-muted: rgba(9, 9, 9, 0.66);
-        --ghost-ink: rgba(9, 9, 9, 0.045);
-        --ghost-accent: rgba(18, 53, 239, 0.08);
       }
     }
     html.is-exhibit {
       --bg: #faf8f5;
-      --surface-elevated: rgba(9, 9, 9, 0.12);
+      --surface-elevated: rgba(9, 9, 9, 0.1);
       --text: #090909;
-      --text-muted: rgba(9, 9, 9, 0.66);
-      --ghost-ink: rgba(9, 9, 9, 0.045);
-      --ghost-accent: rgba(18, 53, 239, 0.08);
     }
     * { box-sizing: border-box; }
     html, body {
@@ -63,7 +54,6 @@
       background: var(--bg);
       color: var(--text);
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-      line-height: 1.5;
       -webkit-font-smoothing: antialiased;
     }
     /* Stacki Fase 5 Jalur C: generic boot snapshot hidden on flutter-first-frame. */
@@ -75,7 +65,6 @@
       justify-content: center;
       overflow: hidden;
       background: var(--bg);
-      color: var(--text);
       z-index: 2147483647;
       clip-path: polygon(0 0, 100% 0, 100% 100%, 0 100%);
       transition: clip-path 440ms cubic-bezier(0.77, 0, 0.175, 1);
@@ -85,133 +74,53 @@
       clip-path: polygon(0 0, 100% 0, 100% 0, 0 0);
       pointer-events: none;
     }
-    .boot-type-stage {
-      position: absolute;
-      inset: -35% -25%;
-      display: flex;
-      flex-direction: column;
-      justify-content: center;
-      gap: clamp(14px, 2.8vh, 28px);
-      transform: rotate(-11deg) scale(1);
-      pointer-events: none;
-      user-select: none;
-      animation: varian-stage-breathe 7s ease-in-out infinite alternate;
-      transition: transform 440ms cubic-bezier(0.77, 0, 0.175, 1), opacity 380ms ease;
-    }
-    #varian-boot-snapshot.is-leaving .boot-type-stage {
-      animation: none;
-      transform: rotate(-5deg) scale(1.18);
-      opacity: 0.35;
-    }
-    .boot-type-row {
-      white-space: nowrap;
-      font-size: clamp(86px, 15vw, 196px);
-      font-weight: 900;
-      line-height: 0.85;
-      letter-spacing: -0.05em;
-      text-transform: uppercase;
-      color: var(--ghost-ink);
-    }
-    .boot-type-row::before {
-      content: "VARIAN   VARIAN   VARIAN   VARIAN";
-      display: inline-block;
-      will-change: transform;
-    }
-    .boot-type-row-a::before,
-    .boot-type-row-e::before { animation: varian-type-a 950ms cubic-bezier(0.16, 1, 0.3, 1) both; }
-    .boot-type-row-b::before,
-    .boot-type-row-d::before {
-      content: "CANVAS   STUDIO   3D   VARIAN   CANVAS";
-      animation: varian-type-b 1050ms cubic-bezier(0.16, 1, 0.3, 1) 70ms both;
-    }
-    .boot-type-row-c { color: var(--ghost-accent); }
-    .boot-type-row-c::before {
-      content: "VARIAN   3D   CANVAS   STUDIO   VARIAN";
-      animation: varian-type-a 1100ms cubic-bezier(0.16, 1, 0.3, 1) 120ms both;
-    }
-    .boot-panel {
-      position: relative;
-      z-index: 2;
-      text-align: center;
-      padding: 28px 24px;
-      max-width: min(560px, 92vw);
-      transition: transform 280ms cubic-bezier(0.77, 0, 0.175, 1), opacity 240ms ease;
-    }
-    #varian-boot-snapshot.is-leaving .boot-panel {
-      transform: translate3d(0, -22px, 0);
-      opacity: 0;
-    }
     .boot-3d-slot {
-      position: relative;
-      width: clamp(190px, 28vw, 290px);
-      height: clamp(130px, 19vw, 196px);
-      margin: 0 auto 12px;
+      position: absolute;
+      inset: 0;
       display: flex;
       align-items: center;
       justify-content: center;
-      animation: varian-mark-enter 720ms cubic-bezier(0.16, 1, 0.3, 1) both;
+      animation: varian-mark-enter 680ms cubic-bezier(0.16, 1, 0.3, 1) both;
+      transition: transform 440ms cubic-bezier(0.77, 0, 0.175, 1), opacity 340ms ease;
     }
-    .boot-3d-slot::before {
-      content: "";
-      position: absolute;
-      left: 22%;
-      right: 22%;
-      bottom: 4px;
-      height: 16px;
-      border-radius: 50%;
-      background: radial-gradient(ellipse at center, rgba(18, 53, 239, 0.28) 0%, rgba(9, 9, 9, 0.22) 45%, transparent 75%);
-      filter: blur(4px);
-      pointer-events: none;
+    #varian-boot-snapshot.is-leaving .boot-3d-slot {
+      transform: scale(1.06);
+      opacity: 0.45;
     }
     .boot-3d-slot::after {
       content: "";
-      width: 16px;
-      height: 16px;
+      width: 24px;
+      height: 24px;
       background: var(--accent);
-      border: 2px solid var(--bg);
-      outline: 1.5px solid var(--accent);
+      border: 3px solid var(--bg);
+      outline: 2px solid var(--accent);
       transform: rotate(45deg);
     }
     .boot-3d-slot.has-webgl::after { display: none; }
     .boot-3d-canvas {
-      position: relative;
-      z-index: 1;
       width: 100%;
       height: 100%;
       display: block;
     }
-    .boot-title-mask { overflow: hidden; padding: 4px 0 6px; }
-    .boot-title {
-      font-size: clamp(44px, 7.5vw, 82px);
-      font-weight: 900;
-      letter-spacing: -0.045em;
-      line-height: 0.96;
+    .boot-sr {
+      position: absolute;
+      width: 1px;
+      height: 1px;
       margin: 0;
-      animation: varian-title-reveal 720ms cubic-bezier(0.16, 1, 0.3, 1) both;
-    }
-    .boot-subtitle {
-      color: var(--text-muted);
-      font-size: 15px;
-      font-weight: 500;
-      letter-spacing: -0.01em;
-      margin: 12px 0 0;
-      animation: varian-fade-rise 640ms cubic-bezier(0.16, 1, 0.3, 1) 120ms both;
-    }
-    .boot-rows {
-      color: var(--text-muted);
-      font-size: 13px;
-      margin: 14px 0 0;
-      white-space: pre-line;
-      animation: varian-fade-rise 640ms cubic-bezier(0.16, 1, 0.3, 1) 180ms both;
+      padding: 0;
+      overflow: hidden;
+      clip-path: inset(50%);
+      white-space: nowrap;
     }
     .boot-bar {
-      position: relative;
-      width: min(280px, 68vw);
+      position: fixed;
+      left: 0;
+      right: 0;
+      bottom: 0;
       height: 2px;
-      margin: 24px auto 0;
       background: var(--surface-elevated);
       overflow: hidden;
-      animation: varian-fade-rise 640ms cubic-bezier(0.16, 1, 0.3, 1) 160ms both;
+      z-index: 2;
     }
     .boot-bar-fill {
       height: 100%;
@@ -221,59 +130,29 @@
       animation: varian-boot-sweep 1.4s cubic-bezier(0.65, 0, 0.35, 1) infinite alternate;
       will-change: transform, opacity;
     }
-    @keyframes varian-stage-breathe {
-      0% { transform: rotate(-11deg) scale(1); }
-      100% { transform: rotate(-9.5deg) scale(1.035); }
-    }
-    @keyframes varian-type-a {
-      0% { opacity: 0; transform: translate3d(-6%, 0, 0); }
-      100% { opacity: 1; transform: translate3d(-2%, 0, 0); }
-    }
-    @keyframes varian-type-b {
-      0% { opacity: 0; transform: translate3d(2%, 0, 0); }
-      100% { opacity: 1; transform: translate3d(-4%, 0, 0); }
-    }
     @keyframes varian-mark-enter {
-      0% { opacity: 0; transform: scale(0.86) translate3d(0, 12px, 0); }
-      100% { opacity: 1; transform: scale(1) translate3d(0, 0, 0); }
-    }
-    @keyframes varian-title-reveal {
-      0% { opacity: 0; transform: translate3d(0, 115%, 0); }
-      100% { opacity: 1; transform: translate3d(0, 0, 0); }
-    }
-    @keyframes varian-fade-rise {
-      0% { opacity: 0; transform: translate3d(0, 14px, 0); }
-      100% { opacity: 1; transform: translate3d(0, 0, 0); }
+      0% { opacity: 0; transform: scale(0.95); }
+      100% { opacity: 1; transform: scale(1); }
     }
     @keyframes varian-boot-sweep {
       0% { transform: scaleX(0.14); opacity: 0.65; }
       100% { transform: scaleX(0.92); opacity: 1; }
     }
     @media (prefers-reduced-motion: reduce) {
-      #varian-boot-snapshot, .boot-type-stage, .boot-panel { transition: none; animation: none; }
-      .boot-type-row::before, .boot-3d-slot, .boot-title, .boot-subtitle, .boot-rows, .boot-bar { animation: none; }
+      #varian-boot-snapshot, .boot-3d-slot { transition: none; animation: none; }
       .boot-bar-fill { animation: none; transform: scaleX(1); }
     }
   </style>
 </head>
 <body>
   <div id="varian-boot-snapshot" aria-hidden="true">
-    <div class="boot-type-stage">
-      <div class="boot-type-row boot-type-row-a"></div>
-      <div class="boot-type-row boot-type-row-b"></div>
-      <div class="boot-type-row boot-type-row-c"></div>
-      <div class="boot-type-row boot-type-row-d"></div>
-      <div class="boot-type-row boot-type-row-e"></div>
-    </div>
-    <div class="boot-panel">
-      <div class="boot-3d-slot"></div>
-      <div class="boot-title-mask">
-        <p class="boot-title">Varian</p>
-      </div>
+    <div class="boot-3d-slot"></div>
+    <div class="boot-sr">
+      <p class="boot-title">Varian</p>
       <p class="boot-subtitle">Memuat kanvas…</p>
-      <div class="boot-bar"><div class="boot-bar-fill"></div></div>
       <p class="boot-rows"></p>
     </div>
+    <div class="boot-bar"><div class="boot-bar-fill"></div></div>
   </div>
   <!-- The hydrator script below is OUTSIDE the snapshot subtree (the
        allowlist contract covers only the snapshot element itself);
