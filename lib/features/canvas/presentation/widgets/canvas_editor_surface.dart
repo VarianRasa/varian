@@ -16319,12 +16319,48 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final before = currentLink();
     if (before == null) return;
     final initial = before.payload;
+    final initialAttrs = initial.effectiveStackiStyle.settingsAttributes;
+    final seenSlugs = <String>{};
+    final pageSlugs = <String>[
+      for (final page in _navigationState.pages)
+        if (!page.archived && page.slug.trim().isNotEmpty)
+          if (seenSlugs.add(
+            page.slug.trim().startsWith('/')
+                ? page.slug.trim()
+                : '/${page.slug.trim()}',
+          ))
+            page.slug.trim().startsWith('/')
+                ? page.slug.trim()
+                : '/${page.slug.trim()}',
+    ];
+    final activePageId = before.pageId ?? _navigationState.activePageId;
+    final seenSections = <String>{};
+    final sectionIds = <String>[
+      for (final n in ref.read(documentNodesProvider))
+        if (n.pageId == null ||
+            activePageId == null ||
+            activePageId.isEmpty ||
+            n.pageId == activePageId)
+          if (n
+              .payload
+              .effectiveStackiStyle
+              .settingsAttributes
+              .htmlId
+              .isNotEmpty)
+            if (seenSections.add(
+              n.payload.effectiveStackiStyle.settingsAttributes.htmlId,
+            ))
+              n.payload.effectiveStackiStyle.settingsAttributes.htmlId,
+    ];
     final edited = await showAtelierLinkSettings(
       context,
       label: initial is LinkPayload ? initial.title : null,
       destination: initial is LinkPayload
           ? initial.url
-          : initial.effectiveStackiStyle.settingsAttributes.linkDestination,
+          : initialAttrs.linkDestination,
+      openInNewTab: initialAttrs.linkOpenInNewTab,
+      pageSlugs: pageSlugs,
+      sectionIds: sectionIds,
     );
     if (edited == null) return;
     final node = currentLink();
@@ -16336,16 +16372,26 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (payload is LinkPayload &&
         initial is LinkPayload &&
         payload.title == initial.title &&
-        payload.url == initial.url) {
-      next = payload.copyWith(title: edited.label, url: edited.destination);
+        payload.url == initial.url &&
+        attrs.linkOpenInNewTab == initialAttrs.linkOpenInNewTab) {
+      next = payload.copyWith(
+        title: edited.label,
+        url: edited.destination,
+        stackiStyle: style.copyWith(
+          settingsAttributes: attrs.copyWith(
+            linkOpenInNewTab: edited.openInNewTab,
+          ),
+        ),
+      );
     } else if (payload is FramePayload &&
         initial is FramePayload &&
-        attrs.linkDestination ==
-            initial.effectiveStackiStyle.settingsAttributes.linkDestination) {
+        attrs.linkDestination == initialAttrs.linkDestination &&
+        attrs.linkOpenInNewTab == initialAttrs.linkOpenInNewTab) {
       next = payload.withStackiStyle(
         style.copyWith(
           settingsAttributes: attrs.copyWith(
             linkDestination: edited.destination,
+            linkOpenInNewTab: edited.openInNewTab,
           ),
         ),
       );

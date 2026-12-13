@@ -68,6 +68,85 @@ void main() {
     },
   );
 
+  test(
+    'HTML codegen emits mailto:, tel:, and target="_blank" rel="noopener noreferrer" safely',
+    () {
+      final externalLink = _frameNode(
+        id: 'ext-link',
+        style: const StackiStyle(
+          settingsAttributes: StackiSettingsAttributes(
+            tag: 'a',
+            linkDestination: 'https://example.org/docs',
+            linkOpenInNewTab: true,
+          ),
+        ),
+      );
+      final pageLink = CanvasNode(
+        id: 'page-link',
+        type: NodeType.linkCard,
+        x: 0,
+        y: 0,
+        width: 140,
+        height: 40,
+        payload: LinkPayload(title: 'Pricing', url: '/pricing').withStackiStyle(
+          const StackiStyle(
+            settingsAttributes: StackiSettingsAttributes(
+              linkOpenInNewTab: true,
+            ),
+          ),
+        ),
+      );
+      final mailtoLink = _frameNode(
+        id: 'mail-link',
+        style: const StackiStyle(
+          settingsAttributes: StackiSettingsAttributes(
+            tag: 'a',
+            linkDestination: 'mailto:hello@example.org',
+            linkOpenInNewTab: true,
+          ),
+        ),
+      );
+      final telLink = _frameNode(
+        id: 'tel-link',
+        style: const StackiStyle(
+          settingsAttributes: StackiSettingsAttributes(
+            tag: 'a',
+            linkDestination: 'tel:+1-555-0100',
+            linkOpenInNewTab: true,
+          ),
+        ),
+      );
+      final sectionLink = _frameNode(
+        id: 'sec-link',
+        style: const StackiStyle(
+          settingsAttributes: StackiSettingsAttributes(
+            tag: 'a',
+            linkDestination: '#pricing',
+            linkOpenInNewTab: true,
+          ),
+        ),
+      );
+
+      final html = DevFrameworkCodegen.generateAtelierPageHtmlCss(
+        nodes: [externalLink, pageLink, mailtoLink, telLink, sectionLink],
+      );
+
+      expect(
+        html,
+        contains(
+          'href="https://example.org/docs" target="_blank" rel="noopener noreferrer"',
+        ),
+      );
+      expect(
+        html,
+        contains('href="/pricing" target="_blank" rel="noopener noreferrer"'),
+      );
+      expect(html, contains('href="mailto:hello@example.org">'));
+      expect(html, contains('href="tel:+1-555-0100">'));
+      expect(html, contains('href="#pricing">'));
+    },
+  );
+
   test('local collection exports one escaped list item per row', () {
     final list = CanvasNode(
       id: 'posts',

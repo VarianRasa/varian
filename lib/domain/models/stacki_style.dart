@@ -1027,6 +1027,10 @@ class StackiSettingsAttributes {
   /// Destination for a frame used as a link block. Raw href attributes
   /// remain forbidden. The HTML writer validates the URL independently.
   final String linkDestination;
+
+  /// Whether external (`http://`, `https://`) or internal page (`/path`)
+  /// links open in a new browser tab (`target="_blank" rel="noopener noreferrer"`).
+  final bool linkOpenInNewTab;
   final String cssClass;
   final String inlineStyle;
   final bool tagIsExpression;
@@ -1058,6 +1062,7 @@ class StackiSettingsAttributes {
   const StackiSettingsAttributes({
     this.tag = '',
     this.linkDestination = '',
+    this.linkOpenInNewTab = false,
     this.cssClass = '',
     this.inlineStyle = '',
     this.tagIsExpression = false,
@@ -1083,6 +1088,37 @@ class StackiSettingsAttributes {
       return sanitizeHtmlId(value.substring(1)).isEmpty ? null : value;
     }
     if (value.startsWith('/') && !value.startsWith('//')) return value;
+    final lower = value.toLowerCase();
+    if (lower.startsWith('mailto:')) {
+      final email = value.substring('mailto:'.length);
+      if (email.isEmpty || email.length > 254) return null;
+      final at = email.indexOf('@');
+      if (at <= 0 || at != email.lastIndexOf('@')) return null;
+      final local = email.substring(0, at);
+      final domain = email.substring(at + 1);
+      if (!RegExp(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+$").hasMatch(local)) {
+        return null;
+      }
+      if (domain.isEmpty || !domain.contains('.')) return null;
+      final labels = domain.split('.');
+      final labelPattern = RegExp(
+        r'^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$',
+      );
+      if (labels.any((l) => !labelPattern.hasMatch(l)) ||
+          labels.last.length < 2) {
+        return null;
+      }
+      return 'mailto:$email';
+    }
+    if (lower.startsWith('tel:')) {
+      final phone = value.substring('tel:'.length);
+      if (!RegExp(r'^\+?[0-9][0-9().\-]{2,23}$').hasMatch(phone)) {
+        return null;
+      }
+      final digits = phone.replaceAll(RegExp(r'[^0-9]'), '');
+      if (digits.length < 3) return null;
+      return 'tel:$phone';
+    }
     final uri = Uri.tryParse(value);
     if (uri == null ||
         !{'http', 'https'}.contains(uri.scheme) ||
@@ -1106,6 +1142,7 @@ class StackiSettingsAttributes {
   Map<String, dynamic> toJson() => {
     'tag': tag,
     if (linkDestination.isNotEmpty) 'linkDestination': linkDestination,
+    if (linkOpenInNewTab) 'linkOpenInNewTab': true,
     'class': cssClass,
     'style': inlineStyle,
     'tagIsExpression': tagIsExpression,
@@ -1158,6 +1195,7 @@ class StackiSettingsAttributes {
       linkDestination: json['linkDestination'] is String
           ? safeLinkDestination(json['linkDestination'] as String) ?? ''
           : '',
+      linkOpenInNewTab: json['linkOpenInNewTab'] == true,
       cssClass: classOf(json['class']),
       inlineStyle: json['style'] is String
           ? (stackiSafeCssValue(json['style'] as String, maxLength: 2048) ?? '')
@@ -1180,6 +1218,7 @@ class StackiSettingsAttributes {
   StackiSettingsAttributes copyWith({
     String? tag,
     String? linkDestination,
+    bool? linkOpenInNewTab,
     String? cssClass,
     String? inlineStyle,
     bool? tagIsExpression,
@@ -1199,6 +1238,7 @@ class StackiSettingsAttributes {
     linkDestination: linkDestination == null
         ? this.linkDestination
         : safeLinkDestination(linkDestination) ?? '',
+    linkOpenInNewTab: linkOpenInNewTab ?? this.linkOpenInNewTab,
     tag: tag == null
         ? this.tag
         : (RegExp(r'^[A-Za-z][A-Za-z0-9-]*$').hasMatch(tag.trim())
@@ -1253,6 +1293,7 @@ class StackiSettingsAttributes {
       other is StackiSettingsAttributes &&
       other.tag == tag &&
       other.linkDestination == linkDestination &&
+      other.linkOpenInNewTab == linkOpenInNewTab &&
       other.cssClass == cssClass &&
       other.inlineStyle == inlineStyle &&
       other.tagIsExpression == tagIsExpression &&
@@ -1270,6 +1311,7 @@ class StackiSettingsAttributes {
   int get hashCode => Object.hash(
     tag,
     linkDestination,
+    linkOpenInNewTab,
     cssClass,
     inlineStyle,
     tagIsExpression,

@@ -1158,6 +1158,7 @@ struct ${componentName}View: View {
       parts.add('class="${classTokens.join(' ')}"');
     }
 
+    final emittedAttrs = <String>{};
     final payload = node.payload;
     if (tag == 'a' && (payload is LinkPayload || payload is FramePayload)) {
       final safeHref = _sanitizeSafeUrl(
@@ -1169,6 +1170,16 @@ struct ${componentName}View: View {
       );
       if (safeHref != null) {
         parts.add('href="${_escapeAttr(safeHref)}"');
+        final lowerHref = safeHref.toLowerCase();
+        if (attrs.linkOpenInNewTab &&
+            (lowerHref.startsWith('http://') ||
+                lowerHref.startsWith('https://') ||
+                (safeHref.startsWith('/') && !safeHref.startsWith('//')))) {
+          parts.add('target="_blank"');
+          parts.add('rel="noopener noreferrer"');
+          emittedAttrs.add('target');
+          emittedAttrs.add('rel');
+        }
       }
     } else if (payload is ImagePayload && tag == 'img') {
       final safeSrc = _sanitizeSafeUrl(payload.url, allowImageDataUri: true);
@@ -1187,7 +1198,7 @@ struct ${componentName}View: View {
       parts.add('hidden');
     }
 
-    final seenAttrs = <String>{};
+    final seenAttrs = <String>{...emittedAttrs};
     for (final entry in attrs.attributes) {
       final name = entry.key.trim();
       if (!_isSafeHtmlAttrName(name)) continue;
