@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 
@@ -7,6 +8,7 @@ import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/domain/models/stacki_style.dart';
+import 'package:varian/features/canvas/domain/canvas_navigation.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/selection_provider.dart';
 import 'package:varian/features/canvas/state/stacki_preview_provider.dart';
@@ -630,101 +632,363 @@ class _WidthStepButton extends StatelessWidget {
   }
 }
 
-/// Navigator structure tree (Stacki §5.11.3): root row, indented
-/// children, 12px/step. Rows single-select the node (and focus it);
-/// hidden nodes render dimmed. Varian's tree mirrors the node
-/// parentage rather than the HTML document.
-class StackiNavigatorPanel extends ConsumerWidget {
+/// Navigator structure tree: root row, indented children, 12px/step.
+/// Rows single-select the node (and focus it); hidden nodes render
+/// dimmed with `eyeOff`. Varian's tree mirrors the node parentage
+/// scoped to [activePageId] when provided.
+class StackiNavigatorPanel extends ConsumerStatefulWidget {
   final VoidCallback? onLocate;
+  final String? activePageId;
+  final bool canEdit;
+  final VoidCallback? onClose;
+  final void Function(String nodeId, bool visible)? onToggleNodeVisible;
+  final void Function(String nodeId, bool locked)? onToggleNodeLocked;
 
-  const StackiNavigatorPanel({super.key, this.onLocate});
+  const StackiNavigatorPanel({
+    super.key,
+    this.onLocate,
+    this.activePageId,
+    this.canEdit = true,
+    this.onClose,
+    this.onToggleNodeVisible,
+    this.onToggleNodeLocked,
+  });
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<StackiNavigatorPanel> createState() =>
+      _StackiNavigatorPanelState();
+}
+
+typedef _NavigatorFlatRow = ({CanvasNode node, int depth, bool hasChildren});
+
+class _StackiNavigatorPanelState extends ConsumerState<StackiNavigatorPanel> {
+  final TextEditingController _searchController = TextEditingController();
+  final FocusNode _treeFocusNode = FocusNode();
+  String _query = '';
+  final Set<String> _collapsedIds = <String>{};
+  String? _hoveredNodeId;
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    _treeFocusNode.dispose();
+    super.dispose();
+  }
+
+  static bool _matchesQuery(CanvasNode node, String query) {
+    if (query.isEmpty) return true;
+    final name = (node.name ?? '').toLowerCase();
+    final typeName = node.type.name.toLowerCase();
+    final tag = node.payload.effectiveStackiStyle.settingsAttributes.tag
+        .toLowerCase();
+    return name.contains(query) ||
+        typeName.contains(query) ||
+        tag.contains(query);
+  }
+
+  void _toggleCollapse(String nodeId) {
+    setState(() {
+      if (_collapsedIds.contains(nodeId)) {
+        _collapsedIds.remove(nodeId);
+      } else {
+        _collapsedIds.add(nodeId);
+      }
+    });
+  }
+
+  void _toggleExpandAll(Set<String> containerIds) {
+    if (containerIds.isEmpty) return;
+    setState(() {
+      final hasExpanded = containerIds.any((id) => !_collapsedIds.contains(id));
+      if (hasExpanded) {
+        _collapsedIds.addAll(containerIds);
+      } else {
+        _collapsedIds.clear();
+      }
+    });
+  }
+
+  KeyEventResult _handleTreeKeyEvent(
+    KeyEvent event,
+    List<_NavigatorFlatRow> flatRows,
+  ) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    if (flatRows.isEmpty) return KeyEventResult.ignored;
+
+    final selected = ref.read(selectionProvider);
+    var currentIndex = -1;
+    for (var i = 0; i < flatRows.length; i++) {
+      if (selected.contains(flatRows[i].node.id)) {
+        currentIndex = i;
+        break;
+      }
+    }
+
+    final key = event.logicalKey;
+    if (key == LogicalKeyboardKey.arrowDown) {
+      final nextIndex = currentIndex < 0
+          ? 0
+          : (currentIndex + 1).clamp(0, flatRows.length - 1);
+      ref.read(selectionProvider.notifier).select(flatRows[nextIndex].node.id);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowUp) {
+      final prevIndex = currentIndex < 0
+          ? flatRows.length - 1
+          : (currentIndex - 1).clamp(0, flatRows.length - 1);
+      ref.read(selectionProvider.notifier).select(flatRows[prevIndex].node.id);
+      return KeyEventResult.handled;
+    }
+    if (key == LogicalKeyboardKey.arrowRight && currentIndex >= 0) {
+      final row = flatRows[currentIndex];
+      if (row.hasChildren && _collapsedIds.contains(row.node.id)) {
+        setState(() => _collapsedIds.remove(row.node.id));
+        return KeyEventResult.handled;
+      }
+      if (row.hasChildren && currentIndex + 1 < flatRows.length) {
+        ref
+            .read(selectionProvider.notifier)
+            .select(flatRows[currentIndex + 1].node.id);
+        return KeyEventResult.handled;
+      }
+    }
+    if (key == LogicalKeyboardKey.arrowLeft && currentIndex >= 0) {
+      final row = flatRows[currentIndex];
+      if (row.hasChildren && !_collapsedIds.contains(row.node.id)) {
+        setState(() => _collapsedIds.add(row.node.id));
+        return KeyEventResult.handled;
+      }
+      final parentId = row.node.parentId;
+      if (parentId != null && flatRows.any((r) => r.node.id == parentId)) {
+        ref.read(selectionProvider.notifier).select(parentId);
+        return KeyEventResult.handled;
+      }
+    }
+    return KeyEventResult.ignored;
+  }
+
+  void _toggleVisible(CanvasNode node) {
+    if (!widget.canEdit) return;
+    final next = !node.visible;
+    if (widget.onToggleNodeVisible != null) {
+      widget.onToggleNodeVisible!(node.id, next);
+    } else {
+      ref.read(documentNodesProvider.notifier).setVisible([node.id], next);
+    }
+  }
+
+  void _toggleLocked(CanvasNode node) {
+    if (!widget.canEdit) return;
+    final next = !node.locked;
+    if (widget.onToggleNodeLocked != null) {
+      widget.onToggleNodeLocked!(node.id, next);
+    } else {
+      ref.read(documentNodesProvider.notifier).setLocked([node.id], next);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final tokens = context.appTokens;
-    final nodes = ref.watch(documentNodesProvider);
+    final allNodes = ref.watch(documentNodesProvider);
     final selected = ref.watch(selectionProvider);
-    final childrenOf = <String?, List<CanvasNode>>{};
-    for (final n in nodes) {
-      childrenOf.putIfAbsent(n.parentId, () => []).add(n);
-    }
-    final roots = childrenOf[null] ?? const <CanvasNode>[];
+    final scopedNodes = widget.activePageId == null
+        ? allNodes
+        : CanvasNavigationMath.nodesForPage(allNodes, widget.activePageId);
 
-    Widget rowFor(CanvasNode node, int depth) {
-      final isSelected = selected.contains(node.id);
-      final label = _label(node);
-      return InkWell(
-        key: ValueKey('stacki-navigator-row-${node.id}'),
-        onTap: () {
-          ref.read(selectionProvider.notifier).select(node.id);
-          onLocate?.call();
-        },
-        child: Container(
-          height: 32,
-          padding: EdgeInsets.only(
-            left: AppSpacing.sm + depth * 12,
-            right: AppSpacing.sm,
-          ),
-          decoration: BoxDecoration(
-            color: isSelected ? tokens.accent.withValues(alpha: 0.16) : null,
-            borderRadius: BorderRadius.circular(AppRadius.control),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                _iconFor(node),
-                size: AppIconSize.regular,
-                color: isSelected
-                    ? tokens.accent
-                    : tokens.textMuted.withValues(
-                        alpha: node.visible ? 1 : 0.35,
-                      ),
-              ),
-              const SizedBox(width: AppSpacing.xs),
-              Expanded(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: node.visible ? tokens.text : tokens.textMuted,
-                    fontSize: AppTypography.labelSize,
-                  ),
-                ),
-              ),
-              if (node.locked)
-                Icon(
-                  LucideIcons.lock,
-                  size: AppIconSize.small,
-                  color: tokens.textMuted,
-                ),
-            ],
-          ),
-        ),
-      );
+    final query = _query.trim().toLowerCase();
+    final filteredNodes = query.isEmpty
+        ? scopedNodes
+        : scopedNodes
+              .where((node) => _matchesQuery(node, query))
+              .toList(growable: false);
+
+    final byId = {for (final n in filteredNodes) n.id: n};
+    final childrenOf = <String, List<CanvasNode>>{};
+    final roots = <CanvasNode>[];
+    for (final n in filteredNodes) {
+      final pid = n.parentId;
+      if (pid == null || !byId.containsKey(pid)) {
+        roots.add(n);
+      } else {
+        childrenOf.putIfAbsent(pid, () => []).add(n);
+      }
     }
 
-    final rows = <Widget>[];
+    final containerIds = <String>{
+      for (final entry in childrenOf.entries)
+        if (entry.value.isNotEmpty) entry.key,
+    };
+
+    final flatRows = <_NavigatorFlatRow>[];
+    final visited = <String>{};
     void walk(CanvasNode node, int depth) {
-      rows.add(rowFor(node, depth));
-      for (final child in childrenOf[node.id] ?? const <CanvasNode>[]) {
-        walk(child, depth + 1);
+      if (!visited.add(node.id)) return;
+      final children = childrenOf[node.id] ?? const <CanvasNode>[];
+      final hasChildren = children.isNotEmpty;
+      flatRows.add((node: node, depth: depth, hasChildren: hasChildren));
+      if (hasChildren &&
+          (query.isNotEmpty || !_collapsedIds.contains(node.id))) {
+        for (final child in children) {
+          walk(child, depth + 1);
+        }
       }
     }
 
     for (final root in roots) {
       walk(root, 0);
-      // Roots without a parent in the document still surface.
     }
-    if (rows.isEmpty) {
-      rows.add(
-        Padding(
-          padding: const EdgeInsets.all(AppSpacing.md),
-          child: Text(
-            'No nodes',
-            style: TextStyle(
-              color: tokens.textMuted,
-              fontSize: AppTypography.metadataSize,
+
+    Widget rowFor(_NavigatorFlatRow item) {
+      final node = item.node;
+      final depth = item.depth;
+      final hasChildren = item.hasChildren;
+      final isSelected = selected.contains(node.id);
+      final isHovered = _hoveredNodeId == node.id;
+      final isCollapsed = query.isEmpty && _collapsedIds.contains(node.id);
+      final label = _label(node);
+      final showLock = isHovered || isSelected || node.locked;
+
+      return MouseRegion(
+        onEnter: (_) {
+          if (_hoveredNodeId != node.id) {
+            setState(() => _hoveredNodeId = node.id);
+          }
+        },
+        onExit: (_) {
+          if (_hoveredNodeId == node.id) {
+            setState(() => _hoveredNodeId = null);
+          }
+        },
+        child: InkWell(
+          key: ValueKey('stacki-navigator-row-${node.id}'),
+          onTap: () {
+            _treeFocusNode.requestFocus();
+            ref.read(selectionProvider.notifier).select(node.id);
+            widget.onLocate?.call();
+          },
+          child: Container(
+            height: 32,
+            padding: EdgeInsets.only(
+              left: AppSpacing.xs + depth * 12,
+              right: AppSpacing.xs,
+            ),
+            decoration: BoxDecoration(
+              color: isSelected ? tokens.accent.withValues(alpha: 0.16) : null,
+              borderRadius: BorderRadius.circular(AppRadius.control),
+            ),
+            child: Row(
+              children: [
+                if (hasChildren)
+                  InkWell(
+                    key: ValueKey('stacki-navigator-toggle-${node.id}'),
+                    borderRadius: BorderRadius.circular(AppRadius.control),
+                    onTap: () => _toggleCollapse(node.id),
+                    child: SizedBox(
+                      width: 20,
+                      height: 24,
+                      child: Center(
+                        child: Icon(
+                          isCollapsed
+                              ? LucideIcons.chevronRight
+                              : LucideIcons.chevronDown,
+                          size: AppIconSize.small,
+                          color: tokens.textMuted,
+                        ),
+                      ),
+                    ),
+                  )
+                else
+                  const SizedBox(width: 20),
+                Icon(
+                  _iconFor(node),
+                  size: AppIconSize.regular,
+                  color: isSelected
+                      ? tokens.accent
+                      : tokens.textMuted.withValues(
+                          alpha: node.visible ? 1 : 0.35,
+                        ),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: node.visible
+                          ? tokens.text
+                          : tokens.textMuted.withValues(alpha: 0.55),
+                      fontSize: AppTypography.labelSize,
+                    ),
+                  ),
+                ),
+                Semantics(
+                  button: true,
+                  enabled: widget.canEdit,
+                  label: node.visible ? 'Hide element' : 'Show element',
+                  child: Tooltip(
+                    message: node.visible ? 'Hide element' : 'Show element',
+                    child: InkWell(
+                      key: ValueKey('stacki-navigator-vis-${node.id}'),
+                      borderRadius: BorderRadius.circular(AppRadius.control),
+                      onTap: widget.canEdit ? () => _toggleVisible(node) : null,
+                      child: SizedBox(
+                        width: 22,
+                        height: 24,
+                        child: Center(
+                          child: Icon(
+                            node.visible ? LucideIcons.eye : LucideIcons.eyeOff,
+                            size: AppIconSize.small,
+                            color: !widget.canEdit
+                                ? tokens.textMuted.withValues(alpha: 0.35)
+                                : node.visible
+                                ? tokens.textMuted
+                                : tokens.text,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                Opacity(
+                  opacity: showLock ? 1.0 : 0.0,
+                  child: Semantics(
+                    button: true,
+                    enabled: widget.canEdit,
+                    label: node.locked ? 'Unlock element' : 'Lock element',
+                    child: Tooltip(
+                      message: node.locked ? 'Unlock element' : 'Lock element',
+                      child: InkWell(
+                        key: ValueKey('stacki-navigator-lock-${node.id}'),
+                        borderRadius: BorderRadius.circular(AppRadius.control),
+                        onTap: widget.canEdit
+                            ? () => _toggleLocked(node)
+                            : null,
+                        child: SizedBox(
+                          width: 22,
+                          height: 24,
+                          child: Center(
+                            child: Icon(
+                              node.locked
+                                  ? LucideIcons.lock
+                                  : LucideIcons.lockOpen,
+                              size: AppIconSize.small,
+                              color: !widget.canEdit
+                                  ? tokens.textMuted.withValues(alpha: 0.35)
+                                  : node.locked
+                                  ? tokens.accent
+                                  : tokens.textMuted,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
@@ -747,8 +1011,8 @@ class StackiNavigatorPanel extends ConsumerWidget {
             padding: const EdgeInsets.fromLTRB(
               AppSpacing.md,
               AppSpacing.md,
-              AppSpacing.md,
               AppSpacing.sm,
+              AppSpacing.xs,
             ),
             child: Row(
               children: [
@@ -768,22 +1032,126 @@ class StackiNavigatorPanel extends ConsumerWidget {
                 ),
                 const Spacer(),
                 Text(
-                  '${nodes.length}',
+                  '${filteredNodes.length}',
                   style: TextStyle(
                     color: tokens.textMuted,
                     fontSize: AppTypography.metadataSize,
+                    fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
+                const SizedBox(width: AppSpacing.xxs),
+                Tooltip(
+                  message: 'Expand or collapse all',
+                  child: InkWell(
+                    key: const ValueKey('stacki-navigator-expand-all'),
+                    borderRadius: BorderRadius.circular(AppRadius.control),
+                    onTap: containerIds.isEmpty
+                        ? null
+                        : () => _toggleExpandAll(containerIds),
+                    child: SizedBox(
+                      width: 26,
+                      height: 26,
+                      child: Center(
+                        child: Icon(
+                          LucideIcons.chevronsUpDown,
+                          size: AppIconSize.compact,
+                          color: containerIds.isEmpty
+                              ? tokens.textMuted.withValues(alpha: 0.4)
+                              : tokens.textMuted,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+                if (widget.onClose != null)
+                  Tooltip(
+                    message: 'Close Navigator',
+                    child: InkWell(
+                      key: const ValueKey('stacki-navigator-close'),
+                      borderRadius: BorderRadius.circular(AppRadius.control),
+                      onTap: widget.onClose,
+                      child: SizedBox(
+                        width: 26,
+                        height: 26,
+                        child: Center(
+                          child: Icon(
+                            LucideIcons.x,
+                            size: AppIconSize.compact,
+                            color: tokens.textMuted,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
               ],
             ),
           ),
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.xs,
-                vertical: AppSpacing.xxs,
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              AppSpacing.sm,
+              0,
+              AppSpacing.sm,
+              AppSpacing.xs,
+            ),
+            child: TextField(
+              key: const ValueKey('stacki-navigator-search'),
+              controller: _searchController,
+              style: TextStyle(
+                color: tokens.text,
+                fontSize: AppTypography.bodySmallSize,
               ),
-              children: rows,
+              decoration: InputDecoration(
+                isDense: true,
+                hintText: 'Search elements',
+                prefixIcon: Icon(
+                  LucideIcons.search,
+                  size: AppIconSize.compact,
+                  color: tokens.textMuted,
+                ),
+                suffixIcon: _query.isNotEmpty
+                    ? InkWell(
+                        onTap: () {
+                          _searchController.clear();
+                          setState(() => _query = '');
+                        },
+                        child: Icon(
+                          LucideIcons.x,
+                          size: AppIconSize.small,
+                          color: tokens.textMuted,
+                        ),
+                      )
+                    : null,
+              ),
+              onChanged: (v) => setState(() => _query = v.trim()),
+            ),
+          ),
+          Expanded(
+            child: Focus(
+              focusNode: _treeFocusNode,
+              onKeyEvent: (_, event) => _handleTreeKeyEvent(event, flatRows),
+              child: flatRows.isEmpty
+                  ? ListView(
+                      padding: const EdgeInsets.all(AppSpacing.md),
+                      children: [
+                        Text(
+                          query.isNotEmpty
+                              ? 'No matching elements'
+                              : 'No elements',
+                          style: TextStyle(
+                            color: tokens.textMuted,
+                            fontSize: AppTypography.metadataSize,
+                          ),
+                        ),
+                      ],
+                    )
+                  : ListView.builder(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.xs,
+                        vertical: AppSpacing.xxs,
+                      ),
+                      itemCount: flatRows.length,
+                      itemBuilder: (context, index) => rowFor(flatRows[index]),
+                    ),
             ),
           ),
         ],

@@ -469,6 +469,10 @@ class CanvasToolbar extends ConsumerStatefulWidget {
   /// panel's `+` forwards here; the surface owns the name prompt,
   /// order allocation, and the inspect/collaboration veto.
   final VoidCallback? onAtelierCreatePage;
+  final ValueChanged<String>? onAtelierRenamePage;
+  final ValueChanged<String>? onAtelierDuplicatePage;
+  final ValueChanged<String>? onAtelierOpenPageSettings;
+  final ValueChanged<String>? onAtelierArchivePage;
   final ValueChanged<String>? onAtelierFocusFrame;
   final VoidCallback? onAtelierCreateComponent;
   final ValueChanged<String>? onAtelierEditComponent;
@@ -511,6 +515,10 @@ class CanvasToolbar extends ConsumerStatefulWidget {
     this.onAtelierOpenDocument,
     this.onAtelierSelectPage,
     this.onAtelierCreatePage,
+    this.onAtelierRenamePage,
+    this.onAtelierDuplicatePage,
+    this.onAtelierOpenPageSettings,
+    this.onAtelierArchivePage,
     this.onAtelierFocusFrame,
     this.onAtelierCreateComponent,
     this.onAtelierEditComponent,
@@ -2138,6 +2146,28 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                                             onSelectPage: (pageId) {
                                               _closeAtelierPanel();
                                               widget.onAtelierSelectPage?.call(
+                                                pageId,
+                                              );
+                                            },
+                                            onRenamePage: (pageId) {
+                                              _closeAtelierPanel();
+                                              widget.onAtelierRenamePage?.call(
+                                                pageId,
+                                              );
+                                            },
+                                            onDuplicatePage: (pageId) {
+                                              _closeAtelierPanel();
+                                              widget.onAtelierDuplicatePage
+                                                  ?.call(pageId);
+                                            },
+                                            onOpenPageSettings: (pageId) {
+                                              _closeAtelierPanel();
+                                              widget.onAtelierOpenPageSettings
+                                                  ?.call(pageId);
+                                            },
+                                            onArchivePage: (pageId) {
+                                              _closeAtelierPanel();
+                                              widget.onAtelierArchivePage?.call(
                                                 pageId,
                                               );
                                             },

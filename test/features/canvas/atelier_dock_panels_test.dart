@@ -4,6 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:varian/app/widgets/ui_primitives.dart'
     show UiButton, UiDialog, UiTextField;
+import 'package:varian/features/canvas/state/autosave_controller.dart'
+    show localStorageServiceProvider;
 import 'package:varian/domain/models/collaboration.dart';
 import 'package:varian/domain/models/component_payload.dart';
 import 'package:varian/domain/models/design_tokens.dart';
@@ -1286,4 +1288,378 @@ void main() {
     }
     expect(tester.takeException(), isNull);
   });
+
+  test('CanvasPage JSON backward compatibility and metadata round-trip', () {
+    final legacy = CanvasPage.fromJson(const {
+      'id': 'legacy-1',
+      'name': 'Home',
+      'sectionId': null,
+      'order': 2,
+      'archived': false,
+    });
+    expect(legacy.id, 'legacy-1');
+    expect(legacy.name, 'Home');
+    expect(legacy.slug, '');
+    expect(legacy.title, '');
+    expect(legacy.metaDescription, '');
+    expect(legacy.excludeFromSearch, isFalse);
+    expect(legacy.isUtility, isFalse);
+
+    final updated = legacy.copyWith(
+      slug: 'home',
+      title: 'Welcome Home',
+      metaDescription: 'Landing page',
+      excludeFromSearch: true,
+      isUtility: true,
+    );
+    final decoded = CanvasPage.fromJson(updated.toJson());
+    expect(decoded.slug, 'home');
+    expect(decoded.title, 'Welcome Home');
+    expect(decoded.metaDescription, 'Landing page');
+    expect(decoded.excludeFromSearch, isTrue);
+    expect(decoded.isUtility, isTrue);
+  });
+
+  testWidgets(
+    'AtelierPagesPanel search filtering, section/utility grouping, and readOnly',
+    (tester) async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      const navigation = CanvasNavigationState(
+        sections: [
+          CanvasSection(id: 'sec-marketing', name: 'Marketing', order: 0),
+        ],
+        pages: [
+          CanvasPage(id: 'p-home', name: 'Home', slug: 'home', order: 0),
+          CanvasPage(
+            id: 'p-about',
+            name: 'About',
+            sectionId: 'sec-marketing',
+            slug: 'about-us',
+            order: 1,
+          ),
+          CanvasPage(
+            id: 'p-404',
+            name: '404 Not Found',
+            isUtility: true,
+            order: 2,
+          ),
+        ],
+        activePageId: 'p-home',
+      );
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: testApp(
+            AtelierPagesPanel(
+              readOnly: false,
+              navigation: navigation,
+              onCreatePage: () {},
+              onOpenDocument: (_) {},
+              onSelectPage: (_) {},
+              onFocusFrame: (_) {},
+              onRenamePage: (_) {},
+              onDuplicatePage: (_) {},
+              onOpenPageSettings: (_) {},
+              onArchivePage: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Section headings and utility grouping render cleanly.
+      expect(find.text('MARKETING'), findsOneWidget);
+      expect(find.text('UTILITY PAGES'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('atelier-pages-page-p-home')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('atelier-pages-page-p-about')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('atelier-pages-page-p-404')),
+        findsOneWidget,
+      );
+
+      // Search by slug filters to matching page only.
+      await tester.enterText(
+        find.byKey(const ValueKey('atelier-pages-search')),
+        'about-us',
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('atelier-pages-page-p-about')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('atelier-pages-page-p-home')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('atelier-pages-page-p-404')),
+        findsNothing,
+      );
+
+      // Search by section/folder name matches pages inside that section.
+      await tester.enterText(
+        find.byKey(const ValueKey('atelier-pages-search')),
+        'Marketing',
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('atelier-pages-page-p-about')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('atelier-pages-page-p-home')),
+        findsNothing,
+      );
+
+      // Read-only hides page mutation menus.
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: testApp(
+            AtelierPagesPanel(
+              readOnly: true,
+              navigation: navigation,
+              onCreatePage: () {},
+              onOpenDocument: (_) {},
+              onSelectPage: (_) {},
+              onFocusFrame: (_) {},
+              onRenamePage: (_) {},
+              onDuplicatePage: (_) {},
+              onOpenPageSettings: (_) {},
+              onArchivePage: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('atelier-pages-actions-p-home')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Pages panel Page Settings dialog saves metadata and honors TOCTOU Inspect veto',
+    (tester) async {
+      final container = await pumpSurface(tester, nodes: const []);
+
+      Future<void> enterDialogField(String keyId, String text) async {
+        final field = find.descendant(
+          of: find.byKey(ValueKey(keyId)),
+          matching: find.byType(EditableText),
+        );
+        await tester.ensureVisible(field);
+        await tester.tap(field);
+        await tester.pump();
+        await tester.enterText(field, text);
+        await tester.pump();
+      }
+
+      await tester.tap(find.byKey(const ValueKey('atelier-dock-pages')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('atelier-pages-actions-page-1')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('atelier-pages-settings-page-1')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('atelier-page-settings-dialog')),
+        findsOneWidget,
+      );
+
+      await enterDialogField('atelier-page-settings-name', 'About Us');
+      await enterDialogField('atelier-page-settings-slug', 'about-us');
+      await enterDialogField('atelier-page-settings-title', 'About Our Studio');
+      await enterDialogField(
+        'atelier-page-settings-description',
+        'Studio overview',
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('atelier-page-settings-exclude-search')),
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('atelier-page-settings-utility')),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const ValueKey('atelier-page-settings-save')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('atelier-page-settings-dialog')),
+        findsNothing,
+      );
+
+      final saved = await container
+          .read(localStorageServiceProvider)
+          .loadCanvasNavigation('atelier-panels-test');
+      final savedPage = saved.pages.firstWhere((p) => p.id == 'page-1');
+      expect(savedPage.name, 'About Us');
+      expect(savedPage.slug, 'about-us');
+      expect(savedPage.title, 'About Our Studio');
+      expect(savedPage.metaDescription, 'Studio overview');
+      expect(savedPage.excludeFromSearch, isTrue);
+      expect(savedPage.isUtility, isTrue);
+
+      // Reopen Pages: updated page now appears under UTILITY PAGES.
+      container.read(atelierPanelProvider.notifier).state = AtelierPanel.pages;
+      await tester.pumpAndSettle();
+      expect(find.text('UTILITY PAGES'), findsOneWidget);
+      expect(find.text('About Us'), findsOneWidget);
+
+      // TOCTOU: open settings dialog, flip Inspect ON mid-dialog, save -> vetoed.
+      await tester.tap(
+        find.byKey(const ValueKey('atelier-pages-actions-page-1')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('atelier-pages-settings-page-1')),
+      );
+      await tester.pumpAndSettle();
+      await enterDialogField('atelier-page-settings-slug', 'tampered-slug');
+
+      container.read(stackiInteractModeProvider.notifier).state = false;
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('atelier-page-settings-save')),
+      );
+      await tester.pumpAndSettle();
+
+      final afterVeto = await container
+          .read(localStorageServiceProvider)
+          .loadCanvasNavigation('atelier-panels-test');
+      expect(
+        afterVeto.pages.firstWhere((p) => p.id == 'page-1').slug,
+        'about-us',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Pages panel Duplicate clones page metadata and scoped nodes in one undo step; Rename/Archive work and Inspect gates',
+    (tester) async {
+      final container = await pumpSurface(tester, nodes: const []);
+      final initialNodes = container.read(documentNodesProvider);
+      expect(initialNodes.where((n) => n.pageId == 'page-1').length, 3);
+
+      // Open Pages and duplicate page-1.
+      await tester.tap(find.byKey(const ValueKey('atelier-dock-pages')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('atelier-pages-actions-page-1')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('atelier-pages-duplicate-page-1')),
+      );
+      await tester.pumpAndSettle();
+
+      final afterDupNav = await container
+          .read(localStorageServiceProvider)
+          .loadCanvasNavigation('atelier-panels-test');
+      expect(afterDupNav.pages.where((p) => !p.archived).length, 2);
+      final dupPage = afterDupNav.pages.firstWhere((p) => p.id != 'page-1');
+      expect(dupPage.name, 'Page 1 copy');
+      expect(afterDupNav.activePageId, dupPage.id);
+
+      final allNodes = container.read(documentNodesProvider);
+      expect(allNodes.length, 6);
+      final clonedNodes = allNodes
+          .where((n) => n.pageId == dupPage.id)
+          .toList(growable: false);
+      expect(clonedNodes.length, 3);
+      final origIds = initialNodes.map((n) => n.id).toSet();
+      for (final cloned in clonedNodes) {
+        expect(origIds.contains(cloned.id), isFalse);
+      }
+      final clonedBody = clonedNodes.firstWhere((n) => n.parentId == null);
+      final clonedChildren = clonedNodes
+          .where((n) => n.parentId != null)
+          .toList(growable: false);
+      expect(clonedChildren.length, 2);
+      for (final child in clonedChildren) {
+        expect(child.parentId, clonedBody.id);
+      }
+
+      // Single undo removes all 3 cloned nodes atomically.
+      container.read(documentNodesProvider.notifier).undo();
+      await tester.pumpAndSettle();
+      expect(container.read(documentNodesProvider).length, 3);
+
+      // Rename the duplicated page via row actions.
+      container.read(atelierPanelProvider.notifier).state = AtelierPanel.pages;
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(ValueKey('atelier-pages-actions-${dupPage.id}')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(ValueKey('atelier-pages-rename-${dupPage.id}')),
+      );
+      await tester.pumpAndSettle();
+      final renameField = find.descendant(
+        of: find.byType(UiDialog),
+        matching: find.byType(EditableText),
+      );
+      await tester.tap(renameField);
+      await tester.pump();
+      await tester.enterText(renameField, 'Pricing');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      final afterRename = await container
+          .read(localStorageServiceProvider)
+          .loadCanvasNavigation('atelier-panels-test');
+      expect(
+        afterRename.pages.firstWhere((p) => p.id == dupPage.id).name,
+        'Pricing',
+      );
+
+      // Archive the renamed page; active page falls back to page-1.
+      container.read(atelierPanelProvider.notifier).state = AtelierPanel.pages;
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(ValueKey('atelier-pages-actions-${dupPage.id}')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(ValueKey('atelier-pages-archive-${dupPage.id}')),
+      );
+      await tester.pumpAndSettle();
+
+      final afterArchive = await container
+          .read(localStorageServiceProvider)
+          .loadCanvasNavigation('atelier-panels-test');
+      expect(afterArchive.pages.where((p) => !p.archived).length, 1);
+      expect(afterArchive.activePageId, 'page-1');
+
+      // Under Inspect, page actions are hidden and cannot open.
+      container.read(stackiInteractModeProvider.notifier).state = false;
+      container.read(atelierPanelProvider.notifier).state = AtelierPanel.pages;
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('atelier-pages-actions-page-1')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

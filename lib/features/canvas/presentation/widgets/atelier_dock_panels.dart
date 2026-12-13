@@ -78,6 +78,11 @@ class AtelierPageRowData {
   final bool isActive;
   final int nodeCount;
   final double width;
+  final String? sectionId;
+  final String slug;
+  final String title;
+  final bool isUtility;
+  final bool excludeFromSearch;
 
   const AtelierPageRowData({
     required this.id,
@@ -85,12 +90,18 @@ class AtelierPageRowData {
     required this.isActive,
     required this.nodeCount,
     this.width = 0,
+    this.sectionId,
+    this.slug = '',
+    this.title = '',
+    this.isUtility = false,
+    this.excludeFromSearch = false,
   });
 }
 
-class AtelierPagesPanel extends ConsumerWidget {
+class AtelierPagesPanel extends ConsumerStatefulWidget {
   /// True when mutations are blocked (inspect || collaboration):
-  /// the New page action disables; switching/browse stays allowed.
+  /// the New page and page management actions disable; switching/browse
+  /// stays allowed.
   final bool readOnly;
 
   /// Creates a new canvas page (merge plan, batch 8): surface-owned
@@ -106,7 +117,19 @@ class AtelierPagesPanel extends ConsumerWidget {
   /// Focuses/pans to a frame node (view action; surface-mediated).
   final ValueChanged<String> onFocusFrame;
 
-  /// Current navigation state (pages + active page).
+  /// Renames a canvas page by ID (surface-mediated).
+  final ValueChanged<String>? onRenamePage;
+
+  /// Duplicates a canvas page and its scoped nodes (surface-mediated).
+  final ValueChanged<String>? onDuplicatePage;
+
+  /// Opens the Page Settings dialog for a page (surface-mediated).
+  final ValueChanged<String>? onOpenPageSettings;
+
+  /// Archives a canvas page by ID (surface-mediated).
+  final ValueChanged<String>? onArchivePage;
+
+  /// Current navigation state (pages + active page + sections).
   final CanvasNavigationState navigation;
 
   const AtelierPagesPanel({
@@ -117,44 +140,194 @@ class AtelierPagesPanel extends ConsumerWidget {
     required this.onOpenDocument,
     required this.onSelectPage,
     required this.onFocusFrame,
+    this.onRenamePage,
+    this.onDuplicatePage,
+    this.onOpenPageSettings,
+    this.onArchivePage,
   });
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<AtelierPagesPanel> createState() => _AtelierPagesPanelState();
+}
+
+class _AtelierPagesPanelState extends ConsumerState<AtelierPagesPanel> {
+  final TextEditingController _searchController = TextEditingController();
+  String _query = '';
+  String? _expandedActionsPageId;
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  Widget _buildPageEntry(
+    BuildContext context,
+    AppTokens tokens,
+    AtelierPageRowData page, {
+    required int activePageCount,
+  }) {
+    final canArchive = widget.onArchivePage != null && activePageCount > 1;
+    final hasActions =
+        !widget.readOnly &&
+        (widget.onOpenPageSettings != null ||
+            widget.onRenamePage != null ||
+            widget.onDuplicatePage != null ||
+            canArchive);
+    final actionsOpen = hasActions && _expandedActionsPageId == page.id;
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _PanelRow(
+          keyId: 'atelier-pages-page-${page.id}',
+          icon: page.isUtility
+              ? LucideIcons.slidersHorizontal
+              : LucideIcons.fileText,
+          label: page.name,
+          trailing: _CountBadge(count: page.nodeCount),
+          trailingAction: hasActions
+              ? _PanelRowAction(
+                  keyId: 'atelier-pages-actions-${page.id}',
+                  icon: LucideIcons.ellipsis,
+                  tooltip: 'Page actions',
+                  selected: actionsOpen,
+                  onTap: () => setState(() {
+                    _expandedActionsPageId = actionsOpen ? null : page.id;
+                  }),
+                )
+              : null,
+          selected: page.isActive,
+          onTap: () => widget.onSelectPage(page.id),
+        ),
+        if (actionsOpen)
+          Padding(
+            padding: const EdgeInsets.only(
+              left: AppSpacing.lg,
+              right: AppSpacing.xs,
+              bottom: AppSpacing.xs,
+            ),
+            child: Wrap(
+              spacing: AppSpacing.xs,
+              runSpacing: AppSpacing.xs,
+              children: [
+                if (widget.onOpenPageSettings != null)
+                  _PageInlineActionChip(
+                    key: ValueKey('atelier-pages-settings-${page.id}'),
+                    icon: LucideIcons.settings,
+                    label: 'Page settings',
+                    onTap: () => widget.onOpenPageSettings!(page.id),
+                  ),
+                if (widget.onRenamePage != null)
+                  _PageInlineActionChip(
+                    key: ValueKey('atelier-pages-rename-${page.id}'),
+                    icon: LucideIcons.pencil,
+                    label: 'Rename',
+                    onTap: () => widget.onRenamePage!(page.id),
+                  ),
+                if (widget.onDuplicatePage != null)
+                  _PageInlineActionChip(
+                    key: ValueKey('atelier-pages-duplicate-${page.id}'),
+                    icon: LucideIcons.copy,
+                    label: 'Duplicate',
+                    onTap: () => widget.onDuplicatePage!(page.id),
+                  ),
+                if (canArchive)
+                  _PageInlineActionChip(
+                    key: ValueKey('atelier-pages-archive-${page.id}'),
+                    icon: LucideIcons.archive,
+                    label: 'Archive',
+                    onTap: () => widget.onArchivePage!(page.id),
+                  ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final tokens = context.appTokens;
     final tabs = ref.watch(openDocumentTabsProvider);
     final activeTab = ref.watch(activeDocumentTabProvider);
     final nodes = ref.watch(documentNodesProvider);
+    final q = _query.trim().toLowerCase();
 
-    final documents = <AtelierDocumentRowData>[
-      for (final tab in tabs)
-        AtelierDocumentRowData(
-          id: tab.identity,
-          name: tab.name.isEmpty ? 'Untitled' : tab.name,
-          isActive: activeTab?.identity == tab.identity,
-          isNote: tab.isNote,
-        ),
+    final documentEntries =
+        <({AtelierDocumentRowData row, OpenDocumentTab tab})>[
+          for (final tab in tabs)
+            if (q.isEmpty ||
+                (tab.name.isEmpty ? 'Untitled' : tab.name)
+                    .toLowerCase()
+                    .contains(q))
+              (
+                row: AtelierDocumentRowData(
+                  id: tab.identity,
+                  name: tab.name.isEmpty ? 'Untitled' : tab.name,
+                  isActive: activeTab?.identity == tab.identity,
+                  isNote: tab.isNote,
+                ),
+                tab: tab,
+              ),
+        ];
+
+    final sections = [...widget.navigation.sections]
+      ..sort((a, b) => a.order.compareTo(b.order));
+    final sectionNameById = <String, String>{
+      for (final section in sections) section.id: section.name,
+    };
+
+    final activePages = widget.navigation.pages
+        .where((p) => !p.archived)
+        .toList(growable: false);
+    final activePageCount = activePages.length;
+
+    final filteredPages = <AtelierPageRowData>[
+      for (final page in activePages)
+        if (q.isEmpty ||
+            page.name.toLowerCase().contains(q) ||
+            page.slug.toLowerCase().contains(q) ||
+            page.title.toLowerCase().contains(q) ||
+            (sectionNameById[page.sectionId]?.toLowerCase().contains(q) ??
+                false))
+          AtelierPageRowData(
+            id: page.id,
+            name: page.name.isEmpty ? 'Untitled page' : page.name,
+            isActive: page.id == widget.navigation.activePageId,
+            nodeCount: CanvasNavigationMath.nodesForPage(nodes, page.id).length,
+            sectionId: page.sectionId,
+            slug: page.slug,
+            title: page.title,
+            isUtility: page.isUtility,
+            excludeFromSearch: page.excludeFromSearch,
+          ),
     ];
 
-    final pages = <AtelierPageRowData>[
-      for (final page in navigation.pages.where((p) => !p.archived))
-        AtelierPageRowData(
-          id: page.id,
-          name: page.name.isEmpty ? 'Untitled page' : page.name,
-          isActive: page.id == navigation.activePageId,
-          nodeCount: CanvasNavigationMath.nodesForPage(nodes, page.id).length,
-        ),
-    ];
+    final utilityPages = filteredPages
+        .where((p) => p.isUtility)
+        .toList(growable: false);
+    final regularPages = filteredPages
+        .where((p) => !p.isUtility)
+        .toList(growable: false);
+    final ungroupedPages = regularPages
+        .where(
+          (p) =>
+              p.sectionId == null || !sectionNameById.containsKey(p.sectionId),
+        )
+        .toList(growable: false);
 
     final frames = <AtelierPageRowData>[
       for (final node in nodes.where((n) => n.type == NodeType.frame))
-        AtelierPageRowData(
-          id: node.id,
-          name: node.name ?? 'Frame',
-          isActive: false,
-          nodeCount: 0,
-          width: node.width,
-        ),
+        if (q.isEmpty || (node.name ?? 'Frame').toLowerCase().contains(q))
+          AtelierPageRowData(
+            id: node.id,
+            name: node.name ?? 'Frame',
+            isActive: false,
+            nodeCount: 0,
+            width: node.width,
+          ),
     ];
 
     // Batch 12: the panel content is scrollable under the popover
@@ -163,86 +336,209 @@ class AtelierPagesPanel extends ConsumerWidget {
     // skeleton), so an unbounded Column overflowed the follower.
     return ConstrainedBox(
       constraints: const BoxConstraints(maxHeight: 360),
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            _PanelSectionLabel('Documents'),
-            if (documents.isEmpty)
-              _PanelEmptyState(
-                icon: LucideIcons.files,
-                message: 'No other documents are open.',
-              )
-            else
-              for (var i = 0; i < tabs.length; i++)
-                _PanelRow(
-                  keyId: 'atelier-pages-doc-${documents[i].id}',
-                  icon: documents[i].isNote
-                      ? LucideIcons.fileText
-                      : LucideIcons.layoutGrid,
-                  label: documents[i].name,
-                  trailing: documents[i].isActive
-                      ? Icon(
-                          LucideIcons.check,
-                          size: AppIconSize.compact,
-                          color: tokens.accent,
-                        )
-                      : null,
-                  onTap: () => onOpenDocument(tabs[i]),
-                ),
-            const SizedBox(height: AppSpacing.sm),
-            // Pages section header with the New page affordance (merge
-            // plan, batch 8): a `+` at the section's right edge, mirroring
-            // the site-builder Pages panel. The surface owns the prompt
-            // and the veto; readOnly disables it.
-            Row(
-              children: [
-                const Expanded(child: _PanelSectionLabel('Pages')),
-                if (onCreatePage != null)
-                  _PanelRowAction(
-                    keyId: 'atelier-pages-new',
-                    icon: LucideIcons.plus,
-                    tooltip: 'New page',
-                    enabled: !readOnly,
-                    onTap: onCreatePage!,
-                  ),
-              ],
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TextField(
+            key: const ValueKey('atelier-pages-search'),
+            controller: _searchController,
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: 'Search pages and folders',
+              prefixIcon: Icon(
+                LucideIcons.search,
+                size: 16,
+                color: tokens.textMuted,
+              ),
+              suffixIcon: _query.isNotEmpty
+                  ? InkWell(
+                      onTap: () {
+                        _searchController.clear();
+                        setState(() => _query = '');
+                      },
+                      child: Icon(
+                        LucideIcons.x,
+                        size: AppIconSize.small,
+                        color: tokens.textMuted,
+                      ),
+                    )
+                  : null,
             ),
-            if (pages.isEmpty)
-              _PanelEmptyState(
-                icon: LucideIcons.fileText,
-                message: readOnly
-                    ? 'This document has no pages yet.'
-                    : 'This document has no pages yet — add your first page with New page.',
-              )
-            else
-              for (final page in pages)
-                _PanelRow(
-                  keyId: 'atelier-pages-page-${page.id}',
-                  icon: LucideIcons.fileText,
-                  label: page.name,
-                  trailing: _CountBadge(count: page.nodeCount),
-                  selected: page.isActive,
-                  onTap: () => onSelectPage(page.id),
+            onChanged: (v) => setState(() => _query = v.trim()),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Flexible(
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const _PanelSectionLabel('Documents'),
+                  if (documentEntries.isEmpty)
+                    _PanelEmptyState(
+                      icon: LucideIcons.files,
+                      message: q.isNotEmpty
+                          ? 'No documents match your search.'
+                          : 'No other documents are open.',
+                    )
+                  else
+                    for (final entry in documentEntries)
+                      _PanelRow(
+                        keyId: 'atelier-pages-doc-${entry.row.id}',
+                        icon: entry.row.isNote
+                            ? LucideIcons.fileText
+                            : LucideIcons.layoutGrid,
+                        label: entry.row.name,
+                        trailing: entry.row.isActive
+                            ? Icon(
+                                LucideIcons.check,
+                                size: AppIconSize.compact,
+                                color: tokens.accent,
+                              )
+                            : null,
+                        onTap: () => widget.onOpenDocument(entry.tab),
+                      ),
+                  const SizedBox(height: AppSpacing.sm),
+                  Row(
+                    children: [
+                      const Expanded(child: _PanelSectionLabel('Pages')),
+                      if (widget.onCreatePage != null)
+                        _PanelRowAction(
+                          keyId: 'atelier-pages-new',
+                          icon: LucideIcons.plus,
+                          tooltip: 'New page',
+                          enabled: !widget.readOnly,
+                          onTap: widget.onCreatePage!,
+                        ),
+                    ],
+                  ),
+                  if (filteredPages.isEmpty)
+                    _PanelEmptyState(
+                      icon: LucideIcons.fileText,
+                      message: q.isNotEmpty
+                          ? 'No pages match your search.'
+                          : widget.readOnly
+                          ? 'This document has no pages yet.'
+                          : 'This document has no pages yet — add your first page with New page.',
+                    )
+                  else ...[
+                    for (final page in ungroupedPages)
+                      _buildPageEntry(
+                        context,
+                        tokens,
+                        page,
+                        activePageCount: activePageCount,
+                      ),
+                    for (final section in sections) ...[
+                      if (regularPages.any(
+                        (p) => p.sectionId == section.id,
+                      )) ...[
+                        const SizedBox(height: AppSpacing.xs),
+                        _PanelSectionLabel(
+                          section.name.isEmpty
+                              ? 'Untitled section'
+                              : section.name,
+                        ),
+                        for (final page in regularPages.where(
+                          (p) => p.sectionId == section.id,
+                        ))
+                          _buildPageEntry(
+                            context,
+                            tokens,
+                            page,
+                            activePageCount: activePageCount,
+                          ),
+                      ],
+                    ],
+                    if (utilityPages.isNotEmpty) ...[
+                      const SizedBox(height: AppSpacing.xs),
+                      const _PanelSectionLabel('Utility pages'),
+                      for (final page in utilityPages)
+                        _buildPageEntry(
+                          context,
+                          tokens,
+                          page,
+                          activePageCount: activePageCount,
+                        ),
+                    ],
+                  ],
+                  const SizedBox(height: AppSpacing.sm),
+                  const _PanelSectionLabel('Frames'),
+                  if (frames.isEmpty)
+                    _PanelEmptyState(
+                      icon: LucideIcons.focus,
+                      message: q.isNotEmpty
+                          ? 'No frames match your search.'
+                          : 'No frames on this canvas. Add one from Insert.',
+                    )
+                  else
+                    for (final frame in frames)
+                      _PanelRow(
+                        keyId: 'atelier-pages-frame-${frame.id}',
+                        icon: LucideIcons.focus,
+                        label: frame.name,
+                        trailing: _WidthBadge(width: frame.width),
+                        onTap: () => widget.onFocusFrame(frame.id),
+                      ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PageInlineActionChip extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  const _PageInlineActionChip({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return Material(
+      color: tokens.panel,
+      borderRadius: BorderRadius.circular(AppRadius.control),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppRadius.control),
+        child: Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.xs,
+            vertical: AppSpacing.xxs,
+          ),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(AppRadius.control),
+            border: Border.all(
+              color: tokens.panelBorder,
+              width: AppBorder.thin,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(icon, size: AppIconSize.small, color: tokens.textMuted),
+              const SizedBox(width: AppSpacing.xxs),
+              Text(
+                label,
+                style: TextStyle(
+                  color: tokens.text,
+                  fontSize: AppTypography.metadataSize,
+                  fontWeight: FontWeight.w500,
                 ),
-            const SizedBox(height: AppSpacing.sm),
-            _PanelSectionLabel('Frames'),
-            if (frames.isEmpty)
-              _PanelEmptyState(
-                icon: LucideIcons.focus,
-                message: 'No frames on this canvas. Add one from Insert.',
-              )
-            else
-              for (final frame in frames)
-                _PanelRow(
-                  keyId: 'atelier-pages-frame-${frame.id}',
-                  icon: LucideIcons.focus,
-                  label: frame.name,
-                  trailing: _WidthBadge(width: frame.width),
-                  onTap: () => onFocusFrame(frame.id),
-                ),
-          ],
+              ),
+            ],
+          ),
         ),
       ),
     );

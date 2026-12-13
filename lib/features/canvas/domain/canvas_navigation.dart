@@ -57,6 +57,11 @@ class CanvasPage {
   final String? sectionId;
   final int order;
   final bool archived;
+  final String slug;
+  final String title;
+  final String metaDescription;
+  final bool excludeFromSearch;
+  final bool isUtility;
 
   const CanvasPage({
     required this.id,
@@ -64,6 +69,11 @@ class CanvasPage {
     this.sectionId,
     this.order = 0,
     this.archived = false,
+    this.slug = '',
+    this.title = '',
+    this.metaDescription = '',
+    this.excludeFromSearch = false,
+    this.isUtility = false,
   });
 
   CanvasPage copyWith({
@@ -72,12 +82,22 @@ class CanvasPage {
     Object? sectionId = _sentinel,
     int? order,
     bool? archived,
+    String? slug,
+    String? title,
+    String? metaDescription,
+    bool? excludeFromSearch,
+    bool? isUtility,
   }) => CanvasPage(
     id: id ?? this.id,
     name: name ?? this.name,
     sectionId: sectionId == _sentinel ? this.sectionId : sectionId as String?,
     order: order ?? this.order,
     archived: archived ?? this.archived,
+    slug: slug ?? this.slug,
+    title: title ?? this.title,
+    metaDescription: metaDescription ?? this.metaDescription,
+    excludeFromSearch: excludeFromSearch ?? this.excludeFromSearch,
+    isUtility: isUtility ?? this.isUtility,
   );
 
   Map<String, dynamic> toJson() => {
@@ -86,6 +106,11 @@ class CanvasPage {
     'sectionId': sectionId,
     'order': order,
     'archived': archived,
+    'slug': slug,
+    'title': title,
+    'metaDescription': metaDescription,
+    'excludeFromSearch': excludeFromSearch,
+    'isUtility': isUtility,
   };
 
   factory CanvasPage.fromJson(Map<String, dynamic> json) => CanvasPage(
@@ -94,6 +119,11 @@ class CanvasPage {
     sectionId: json['sectionId']?.toString(),
     order: (json['order'] as num?)?.toInt() ?? 0,
     archived: json['archived'] as bool? ?? false,
+    slug: json['slug']?.toString() ?? '',
+    title: json['title']?.toString() ?? '',
+    metaDescription: json['metaDescription']?.toString() ?? '',
+    excludeFromSearch: json['excludeFromSearch'] as bool? ?? false,
+    isUtility: json['isUtility'] as bool? ?? false,
   );
 
   static const Object _sentinel = Object();

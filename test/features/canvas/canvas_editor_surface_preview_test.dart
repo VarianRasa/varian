@@ -1357,47 +1357,46 @@ void main() {
     },
   );
 
-  testWidgets(
-    'Atelier mode switch on empty page stays empty for viewer role',
-    (tester) async {
-      tester.view.physicalSize = const Size(1440, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
+  testWidgets('Atelier mode switch on empty page stays empty for viewer role', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1440, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
 
-      final viewerContainer = ProviderContainer();
-      addTearDown(viewerContainer.dispose);
-      viewerContainer.read(workspaceStudioModeProvider.notifier).state =
-          WorkspaceStudioMode.canvas;
+    final viewerContainer = ProviderContainer();
+    addTearDown(viewerContainer.dispose);
+    viewerContainer.read(workspaceStudioModeProvider.notifier).state =
+        WorkspaceStudioMode.canvas;
 
-      await tester.pumpWidget(
-        UncontrolledProviderScope(
-          container: viewerContainer,
-          child: testApp(
-            const CanvasEditorSurface(
-              projectId: 'atelier-switch-seed-viewer',
-              collaborationRole: CollaborationRole.viewer,
-              services: CanvasEditorServices(
-                showProjectHeader: true,
-                showLayersByDefault: false,
-                enableAutosave: false,
-                enableCloudSync: false,
-                enableCollaboration: false,
-                enableAiStudio: false,
-                trackVideoObjectUrls: false,
-              ),
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: viewerContainer,
+        child: testApp(
+          const CanvasEditorSurface(
+            projectId: 'atelier-switch-seed-viewer',
+            collaborationRole: CollaborationRole.viewer,
+            services: CanvasEditorServices(
+              showProjectHeader: true,
+              showLayersByDefault: false,
+              enableAutosave: false,
+              enableCloudSync: false,
+              enableCollaboration: false,
+              enableAiStudio: false,
+              trackVideoObjectUrls: false,
             ),
           ),
         ),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.byKey(const ValueKey('workspace-studio-tab-atelier')),
-      );
-      await tester.pumpAndSettle();
-      expect(viewerContainer.read(documentNodesProvider), isEmpty);
-      expect(tester.takeException(), isNull);
-    },
-  );
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.byKey(const ValueKey('workspace-studio-tab-atelier')),
+    );
+    await tester.pumpAndSettle();
+    expect(viewerContainer.read(documentNodesProvider), isEmpty);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'Atelier mode: Body-tagged frame cannot be drag-moved on canvas',
@@ -1548,6 +1547,328 @@ void main() {
     );
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'StackiNavigatorPanel filters by page, searches name/type/tag, collapses/expands, toggles vis/lock, and handles arrow keys',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final p1Frame = CanvasNode(
+        id: 'p1-frame',
+        type: NodeType.frame,
+        name: 'Hero Section',
+        pageId: 'page-1',
+        x: 0,
+        y: 0,
+        width: 1440,
+        height: 800,
+        payload: FramePayload(name: 'Hero Section'),
+      );
+      final p1Child = CanvasNode(
+        id: 'p1-child',
+        type: NodeType.text,
+        name: 'Headline',
+        parentId: 'p1-frame',
+        pageId: 'page-1',
+        x: 24,
+        y: 32,
+        width: 320,
+        height: 48,
+        payload: TextPayload(text: 'Welcome').withStackiStyle(
+          const StackiStyle(
+            settingsAttributes: StackiSettingsAttributes(tag: 'h1'),
+          ),
+        ),
+      );
+      final p2Frame = CanvasNode(
+        id: 'p2-frame',
+        type: NodeType.frame,
+        name: 'Contact Page Frame',
+        pageId: 'page-2',
+        x: 0,
+        y: 0,
+        width: 1440,
+        height: 800,
+        payload: FramePayload(name: 'Contact Page Frame'),
+      );
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      container.read(documentNodesProvider.notifier).setNodes([
+        p1Frame,
+        p1Child,
+        p2Frame,
+      ]);
+
+      var closed = false;
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: testApp(
+            Row(
+              children: [
+                StackiNavigatorPanel(
+                  activePageId: 'page-1',
+                  canEdit: true,
+                  onClose: () => closed = true,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Page scoping: page-1 nodes visible, page-2 node filtered out.
+      expect(
+        find.byKey(const ValueKey('stacki-navigator-row-p1-frame')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('stacki-navigator-row-p1-child')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('stacki-navigator-row-p2-frame')),
+        findsNothing,
+      );
+
+      // Search by semantic tag ('h1') matches p1-child only.
+      await tester.enterText(
+        find.byKey(const ValueKey('stacki-navigator-search')),
+        'h1',
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('stacki-navigator-row-p1-child')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('stacki-navigator-row-p1-frame')),
+        findsNothing,
+      );
+
+      // Search by type ('frame') matches p1-frame only (p2-frame stays excluded).
+      await tester.enterText(
+        find.byKey(const ValueKey('stacki-navigator-search')),
+        'frame',
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('stacki-navigator-row-p1-frame')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('stacki-navigator-row-p1-child')),
+        findsNothing,
+      );
+
+      // Clear search -> both page-1 nodes return.
+      await tester.enterText(
+        find.byKey(const ValueKey('stacki-navigator-search')),
+        '',
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('stacki-navigator-row-p1-child')),
+        findsOneWidget,
+      );
+
+      // Collapse and expand p1-frame via per-node chevron.
+      await tester.tap(
+        find.byKey(const ValueKey('stacki-navigator-toggle-p1-frame')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('stacki-navigator-row-p1-child')),
+        findsNothing,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('stacki-navigator-toggle-p1-frame')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('stacki-navigator-row-p1-child')),
+        findsOneWidget,
+      );
+
+      // Expand/collapse all button toggles container collapse state.
+      await tester.tap(
+        find.byKey(const ValueKey('stacki-navigator-expand-all')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('stacki-navigator-row-p1-child')),
+        findsNothing,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('stacki-navigator-expand-all')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('stacki-navigator-row-p1-child')),
+        findsOneWidget,
+      );
+
+      // Visibility toggle hides node in document but keeps row in tree with eyeOff.
+      await tester.tap(
+        find.byKey(const ValueKey('stacki-navigator-vis-p1-child')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        container
+            .read(documentNodesProvider)
+            .firstWhere((n) => n.id == 'p1-child')
+            .visible,
+        isFalse,
+      );
+      expect(
+        find.byKey(const ValueKey('stacki-navigator-row-p1-child')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('stacki-navigator-vis-p1-child')),
+          matching: find.byIcon(LucideIcons.eyeOff),
+        ),
+        findsOneWidget,
+      );
+
+      // Lock toggle locks node and renders lock icon.
+      await tester.tap(
+        find.byKey(const ValueKey('stacki-navigator-lock-p1-child')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        container
+            .read(documentNodesProvider)
+            .firstWhere((n) => n.id == 'p1-child')
+            .locked,
+        isTrue,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('stacki-navigator-lock-p1-child')),
+          matching: find.byIcon(LucideIcons.lock),
+        ),
+        findsOneWidget,
+      );
+
+      // Keyboard navigation: tap p1-frame to focus tree, ArrowDown selects child,
+      // ArrowUp returns to frame, ArrowLeft collapses, ArrowRight expands.
+      await tester.tap(
+        find.byKey(const ValueKey('stacki-navigator-row-p1-frame')),
+      );
+      await tester.pumpAndSettle();
+      expect(container.read(selectionProvider), {'p1-frame'});
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      expect(container.read(selectionProvider), {'p1-child'});
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pumpAndSettle();
+      expect(container.read(selectionProvider), {'p1-frame'});
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('stacki-navigator-row-p1-child')),
+        findsNothing,
+      );
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('stacki-navigator-row-p1-child')),
+        findsOneWidget,
+      );
+
+      // Close button invokes onClose.
+      await tester.tap(find.byKey(const ValueKey('stacki-navigator-close')));
+      await tester.pumpAndSettle();
+      expect(closed, isTrue);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'CanvasEditorSurface Navigator close button and Inspect veto on visibility and lock toggles',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final frame = CanvasNode(
+        id: 'nav-veto-frame',
+        type: NodeType.frame,
+        name: 'Body',
+        x: 0,
+        y: 0,
+        width: 1440,
+        height: 800,
+        payload: FramePayload(name: 'Body'),
+      );
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      container.read(documentNodesProvider.notifier).setNodes([frame]);
+      container.read(workspaceStudioModeProvider.notifier).state =
+          WorkspaceStudioMode.atelier;
+      container.read(stackiInteractModeProvider.notifier).state = true;
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: testApp(
+            const CanvasEditorSurface(
+              projectId: 'nav-veto-test',
+              services: CanvasEditorServices(
+                showProjectHeader: true,
+                showLayersByDefault: false,
+                enableAutosave: false,
+                enableCloudSync: false,
+                enableCollaboration: false,
+                enableAiStudio: false,
+                trackVideoObjectUrls: false,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Open Navigator and close via header close button.
+      await tester.tap(find.byKey(const ValueKey('stacki-toggle-navigator')));
+      await tester.pumpAndSettle();
+      expect(container.read(stackiNavigatorVisibleProvider), isTrue);
+      await tester.tap(find.byKey(const ValueKey('stacki-navigator-close')));
+      await tester.pumpAndSettle();
+      expect(container.read(stackiNavigatorVisibleProvider), isFalse);
+
+      // Reopen Navigator and turn Inspect ON (interact false).
+      await tester.tap(find.byKey(const ValueKey('stacki-toggle-navigator')));
+      await tester.pumpAndSettle();
+      container.read(stackiInteractModeProvider.notifier).state = false;
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const ValueKey('stacki-navigator-vis-nav-veto-frame')),
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('stacki-navigator-lock-nav-veto-frame')),
+      );
+      await tester.pumpAndSettle();
+
+      final unchanged = container
+          .read(documentNodesProvider)
+          .firstWhere((n) => n.id == 'nav-veto-frame');
+      expect(unchanged.visible, isTrue);
+      expect(unchanged.locked, isFalse);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 Color _pixel(ByteData data, int width, int x, int y) {

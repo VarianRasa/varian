@@ -1888,8 +1888,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<void> _renameActiveCanvasPage() async {
-    if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
     final page = _activeCanvasPage;
+    if (page == null) return;
+    await _renameCanvasPage(page.id);
+  }
+
+  Future<void> _renameCanvasPage(String pageId) async {
+    if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
+    final page = _navigationState.pages
+        .where((item) => item.id == pageId && !item.archived)
+        .firstOrNull;
     if (page == null) return;
     final name = await _promptCanvasName(
       title: 'Rename canvas page',
@@ -1911,18 +1919,283 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     );
   }
 
-  Future<void> _archiveActiveCanvasPage() async {
+  void _duplicateCanvasPage(String pageId) {
     if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
+    final source = _navigationState.pages
+        .where((item) => item.id == pageId && !item.archived)
+        .firstOrNull;
+    if (source == null) return;
+
+    const uuid = Uuid();
+    final newPageId = uuid.v4();
+    final baseName = source.name.trim().isEmpty
+        ? 'Untitled page'
+        : source.name.trim();
+    final baseSlug = source.slug.trim();
+    final duplicatedPage = source.copyWith(
+      id: newPageId,
+      name: '$baseName copy',
+      slug: baseSlug.isEmpty ? '' : '$baseSlug-copy',
+      order: _nextCanvasNavigationOrder(
+        _navigationState.pages.map((item) => item.order),
+      ),
+      archived: false,
+    );
+
+    final nodesNotifier = ref.read(documentNodesProvider.notifier);
+    final allNodes = ref.read(documentNodesProvider);
+    final sourceNodes = allNodes
+        .where((node) => node.pageId == source.id)
+        .toList(growable: false);
+
+    nodesNotifier.beginTransaction(name: 'Duplicate page');
+    try {
+      nodesNotifier.setActivePageId(newPageId);
+      if (sourceNodes.isNotEmpty) {
+        final idMap = <String, String>{
+          for (final node in sourceNodes) node.id: uuid.v4(),
+        };
+        final baseZ = allNodes.isEmpty
+            ? 0
+            : allNodes.map((n) => n.zIndex).reduce(math.max) + 1;
+        final clonedNodes = <CanvasNode>[];
+        for (var i = 0; i < sourceNodes.length; i++) {
+          final node = sourceNodes[i];
+          var payload = node.payload.clone();
+          if (payload is GroupPayload) {
+            payload = payload.copyWith(
+              childNodeIds: payload.childNodeIds
+                  .map((childId) => idMap[childId] ?? childId)
+                  .toList(growable: false),
+            );
+          }
+          clonedNodes.add(
+            node.copyWith(
+              id: idMap[node.id],
+              pageId: newPageId,
+              zIndex: baseZ + i,
+              parentId: node.parentId == null
+                  ? null
+                  : idMap[node.parentId] ?? node.parentId,
+              payload: payload,
+            ),
+          );
+        }
+        final sourceNodeIds = idMap.keys.toSet();
+        final clonedEdges = <CanvasEdge>[
+          for (final edge in ref.read(documentEdgesProvider))
+            if (sourceNodeIds.contains(edge.sourceNodeId) &&
+                sourceNodeIds.contains(edge.targetNodeId))
+              edge.copyWith(
+                id: uuid.v4(),
+                sourceNodeId: idMap[edge.sourceNodeId],
+                targetNodeId: idMap[edge.targetNodeId],
+                parentId: edge.parentId == null
+                    ? null
+                    : idMap[edge.parentId] ?? edge.parentId,
+              ),
+        ];
+        nodesNotifier.executeCommand(
+          CreateNodesCommand(nodes: clonedNodes, edges: clonedEdges),
+        );
+      }
+      nodesNotifier.commitTransaction();
+    } catch (_) {
+      nodesNotifier.cancelTransaction();
+      rethrow;
+    }
+
+    _commitCanvasNavigation(
+      _navigationState.copyWith(
+        pages: [..._navigationState.pages, duplicatedPage],
+        activePageId: newPageId,
+      ),
+    );
+  }
+
+  Future<void> _openPageSettingsDialog(String pageId) async {
+    if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
+    final page = _navigationState.pages
+        .where((item) => item.id == pageId && !item.archived)
+        .firstOrNull;
+    if (page == null) return;
+
+    final nameController = TextEditingController(text: page.name);
+    final slugController = TextEditingController(text: page.slug);
+    final titleController = TextEditingController(text: page.title);
+    final descriptionController = TextEditingController(
+      text: page.metaDescription,
+    );
+    var excludeFromSearch = page.excludeFromSearch;
+    var isUtility = page.isUtility;
+
+    final result =
+        await showUiDialog<
+          ({
+            String name,
+            String slug,
+            String title,
+            String metaDescription,
+            bool excludeFromSearch,
+            bool isUtility,
+          })
+        >(
+          context: context,
+          builder: (dialogContext) => StatefulBuilder(
+            builder: (context, setDialogState) => UiDialog(
+              key: const ValueKey('atelier-page-settings-dialog'),
+              semanticsLabel: 'Page settings',
+              constraints: const BoxConstraints(maxWidth: 460),
+              builder: (context, style) => Padding(
+                padding: const EdgeInsets.all(AppSpacing.pageWide),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Text('Page settings', style: style.titleTextStyle),
+                      const SizedBox(height: AppSpacing.md),
+                      UiTextField(
+                        key: const ValueKey('atelier-page-settings-name'),
+                        controller: nameController,
+                        label: 'Page name',
+                        hint: 'Home',
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      UiTextField(
+                        key: const ValueKey('atelier-page-settings-slug'),
+                        controller: slugController,
+                        label: 'Slug',
+                        hint: 'about',
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      UiTextField(
+                        key: const ValueKey('atelier-page-settings-title'),
+                        controller: titleController,
+                        label: 'SEO title',
+                        hint: 'Page title for search engines',
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      UiTextField(
+                        key: const ValueKey(
+                          'atelier-page-settings-description',
+                        ),
+                        controller: descriptionController,
+                        label: 'Meta description',
+                        hint: 'Brief summary for search results',
+                        minLines: 2,
+                        maxLines: 3,
+                      ),
+                      const SizedBox(height: AppSpacing.md),
+                      UiSwitch(
+                        key: const ValueKey(
+                          'atelier-page-settings-exclude-search',
+                        ),
+                        value: excludeFromSearch,
+                        label: const Text('Exclude from search'),
+                        onChange: (value) =>
+                            setDialogState(() => excludeFromSearch = value),
+                      ),
+                      const SizedBox(height: AppSpacing.xs),
+                      UiSwitch(
+                        key: const ValueKey('atelier-page-settings-utility'),
+                        value: isUtility,
+                        label: const Text('Utility page'),
+                        onChange: (value) =>
+                            setDialogState(() => isUtility = value),
+                      ),
+                      const SizedBox(height: AppSpacing.lg),
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.end,
+                        children: [
+                          UiButton(
+                            onPressed: () => Navigator.pop(dialogContext),
+                            variant: UiButtonVariant.ghost,
+                            child: const Text('Cancel'),
+                          ),
+                          const SizedBox(width: AppSpacing.sm),
+                          UiButton(
+                            key: const ValueKey('atelier-page-settings-save'),
+                            onPressed: () {
+                              final trimmedName = nameController.text.trim();
+                              Navigator.pop(dialogContext, (
+                                name: trimmedName.isEmpty
+                                    ? page.name
+                                    : trimmedName,
+                                slug: slugController.text.trim(),
+                                title: titleController.text.trim(),
+                                metaDescription: descriptionController.text
+                                    .trim(),
+                                excludeFromSearch: excludeFromSearch,
+                                isUtility: isUtility,
+                              ));
+                            },
+                            child: const Text('Save'),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+    nameController.dispose();
+    slugController.dispose();
+    titleController.dispose();
+    descriptionController.dispose();
+
+    if (!mounted || result == null) return;
+    if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
+    _commitCanvasNavigation(
+      _navigationState.copyWith(
+        pages: _navigationState.pages
+            .map(
+              (item) => item.id == pageId
+                  ? item.copyWith(
+                      name: result.name,
+                      slug: result.slug,
+                      title: result.title,
+                      metaDescription: result.metaDescription,
+                      excludeFromSearch: result.excludeFromSearch,
+                      isUtility: result.isUtility,
+                    )
+                  : item,
+            )
+            .toList(growable: false),
+      ),
+    );
+  }
+
+  Future<void> _archiveActiveCanvasPage() async {
     final page = _activeCanvasPage;
+    if (page == null) {
+      showUiToast(context, 'Keep at least one canvas page.');
+      return;
+    }
+    await _archiveCanvasPageById(page.id);
+  }
+
+  Future<void> _archiveCanvasPageById(String pageId) async {
+    if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
     final pages = _navigationState.pages
         .where((item) => !item.archived)
         .toList(growable: false);
+    final page = pages.where((item) => item.id == pageId).firstOrNull;
     if (page == null || pages.length <= 1) {
       showUiToast(context, 'Keep at least one canvas page.');
       return;
     }
     final remaining = pages.where((item) => item.id != page.id).toList();
-    final nextPage = remaining.first;
+    final nextActivePageId = _navigationState.activePageId == page.id
+        ? remaining.first.id
+        : _navigationState.activePageId;
+    if (nextActivePageId != null) {
+      ref
+          .read(documentNodesProvider.notifier)
+          .setActivePageId(nextActivePageId);
+    }
     _commitCanvasNavigation(
       _navigationState.copyWith(
         pages: _navigationState.pages
@@ -1931,7 +2204,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   item.id == page.id ? item.copyWith(archived: true) : item,
             )
             .toList(growable: false),
-        activePageId: nextPage.id,
+        activePageId: nextActivePageId,
       ),
     );
   }
@@ -7253,6 +7526,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
 
     final studioMode = ref.watch(workspaceStudioModeProvider);
+    ref.watch(stackiInteractModeProvider);
     final isAtelierMode = studioMode == WorkspaceStudioMode.atelier;
     final parentIdsWithChildren = <String>{
       for (final n in nodes)
@@ -8253,6 +8527,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final selectedIds = ref.watch(selectionProvider);
     final activeTool = ref.watch(activeToolProvider);
     final studioMode = ref.watch(workspaceStudioModeProvider);
+    ref.watch(stackiInteractModeProvider);
     final presentSlideIndex = ref.watch(activeDeckPresentationIndexProvider);
     final motionTimelineState = studioMode == WorkspaceStudioMode.motion
         ? ref.watch(motionTimelineProvider)
@@ -9303,6 +9578,30 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     }
                     unawaited(_createCanvasPage());
                   },
+                  onAtelierRenamePage: (pageId) {
+                    if (_stackiInspectBlocksMutation || !_canMutateCanvas) {
+                      return;
+                    }
+                    unawaited(_renameCanvasPage(pageId));
+                  },
+                  onAtelierDuplicatePage: (pageId) {
+                    if (_stackiInspectBlocksMutation || !_canMutateCanvas) {
+                      return;
+                    }
+                    _duplicateCanvasPage(pageId);
+                  },
+                  onAtelierOpenPageSettings: (pageId) {
+                    if (_stackiInspectBlocksMutation || !_canMutateCanvas) {
+                      return;
+                    }
+                    unawaited(_openPageSettingsDialog(pageId));
+                  },
+                  onAtelierArchivePage: (pageId) {
+                    if (_stackiInspectBlocksMutation || !_canMutateCanvas) {
+                      return;
+                    }
+                    unawaited(_archiveCanvasPageById(pageId));
+                  },
                   onAtelierFocusFrame: (nodeId) {
                     final nodes = ref.read(documentNodesProvider);
                     CanvasNode? target;
@@ -9617,6 +9916,42 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                   child: Theme(
                                     data: blueprintChromeTheme,
                                     child: StackiNavigatorPanel(
+                                      activePageId:
+                                          _navigationState.activePageId,
+                                      canEdit:
+                                          _canMutateCanvas &&
+                                          !_stackiInspectBlocksMutation,
+                                      onClose: () {
+                                        ref
+                                                .read(
+                                                  stackiNavigatorVisibleProvider
+                                                      .notifier,
+                                                )
+                                                .state =
+                                            false;
+                                      },
+                                      onToggleNodeVisible: (nodeId, visible) {
+                                        if (!_canMutateCanvas ||
+                                            _stackiInspectBlocksMutation) {
+                                          return;
+                                        }
+                                        ref
+                                            .read(
+                                              documentNodesProvider.notifier,
+                                            )
+                                            .setVisible([nodeId], visible);
+                                      },
+                                      onToggleNodeLocked: (nodeId, locked) {
+                                        if (!_canMutateCanvas ||
+                                            _stackiInspectBlocksMutation) {
+                                          return;
+                                        }
+                                        ref
+                                            .read(
+                                              documentNodesProvider.notifier,
+                                            )
+                                            .setLocked([nodeId], locked);
+                                      },
                                       onLocate: () {
                                         final frame = _stackiFrameNode(
                                           nodes,
