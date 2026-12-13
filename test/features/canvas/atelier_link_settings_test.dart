@@ -39,6 +39,10 @@ void main() {
         'tel:+1-555-0100',
       );
       expect(
+        StackiSettingsAttributes.safeLinkDestination('tel:(555)123-4567'),
+        'tel:(555)123-4567',
+      );
+      expect(
         StackiSettingsAttributes.safeLinkDestination('tel:1(555)123-4567'),
         'tel:1(555)123-4567',
       );
@@ -71,6 +75,11 @@ void main() {
           'mailto:user@-bad.com',
           'mailto:user@example.c',
           'mailto:user@example.com?subject=hi',
+          'mailto:user?bcc=evil@example.com',
+          'mailto:user#frag@example.com',
+          'mailto:.user@example.com',
+          'mailto:user.@example.com',
+          'mailto:a..b@example.com',
           'mailto:user@example.com\r\nbcc:evil@x.com',
           'tel:',
           'tel:12',
@@ -320,5 +329,33 @@ void main() {
       expect(result!.destination, 'mailto:support@example.com');
       expect(result.openInNewTab, isFalse);
     });
+
+    testWidgets(
+      'keeps dialog open and shows validation error on invalid destination',
+      (tester) async {
+        final result = await openAndRun(
+          tester,
+          label: null,
+          destination: '',
+          interact: () async {
+            await selectMode(tester, 'Email');
+            await tester.enterText(
+              find.byKey(const ValueKey('atelier-link-destination')),
+              'user?bcc=evil@example.com',
+            );
+            await tester.tap(find.byKey(const ValueKey('atelier-link-save')));
+            await tester.pumpAndSettle();
+            expect(find.text('Enter a valid email address.'), findsOneWidget);
+            expect(
+              find.byKey(const ValueKey('atelier-link-save')),
+              findsOneWidget,
+            );
+            await tester.tap(find.text('Cancel'));
+            await tester.pumpAndSettle();
+          },
+        );
+        expect(result, isNull);
+      },
+    );
   });
 }

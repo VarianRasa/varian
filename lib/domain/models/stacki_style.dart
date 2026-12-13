@@ -1096,7 +1096,10 @@ class StackiSettingsAttributes {
       if (at <= 0 || at != email.lastIndexOf('@')) return null;
       final local = email.substring(0, at);
       final domain = email.substring(at + 1);
-      if (!RegExp(r"^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+$").hasMatch(local)) {
+      if (!RegExp(r'^[A-Za-z0-9._+-]+$').hasMatch(local) ||
+          local.startsWith('.') ||
+          local.endsWith('.') ||
+          local.contains('..')) {
         return null;
       }
       if (domain.isEmpty || !domain.contains('.')) return null;
@@ -1112,7 +1115,7 @@ class StackiSettingsAttributes {
     }
     if (lower.startsWith('tel:')) {
       final phone = value.substring('tel:'.length);
-      if (!RegExp(r'^\+?[0-9][0-9().\-]{2,23}$').hasMatch(phone)) {
+      if (!RegExp(r'^\+?[0-9(][0-9().\-]{2,23}$').hasMatch(phone)) {
         return null;
       }
       final digits = phone.replaceAll(RegExp(r'[^0-9]'), '');

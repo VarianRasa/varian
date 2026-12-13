@@ -147,6 +147,34 @@ void main() {
     },
   );
 
+  test(
+    'HTML codegen does not duplicate target or rel when linkOpenInNewTab is true',
+    () {
+      final linkWithCustomAttrs = _frameNode(
+        id: 'dedup-link',
+        style: const StackiStyle(
+          settingsAttributes: StackiSettingsAttributes(
+            tag: 'a',
+            linkDestination: 'https://example.org/safe',
+            linkOpenInNewTab: true,
+            attributes: [
+              MapEntry('target', '_self'),
+              MapEntry('rel', 'nofollow'),
+              MapEntry('data-cta', 'primary'),
+            ],
+          ),
+        ),
+      );
+      final html = DevFrameworkCodegen.generateAtelierPageHtmlCss(
+        nodes: [linkWithCustomAttrs],
+      );
+      expect('target='.allMatches(html).length, 1);
+      expect('rel='.allMatches(html).length, 1);
+      expect(html, contains('target="_blank" rel="noopener noreferrer"'));
+      expect(html, contains('data-cta="primary"'));
+    },
+  );
+
   test('local collection exports one escaped list item per row', () {
     final list = CanvasNode(
       id: 'posts',
