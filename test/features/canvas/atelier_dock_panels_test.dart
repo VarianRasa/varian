@@ -14,6 +14,7 @@ import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/domain/models/prototype_interaction.dart';
 import 'package:varian/domain/models/stacki_style.dart';
+import 'package:varian/features/assets/presentation/asset_library_catalog_card.dart';
 import 'package:varian/features/canvas/domain/canvas_navigation.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_services.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_surface.dart';
@@ -2116,6 +2117,90 @@ void main() {
         await tester.pumpAndSettle();
       }
       expect(container.read(documentNodesProvider).length, expectedCount);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Library catalog asset drag drops onto canvas; Inspect disables Draggable and vetoes drop',
+    (tester) async {
+      final container = await pumpSurface(tester, nodes: const []);
+
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('atelier-dock-assets')),
+      );
+      await tester.tap(find.byKey(const ValueKey('atelier-dock-assets')));
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const ValueKey('atelier-assets-tab-library')),
+      );
+      await tester.pumpAndSettle();
+
+      final cards = find.byType(AssetLibraryCatalogCard);
+      expect(cards, findsWidgets);
+      final firstCard = cards.first;
+      expect(
+        find.ancestor(
+          of: firstCard,
+          matching: find.byType(Draggable<AtelierDragPayload>),
+        ),
+        findsOneWidget,
+      );
+
+      final before = container.read(documentNodesProvider).length;
+      final start = tester.getTopLeft(firstCard) + const Offset(40, 40);
+      final canvas = find.byKey(const ValueKey('canvas-pointer-surface'));
+      final dropPoint = tester.getRect(canvas).center + const Offset(100, 60);
+
+      final drag = await tester.startGesture(start);
+      await tester.pump(const Duration(milliseconds: 100));
+      for (var i = 1; i <= 8; i++) {
+        await drag.moveTo(
+          Offset.lerp(start, dropPoint, i / 8)!,
+          timeStamp: Duration(milliseconds: 100 + i * 40),
+        );
+        await tester.pump(const Duration(milliseconds: 40));
+      }
+      await drag.up();
+      await tester.pumpAndSettle();
+
+      final afterNodes = container.read(documentNodesProvider);
+      expect(afterNodes.length, before + 1);
+      final spawned = afterNodes.last;
+      expect(container.read(selectionProvider), {spawned.id});
+
+      // Under Inspect: Library cards are plain (no Draggable) and drops veto.
+      container.read(stackiInteractModeProvider.notifier).state = false;
+      container.read(atelierPanelProvider.notifier).state = AtelierPanel.assets;
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('atelier-assets-tab-library')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.ancestor(
+          of: find.byType(AssetLibraryCatalogCard).first,
+          matching: find.byType(Draggable<AtelierDragPayload>),
+        ),
+        findsNothing,
+      );
+
+      final dragTarget = tester.widget<DragTarget<Object>>(
+        find.byType(DragTarget<Object>).first,
+      );
+      dragTarget.onAcceptWithDetails?.call(
+        DragTargetDetails<Object>(
+          data: const AtelierDragPayload.asset(
+            'bundled:shape-rectangle',
+            fromDocument: false,
+          ),
+          offset: dropPoint,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(container.read(documentNodesProvider).length, before + 1);
       expect(tester.takeException(), isNull);
     },
   );

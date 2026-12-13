@@ -804,8 +804,14 @@ struct ${componentName}View: View {
   static final RegExp _safeAttrNamePattern = RegExp(
     r'^[A-Za-z][A-Za-z0-9_-]*$',
   );
-  static final RegExp _simpleClassSelectorPattern = RegExp(
-    r'^\.([A-Za-z_][A-Za-z0-9_-]*)$',
+  static final RegExp _compoundSelectorPattern = RegExp(
+    r'^(?:(?:#[A-Za-z][A-Za-z0-9_-]*)|(?:\.[A-Za-z_][A-Za-z0-9_-]*))+$',
+  );
+  static final RegExp _compoundIdTokenPattern = RegExp(
+    r'#([A-Za-z][A-Za-z0-9_-]*)',
+  );
+  static final RegExp _compoundClassTokenPattern = RegExp(
+    r'\.([A-Za-z_][A-Za-z0-9_-]*)',
   );
   static final RegExp _cssVarKeyPattern = RegExp(r'^--[A-Za-z0-9_-]+$');
 
@@ -1108,6 +1114,10 @@ struct ${componentName}View: View {
     final attrs = style.settingsAttributes;
     final parts = <String>[];
 
+    final selector = style.selectorCss?.trim();
+    final isCompoundSelector =
+        selector != null && _compoundSelectorPattern.hasMatch(selector);
+
     var resolvedId = _sanitizeHtmlId(attrs.htmlId);
     if (resolvedId.isEmpty) {
       for (final entry in attrs.attributes) {
@@ -1115,6 +1125,12 @@ struct ${componentName}View: View {
           resolvedId = _sanitizeHtmlId(entry.value);
           if (resolvedId.isNotEmpty) break;
         }
+      }
+    }
+    if (resolvedId.isEmpty && isCompoundSelector) {
+      final idMatch = _compoundIdTokenPattern.firstMatch(selector);
+      if (idMatch != null) {
+        resolvedId = _sanitizeHtmlId(idMatch.group(1)!);
       }
     }
     if (resolvedId.isNotEmpty) {
@@ -1132,10 +1148,8 @@ struct ${componentName}View: View {
     for (final token in attrs.cssClass.split(RegExp(r'\s+'))) {
       addClass(token);
     }
-    final selector = style.selectorCss?.trim();
-    if (selector != null) {
-      final match = _simpleClassSelectorPattern.firstMatch(selector);
-      if (match != null) {
+    if (isCompoundSelector) {
+      for (final match in _compoundClassTokenPattern.allMatches(selector)) {
         addClass(match.group(1)!);
       }
     }

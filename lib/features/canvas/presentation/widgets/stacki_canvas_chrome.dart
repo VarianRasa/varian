@@ -1338,34 +1338,44 @@ class _StackiNavigatorPanelState extends ConsumerState<StackiNavigatorPanel> {
                     ),
                   ),
                 ),
-                Opacity(
-                  opacity: showLock ? 1.0 : 0.0,
-                  child: Semantics(
-                    button: true,
-                    enabled: widget.canEdit,
-                    label: node.locked ? 'Unlock element' : 'Lock element',
-                    child: Tooltip(
-                      message: node.locked ? 'Unlock element' : 'Lock element',
-                      child: InkWell(
-                        key: ValueKey('stacki-navigator-lock-${node.id}'),
-                        borderRadius: BorderRadius.circular(AppRadius.control),
-                        onTap: widget.canEdit
-                            ? () => _toggleLocked(node)
-                            : null,
-                        child: SizedBox(
-                          width: 22,
-                          height: 24,
-                          child: Center(
-                            child: Icon(
-                              node.locked
-                                  ? LucideIcons.lock
-                                  : LucideIcons.lockOpen,
-                              size: AppIconSize.small,
-                              color: !widget.canEdit
-                                  ? tokens.textMuted.withValues(alpha: 0.35)
-                                  : node.locked
-                                  ? tokens.accent
-                                  : tokens.textMuted,
+                IgnorePointer(
+                  ignoring: !showLock,
+                  child: ExcludeSemantics(
+                    excluding: !showLock,
+                    child: Opacity(
+                      opacity: showLock ? 1.0 : 0.0,
+                      child: Semantics(
+                        button: true,
+                        enabled: widget.canEdit,
+                        label: node.locked ? 'Unlock element' : 'Lock element',
+                        child: Tooltip(
+                          message: node.locked
+                              ? 'Unlock element'
+                              : 'Lock element',
+                          child: InkWell(
+                            key: ValueKey('stacki-navigator-lock-${node.id}'),
+                            borderRadius: BorderRadius.circular(
+                              AppRadius.control,
+                            ),
+                            onTap: widget.canEdit
+                                ? () => _toggleLocked(node)
+                                : null,
+                            child: SizedBox(
+                              width: 22,
+                              height: 24,
+                              child: Center(
+                                child: Icon(
+                                  node.locked
+                                      ? LucideIcons.lock
+                                      : LucideIcons.lockOpen,
+                                  size: AppIconSize.small,
+                                  color: !widget.canEdit
+                                      ? tokens.textMuted.withValues(alpha: 0.35)
+                                      : node.locked
+                                      ? tokens.accent
+                                      : tokens.textMuted,
+                                ),
+                              ),
                             ),
                           ),
                         ),

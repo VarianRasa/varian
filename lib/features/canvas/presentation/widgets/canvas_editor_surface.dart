@@ -1952,7 +1952,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
     nodesNotifier.beginTransaction(name: 'Duplicate page');
     try {
-      nodesNotifier.setActivePageId(newPageId);
       if (sourceNodes.isNotEmpty) {
         final idMap = <String, String>{
           for (final node in sourceNodes) node.id: uuid.v4(),
@@ -2007,6 +2006,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       rethrow;
     }
 
+    nodesNotifier.setActivePageId(newPageId);
     _commitCanvasNavigation(
       _navigationState.copyWith(
         pages: [..._navigationState.pages, duplicatedPage],
@@ -4642,9 +4642,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               unawaited(_openPageSettingsDialog(pageId));
             }
           : null,
-      onOpenVariables: !_collaborationReadOnly && !_stackiInspectBlocksMutation
+      onOpenVariables: _canMutateCanvas && !_stackiInspectBlocksMutation
           ? () {
-              if (_collaborationReadOnly || _stackiInspectBlocksMutation) {
+              if (!_canMutateCanvas || _stackiInspectBlocksMutation) {
                 return;
               }
               _openDesignTokenManager();
@@ -6692,11 +6692,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   static Color? _opaqueSurfaceColorFor(CanvasNode node, StackiStyle style) {
     final cssBg = style.backgroundColor;
-    if (cssBg != null && cssBg.a > 0.1) return cssBg;
+    if (cssBg != null && cssBg.a >= 0.5) return cssBg;
     final payload = node.payload;
     if (payload is FramePayload) {
       for (final fill in payload.effectiveFills.reversed) {
-        if (fill.visible && fill.opacity > 0.1 && fill.color.a > 0.1) {
+        if (fill.visible && fill.opacity >= 0.5 && fill.color.a >= 0.5) {
           return fill.color;
         }
       }

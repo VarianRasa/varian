@@ -18,6 +18,7 @@ class AssetLibraryCatalogPanel extends StatelessWidget {
   final VoidCallback Function(AssetLibraryItem item) onFavorite;
   final VoidCallback Function(AssetLibraryItem item) onEdit;
   final VoidCallback onLoadMore;
+  final Widget Function(AssetLibraryItem item, Widget card)? itemWrapper;
 
   const AssetLibraryCatalogPanel({
     required this.items,
@@ -31,6 +32,7 @@ class AssetLibraryCatalogPanel extends StatelessWidget {
     required this.onFavorite,
     required this.onEdit,
     required this.onLoadMore,
+    this.itemWrapper,
     super.key,
   });
 
@@ -132,13 +134,14 @@ class AssetLibraryCatalogPanel extends StatelessWidget {
                 ),
                 itemBuilder: (context, index) {
                   final item = items[index];
-                  return AssetLibraryCatalogCard(
+                  final card = AssetLibraryCatalogCard(
                     item: item,
                     canInsert: canInsert && item.isInsertable,
                     onInsert: () => onInsert(item),
                     onFavorite: onFavorite(item),
                     onEdit: onEdit(item),
                   );
+                  return itemWrapper != null ? itemWrapper!(item, card) : card;
                 },
               );
             },

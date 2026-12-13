@@ -1575,40 +1575,10 @@ class _AtelierAssetsPanelState extends ConsumerState<AtelierAssetsPanel> {
           else
             Draggable<AtelierDragPayload>(
               data: AtelierDragPayload.asset(asset.id, fromDocument: true),
-              feedback: Material(
-                color: tokens.panel,
-                elevation: 6,
-                borderRadius: BorderRadius.circular(tokens.controlRadius),
-                child: Container(
-                  constraints: const BoxConstraints(maxWidth: 220),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.md,
-                    vertical: AppSpacing.sm,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        _iconForDocumentKind(asset.kind),
-                        size: AppIconSize.regular,
-                        color: tokens.accent,
-                      ),
-                      const SizedBox(width: AppSpacing.sm),
-                      Flexible(
-                        child: Text(
-                          asset.name,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: tokens.text,
-                            fontSize: AppTypography.bodySmallSize,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
+              feedback: _assetDragFeedback(
+                tokens,
+                _iconForDocumentKind(asset.kind),
+                asset.name,
               ),
               childWhenDragging: Opacity(
                 opacity: 0.4,
@@ -1631,7 +1601,42 @@ class _AtelierAssetsPanelState extends ConsumerState<AtelierAssetsPanel> {
     );
   }
 
+  Widget _assetDragFeedback(AppTokens tokens, IconData icon, String label) {
+    return Material(
+      color: tokens.panel,
+      elevation: 6,
+      borderRadius: BorderRadius.circular(tokens.controlRadius),
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 220),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.md,
+          vertical: AppSpacing.sm,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: AppIconSize.regular, color: tokens.accent),
+            const SizedBox(width: AppSpacing.sm),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: tokens.text,
+                  fontSize: AppTypography.bodySmallSize,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildLibraryTab(BuildContext context) {
+    final tokens = context.appTokens;
     return AssetLibraryCatalogPanel(
       items: _catalogItems,
       actions: Column(
@@ -1701,6 +1706,19 @@ class _AtelierAssetsPanelState extends ConsumerState<AtelierAssetsPanel> {
       onEdit: (item) =>
           () => _editCatalogItem(item),
       onLoadMore: () => _loadCatalog(append: true),
+      itemWrapper: (item, card) {
+        if (widget.readOnly || !item.isInsertable) return card;
+        return Draggable<AtelierDragPayload>(
+          data: AtelierDragPayload.asset(item.id, fromDocument: false),
+          feedback: _assetDragFeedback(
+            tokens,
+            _iconForLibraryKind(item.kind),
+            item.name,
+          ),
+          childWhenDragging: Opacity(opacity: 0.4, child: card),
+          child: card,
+        );
+      },
     );
   }
 
@@ -1716,6 +1734,18 @@ class _AtelierAssetsPanelState extends ConsumerState<AtelierAssetsPanel> {
     }
     return null;
   }
+
+  static IconData _iconForLibraryKind(AssetLibraryItemKind kind) =>
+      switch (kind) {
+        AssetLibraryItemKind.image => LucideIcons.image,
+        AssetLibraryItemKind.graphic => LucideIcons.shapes,
+        AssetLibraryItemKind.icon => LucideIcons.sparkles,
+        AssetLibraryItemKind.illustration => LucideIcons.palette,
+        AssetLibraryItemKind.video => LucideIcons.video,
+        AssetLibraryItemKind.audio => LucideIcons.audioLines,
+        AssetLibraryItemKind.model3d => LucideIcons.box,
+        AssetLibraryItemKind.file => LucideIcons.fileText,
+      };
 
   static IconData _iconForDocumentKind(DocumentAssetKind kind) =>
       switch (kind) {
@@ -2061,16 +2091,13 @@ class _AtelierCodeAttributesPanelState
               child: Row(
                 children: [
                   Expanded(
-                    child: Padding(
-                      padding: EdgeInsets.zero,
-                      child: Text(
-                        'GENERATED HTML & CSS',
-                        style: TextStyle(
-                          color: tokens.textMuted,
-                          fontSize: AppTypography.metadataSize,
-                          fontWeight: FontWeight.w600,
-                          letterSpacing: AppTypography.menuSectionTracking,
-                        ),
+                    child: Text(
+                      'GENERATED HTML & CSS',
+                      style: TextStyle(
+                        color: tokens.textMuted,
+                        fontSize: AppTypography.metadataSize,
+                        fontWeight: FontWeight.w600,
+                        letterSpacing: AppTypography.menuSectionTracking,
                       ),
                     ),
                   ),

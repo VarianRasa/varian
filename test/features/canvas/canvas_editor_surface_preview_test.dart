@@ -1740,10 +1740,45 @@ void main() {
         findsOneWidget,
       );
 
-      // Lock toggle locks node and renders lock icon.
-      await tester.tap(
-        find.byKey(const ValueKey('stacki-navigator-lock-p1-child')),
+      // Hidden lock button on unselected row ignores pointer events and semantics.
+      final lockButtonFinder = find.byKey(
+        const ValueKey('stacki-navigator-lock-p1-child'),
       );
+      final lockIgnorePointer = tester.widget<IgnorePointer>(
+        find
+            .ancestor(
+              of: lockButtonFinder,
+              matching: find.byType(IgnorePointer),
+            )
+            .first,
+      );
+      final lockExcludeSemantics = tester.widget<ExcludeSemantics>(
+        find
+            .ancestor(
+              of: lockButtonFinder,
+              matching: find.byType(ExcludeSemantics),
+            )
+            .first,
+      );
+      expect(lockIgnorePointer.ignoring, isTrue);
+      expect(lockExcludeSemantics.excluding, isTrue);
+
+      await tester.tap(lockButtonFinder, warnIfMissed: false);
+      await tester.pumpAndSettle();
+      expect(
+        container
+            .read(documentNodesProvider)
+            .firstWhere((n) => n.id == 'p1-child')
+            .locked,
+        isFalse,
+      );
+
+      // Selecting the row reveals the lock toggle so tapping it locks the node.
+      await tester.tap(
+        find.byKey(const ValueKey('stacki-navigator-row-p1-child')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(lockButtonFinder);
       await tester.pumpAndSettle();
       expect(
         container
@@ -1860,6 +1895,10 @@ void main() {
       await tester.tap(
         find.byKey(const ValueKey('stacki-navigator-vis-nav-veto-frame')),
       );
+      await tester.tap(
+        find.byKey(const ValueKey('stacki-navigator-row-nav-veto-frame')),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(
         find.byKey(const ValueKey('stacki-navigator-lock-nav-veto-frame')),
       );

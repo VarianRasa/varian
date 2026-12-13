@@ -481,6 +481,55 @@ void main() {
         expect(atelierHtml, contains('display: grid;'));
       },
     );
+
+    test(
+      'emits all compound class tokens for .card.featured and id for #hero selectorCss',
+      () {
+        final featuredCard = _frameNode(
+          id: 'card-featured',
+          style: const StackiStyle(
+            selectorCss: '.card.featured',
+            display: StackiDisplay.flex,
+            paddingTop: 16,
+          ),
+        );
+        final heroSection = _frameNode(
+          id: 'hero-banner',
+          style: const StackiStyle(
+            selectorCss: '#hero',
+            display: StackiDisplay.block,
+            paddingTop: 32,
+          ),
+        );
+        final explicitIdSection = _frameNode(
+          id: 'explicit-id',
+          style: const StackiStyle(
+            selectorCss: '#fallback-id',
+            display: StackiDisplay.block,
+            settingsAttributes: StackiSettingsAttributes(htmlId: 'primary-id'),
+          ),
+        );
+
+        final output = DevFrameworkCodegen.generateAtelierPageHtmlCss(
+          nodes: [featuredCard, heroSection, explicitIdSection],
+        );
+
+        expect(
+          output,
+          contains('<div class="card featured el-card-featured"></div>'),
+        );
+        expect(output, contains('.card.featured {\n'));
+        expect(
+          output,
+          contains('<div id="hero" class="el-hero-banner"></div>'),
+        );
+        expect(output, contains('#hero {\n'));
+        expect(
+          output,
+          contains('<div id="primary-id" class="el-explicit-id"></div>'),
+        );
+      },
+    );
   });
 
   group('AtelierCodeAttributesPanel live HTML & CSS viewer', () {
