@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/design_tokens.dart';
 import 'package:varian/domain/models/node.dart';
@@ -1149,24 +1150,21 @@ void main() {
       scrollable: find.byType(Scrollable).first,
     );
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('stacki-selector-chips')), findsWidgets);
-    final chip = find.widgetWithText(Chip, '.hero-card');
-    expect(chip, findsWidgets);
-    await tester.ensureVisible(chip.first);
-    await tester.pumpAndSettle();
-    // The chip's delete affordance lives somewhere in its subtree;
-    // tap the icon widget wherever the Chip implementation puts it,
-    // falling back to the chip's trailing edge on the right.
-    final deleteIcon = find.descendant(
-      of: chip.first,
-      matching: find.byType(Icon),
+    final chipsWrap = find.byKey(const ValueKey('stacki-selector-chips'));
+    expect(chipsWrap, findsWidgets);
+    final chipText = find.descendant(
+      of: chipsWrap.first,
+      matching: find.text('.hero-card'),
     );
-    if (deleteIcon.evaluate().isNotEmpty) {
-      await tester.tap(deleteIcon.first);
-    } else {
-      final chipRect = tester.getRect(chip.first);
-      await tester.tapAt(chipRect.centerRight - const Offset(10, 0));
-    }
+    expect(chipText, findsOneWidget);
+    await tester.ensureVisible(chipText);
+    await tester.pumpAndSettle();
+    final deleteIcon = find.descendant(
+      of: chipsWrap.first,
+      matching: find.byIcon(LucideIcons.x),
+    );
+    expect(deleteIcon, findsOneWidget);
+    await tester.tap(deleteIcon);
     await tester.pumpAndSettle();
 
     final apply = find.byKey(const ValueKey('stacki2-review-apply'));
@@ -1374,7 +1372,7 @@ void main() {
     await tester.pumpAndSettle();
     final flexGlyph = find.descendant(
       of: displayRow,
-      matching: find.byIcon(Icons.view_week_outlined),
+      matching: find.byIcon(LucideIcons.columns2),
     );
     expect(flexGlyph, findsOneWidget);
     await tester.tap(flexGlyph);
@@ -2053,6 +2051,53 @@ void main() {
         findsOneWidget,
       );
       expect(find.byKey(const ValueKey('stacki-stroke-width')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Inspector header shows node name and tag, and Per-corner radius disclosure expands and edits',
+    (tester) async {
+      final node = _frameNode();
+      final container = _container(node);
+      await tester.pumpWidget(_app(container, node));
+      await tester.pumpAndSettle();
+
+      // Header displays node name, icon, and type/tag badge above tabs.
+      expect(find.text('Hero'), findsWidgets);
+      expect(find.widgetWithText(UiBadge, 'frame'), findsOneWidget);
+      expect(find.byIcon(LucideIcons.frame), findsOneWidget);
+
+      // Per-corner radius rows start collapsed until expanded.
+      expect(find.byKey(const ValueKey('stacki-radius-tl')), findsNothing);
+      final radiusDisc = find.byKey(
+        const ValueKey('stacki-disclosure-Per-corner radius'),
+      );
+      await tester.scrollUntilVisible(
+        radiusDisc,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.tap(radiusDisc);
+      await tester.pumpAndSettle();
+
+      final tlField = find.byKey(const ValueKey('stacki-radius-tl'));
+      expect(tlField, findsOneWidget);
+      await tester.ensureVisible(tlField);
+      await tester.pumpAndSettle();
+      await tester.enterText(tlField, '12');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      final apply = find.byKey(const ValueKey('stacki2-review-apply'));
+      expect(apply, findsOneWidget);
+      await tester.ensureVisible(apply);
+      await tester.pumpAndSettle();
+      await tester.tap(apply);
+      await tester.pumpAndSettle();
+
+      final stored = container.read(documentNodesProvider).single;
+      expect(stored.payload.effectiveStackiStyle.borderRadiusTopLeft, 12);
       expect(tester.takeException(), isNull);
     },
   );

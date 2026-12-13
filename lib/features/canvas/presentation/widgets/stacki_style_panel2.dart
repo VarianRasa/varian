@@ -372,19 +372,16 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
     }
 
     if (node == null) {
-      return Container(
-        decoration: BoxDecoration(
-          color: tokens.panelElevated,
-          borderRadius: BorderRadius.circular(tokens.panelRadius),
-          border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
-        ),
+      return UiSurface(
         padding: const EdgeInsets.all(AppSpacing.xl),
-        child: Text(
-          CreativeStudioLocalizations.of(context).stackiSelectNodeHint,
-          style: AppTypography.bodySmall(
-            context,
-            color: tokens.textMuted,
-          ).copyWith(height: AppTypography.bodySmallLineHeight),
+        child: Center(
+          child: UiEmptyState(
+            icon: LucideIcons.mousePointerClick,
+            title: 'NO ELEMENT SELECTED',
+            message: CreativeStudioLocalizations.of(
+              context,
+            ).stackiSelectNodeHint,
+          ),
         ),
       );
     }
@@ -428,12 +425,13 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          _InspectorHeader(node: node, style: style),
           Padding(
             padding: const EdgeInsets.fromLTRB(
               AppSpacing.md,
-              AppSpacing.md,
-              AppSpacing.md,
               0,
+              AppSpacing.md,
+              AppSpacing.sm,
             ),
             child: UiTabs(
               key: const ValueKey('stacki-panel-tabs'),
@@ -471,6 +469,7 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
               ],
             ),
           ),
+          Container(height: AppBorder.thin, color: tokens.panelBorder),
           Expanded(
             child: SingleChildScrollView(
               controller: _scrollController,
@@ -480,7 +479,7 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
                 children: [
                   body,
                   if (pendingPlan != null) ...[
-                    const SizedBox(height: AppSpacing.lg),
+                    const _SectionDivider(),
                     _ReviewSection(
                       plan: pendingPlan,
                       rejection: _rejection,
@@ -587,7 +586,7 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
               : () =>
                     update?.call(baseStyle.withContextOverride(context, null)),
         ),
-        const SizedBox(height: AppSpacing.lg),
+        const _SectionDivider(),
         KeyedSubtree(
           key: _sectionKeys['Base'],
           child: _BaseSection(
@@ -599,7 +598,7 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
             onOpenVariables: widget.onOpenVariables,
           ),
         ),
-        const SizedBox(height: AppSpacing.lg),
+        const _SectionDivider(),
         KeyedSubtree(
           key: _sectionKeys['CSS Code'],
           child: _CssCodeSection(
@@ -608,7 +607,7 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
             update: scopedUpdate,
           ),
         ),
-        const SizedBox(height: AppSpacing.lg),
+        const _SectionDivider(),
         KeyedSubtree(
           key: _sectionKeys['Flex/Grid Child'],
           child: _FlexGridChildSection(
@@ -617,7 +616,7 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
             update: scopedUpdate,
           ),
         ),
-        const SizedBox(height: AppSpacing.lg),
+        const _SectionDivider(),
         KeyedSubtree(
           key: _sectionKeys['Layout'],
           child: _LayoutSection(
@@ -627,9 +626,9 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
             node: node,
           ),
         ),
-        const SizedBox(height: AppSpacing.lg),
+        const _SectionDivider(),
         StackiSpacingDiagram(style: scopedStyle, onUpdate: scopedUpdate),
-        const SizedBox(height: AppSpacing.lg),
+        const _SectionDivider(),
         KeyedSubtree(
           key: _sectionKeys['Size'],
           child: _SizeSection(
@@ -641,7 +640,7 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
             connectFor: connectFor,
           ),
         ),
-        const SizedBox(height: AppSpacing.lg),
+        const _SectionDivider(),
         KeyedSubtree(
           key: _sectionKeys['Position'],
           child: _PositionSection(
@@ -653,7 +652,7 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
             connectFor: connectFor,
           ),
         ),
-        const SizedBox(height: AppSpacing.lg),
+        const _SectionDivider(),
         KeyedSubtree(
           key: _sectionKeys['Typography'],
           child: _TypographySection(
@@ -667,7 +666,7 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
             connectFor: connectFor,
           ),
         ),
-        const SizedBox(height: AppSpacing.lg),
+        const _SectionDivider(),
         KeyedSubtree(
           key: _sectionKeys['Backgrounds'],
           child: _BackgroundsSection(
@@ -676,7 +675,7 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
             update: scopedUpdate,
           ),
         ),
-        const SizedBox(height: AppSpacing.lg),
+        const _SectionDivider(),
         KeyedSubtree(
           key: _sectionKeys['Borders'],
           child: _BordersSection(
@@ -688,7 +687,7 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
             connectFor: connectFor,
           ),
         ),
-        const SizedBox(height: AppSpacing.lg),
+        const _SectionDivider(),
         KeyedSubtree(
           key: _sectionKeys['Effects'],
           child: _EffectsSection(
@@ -697,7 +696,7 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
             update: scopedUpdate,
           ),
         ),
-        const SizedBox(height: AppSpacing.lg),
+        const _SectionDivider(),
         KeyedSubtree(
           key: _sectionKeys['Other'],
           child: _OtherPropertiesSection(
@@ -1071,13 +1070,14 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
             // Batch 11: Attributes + Comment stay visible for Body too
             // (Webflow's Body Settings = Custom attributes only, plus
             // our existing Comment row).
+            if (!isBodyTag) const _SectionDivider(),
             _AttributesList(
               attrs: attrs,
               onChanged: update == null ? null : su,
             ),
             _CommentRow(attrs: attrs, onChanged: update == null ? null : su),
             if (!isBodyTag) ...[
-              const SizedBox(height: AppSpacing.md),
+              const _SectionDivider(),
               Text(
                 'ADVANCED',
                 style: TextStyle(
@@ -1153,55 +1153,52 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        UiCard(
-          padding: const EdgeInsets.all(AppSpacing.md),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Container(
-                width: AppControlSize.compact,
-                height: AppControlSize.compact,
-                decoration: BoxDecoration(
-                  color: tokens.accentSoft,
-                  borderRadius: BorderRadius.circular(AppRadius.control),
-                ),
-                alignment: Alignment.center,
-                child: Icon(
-                  LucideIcons.zap,
-                  size: AppIconSize.regular,
-                  color: tokens.accent,
-                ),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: 28,
+              height: 28,
+              decoration: BoxDecoration(
+                color: tokens.accentSoft,
+                borderRadius: BorderRadius.circular(AppRadius.control),
               ),
-              const SizedBox(width: AppSpacing.sm),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Add interactive triggers',
-                      style: TextStyle(
-                        color: tokens.text,
-                        fontSize: AppTypography.labelSize,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: AppSpacing.xxs),
-                    Text(
-                      'Configure tap, hover, press, and drag behaviors on this element.',
-                      style: TextStyle(
-                        color: tokens.textMuted,
-                        fontSize: AppTypography.metadataSize,
-                        height: 1.35,
-                      ),
-                    ),
-                  ],
-                ),
+              alignment: Alignment.center,
+              child: Icon(
+                LucideIcons.zap,
+                size: AppIconSize.compact,
+                color: tokens.accent,
               ),
-            ],
-          ),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Add interactive triggers',
+                    style: TextStyle(
+                      color: tokens.text,
+                      fontSize: AppTypography.labelSize,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.xxs),
+                  Text(
+                    'Configure tap, hover, press, and drag behaviors on this element.',
+                    style: TextStyle(
+                      color: tokens.textMuted,
+                      fontSize: AppTypography.metadataSize,
+                      height: 1.35,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
         if (interactions.isNotEmpty) ...[
-          const SizedBox(height: AppSpacing.lg),
+          const _SectionDivider(),
           StackiSectionShell(
             heading: 'Configured (${interactions.length})',
             children: [
@@ -1213,7 +1210,7 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
             ],
           ),
         ],
-        const SizedBox(height: AppSpacing.lg),
+        const _SectionDivider(),
         StackiSectionShell(
           heading: 'Trigger on…',
           children: [
@@ -1227,7 +1224,7 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
               ),
           ],
         ),
-        const SizedBox(height: AppSpacing.md),
+        const SizedBox(height: AppSpacing.lg),
         UiButton(
           key: const ValueKey('stacki-interactions-edit'),
           variant: UiButtonVariant.secondary,
@@ -1351,37 +1348,39 @@ class _SettingsVisibilityToggle extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
-    return Container(
-      key: const ValueKey('stacki-settings-visibility'),
-      width: 148,
-      padding: const EdgeInsets.all(AppSpacing.xxs),
-      decoration: BoxDecoration(
-        color: tokens.panel,
-        borderRadius: BorderRadius.circular(tokens.controlRadius),
-        border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
-      ),
-      child: Row(
-        children: [
-          Expanded(
-            child: _VisibilitySegment(
-              key: const ValueKey('stacki-settings-vis-visible'),
-              label: 'Visible',
-              selected: visible,
-              enabled: enabled,
-              onTap: enabled && !visible ? () => onChanged(true) : null,
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minWidth: 132, maxWidth: 168),
+      child: Container(
+        key: const ValueKey('stacki-settings-visibility'),
+        padding: const EdgeInsets.all(AppSpacing.xxs),
+        decoration: BoxDecoration(
+          color: tokens.panel,
+          borderRadius: BorderRadius.circular(tokens.controlRadius),
+          border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: _VisibilitySegment(
+                key: const ValueKey('stacki-settings-vis-visible'),
+                label: 'Visible',
+                selected: visible,
+                enabled: enabled,
+                onTap: enabled && !visible ? () => onChanged(true) : null,
+              ),
             ),
-          ),
-          const SizedBox(width: AppSpacing.xxs),
-          Expanded(
-            child: _VisibilitySegment(
-              key: const ValueKey('stacki-settings-vis-hidden'),
-              label: 'Hidden',
-              selected: !visible,
-              enabled: enabled,
-              onTap: enabled && visible ? () => onChanged(false) : null,
+            const SizedBox(width: AppSpacing.xxs),
+            Expanded(
+              child: _VisibilitySegment(
+                key: const ValueKey('stacki-settings-vis-hidden'),
+                label: 'Hidden',
+                selected: !visible,
+                enabled: enabled,
+                onTap: enabled && visible ? () => onChanged(false) : null,
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -1419,10 +1418,13 @@ class _VisibilitySegment extends StatelessWidget {
           alignment: Alignment.center,
           padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
           decoration: BoxDecoration(
-            color: selected ? tokens.accentSoft : Colors.transparent,
+            color: selected ? tokens.panelElevated : Colors.transparent,
             borderRadius: BorderRadius.circular(AppRadius.control - 2),
             border: selected
-                ? Border.all(color: tokens.accent, width: AppBorder.thin)
+                ? Border.all(
+                    color: tokens.accent.withValues(alpha: 0.5),
+                    width: AppBorder.thin,
+                  )
                 : null,
           ),
           child: Text(
@@ -1906,6 +1908,107 @@ class _SettingsAdvancedRow extends StatelessWidget {
   }
 }
 
+/// Compact inspector header (shadcn precision): element icon,
+/// display name, and semantic tag/type badge above the tab bar.
+class _InspectorHeader extends ConsumerWidget {
+  final CanvasNode node;
+  final StackiStyle style;
+
+  const _InspectorHeader({required this.node, required this.style});
+
+  static IconData _iconForNode(CanvasNode node, String tag) {
+    if (tag == 'body') return LucideIcons.layoutTemplate;
+    if (tag == 'header') return LucideIcons.panelTop;
+    if (tag == 'footer') return LucideIcons.panelBottom;
+    if (tag == 'nav') return LucideIcons.navigation;
+    if (tag == 'main' || tag == 'section') return LucideIcons.layoutGrid;
+    return switch (node.type) {
+      NodeType.frame => LucideIcons.frame,
+      NodeType.text => LucideIcons.type,
+      NodeType.image => LucideIcons.image,
+      NodeType.linkCard => LucideIcons.link,
+      NodeType.codeBlock => LucideIcons.code,
+      NodeType.component => LucideIcons.component,
+      NodeType.videoCard => LucideIcons.video,
+      NodeType.audioCard => LucideIcons.audioLines,
+      NodeType.mapCard => LucideIcons.mapPin,
+      NodeType.embed => LucideIcons.globe,
+      _ => LucideIcons.square,
+    };
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tokens = context.appTokens;
+    final tag = style.settingsAttributes.tag.trim().toLowerCase();
+    final rawName = node.name?.trim();
+    final title = (rawName != null && rawName.isNotEmpty)
+        ? rawName
+        : (tag.isNotEmpty ? _capitalizeTag(tag) : node.type.name);
+    final badgeLabel = tag.isNotEmpty ? '<$tag>' : node.type.name;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.md,
+        AppSpacing.md,
+        AppSpacing.md,
+        AppSpacing.sm,
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 24,
+            height: 24,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: tokens.panel,
+              borderRadius: BorderRadius.circular(AppRadius.control - 2),
+              border: Border.all(
+                color: tokens.panelBorder,
+                width: AppBorder.thin,
+              ),
+            ),
+            child: Icon(
+              _iconForNode(node, tag),
+              size: AppIconSize.small,
+              color: tokens.accent,
+            ),
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: tokens.text,
+                fontSize: AppTypography.bodySmallSize,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          const SizedBox(width: AppSpacing.xs),
+          UiBadge(badgeLabel, variant: UiBadgeVariant.outline),
+        ],
+      ),
+    );
+  }
+}
+
+/// Hairline separator between major inspector groups (DESIGN.md: 1px
+/// divider + generous vertical breathing room above the next heading).
+class _SectionDivider extends StatelessWidget {
+  const _SectionDivider();
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.lg),
+      child: Container(height: AppBorder.thin, color: tokens.panelBorder),
+    );
+  }
+}
+
 /// Base selector block (study §5.12.3): .class switch, Add-a-selector,
 /// Context bar (Stacki RE 1.4.30: context select + follow-canvas pin
 /// + pseudo-state selector). Edits under a non-base context write
@@ -2060,24 +2163,25 @@ class _ContextBar extends ConsumerWidget {
             Row(
               children: [
                 Expanded(
-                  child: Text(
+                  child: UiBadge(
                     hasOverride
-                        ? 'Editing ${_breakpointLabel(ref, effective.breakpoint)}${effective.pseudo.suffix} override'
-                        : 'Base values shown; edits save to this context',
-                    style: TextStyle(
-                      color: tokens.textMuted,
-                      fontSize: AppTypography.labelSize,
-                    ),
+                        ? 'Editing ${_breakpointLabel(ref, effective.breakpoint)}${effective.pseudo.suffix}'
+                        : 'Scope: ${_breakpointLabel(ref, effective.breakpoint)}${effective.pseudo.suffix}',
+                    variant: hasOverride
+                        ? UiBadgeVariant.secondary
+                        : UiBadgeVariant.outline,
                   ),
                 ),
-                if (hasOverride && onClearContext != null)
+                if (hasOverride && onClearContext != null) ...[
+                  const SizedBox(width: AppSpacing.xs),
                   UiButton(
                     key: const ValueKey('stacki-context-clear'),
                     variant: UiButtonVariant.ghost,
-                    size: UiButtonSize.sm,
+                    size: UiButtonSize.xs,
                     onPressed: onClearContext,
-                    child: const Text('Clear context'),
+                    child: const Text('Clear'),
                   ),
+                ],
               ],
             ),
           ],
@@ -2223,8 +2327,10 @@ class _BaseSection extends ConsumerWidget {
                   height: AppControlSize.minimumHitTarget,
                   alignment: Alignment.center,
                   child: Icon(
-                    selectorKept ? Icons.bookmark : Icons.bookmark_border,
-                    size: AppIconSize.regular,
+                    selectorKept
+                        ? LucideIcons.bookmarkCheck
+                        : LucideIcons.bookmark,
+                    size: AppIconSize.compact,
                     color: selectorKept ? tokens.accent : tokens.textMuted,
                   ),
                 ),
@@ -2244,10 +2350,8 @@ class _BaseSection extends ConsumerWidget {
                   height: AppControlSize.minimumHitTarget,
                   alignment: Alignment.center,
                   child: Icon(
-                    style.selectorPinned
-                        ? Icons.push_pin
-                        : Icons.push_pin_outlined,
-                    size: AppIconSize.regular,
+                    style.selectorPinned ? LucideIcons.pin : LucideIcons.pinOff,
+                    size: AppIconSize.compact,
                     color: style.selectorPinned
                         ? tokens.accent
                         : tokens.textMuted,
@@ -2287,19 +2391,63 @@ class _BaseSection extends ConsumerWidget {
           onChanged: (v) => upd((s) => s.copyWith(embedCss: v)),
         ),
         // Selector chips (batch 9): the active selector renders as a
-        // removable chip; hiding globals collapses the row.
+        // removable shadcn-style pill; hiding globals collapses the row.
         if (chips.isNotEmpty)
           Wrap(
             key: const ValueKey('stacki-selector-chips'),
-            spacing: AppSpacing.xxs,
-            runSpacing: AppSpacing.xxs,
+            spacing: AppSpacing.xs,
+            runSpacing: AppSpacing.xs,
             children: [
               for (final chip in chips)
-                Chip(
-                  label: Text(chip),
-                  deleteIcon: const Icon(LucideIcons.x, size: 14),
-                  onDeleted: () => upd(
-                    (s) => s.copyWith(selectorCss: null, selectorActive: false),
+                Container(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.sm,
+                    AppSpacing.xxs,
+                    AppSpacing.xs,
+                    AppSpacing.xxs,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.accentSoft,
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
+                    border: Border.all(
+                      color: tokens.accent.withValues(alpha: 0.4),
+                      width: AppBorder.thin,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        chip,
+                        style: TextStyle(
+                          color: tokens.text,
+                          fontSize: AppTypography.labelSize,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                      Semantics(
+                        button: true,
+                        label: 'Remove selector $chip',
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(AppRadius.pill),
+                          onTap: () => upd(
+                            (s) => s.copyWith(
+                              selectorCss: null,
+                              selectorActive: false,
+                            ),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.all(2),
+                            child: Icon(
+                              LucideIcons.x,
+                              size: AppIconSize.small,
+                              color: tokens.textMuted,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
             ],
@@ -2584,11 +2732,9 @@ class _FlexGridChildSection extends StatelessWidget {
             label: 'Sizing',
             value: style.flexChildSizing,
             icons: const {
-              StackiFlexSizingMode.shrinkIfNeeded:
-                  Icons.keyboard_double_arrow_down,
-              StackiFlexSizingMode.growIfPossible:
-                  Icons.keyboard_double_arrow_up,
-              StackiFlexSizingMode.dontShrinkOrGrow: Icons.block,
+              StackiFlexSizingMode.shrinkIfNeeded: LucideIcons.chevronsDown,
+              StackiFlexSizingMode.growIfPossible: LucideIcons.chevronsUp,
+              StackiFlexSizingMode.dontShrinkOrGrow: LucideIcons.ban,
             },
             labels: const {
               StackiFlexSizingMode.shrinkIfNeeded: 'Shrink if needed',
@@ -2661,12 +2807,12 @@ class _FlexGridChildSection extends StatelessWidget {
             label: 'Align self',
             value: style.alignSelf,
             icons: const {
-              StackiAlignSelfMode.auto: Icons.format_align_left,
-              StackiAlignSelfMode.start: Icons.vertical_align_top,
-              StackiAlignSelfMode.center: Icons.center_focus_weak,
-              StackiAlignSelfMode.end: Icons.vertical_align_bottom,
-              StackiAlignSelfMode.stretch: Icons.open_in_full,
-              StackiAlignSelfMode.baseline: Icons.format_align_justify,
+              StackiAlignSelfMode.auto: LucideIcons.alignLeft,
+              StackiAlignSelfMode.start: LucideIcons.arrowUpToLine,
+              StackiAlignSelfMode.center: LucideIcons.alignCenterVertical,
+              StackiAlignSelfMode.end: LucideIcons.arrowDownToLine,
+              StackiAlignSelfMode.stretch: LucideIcons.maximize2,
+              StackiAlignSelfMode.baseline: LucideIcons.alignJustify,
             },
             labels: const {
               StackiAlignSelfMode.auto: 'Auto',
@@ -2684,12 +2830,12 @@ class _FlexGridChildSection extends StatelessWidget {
             label: 'Justify self',
             value: style.justifySelf,
             icons: const {
-              StackiJustifySelfMode.auto: Icons.format_align_left,
-              StackiJustifySelfMode.start: Icons.format_align_left,
-              StackiJustifySelfMode.center: Icons.format_align_center,
-              StackiJustifySelfMode.end: Icons.format_align_right,
-              StackiJustifySelfMode.stretch: Icons.open_in_full,
-              StackiJustifySelfMode.baseline: Icons.format_align_justify,
+              StackiJustifySelfMode.auto: LucideIcons.alignLeft,
+              StackiJustifySelfMode.start: LucideIcons.alignLeft,
+              StackiJustifySelfMode.center: LucideIcons.alignCenter,
+              StackiJustifySelfMode.end: LucideIcons.alignRight,
+              StackiJustifySelfMode.stretch: LucideIcons.maximize2,
+              StackiJustifySelfMode.baseline: LucideIcons.alignJustify,
             },
             labels: const {
               StackiJustifySelfMode.auto: 'Auto',
@@ -2707,9 +2853,9 @@ class _FlexGridChildSection extends StatelessWidget {
             label: 'Order',
             value: style.order,
             icons: const {
-              StackiOrderMode.defaultOrder: Icons.format_list_numbered,
-              StackiOrderMode.first: Icons.first_page,
-              StackiOrderMode.last: Icons.last_page,
+              StackiOrderMode.defaultOrder: LucideIcons.listOrdered,
+              StackiOrderMode.first: LucideIcons.chevronFirst,
+              StackiOrderMode.last: LucideIcons.chevronLast,
             },
             labels: const {
               StackiOrderMode.defaultOrder: 'Default order',
@@ -2759,10 +2905,10 @@ class _LayoutSection extends StatelessWidget {
           label: 'Display',
           value: style.display,
           icons: const {
-            StackiDisplay.block: Icons.square_outlined,
-            StackiDisplay.flex: Icons.view_week_outlined,
-            StackiDisplay.grid: Icons.grid_view_outlined,
-            StackiDisplay.none: Icons.visibility_off_outlined,
+            StackiDisplay.block: LucideIcons.square,
+            StackiDisplay.flex: LucideIcons.columns2,
+            StackiDisplay.grid: LucideIcons.layoutGrid,
+            StackiDisplay.none: LucideIcons.eyeOff,
           },
           labels: const {
             StackiDisplay.block: 'Block',
@@ -2799,11 +2945,12 @@ class _LayoutSection extends StatelessWidget {
                       label: 'Direction',
                       value: style.flexDirection,
                       icons: const {
-                        StackiFlexDirectionMode.row: Icons.arrow_right_alt,
-                        StackiFlexDirectionMode.rowReverse: Icons.arrow_left,
-                        StackiFlexDirectionMode.column: Icons.arrow_downward,
+                        StackiFlexDirectionMode.row: LucideIcons.arrowRight,
+                        StackiFlexDirectionMode.rowReverse:
+                            LucideIcons.arrowLeft,
+                        StackiFlexDirectionMode.column: LucideIcons.arrowDown,
                         StackiFlexDirectionMode.columnReverse:
-                            Icons.arrow_upward,
+                            LucideIcons.arrowUp,
                       },
                       labels: const {
                         StackiFlexDirectionMode.row: 'Row',
@@ -2819,16 +2966,16 @@ class _LayoutSection extends StatelessWidget {
                       label: 'Align items',
                       value: style.flexAlignItems,
                       icons: const {
-                        StackiFlexAlignItemsMode.auto: Icons.format_align_left,
+                        StackiFlexAlignItemsMode.auto: LucideIcons.alignLeft,
                         StackiFlexAlignItemsMode.start:
-                            Icons.vertical_align_top,
+                            LucideIcons.arrowUpToLine,
                         StackiFlexAlignItemsMode.center:
-                            Icons.center_focus_weak,
+                            LucideIcons.alignCenterVertical,
                         StackiFlexAlignItemsMode.end:
-                            Icons.vertical_align_bottom,
-                        StackiFlexAlignItemsMode.stretch: Icons.open_in_full,
+                            LucideIcons.arrowDownToLine,
+                        StackiFlexAlignItemsMode.stretch: LucideIcons.maximize2,
                         StackiFlexAlignItemsMode.baseline:
-                            Icons.format_align_justify,
+                            LucideIcons.alignJustify,
                       },
                       labels: const {
                         StackiFlexAlignItemsMode.auto: 'Normal',
@@ -2847,19 +2994,19 @@ class _LayoutSection extends StatelessWidget {
                       value: style.flexJustifyContent,
                       icons: const {
                         StackiFlexJustifyContentMode.start:
-                            Icons.format_align_left,
+                            LucideIcons.alignLeft,
                         StackiFlexJustifyContentMode.center:
-                            Icons.format_align_center,
+                            LucideIcons.alignCenter,
                         StackiFlexJustifyContentMode.end:
-                            Icons.format_align_right,
+                            LucideIcons.alignRight,
                         StackiFlexJustifyContentMode.stretch:
-                            Icons.open_in_full,
+                            LucideIcons.maximize2,
                         StackiFlexJustifyContentMode.spaceBetween:
-                            Icons.density_small,
+                            LucideIcons.alignHorizontalSpaceBetween,
                         StackiFlexJustifyContentMode.spaceAround:
-                            Icons.density_medium,
+                            LucideIcons.alignHorizontalSpaceAround,
                         StackiFlexJustifyContentMode.spaceEvenly:
-                            Icons.density_large,
+                            LucideIcons.alignHorizontalDistributeCenter,
                       },
                       labels: const {
                         StackiFlexJustifyContentMode.start: 'Start',
@@ -2908,12 +3055,12 @@ class _LayoutSection extends StatelessWidget {
                 label: 'Align Y',
                 value: style.inlineAlignY,
                 icons: const {
-                  StackiAlignSelfMode.auto: Icons.format_align_left,
-                  StackiAlignSelfMode.start: Icons.vertical_align_top,
-                  StackiAlignSelfMode.center: Icons.center_focus_weak,
-                  StackiAlignSelfMode.end: Icons.vertical_align_bottom,
-                  StackiAlignSelfMode.stretch: Icons.open_in_full,
-                  StackiAlignSelfMode.baseline: Icons.format_align_justify,
+                  StackiAlignSelfMode.auto: LucideIcons.alignLeft,
+                  StackiAlignSelfMode.start: LucideIcons.arrowUpToLine,
+                  StackiAlignSelfMode.center: LucideIcons.alignCenterVertical,
+                  StackiAlignSelfMode.end: LucideIcons.arrowDownToLine,
+                  StackiAlignSelfMode.stretch: LucideIcons.maximize2,
+                  StackiAlignSelfMode.baseline: LucideIcons.alignJustify,
                 },
                 labels: const {
                   StackiAlignSelfMode.auto: 'Auto',
@@ -3045,8 +3192,8 @@ class _GridSettingsBody extends ConsumerWidget {
           label: 'Direction',
           value: style.gridDirection,
           icons: const {
-            StackiGridDirectionMode.horizontal: Icons.arrow_right_alt,
-            StackiGridDirectionMode.vertical: Icons.arrow_downward,
+            StackiGridDirectionMode.horizontal: LucideIcons.arrowRight,
+            StackiGridDirectionMode.vertical: LucideIcons.arrowDown,
           },
           labels: const {
             StackiGridDirectionMode.horizontal: 'Horizontal',
@@ -3082,13 +3229,16 @@ class _GridSettingsBody extends ConsumerWidget {
           label: 'Align X',
           value: style.gridJustifyContent,
           icons: const {
-            StackiJustifyContentMode.start: Icons.format_align_left,
-            StackiJustifyContentMode.center: Icons.format_align_center,
-            StackiJustifyContentMode.end: Icons.format_align_right,
-            StackiJustifyContentMode.stretch: Icons.open_in_full,
-            StackiJustifyContentMode.spaceBetween: Icons.density_small,
-            StackiJustifyContentMode.spaceAround: Icons.density_medium,
-            StackiJustifyContentMode.spaceEvenly: Icons.density_large,
+            StackiJustifyContentMode.start: LucideIcons.alignLeft,
+            StackiJustifyContentMode.center: LucideIcons.alignCenter,
+            StackiJustifyContentMode.end: LucideIcons.alignRight,
+            StackiJustifyContentMode.stretch: LucideIcons.maximize2,
+            StackiJustifyContentMode.spaceBetween:
+                LucideIcons.alignHorizontalSpaceBetween,
+            StackiJustifyContentMode.spaceAround:
+                LucideIcons.alignHorizontalSpaceAround,
+            StackiJustifyContentMode.spaceEvenly:
+                LucideIcons.alignHorizontalDistributeCenter,
           },
           labels: const {
             StackiJustifyContentMode.start: 'Start',
@@ -3107,13 +3257,16 @@ class _GridSettingsBody extends ConsumerWidget {
           label: 'Align Y',
           value: style.gridAlignContent,
           icons: const {
-            StackiAlignContentMode.start: Icons.vertical_align_top,
-            StackiAlignContentMode.center: Icons.center_focus_weak,
-            StackiAlignContentMode.end: Icons.vertical_align_bottom,
-            StackiAlignContentMode.stretch: Icons.open_in_full,
-            StackiAlignContentMode.spaceBetween: Icons.density_small,
-            StackiAlignContentMode.spaceAround: Icons.density_medium,
-            StackiAlignContentMode.spaceEvenly: Icons.density_large,
+            StackiAlignContentMode.start: LucideIcons.arrowUpToLine,
+            StackiAlignContentMode.center: LucideIcons.alignCenterVertical,
+            StackiAlignContentMode.end: LucideIcons.arrowDownToLine,
+            StackiAlignContentMode.stretch: LucideIcons.maximize2,
+            StackiAlignContentMode.spaceBetween:
+                LucideIcons.alignVerticalSpaceBetween,
+            StackiAlignContentMode.spaceAround:
+                LucideIcons.alignVerticalSpaceAround,
+            StackiAlignContentMode.spaceEvenly:
+                LucideIcons.alignVerticalDistributeCenter,
           },
           labels: const {
             StackiAlignContentMode.start: 'Start',
@@ -3177,7 +3330,7 @@ class _GridSettingsBody extends ConsumerWidget {
                   height: AppControlSize.minimumHitTarget,
                   alignment: Alignment.center,
                   child: Icon(
-                    linked ? Icons.link : Icons.link_off,
+                    linked ? LucideIcons.link : LucideIcons.unlink,
                     size: AppIconSize.regular,
                     color: linked
                         ? context.appTokens.accent
@@ -3573,11 +3726,11 @@ class _SizeSection extends StatelessWidget {
           label: 'Overflow',
           value: style.overflow,
           icons: const {
-            StackiOverflow.visible: Icons.visibility_outlined,
-            StackiOverflow.hidden: Icons.visibility_off_outlined,
-            StackiOverflow.clip: Icons.content_cut,
-            StackiOverflow.scroll: Icons.swap_vert,
-            StackiOverflow.auto: Icons.open_in_full,
+            StackiOverflow.visible: LucideIcons.eye,
+            StackiOverflow.hidden: LucideIcons.eyeOff,
+            StackiOverflow.clip: LucideIcons.scissors,
+            StackiOverflow.scroll: LucideIcons.arrowUpDown,
+            StackiOverflow.auto: LucideIcons.maximize2,
           },
           labels: const {
             StackiOverflow.visible: 'Visible',
@@ -3597,11 +3750,11 @@ class _SizeSection extends StatelessWidget {
           label: 'Object fit',
           value: style.objectFit,
           icons: const {
-            StackiObjectFit.fill: Icons.open_in_full,
-            StackiObjectFit.contain: Icons.fit_screen_outlined,
-            StackiObjectFit.cover: Icons.crop_free,
-            StackiObjectFit.none: Icons.block,
-            StackiObjectFit.scaleDown: Icons.zoom_out,
+            StackiObjectFit.fill: LucideIcons.maximize2,
+            StackiObjectFit.contain: LucideIcons.scan,
+            StackiObjectFit.cover: LucideIcons.crop,
+            StackiObjectFit.none: LucideIcons.ban,
+            StackiObjectFit.scaleDown: LucideIcons.zoomOut,
           },
           labels: const {
             StackiObjectFit.fill: 'Fill',
@@ -3620,30 +3773,61 @@ class _SizeSection extends StatelessWidget {
         // visually when a non-preset value is stored).
         StackiFieldRow(
           label: 'Object focus',
-          child: Wrap(
-            spacing: AppSpacing.xxs,
-            runSpacing: AppSpacing.xxs,
-            children: [
-              for (final (name, css, icon) in const [
-                ('top-left', 'left top', Icons.arrow_outward),
-                ('top', 'center top', Icons.arrow_upward),
-                ('top-right', 'right top', Icons.north_east),
-                ('left', 'left center', Icons.arrow_back),
-                ('center', 'center', Icons.center_focus_weak),
-                ('right', 'right center', Icons.arrow_forward),
-                ('bottom-left', 'left bottom', Icons.south_west),
-                ('bottom', 'center bottom', Icons.arrow_downward),
-                ('bottom-right', 'right bottom', Icons.south_east),
-              ])
-                _ObjectFocusButton(
-                  key: ValueKey('stacki-object-focus-$name'),
-                  icon: icon,
-                  tooltip: name,
-                  selected: style.objectPositionCss == css,
-                  enabled: editable,
-                  onTap: () => upd((s) => s.copyWith(objectPositionCss: css)),
-                ),
-            ],
+          child: Align(
+            alignment: Alignment.centerLeft,
+            child: Container(
+              padding: const EdgeInsets.all(2),
+              decoration: BoxDecoration(
+                color: context.appTokens.panel,
+                borderRadius: BorderRadius.circular(AppRadius.control),
+                border: Border.all(color: context.appTokens.panelBorder),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final row in const [
+                    [
+                      ('top-left', 'left top', LucideIcons.arrowUpLeft),
+                      ('top', 'center top', LucideIcons.arrowUp),
+                      ('top-right', 'right top', LucideIcons.arrowUpRight),
+                    ],
+                    [
+                      ('left', 'left center', LucideIcons.arrowLeft),
+                      ('center', 'center', LucideIcons.crosshair),
+                      ('right', 'right center', LucideIcons.arrowRight),
+                    ],
+                    [
+                      ('bottom-left', 'left bottom', LucideIcons.arrowDownLeft),
+                      ('bottom', 'center bottom', LucideIcons.arrowDown),
+                      (
+                        'bottom-right',
+                        'right bottom',
+                        LucideIcons.arrowDownRight,
+                      ),
+                    ],
+                  ])
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (final (name, css, icon) in row)
+                          Padding(
+                            padding: const EdgeInsets.all(1),
+                            child: _ObjectFocusButton(
+                              key: ValueKey('stacki-object-focus-$name'),
+                              icon: icon,
+                              tooltip: name,
+                              selected: style.objectPositionCss == css,
+                              enabled: editable,
+                              onTap: () => upd(
+                                (s) => s.copyWith(objectPositionCss: css),
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                ],
+              ),
+            ),
           ),
         ),
         StackiCssTextRow(
@@ -3718,11 +3902,11 @@ class _SizeSection extends StatelessWidget {
                 label: 'Overflow X',
                 value: style.overflowX ?? style.overflow,
                 icons: const {
-                  StackiOverflow.visible: Icons.visibility_outlined,
-                  StackiOverflow.hidden: Icons.visibility_off_outlined,
-                  StackiOverflow.clip: Icons.content_cut,
-                  StackiOverflow.scroll: Icons.swap_vert,
-                  StackiOverflow.auto: Icons.open_in_full,
+                  StackiOverflow.visible: LucideIcons.eye,
+                  StackiOverflow.hidden: LucideIcons.eyeOff,
+                  StackiOverflow.clip: LucideIcons.scissors,
+                  StackiOverflow.scroll: LucideIcons.arrowUpDown,
+                  StackiOverflow.auto: LucideIcons.maximize2,
                 },
                 labels: const {
                   StackiOverflow.visible: 'Visible',
@@ -3744,11 +3928,11 @@ class _SizeSection extends StatelessWidget {
                 label: 'Overflow Y',
                 value: style.overflowY ?? style.overflow,
                 icons: const {
-                  StackiOverflow.visible: Icons.visibility_outlined,
-                  StackiOverflow.hidden: Icons.visibility_off_outlined,
-                  StackiOverflow.clip: Icons.content_cut,
-                  StackiOverflow.scroll: Icons.swap_vert,
-                  StackiOverflow.auto: Icons.open_in_full,
+                  StackiOverflow.visible: LucideIcons.eye,
+                  StackiOverflow.hidden: LucideIcons.eyeOff,
+                  StackiOverflow.clip: LucideIcons.scissors,
+                  StackiOverflow.scroll: LucideIcons.arrowUpDown,
+                  StackiOverflow.auto: LucideIcons.maximize2,
                 },
                 labels: const {
                   StackiOverflow.visible: 'Visible',
@@ -3802,8 +3986,8 @@ class _SizeSection extends StatelessWidget {
                 label: 'Box sizing',
                 value: style.boxSizing,
                 icons: const {
-                  StackiBoxSizing.borderBox: Icons.border_all,
-                  StackiBoxSizing.contentBox: Icons.crop_free,
+                  StackiBoxSizing.borderBox: LucideIcons.square,
+                  StackiBoxSizing.contentBox: LucideIcons.scan,
                 },
                 labels: const {
                   StackiBoxSizing.borderBox: 'Border box',
@@ -3849,20 +4033,23 @@ class _ObjectFocusButton extends StatelessWidget {
         onTap: enabled ? onTap : null,
         borderRadius: BorderRadius.circular(AppRadius.control),
         child: Container(
-          width: AppControlSize.minimumHitTarget,
-          height: AppControlSize.minimumHitTarget,
+          width: AppControlSize.extraSmall,
+          height: AppControlSize.extraSmall,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: selected ? tokens.accent.withValues(alpha: 0.16) : null,
-            borderRadius: BorderRadius.circular(AppRadius.control),
+            color: selected ? tokens.panelElevated : null,
+            borderRadius: BorderRadius.circular(AppRadius.control - 2),
             border: selected
-                ? Border.all(color: tokens.accent, width: AppBorder.thin)
+                ? Border.all(
+                    color: tokens.accent.withValues(alpha: 0.65),
+                    width: AppBorder.thin,
+                  )
                 : null,
           ),
           child: Icon(
             icon,
-            size: AppIconSize.regular,
-            color: selected ? tokens.accent : tokens.textMuted,
+            size: AppIconSize.small,
+            color: selected ? tokens.text : tokens.textMuted,
           ),
         ),
       ),
@@ -3903,11 +4090,11 @@ class _PositionSection extends StatelessWidget {
           onReset: resetFor?.call('position'),
           trailing: connectFor?.call('position'),
           icons: const {
-            StackiPositionMode.staticMode: Icons.pause,
-            StackiPositionMode.relative: Icons.open_with,
-            StackiPositionMode.absolute: Icons.my_location,
-            StackiPositionMode.fixed: Icons.push_pin_outlined,
-            StackiPositionMode.sticky: Icons.sticky_note_2_outlined,
+            StackiPositionMode.staticMode: LucideIcons.pause,
+            StackiPositionMode.relative: LucideIcons.move,
+            StackiPositionMode.absolute: LucideIcons.crosshair,
+            StackiPositionMode.fixed: LucideIcons.pin,
+            StackiPositionMode.sticky: LucideIcons.stickyNote,
           },
           labels: const {
             StackiPositionMode.staticMode: 'Static',
@@ -3936,15 +4123,15 @@ class _PositionSection extends StatelessWidget {
           label: 'Pin to',
           value: style.pinTo,
           icons: const {
-            StackiPinToMode.topLeft: Icons.arrow_outward,
-            StackiPinToMode.topRight: Icons.north_east,
-            StackiPinToMode.bottomLeft: Icons.south_west,
-            StackiPinToMode.bottomRight: Icons.south_east,
-            StackiPinToMode.leftEdge: Icons.arrow_back,
-            StackiPinToMode.rightEdge: Icons.arrow_forward,
-            StackiPinToMode.bottomEdge: Icons.arrow_downward,
-            StackiPinToMode.topEdge: Icons.arrow_upward,
-            StackiPinToMode.fill: Icons.fullscreen,
+            StackiPinToMode.topLeft: LucideIcons.arrowUpLeft,
+            StackiPinToMode.topRight: LucideIcons.arrowUpRight,
+            StackiPinToMode.bottomLeft: LucideIcons.arrowDownLeft,
+            StackiPinToMode.bottomRight: LucideIcons.arrowDownRight,
+            StackiPinToMode.leftEdge: LucideIcons.arrowLeft,
+            StackiPinToMode.rightEdge: LucideIcons.arrowRight,
+            StackiPinToMode.bottomEdge: LucideIcons.arrowDown,
+            StackiPinToMode.topEdge: LucideIcons.arrowUp,
+            StackiPinToMode.fill: LucideIcons.fullscreen,
           },
           labels: const {
             StackiPinToMode.topLeft: 'Top left',
@@ -4273,10 +4460,10 @@ class _TypographySection extends StatelessWidget {
           onReset: resetFor?.call('textAlign'),
           trailing: connectFor?.call('textAlign'),
           icons: const {
-            StackiTextAlignMode.left: Icons.format_align_left,
-            StackiTextAlignMode.center: Icons.format_align_center,
-            StackiTextAlignMode.right: Icons.format_align_right,
-            StackiTextAlignMode.justify: Icons.format_align_justify,
+            StackiTextAlignMode.left: LucideIcons.alignLeft,
+            StackiTextAlignMode.center: LucideIcons.alignCenter,
+            StackiTextAlignMode.right: LucideIcons.alignRight,
+            StackiTextAlignMode.justify: LucideIcons.alignJustify,
           },
           labels: const {
             StackiTextAlignMode.left: 'Left',
@@ -4322,10 +4509,14 @@ class _TypographySection extends StatelessWidget {
                   }),
                 ),
             ],
-            child: const SizedBox(
-              width: 44,
-              height: 44,
-              child: Icon(Icons.more_horiz),
+            child: SizedBox(
+              width: AppControlSize.extraSmall,
+              height: AppControlSize.extraSmall,
+              child: Icon(
+                LucideIcons.ellipsis,
+                size: AppIconSize.small,
+                color: context.appTokens.textMuted,
+              ),
             ),
           ),
           child: StackiPictogramRow<StackiTextDecorationMode>(
@@ -4333,11 +4524,10 @@ class _TypographySection extends StatelessWidget {
             miniKey: 'stacki-text-decoration',
             value: style.textDecoration,
             icons: const {
-              StackiTextDecorationMode.none: Icons.block,
-              StackiTextDecorationMode.strikethrough:
-                  Icons.format_strikethrough,
-              StackiTextDecorationMode.underline: Icons.format_underlined,
-              StackiTextDecorationMode.overline: Icons.format_overline,
+              StackiTextDecorationMode.none: LucideIcons.ban,
+              StackiTextDecorationMode.strikethrough: LucideIcons.strikethrough,
+              StackiTextDecorationMode.underline: LucideIcons.underline,
+              StackiTextDecorationMode.overline: LucideIcons.minus,
             },
             labels: const {
               StackiTextDecorationMode.none: 'None',
@@ -4398,8 +4588,8 @@ class _TypographySection extends StatelessWidget {
                 onReset: resetFor?.call('fontStyle'),
                 trailing: connectFor?.call('fontStyle'),
                 icons: const {
-                  StackiFontStyleMode.regular: Icons.format_clear,
-                  StackiFontStyleMode.italic: Icons.format_italic,
+                  StackiFontStyleMode.regular: LucideIcons.type,
+                  StackiFontStyleMode.italic: LucideIcons.italic,
                 },
                 labels: const {
                   StackiFontStyleMode.regular: 'Regular',
@@ -4417,10 +4607,10 @@ class _TypographySection extends StatelessWidget {
                 onReset: resetFor?.call('textTransform'),
                 trailing: connectFor?.call('textTransform'),
                 icons: const {
-                  StackiTextTransformMode.none: Icons.block,
-                  StackiTextTransformMode.uppercase: Icons.title,
-                  StackiTextTransformMode.capitalize: Icons.text_fields,
-                  StackiTextTransformMode.lowercase: Icons.text_fields,
+                  StackiTextTransformMode.none: LucideIcons.ban,
+                  StackiTextTransformMode.uppercase: LucideIcons.caseUpper,
+                  StackiTextTransformMode.capitalize: LucideIcons.caseSensitive,
+                  StackiTextTransformMode.lowercase: LucideIcons.caseLower,
                 },
                 labels: const {
                   StackiTextTransformMode.none: 'None',
@@ -4440,8 +4630,8 @@ class _TypographySection extends StatelessWidget {
                 onReset: resetFor?.call('textDirection'),
                 trailing: connectFor?.call('textDirection'),
                 icons: const {
-                  StackiTextDirectionMode.ltr: Icons.arrow_right_alt,
-                  StackiTextDirectionMode.rtl: Icons.arrow_left,
+                  StackiTextDirectionMode.ltr: LucideIcons.arrowRight,
+                  StackiTextDirectionMode.rtl: LucideIcons.arrowLeft,
                 },
                 labels: const {
                   StackiTextDirectionMode.ltr: 'Left to right',
@@ -4498,8 +4688,8 @@ class _TypographySection extends StatelessWidget {
                 onReset: resetFor?.call('truncate'),
                 trailing: connectFor?.call('truncate'),
                 icons: const {
-                  StackiTruncateMode.clip: Icons.content_cut,
-                  StackiTruncateMode.ellipsis: Icons.more_horiz,
+                  StackiTruncateMode.clip: LucideIcons.scissors,
+                  StackiTruncateMode.ellipsis: LucideIcons.ellipsis,
                 },
                 labels: const {
                   StackiTruncateMode.clip: 'Clip',
@@ -4679,14 +4869,13 @@ class _ColumnsEditorState extends State<_ColumnsEditor> {
               ),
               const SizedBox(width: AppSpacing.xxs),
               Expanded(
-                child: TextField(
+                child: UiTextField(
                   key: const ValueKey('stacki-columns-width'),
                   controller: _widthController,
+                  label: null,
+                  showVisibleLabel: false,
+                  hint: 'Width (e.g. 240px)',
                   enabled: widget.editable && widget.onChanged != null,
-                  decoration: const InputDecoration(
-                    isDense: true,
-                    hintText: 'Width (e.g. 240px)',
-                  ),
                   onSubmitted: (v) => _commit(width: v.trim()),
                 ),
               ),
@@ -5307,37 +5496,49 @@ class _BordersSection extends StatelessWidget {
                 : null,
           ),
         ),
-        StackiNumberRow(
-          label: 'Top-left radius',
-          value: style.borderRadiusTopLeft ?? style.borderRadius,
-          fieldKey: 'stacki-radius-tl',
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(borderRadiusTopLeft: v))
-              : null,
-        ),
-        StackiNumberRow(
-          label: 'Top-right radius',
-          value: style.borderRadiusTopRight ?? style.borderRadius,
-          fieldKey: 'stacki-radius-tr',
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(borderRadiusTopRight: v))
-              : null,
-        ),
-        StackiNumberRow(
-          label: 'Bottom-left radius',
-          value: style.borderRadiusBottomLeft ?? style.borderRadius,
-          fieldKey: 'stacki-radius-bl',
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(borderRadiusBottomLeft: v))
-              : null,
-        ),
-        StackiNumberRow(
-          label: 'Bottom-right radius',
-          value: style.borderRadiusBottomRight ?? style.borderRadius,
-          fieldKey: 'stacki-radius-br',
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(borderRadiusBottomRight: v))
-              : null,
+        StackiDisclosure(
+          title: 'Per-corner radius',
+          initiallyExpanded: false,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              StackiNumberRow(
+                label: 'Top-left radius',
+                value: style.borderRadiusTopLeft ?? style.borderRadius,
+                fieldKey: 'stacki-radius-tl',
+                onChanged: editable
+                    ? (v) => upd((s) => s.copyWith(borderRadiusTopLeft: v))
+                    : null,
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              StackiNumberRow(
+                label: 'Top-right radius',
+                value: style.borderRadiusTopRight ?? style.borderRadius,
+                fieldKey: 'stacki-radius-tr',
+                onChanged: editable
+                    ? (v) => upd((s) => s.copyWith(borderRadiusTopRight: v))
+                    : null,
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              StackiNumberRow(
+                label: 'Bottom-left radius',
+                value: style.borderRadiusBottomLeft ?? style.borderRadius,
+                fieldKey: 'stacki-radius-bl',
+                onChanged: editable
+                    ? (v) => upd((s) => s.copyWith(borderRadiusBottomLeft: v))
+                    : null,
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              StackiNumberRow(
+                label: 'Bottom-right radius',
+                value: style.borderRadiusBottomRight ?? style.borderRadius,
+                fieldKey: 'stacki-radius-br',
+                onChanged: editable
+                    ? (v) => upd((s) => s.copyWith(borderRadiusBottomRight: v))
+                    : null,
+              ),
+            ],
+          ),
         ),
         StackiFieldRow(
           label: 'Sides',
@@ -5348,35 +5549,14 @@ class _BordersSection extends StatelessWidget {
                 : null,
           ),
         ),
-        StackiPictogramRow<StackiBorderSideMode>(
-          label: 'Side',
-          value: style.borderSide,
-          icons: const {
-            StackiBorderSideMode.top: Icons.arrow_upward,
-            StackiBorderSideMode.left: Icons.arrow_back,
-            StackiBorderSideMode.all: Icons.border_all,
-            StackiBorderSideMode.right: Icons.arrow_forward,
-            StackiBorderSideMode.bottom: Icons.arrow_downward,
-          },
-          labels: const {
-            StackiBorderSideMode.top: 'Top',
-            StackiBorderSideMode.left: 'Left',
-            StackiBorderSideMode.all: 'All',
-            StackiBorderSideMode.right: 'Right',
-            StackiBorderSideMode.bottom: 'Bottom',
-          },
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(borderSide: v))
-              : null,
-        ),
         StackiPictogramRow<StackiBorderStyleMode>(
           label: 'Border style',
           value: style.borderStyle,
           icons: const {
-            StackiBorderStyleMode.none: Icons.block,
-            StackiBorderStyleMode.solid: Icons.remove,
-            StackiBorderStyleMode.dashed: Icons.more_horiz,
-            StackiBorderStyleMode.dotted: Icons.circle,
+            StackiBorderStyleMode.none: LucideIcons.ban,
+            StackiBorderStyleMode.solid: LucideIcons.minus,
+            StackiBorderStyleMode.dashed: LucideIcons.ellipsis,
+            StackiBorderStyleMode.dotted: LucideIcons.circle,
           },
           labels: const {
             StackiBorderStyleMode.none: 'None',
@@ -5640,10 +5820,10 @@ class _EffectsSection extends StatelessWidget {
           label: 'Outline',
           value: style.outlineStyle,
           icons: const {
-            StackiOutlineStyleMode.none: Icons.block,
-            StackiOutlineStyleMode.solid: Icons.remove,
-            StackiOutlineStyleMode.dashed: Icons.more_horiz,
-            StackiOutlineStyleMode.dotted: Icons.circle,
+            StackiOutlineStyleMode.none: LucideIcons.ban,
+            StackiOutlineStyleMode.solid: LucideIcons.minus,
+            StackiOutlineStyleMode.dashed: LucideIcons.ellipsis,
+            StackiOutlineStyleMode.dotted: LucideIcons.circle,
           },
           labels: const {
             StackiOutlineStyleMode.none: 'No outline',
@@ -7385,24 +7565,35 @@ class _ReviewSection extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
     final stale = rejection == MutationPlanRejectionReason.staleBasis;
-    return Container(
+    return UiSurface(
       key: const ValueKey('stacki2-review-panel'),
-      decoration: BoxDecoration(
-        color: tokens.panel,
-        borderRadius: BorderRadius.circular(AppRadius.control),
-        border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
-      ),
       padding: const EdgeInsets.all(AppSpacing.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text(
-            CreativeStudioLocalizations.of(context).stackiReviewChanges,
-            style: TextStyle(
-              color: tokens.text,
-              fontSize: AppTypography.labelSize,
-              fontWeight: FontWeight.bold,
-            ),
+          Row(
+            children: [
+              Icon(
+                LucideIcons.gitCompare,
+                size: AppIconSize.small,
+                color: tokens.accent,
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              Expanded(
+                child: Text(
+                  CreativeStudioLocalizations.of(context).stackiReviewChanges,
+                  style: TextStyle(
+                    color: tokens.text,
+                    fontSize: AppTypography.labelSize,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              UiBadge(
+                '${plan.entries.length}',
+                variant: UiBadgeVariant.secondary,
+              ),
+            ],
           ),
           const SizedBox(height: AppSpacing.sm),
           for (var index = 0; index < plan.entries.length; index++) ...[
