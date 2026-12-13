@@ -68,10 +68,9 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
     final signedIn = isSignedInUser(ref.watch(authUserProvider).asData?.value);
     final id = CreativeStudioLocalizations.of(context).isIndonesian;
     final compact = MediaQuery.sizeOf(context).width < 960;
-    final tokens = context.appTokens;
     return Scaffold(
       key: const ValueKey('landing-surface'),
-      backgroundColor: tokens.canvas,
+      backgroundColor: AppTokens.exhibitPaper,
       body: SafeArea(
         child: Column(
           children: [
@@ -90,85 +89,122 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
                           viewport: constraints.biggest,
                           onExplore: () => _scrollTo(_canvasDemoKey),
                         ),
-                        Center(
-                          child: Container(
-                            key: _canvasDemoKey,
-                            constraints: const BoxConstraints(maxWidth: 1344),
-                            padding: EdgeInsets.symmetric(
-                              horizontal: compact ? 16 : 48,
-                              vertical: 48,
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Wrap(
-                                  alignment: WrapAlignment.spaceBetween,
-                                  crossAxisAlignment: WrapCrossAlignment.center,
-                                  runSpacing: 16,
-                                  children: [
-                                    _sectionTitle(
-                                      id
-                                          ? 'Coba kanvasnya.'
-                                          : 'Try the canvas.',
-                                      compact,
-                                    ),
-                                    FilledButton.icon(
-                                      key: const ValueKey(
-                                        'landing-hero-start-creating',
+                        _ExhibitDivider(compact: compact),
+                        ColoredBox(
+                          color: AppTokens.exhibitPaper,
+                          child: Center(
+                            child: Container(
+                              key: _canvasDemoKey,
+                              constraints: const BoxConstraints(maxWidth: 1344),
+                              padding: EdgeInsets.fromLTRB(
+                                compact ? 16 : 48,
+                                compact ? 48 : 72,
+                                compact ? 16 : 48,
+                                compact ? 48 : 68,
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  Wrap(
+                                    alignment: WrapAlignment.spaceBetween,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    runSpacing: 16,
+                                    children: [
+                                      _sectionTitle(
+                                        id
+                                            ? 'Coba kanvasnya.'
+                                            : 'Try the canvas.',
+                                        compact,
                                       ),
-                                      onPressed: () =>
-                                          openWorkspaceCanvas(context),
-                                      icon: const Icon(
-                                        shadcn.LucideIcons.arrowUpRight,
-                                        size: 18,
+                                      _exhibitPrimaryPill(
+                                        key: const ValueKey(
+                                          'landing-hero-start-creating',
+                                        ),
+                                        label: id
+                                            ? 'Mulai membuat'
+                                            : 'Start creating',
+                                        onPressed: () =>
+                                            openWorkspaceCanvas(context),
                                       ),
-                                      label: Text(
-                                        id ? 'Mulai membuat' : 'Start creating',
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 12),
-                                Text(
-                                  id
-                                      ? 'Edit contoh di bawah. Buka ruang kerja untuk membuat dan menyimpan papan sendiri.'
-                                      : 'Edit this example. Open the workspace to create and save your own board.',
-                                  style: TextStyle(
-                                    color: tokens.textMuted,
-                                    fontSize: 16,
-                                    height: 1.5,
+                                    ],
                                   ),
-                                ),
-                                const SizedBox(height: 24),
-                                _buildCanvasDemo(context, compact: compact),
-                                const SizedBox(height: 24),
-                                Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: _buildConfigurePanel(context),
-                                ),
-                                Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: TextButton.icon(
-                                    key: const ValueKey(
-                                      'landing-open-settings',
+                                  const SizedBox(height: 14),
+                                  ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      maxWidth: 640,
                                     ),
-                                    onPressed: () =>
-                                        context.push('/settings/appearance'),
-                                    icon: const Icon(
-                                      shadcn.LucideIcons.settings,
-                                      size: 18,
-                                    ),
-                                    label: Text(
+                                    child: Text(
                                       id
-                                          ? 'Pengaturan tampilan'
-                                          : 'Appearance settings',
+                                          ? 'Edit contoh di bawah. Buka ruang kerja untuk membuat dan menyimpan papan sendiri.'
+                                          : 'Edit this example. Open the workspace to create and save your own board.',
+                                      style: TextStyle(
+                                        color: AppTokens.exhibitInk.withValues(
+                                          alpha: 0.72,
+                                        ),
+                                        fontSize: compact ? 15.5 : 17,
+                                        height: 1.5,
+                                        fontFamily: AppTypography.primaryFamily,
+                                      ),
                                     ),
                                   ),
-                                ),
-                              ],
+                                  const SizedBox(height: 28),
+                                  _buildCanvasDemo(context, compact: compact),
+                                  const SizedBox(height: 20),
+                                  Wrap(
+                                    spacing: 12,
+                                    runSpacing: 12,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    alignment: WrapAlignment.spaceBetween,
+                                    children: [
+                                      _buildConfigurePanel(context),
+                                      OutlinedButton.icon(
+                                        key: const ValueKey(
+                                          'landing-open-settings',
+                                        ),
+                                        style: OutlinedButton.styleFrom(
+                                          backgroundColor:
+                                              AppTokens.exhibitPaper,
+                                          foregroundColor: AppTokens.exhibitInk,
+                                          side: BorderSide(
+                                            color: AppTokens.exhibitInk
+                                                .withValues(alpha: 0.32),
+                                            width: 1.2,
+                                          ),
+                                          shape: const StadiumBorder(),
+                                          minimumSize: const Size(0, 44),
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 18,
+                                          ),
+                                          textStyle: const TextStyle(
+                                            fontFamily:
+                                                AppTypography.primaryFamily,
+                                            fontWeight: FontWeight.w600,
+                                            fontSize: 14,
+                                          ),
+                                        ),
+                                        onPressed: () => context.push(
+                                          '/settings/appearance',
+                                        ),
+                                        icon: const Icon(
+                                          shadcn.LucideIcons.settings,
+                                          size: 17,
+                                        ),
+                                        label: Text(
+                                          id
+                                              ? 'Pengaturan tampilan'
+                                              : 'Appearance settings',
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
+                        _ExhibitDivider(compact: compact, flipped: true),
                         _FeatureIndex(key: _featureSectionKey),
                         ColoredBox(
                           color: AppTokens.exhibitBlue,
@@ -188,8 +224,8 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
                                       : 'Start your own board.',
                                   style: TextStyle(
                                     fontSize: compact ? 36 : 56,
-                                    fontWeight: FontWeight.w800,
-                                    letterSpacing: -1.4,
+                                    fontWeight: FontWeight.w900,
+                                    letterSpacing: -1.45,
                                     color: AppTokens.exhibitPaper,
                                   ),
                                 ),
@@ -201,10 +237,21 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
                                     backgroundColor: AppTokens.exhibitPaper,
                                     foregroundColor: AppTokens.exhibitInk,
                                     minimumSize: const Size(140, 52),
+                                    shape: const StadiumBorder(),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 26,
+                                    ),
+                                    textStyle: const TextStyle(
+                                      fontFamily: AppTypography.primaryFamily,
+                                      fontWeight: FontWeight.w600,
+                                      fontSize: 16,
+                                    ),
                                   ),
                                   onPressed: () => openWorkspaceCanvas(context),
+                                  iconAlignment: IconAlignment.end,
                                   icon: const Icon(
                                     shadcn.LucideIcons.arrowUpRight,
+                                    size: 19,
                                   ),
                                   label: Text(
                                     id ? 'Mulai membuat' : 'Start creating',
@@ -377,39 +424,66 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         RepaintBoundary(
-          child: Container(
-            height: previewHeight,
-            clipBehavior: Clip.antiAlias,
-            decoration: BoxDecoration(
-              color: tokens.canvas,
-              borderRadius: BorderRadius.circular(tokens.panelRadius),
-              border: Border.all(color: tokens.panelBorder),
-            ),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                final previewSize = Size(
-                  constraints.maxWidth,
-                  constraints.maxHeight,
-                );
-                return MediaQuery(
-                  data: MediaQuery.of(context).copyWith(size: previewSize),
-                  child: CanvasScreen(
-                    key: const ValueKey('landing-live-canvas'),
-                    projectId: 'landing-live-canvas',
-                    projectName: 'Untitled Project',
-                    initialDocument: _landingDocument(context, previewSize),
-                    services: CanvasEditorServices.root.copyWith(
-                      enableCloudSync: false,
-                      enableCollaboration: false,
-                      stackPanelsOnCompact: true,
+          child: SizedBox(
+            height: previewHeight + 7,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.all(3.5),
+                  child: Container(
+                    clipBehavior: Clip.antiAlias,
+                    decoration: BoxDecoration(
+                      color: tokens.canvas,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(
+                        color: AppTokens.exhibitInk,
+                        width: 1.4,
+                      ),
+                    ),
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final previewSize = Size(
+                          constraints.maxWidth,
+                          constraints.maxHeight,
+                        );
+                        return MediaQuery(
+                          data: MediaQuery.of(
+                            context,
+                          ).copyWith(size: previewSize),
+                          child: CanvasScreen(
+                            key: const ValueKey('landing-live-canvas'),
+                            projectId: 'landing-live-canvas',
+                            projectName: 'Untitled Project',
+                            initialDocument: _landingDocument(
+                              context,
+                              previewSize,
+                            ),
+                            services: CanvasEditorServices.root.copyWith(
+                              enableCloudSync: false,
+                              enableCollaboration: false,
+                              stackPanelsOnCompact: true,
+                            ),
+                          ),
+                        );
+                      },
                     ),
                   ),
-                );
-              },
+                ),
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: ExcludeSemantics(
+                      child: CustomPaint(
+                        painter: _ExhibitFrameHandlesPainter(),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
-        const SizedBox(height: AppSpacing.sm),
+        const SizedBox(height: 12),
         _buildHintBar(context),
       ],
     );
@@ -418,28 +492,40 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
   Widget _buildConfigurePanel(BuildContext context) {
     final copy = CreativeStudioLocalizations.of(context);
     final isIndonesian = copy.isIndonesian;
+    final tokens = context.appTokens;
 
     if (!_configureOpen) {
-      return AppFloatingBar(
-        elevated: true,
-        padding: const EdgeInsets.all(AppSpacing.xs),
-        child: UiButton(
-          key: const ValueKey('landing-configure-open'),
-          variant: UiButtonVariant.ghost,
-          size: UiButtonSize.sm,
-          prefix: Icon(shadcn.LucideIcons.palette, size: AppIconSize.compact),
-          semanticsLabel: isIndonesian
-              ? 'Buka konfigurasi tema'
-              : 'Open theme configuration',
-          onPressed: () => setState(() => _configureOpen = true),
-          child: Text(isIndonesian ? 'Tema' : 'Theme'),
+      return OutlinedButton.icon(
+        key: const ValueKey('landing-configure-open'),
+        style: OutlinedButton.styleFrom(
+          backgroundColor: AppTokens.exhibitPaper,
+          foregroundColor: AppTokens.exhibitInk,
+          side: const BorderSide(color: AppTokens.exhibitInk, width: 1.4),
+          shape: const StadiumBorder(),
+          minimumSize: const Size(0, 44),
+          padding: const EdgeInsets.symmetric(horizontal: 18),
+          textStyle: const TextStyle(
+            fontFamily: AppTypography.primaryFamily,
+            fontWeight: FontWeight.w600,
+            fontSize: 14,
+          ),
         ),
+        onPressed: () => setState(() => _configureOpen = true),
+        icon: const Icon(shadcn.LucideIcons.palette, size: 17),
+        label: Text(isIndonesian ? 'Tema' : 'Theme'),
       );
     }
 
-    return AppFloatingBar(
-      elevated: true,
+    return Container(
       padding: const EdgeInsets.all(AppSpacing.md),
+      decoration: BoxDecoration(
+        color: tokens.panel,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: AppTokens.exhibitInk.withValues(alpha: 0.28),
+          width: 1.2,
+        ),
+      ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: double.infinity),
         child: Column(
@@ -451,14 +537,14 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
                 Icon(
                   shadcn.LucideIcons.palette,
                   size: AppIconSize.compact,
-                  color: context.appTokens.textMuted,
+                  color: tokens.textMuted,
                 ),
                 const SizedBox(width: AppSpacing.sm),
                 Expanded(
                   child: Text(
                     isIndonesian ? 'Konfigurasi tema' : 'Theme configuration',
                     style: Theme.of(context).textTheme.bodySmall!.copyWith(
-                      color: context.appTokens.text,
+                      color: tokens.text,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -482,12 +568,16 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
   Widget _buildCanvasHint(BuildContext context) {
     final copy = CreativeStudioLocalizations.of(context);
     final isIndonesian = copy.isIndonesian;
-    final tokens = context.appTokens;
-    return AppFloatingBar(
-      elevated: true,
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.md,
-        vertical: AppSpacing.sm,
+    return Container(
+      constraints: const BoxConstraints(minHeight: 44),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppTokens.exhibitPaper,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(
+          color: AppTokens.exhibitInk.withValues(alpha: 0.22),
+          width: 1.2,
+        ),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -495,7 +585,7 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
           Icon(
             shadcn.LucideIcons.mousePointerClick,
             size: AppIconSize.compact,
-            color: tokens.textMuted,
+            color: AppTokens.exhibitInk.withValues(alpha: 0.72),
           ),
           const SizedBox(width: AppSpacing.sm),
           Flexible(
@@ -505,7 +595,10 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
                   : 'Drag to move · select a note to edit',
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: AppTypography.bodySmall(context, color: tokens.textMuted),
+              style: AppTypography.bodySmall(
+                context,
+                color: AppTokens.exhibitInk.withValues(alpha: 0.8),
+              ),
             ),
           ),
         ],
@@ -540,14 +633,24 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
   Widget _buildStudioLink(BuildContext context) {
     final copy = CreativeStudioLocalizations.of(context);
     final isIndonesian = copy.isIndonesian;
-    return UiButton(
+    return OutlinedButton.icon(
       key: const ValueKey('landing-open-workspace'),
-      variant: UiButtonVariant.secondary,
-      size: UiButtonSize.md,
-      prefix: Icon(shadcn.LucideIcons.layers, size: AppIconSize.compact),
-      semanticsLabel: isIndonesian ? 'Buka workspace' : 'Open the workspace',
+      style: OutlinedButton.styleFrom(
+        backgroundColor: AppTokens.exhibitPaper,
+        foregroundColor: AppTokens.exhibitInk,
+        side: const BorderSide(color: AppTokens.exhibitInk, width: 1.4),
+        shape: const StadiumBorder(),
+        minimumSize: const Size(0, 44),
+        padding: const EdgeInsets.symmetric(horizontal: 18),
+        textStyle: const TextStyle(
+          fontFamily: AppTypography.primaryFamily,
+          fontWeight: FontWeight.w600,
+          fontSize: 14,
+        ),
+      ),
       onPressed: () => openWorkspaceCanvas(context),
-      child: Text(isIndonesian ? 'Workspace' : 'Workspace'),
+      icon: const Icon(shadcn.LucideIcons.layers, size: 17),
+      label: Text(isIndonesian ? 'Workspace' : 'Workspace'),
     );
   }
 
@@ -682,13 +785,126 @@ Widget _sectionTitle(String text, bool compact) => Semantics(
   child: Text(
     text,
     style: TextStyle(
+      color: AppTokens.exhibitInk,
       fontSize: compact ? 36 : 56,
-      letterSpacing: -1.35,
-      height: 1.08,
-      fontWeight: FontWeight.w800,
+      letterSpacing: -1.45,
+      height: 1.06,
+      fontWeight: FontWeight.w900,
+      fontFamily: AppTypography.primaryFamily,
     ),
   ),
 );
+
+Widget _exhibitPrimaryPill({
+  Key? key,
+  required String label,
+  required VoidCallback onPressed,
+}) => FilledButton.icon(
+  key: key,
+  style: FilledButton.styleFrom(
+    backgroundColor: AppTokens.exhibitBlue,
+    foregroundColor: AppTokens.exhibitPaper,
+    minimumSize: const Size(0, 48),
+    shape: const StadiumBorder(),
+    padding: const EdgeInsets.symmetric(horizontal: 22),
+    textStyle: const TextStyle(
+      fontFamily: AppTypography.primaryFamily,
+      fontWeight: FontWeight.w600,
+      fontSize: 16,
+    ),
+  ),
+  onPressed: onPressed,
+  iconAlignment: IconAlignment.end,
+  icon: const Icon(shadcn.LucideIcons.arrowUpRight, size: 19),
+  label: Text(label),
+);
+
+class _ExhibitDivider extends StatelessWidget {
+  const _ExhibitDivider({required this.compact, this.flipped = false});
+
+  final bool compact;
+  final bool flipped;
+
+  @override
+  Widget build(BuildContext context) {
+    return ColoredBox(
+      color: AppTokens.exhibitPaper,
+      child: Center(
+        child: Container(
+          constraints: const BoxConstraints(maxWidth: 1344),
+          padding: EdgeInsets.symmetric(horizontal: compact ? 16 : 48),
+          child: ExcludeSemantics(
+            child: SizedBox(
+              height: 18,
+              width: double.infinity,
+              child: CustomPaint(painter: _ExhibitOrbitRulePainter(flipped)),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ExhibitOrbitRulePainter extends CustomPainter {
+  const _ExhibitOrbitRulePainter(this.flipped);
+
+  final bool flipped;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final y = size.height * 0.5;
+    final hairline = Paint()
+      ..color = AppTokens.exhibitInk.withValues(alpha: 0.16)
+      ..strokeWidth = 1.0
+      ..style = PaintingStyle.stroke;
+    canvas.drawLine(Offset(0, y), Offset(size.width, y), hairline);
+
+    final startX = size.width * (flipped ? 0.62 : 0.14);
+    final span = (size.width * 0.18).clamp(72.0, 180.0);
+    final endX = (startX + span).clamp(0.0, size.width - 8.0);
+    final cobalt = Paint()
+      ..color = AppTokens.exhibitBlue
+      ..strokeWidth = 1.4
+      ..style = PaintingStyle.stroke;
+    canvas.drawLine(Offset(startX, y), Offset(endX, y), cobalt);
+
+    for (final x in [startX, (startX + endX) * 0.5, endX]) {
+      final handle = Rect.fromCenter(center: Offset(x, y), width: 7, height: 7);
+      canvas.drawRect(handle, Paint()..color = AppTokens.exhibitPaper);
+      canvas.drawRect(handle, cobalt);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ExhibitOrbitRulePainter old) => old.flipped != flipped;
+}
+
+class _ExhibitFrameHandlesPainter extends CustomPainter {
+  @override
+  void paint(Canvas canvas, Size size) {
+    const inset = 3.5;
+    final fill = Paint()..color = AppTokens.exhibitPaper;
+    final stroke = Paint()
+      ..color = AppTokens.exhibitBlue
+      ..strokeWidth = 1.4
+      ..style = PaintingStyle.stroke;
+    final points = [
+      const Offset(inset, inset),
+      Offset(size.width - inset, inset),
+      Offset(inset, size.height - inset),
+      Offset(size.width - inset, size.height - inset),
+    ];
+    for (final center in points) {
+      final handle = Rect.fromCenter(center: center, width: 7, height: 7);
+      canvas.drawRect(handle, fill);
+      canvas.drawRect(handle, stroke);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ExhibitFrameHandlesPainter old) => false;
+}
 
 class _Tour extends StatefulWidget {
   const _Tour({
@@ -985,7 +1201,6 @@ class _FeatureIndexState extends State<_FeatureIndex> {
   int _page = 0;
   @override
   Widget build(BuildContext context) {
-    final tokens = context.appTokens;
     final id = CreativeStudioLocalizations.of(context).isIndonesian;
     final compact = MediaQuery.sizeOf(context).width < 860;
     const perPage = 4;
@@ -1005,10 +1220,22 @@ class _FeatureIndexState extends State<_FeatureIndex> {
             unavailableLabel: id
                 ? 'Rekaman tidak tersedia.'
                 : 'Recording unavailable.',
+            exhibitTheme: true,
           ),
+          const SizedBox(height: 6),
           Align(
             alignment: Alignment.centerLeft,
             child: TextButton.icon(
+              style: TextButton.styleFrom(
+                foregroundColor: AppTokens.exhibitBlue,
+                minimumSize: const Size(48, 44),
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                textStyle: const TextStyle(
+                  fontFamily: AppTypography.primaryFamily,
+                  fontWeight: FontWeight.w600,
+                  fontSize: 15,
+                ),
+              ),
               onPressed: () => context.go('/docs/${guide.slug}'),
               iconAlignment: IconAlignment.end,
               icon: const Icon(shadcn.LucideIcons.arrowRight, size: 16),
@@ -1019,15 +1246,44 @@ class _FeatureIndexState extends State<_FeatureIndex> {
       );
     }
 
+    Widget pageArrow(int delta, {required bool enabled}) => IconButton.outlined(
+      tooltip: delta < 0
+          ? (id ? 'Sebelumnya' : 'Previous videos')
+          : (id ? 'Berikutnya' : 'Next videos'),
+      onPressed: enabled ? () => _change(delta) : null,
+      style: IconButton.styleFrom(
+        side: BorderSide(
+          color: enabled
+              ? AppTokens.exhibitInk
+              : AppTokens.exhibitInk.withValues(alpha: 0.24),
+          width: 1.4,
+        ),
+        foregroundColor: AppTokens.exhibitInk,
+        disabledForegroundColor: AppTokens.exhibitInk.withValues(alpha: 0.3),
+        minimumSize: Size.square(compact ? 46 : 52),
+        shape: const CircleBorder(),
+      ),
+      icon: Icon(
+        delta < 0
+            ? shadcn.LucideIcons.arrowLeft
+            : shadcn.LucideIcons.arrowRight,
+        size: 22,
+      ),
+    );
+
+    String twoDigit(int value) => value < 10 ? '0$value' : '$value';
+
     final clips = _clips.skip(_page * perPage).take(perPage).toList();
     return ColoredBox(
-      color: tokens.panel,
+      color: AppTokens.exhibitPaper,
       child: Center(
         child: Container(
           key: const ValueKey('landing-feature-videos-section'),
-          padding: EdgeInsets.symmetric(
-            horizontal: compact ? 16 : 48,
-            vertical: 48,
+          padding: EdgeInsets.fromLTRB(
+            compact ? 16 : 48,
+            compact ? 48 : 72,
+            compact ? 16 : 48,
+            compact ? 56 : 80,
           ),
           constraints: const BoxConstraints(maxWidth: 1344),
           child: Column(
@@ -1042,14 +1298,30 @@ class _FeatureIndexState extends State<_FeatureIndex> {
                     id ? 'Jelajahi fitur.' : 'Explore features.',
                     compact,
                   ),
-                  TextButton.icon(
-                    icon: const Icon(shadcn.LucideIcons.bookOpen),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      backgroundColor: AppTokens.exhibitPaper,
+                      foregroundColor: AppTokens.exhibitInk,
+                      side: const BorderSide(
+                        color: AppTokens.exhibitInk,
+                        width: 1.4,
+                      ),
+                      shape: const StadiumBorder(),
+                      minimumSize: const Size(0, 48),
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      textStyle: const TextStyle(
+                        fontFamily: AppTypography.primaryFamily,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 15,
+                      ),
+                    ),
+                    icon: const Icon(shadcn.LucideIcons.bookOpen, size: 18),
                     onPressed: () => context.go('/docs'),
                     label: Text(id ? 'Semua panduan' : 'All guides'),
                   ),
                 ],
               ),
-              const SizedBox(height: 24),
+              const SizedBox(height: 28),
               for (int i = 0; i < clips.length; i += compact ? 1 : 2) ...[
                 if (compact)
                   clip(clips[i])
@@ -1066,25 +1338,26 @@ class _FeatureIndexState extends State<_FeatureIndex> {
                       ),
                     ],
                   ),
-                const SizedBox(height: 24),
+                const SizedBox(height: 32),
               ],
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  IconButton.outlined(
-                    tooltip: id ? 'Sebelumnya' : 'Previous videos',
-                    onPressed: _page == 0 ? null : () => _change(-1),
-                    icon: const Icon(shadcn.LucideIcons.arrowLeft),
-                  ),
+                  pageArrow(-1, enabled: _page > 0),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 22),
-                    child: Text('${_page + 1} / $count'),
+                    child: Text(
+                      '${twoDigit(_page + 1)} / ${twoDigit(count)}',
+                      style: TextStyle(
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                        fontSize: compact ? 15 : 19,
+                        color: AppTokens.exhibitInk,
+                        fontWeight: FontWeight.w500,
+                        fontFamily: AppTypography.primaryFamily,
+                      ),
+                    ),
                   ),
-                  IconButton.outlined(
-                    tooltip: id ? 'Berikutnya' : 'Next videos',
-                    onPressed: _page + 1 == count ? null : () => _change(1),
-                    icon: const Icon(shadcn.LucideIcons.arrowRight),
-                  ),
+                  pageArrow(1, enabled: _page + 1 < count),
                 ],
               ),
             ],

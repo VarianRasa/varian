@@ -323,6 +323,34 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('landing keeps warm exhibit paper across sections in dark mode', (
+    tester,
+  ) async {
+    await pumpLanding(tester);
+
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(LandingScreen)),
+    );
+    await container.read(themeModeProvider.notifier).setMode(ThemeMode.dark);
+    await tester.pumpAndSettle();
+
+    final scaffold = tester.widget<Scaffold>(
+      find.byKey(const ValueKey('landing-surface')),
+    );
+    expect(scaffold.backgroundColor, AppTokens.exhibitPaper);
+
+    final featureSection = find.byKey(
+      const ValueKey('landing-feature-videos-section'),
+    );
+    final featureBg = tester.widget<ColoredBox>(
+      find
+          .ancestor(of: featureSection, matching: find.byType(ColoredBox))
+          .first,
+    );
+    expect(featureBg.color, AppTokens.exhibitPaper);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('landing fits a narrow viewport without overflow', (
     tester,
   ) async {

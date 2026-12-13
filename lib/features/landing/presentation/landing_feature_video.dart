@@ -41,6 +41,7 @@ class LandingFeatureVideo extends StatefulWidget {
     required this.unavailableLabel,
     this.coordinator,
     this.autoplay = true,
+    this.exhibitTheme = false,
   });
 
   /// Asset stem, e.g. `canvas-basics` for
@@ -58,6 +59,10 @@ class LandingFeatureVideo extends StatefulWidget {
 
   /// Playback-pool override for tests; null uses the page singleton.
   final LandingVideoCoordinator? coordinator;
+
+  /// When true, renders the card in the public kinetic exhibit palette
+  /// (`exhibitPaper`, `exhibitInk`, `exhibitBlue`) instead of active app tokens.
+  final bool exhibitTheme;
 
   @override
   State<LandingFeatureVideo> createState() => _LandingFeatureVideoState();
@@ -758,6 +763,23 @@ class _LandingFeatureVideoState extends State<LandingFeatureVideo>
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
+    final exhibit = widget.exhibitTheme;
+    final frameSurface = exhibit ? AppTokens.exhibitPaper : tokens.canvas;
+    final frameBorder = exhibit
+        ? AppTokens.exhibitInk.withValues(alpha: 0.85)
+        : tokens.panelBorder;
+    final frameRadius = exhibit ? 14.0 : tokens.panelRadius;
+    final textColor = exhibit ? AppTokens.exhibitInk : tokens.text;
+    final mutedTextColor = exhibit
+        ? AppTokens.exhibitInk.withValues(alpha: 0.72)
+        : tokens.textMuted;
+    final controlSurface = exhibit ? AppTokens.exhibitPaper : tokens.panel;
+    final controlBorder = exhibit ? AppTokens.exhibitInk : tokens.panelBorder;
+    final controlIconColor = exhibit ? AppTokens.exhibitInk : tokens.text;
+    final progressTrack = exhibit
+        ? AppTokens.exhibitInk.withValues(alpha: 0.14)
+        : tokens.panelBorder;
+    final progressFill = exhibit ? AppTokens.exhibitBlue : tokens.text;
     final controller = _controller;
     final initialized = controller != null && controller.value.isInitialized;
 
@@ -767,12 +789,18 @@ class _LandingFeatureVideoState extends State<LandingFeatureVideo>
         AspectRatio(
           key: _videoAreaKey,
           aspectRatio: 16 / 9,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(tokens.panelRadius),
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: tokens.canvas,
-                border: Border.all(color: tokens.panelBorder),
+          child: Container(
+            decoration: BoxDecoration(
+              color: frameSurface,
+              borderRadius: BorderRadius.circular(frameRadius),
+              border: Border.all(
+                color: frameBorder,
+                width: exhibit ? 1.4 : 1.0,
+              ),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(
+                (frameRadius - (exhibit ? 1.4 : 1.0)).clamp(0.0, 24.0),
               ),
               child: Stack(
                 fit: StackFit.expand,
@@ -833,12 +861,16 @@ class _LandingFeatureVideoState extends State<LandingFeatureVideo>
                           widget.unavailableLabel,
                           textAlign: TextAlign.center,
                           style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: tokens.textMuted),
+                              ?.copyWith(color: mutedTextColor),
                         ),
                       ),
                     ),
                   if (_starting)
-                    const Center(child: CircularProgressIndicator()),
+                    Center(
+                      child: CircularProgressIndicator(
+                        color: exhibit ? AppTokens.exhibitBlue : null,
+                      ),
+                    ),
                   if (kIsWeb)
                     Positioned(
                       right: 0,
@@ -851,9 +883,12 @@ class _LandingFeatureVideoState extends State<LandingFeatureVideo>
                               ? widget.pauseLabel
                               : widget.playLabel,
                           child: Material(
-                            color: tokens.panel,
+                            color: controlSurface,
                             shape: CircleBorder(
-                              side: BorderSide(color: tokens.panelBorder),
+                              side: BorderSide(
+                                color: controlBorder,
+                                width: exhibit ? 1.4 : 1.0,
+                              ),
                             ),
                             child: InkWell(
                               key: ValueKey(
@@ -869,7 +904,7 @@ class _LandingFeatureVideoState extends State<LandingFeatureVideo>
                                       ? shadcn.LucideIcons.pause
                                       : shadcn.LucideIcons.play,
                                   size: AppIconSize.large,
-                                  color: tokens.text,
+                                  color: controlIconColor,
                                 ),
                               ),
                             ),
@@ -888,11 +923,11 @@ class _LandingFeatureVideoState extends State<LandingFeatureVideo>
                           child: Stack(
                             fit: StackFit.expand,
                             children: [
-                              ColoredBox(color: tokens.panelBorder),
+                              ColoredBox(color: progressTrack),
                               FractionallySizedBox(
                                 alignment: Alignment.centerLeft,
                                 widthFactor: _progress,
-                                child: ColoredBox(color: tokens.text),
+                                child: ColoredBox(color: progressFill),
                               ),
                             ],
                           ),
@@ -904,20 +939,36 @@ class _LandingFeatureVideoState extends State<LandingFeatureVideo>
             ),
           ),
         ),
-        const SizedBox(height: AppSpacing.md),
+        const SizedBox(height: 16),
         Text(
           widget.title,
-          style: Theme.of(context).textTheme.titleSmall?.copyWith(
-            color: tokens.text,
-            fontWeight: FontWeight.w600,
-          ),
+          style: exhibit
+              ? const TextStyle(
+                  color: AppTokens.exhibitInk,
+                  fontSize: 19,
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: -0.4,
+                  height: 1.2,
+                  fontFamily: AppTypography.primaryFamily,
+                )
+              : Theme.of(context).textTheme.titleSmall?.copyWith(
+                  color: textColor,
+                  fontWeight: FontWeight.w600,
+                ),
         ),
-        const SizedBox(height: AppSpacing.xs),
+        const SizedBox(height: 6),
         Text(
           widget.description,
-          style: Theme.of(
-            context,
-          ).textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+          style: exhibit
+              ? TextStyle(
+                  color: mutedTextColor,
+                  fontSize: 15,
+                  height: 1.48,
+                  fontFamily: AppTypography.primaryFamily,
+                )
+              : Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: mutedTextColor),
         ),
       ],
     );
