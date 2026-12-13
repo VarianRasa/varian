@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 
@@ -16,6 +19,7 @@ import '../../../assets/domain/asset_library.dart';
 import '../../../assets/presentation/asset_library_catalog_panel.dart';
 import '../../../assets/state/asset_library_provider.dart';
 import '../../../canvas/domain/canvas_navigation.dart';
+import '../../../canvas/domain/dev_framework_codegen.dart';
 import '../../../canvas/domain/page_audit.dart';
 import '../../../canvas/state/design_token_provider.dart';
 import '../../../canvas/state/document_assets_provider.dart';
@@ -1845,9 +1849,10 @@ class AtelierInteractionsPanel extends ConsumerWidget {
 }
 
 /// Code & attributes follower (merge plan, batch 5): cross-links to
-/// the AI panel and the inspector Settings tab, plus a mediated
-/// inert code-block insert. No instruction textarea, no fake chat.
-class AtelierCodeAttributesPanel extends ConsumerWidget {
+/// the AI panel and the inspector Settings tab, a mediated inert
+/// code-block insert, and a live responsive HTML & CSS preview/copy
+/// section for the active page.
+class AtelierCodeAttributesPanel extends ConsumerStatefulWidget {
   /// True when mutations are blocked (inspect || collaboration).
   final bool readOnly;
 
@@ -1864,6 +1869,20 @@ class AtelierCodeAttributesPanel extends ConsumerWidget {
   /// Reveals the inspector Style panel's Settings tab.
   final VoidCallback onOpenStyleSettings;
 
+  /// Optional override for the active page's nodes (when omitted,
+  /// computed from [documentNodesProvider] filtered by [activePageId]).
+  final List<CanvasNode>? activePageNodes;
+
+  /// Active page ID used to filter [documentNodesProvider] when
+  /// [activePageNodes] is omitted.
+  final String? activePageId;
+
+  /// Page `<title>` emitted in the generated HTML document.
+  final String? pageTitle;
+
+  /// Whether the active page sets `<meta name="robots" content="noindex">`.
+  final bool excludePageFromSearch;
+
   const AtelierCodeAttributesPanel({
     super.key,
     required this.readOnly,
@@ -1871,12 +1890,55 @@ class AtelierCodeAttributesPanel extends ConsumerWidget {
     required this.onOpenAiPanel,
     required this.onInsertCodeBlock,
     required this.onOpenStyleSettings,
+    this.activePageNodes,
+    this.activePageId,
+    this.pageTitle,
+    this.excludePageFromSearch = false,
   });
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<AtelierCodeAttributesPanel> createState() =>
+      _AtelierCodeAttributesPanelState();
+}
+
+class _AtelierCodeAttributesPanelState
+    extends ConsumerState<AtelierCodeAttributesPanel> {
+  bool _previewExpanded = true;
+  bool _copied = false;
+  Timer? _copiedResetTimer;
+
+  @override
+  void dispose() {
+    _copiedResetTimer?.cancel();
+    super.dispose();
+  }
+
+  void _copyHtmlCss(String code) {
+    unawaited(Clipboard.setData(ClipboardData(text: code)));
+    _copiedResetTimer?.cancel();
+    setState(() => _copied = true);
+    _copiedResetTimer = Timer(const Duration(seconds: 2), () {
+      if (!mounted) return;
+      setState(() => _copied = false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final tokens = context.appTokens;
     final nodes = ref.watch(documentNodesProvider);
+    final tokenSet = ref.watch(designTokenSetProvider);
+    final pageNodes =
+        widget.activePageNodes ??
+        CanvasNavigationMath.nodesForPage(nodes, widget.activePageId);
+    final generatedHtmlCss = DevFrameworkCodegen.generateAtelierPageHtmlCss(
+      nodes: pageNodes,
+      tokenSet: tokenSet,
+      pageTitle: (widget.pageTitle?.trim().isNotEmpty ?? false)
+          ? widget.pageTitle!.trim()
+          : 'Atelier Page',
+      excludePageFromSearch: widget.excludePageFromSearch,
+    );
     final selected = ref.watch(selectionProvider);
     final selectedNode = AtelierInteractionsPanel._singleSelected(
       selected,
@@ -1898,7 +1960,9 @@ class AtelierCodeAttributesPanel extends ConsumerWidget {
                   // Security review (Batch 5 follow-up): mirror the
                   // surface inspect gate — the composer mutates the
                   // canvas, so read-only/inspect disables the entry.
-                  onPressed: aiEnabled && !readOnly ? onOpenAiPanel : null,
+                  onPressed: widget.aiEnabled && !widget.readOnly
+                      ? widget.onOpenAiPanel
+                      : null,
                   variant: UiButtonVariant.primary,
                   size: UiButtonSize.sm,
                   prefix: const Icon(LucideIcons.sparkles, size: 16),
@@ -1909,7 +1973,7 @@ class AtelierCodeAttributesPanel extends ConsumerWidget {
               Expanded(
                 child: UiButton(
                   key: const ValueKey('atelier-code-insert-block'),
-                  onPressed: readOnly ? null : onInsertCodeBlock,
+                  onPressed: widget.readOnly ? null : widget.onInsertCodeBlock,
                   variant: UiButtonVariant.outline,
                   size: UiButtonSize.sm,
                   prefix: const Icon(LucideIcons.code, size: 16),
@@ -1918,7 +1982,7 @@ class AtelierCodeAttributesPanel extends ConsumerWidget {
               ),
             ],
           ),
-          if (!aiEnabled)
+          if (!widget.aiEnabled)
             Padding(
               padding: const EdgeInsets.only(top: AppSpacing.xs),
               child: Text(
@@ -1979,7 +2043,7 @@ class AtelierCodeAttributesPanel extends ConsumerWidget {
               Expanded(
                 child: UiButton(
                   key: const ValueKey('atelier-code-open-settings'),
-                  onPressed: onOpenStyleSettings,
+                  onPressed: widget.onOpenStyleSettings,
                   variant: UiButtonVariant.outline,
                   size: UiButtonSize.sm,
                   child: const Text('Edit in Style panel'),
@@ -1987,6 +2051,98 @@ class AtelierCodeAttributesPanel extends ConsumerWidget {
               ),
             ],
           ),
+          const Divider(height: AppSpacing.lg),
+          InkWell(
+            key: const ValueKey('atelier-code-preview-toggle'),
+            borderRadius: BorderRadius.circular(tokens.controlRadius),
+            onTap: () => setState(() => _previewExpanded = !_previewExpanded),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: AppSpacing.xxs),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Padding(
+                      padding: EdgeInsets.zero,
+                      child: Text(
+                        'GENERATED HTML & CSS',
+                        style: TextStyle(
+                          color: tokens.textMuted,
+                          fontSize: AppTypography.metadataSize,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: AppTypography.menuSectionTracking,
+                        ),
+                      ),
+                    ),
+                  ),
+                  Icon(
+                    _previewExpanded
+                        ? LucideIcons.chevronDown
+                        : LucideIcons.chevronRight,
+                    size: AppIconSize.regular,
+                    color: tokens.textMuted,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (_previewExpanded) ...[
+            const SizedBox(height: AppSpacing.xs),
+            Container(
+              key: const ValueKey('atelier-code-preview-html'),
+              width: double.infinity,
+              padding: const EdgeInsets.all(AppSpacing.xs),
+              decoration: BoxDecoration(
+                color: tokens.panel,
+                borderRadius: BorderRadius.circular(tokens.controlRadius),
+                border: Border.all(
+                  color: tokens.panelBorder,
+                  width: AppBorder.thin,
+                ),
+              ),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 160),
+                child: SingleChildScrollView(
+                  child: SelectionArea(
+                    child: Text(
+                      generatedHtmlCss,
+                      style: AppTypography.mono(
+                        context,
+                        fontSize: 10.5,
+                        color: tokens.text,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            Row(
+              children: [
+                Expanded(
+                  child: UiButton(
+                    key: const ValueKey('atelier-code-copy-html'),
+                    onPressed: () => _copyHtmlCss(generatedHtmlCss),
+                    variant: UiButtonVariant.outline,
+                    size: UiButtonSize.sm,
+                    prefix: const Icon(LucideIcons.copy, size: 16),
+                    child: const Text('Copy HTML & CSS'),
+                  ),
+                ),
+              ],
+            ),
+            if (_copied)
+              Padding(
+                padding: const EdgeInsets.only(top: AppSpacing.xxs),
+                child: Text(
+                  'Copied HTML & CSS',
+                  style: TextStyle(
+                    color: tokens.accent,
+                    fontSize: AppTypography.metadataSize,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+          ],
           const Divider(height: AppSpacing.lg),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),

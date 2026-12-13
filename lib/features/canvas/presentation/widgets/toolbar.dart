@@ -566,6 +566,23 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
     });
   }
 
+  CanvasPage? _activeAtelierPage() {
+    final nav = widget.atelierNavigation;
+    final activeId = nav?.activePageId;
+    if (nav == null || activeId == null) return null;
+    for (final page in nav.pages) {
+      if (page.id == activeId) return page;
+    }
+    return null;
+  }
+
+  String _activeAtelierPageTitle(CanvasPage? page) {
+    if (page == null) return 'Atelier Page';
+    if (page.title.trim().isNotEmpty) return page.title.trim();
+    if (page.name.trim().isNotEmpty) return page.name.trim();
+    return 'Atelier Page';
+  }
+
   @override
   void dispose() {
     _toolsScrollController.removeListener(_syncToolsScrollState);
@@ -2270,26 +2287,43 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                                           )
                                         : atelierPanel ==
                                               AtelierPanel.codeAttributes
-                                        ? AtelierCodeAttributesPanel(
-                                            readOnly:
-                                                widget.atelierPanelReadOnly,
-                                            aiEnabled: widget.atelierAiEnabled,
-                                            onOpenAiPanel: () {
-                                              _closeAtelierPanel();
-                                              widget.onAtelierOpenAiPanel
-                                                  ?.call();
-                                            },
-                                            onInsertCodeBlock: () {
-                                              _closeAtelierPanel();
-                                              widget.onAtelierInsertRequested
-                                                  ?.call('addCodeBlock');
-                                            },
-                                            onOpenStyleSettings: () {
-                                              _closeAtelierPanel();
-                                              widget.onAtelierOpenStyleSettings
-                                                  ?.call();
-                                            },
-                                          )
+                                        ? () {
+                                            final activePage =
+                                                _activeAtelierPage();
+                                            return AtelierCodeAttributesPanel(
+                                              readOnly:
+                                                  widget.atelierPanelReadOnly,
+                                              aiEnabled:
+                                                  widget.atelierAiEnabled,
+                                              activePageId: widget
+                                                  .atelierNavigation
+                                                  ?.activePageId,
+                                              pageTitle:
+                                                  _activeAtelierPageTitle(
+                                                    activePage,
+                                                  ),
+                                              excludePageFromSearch:
+                                                  activePage
+                                                      ?.excludeFromSearch ??
+                                                  false,
+                                              onOpenAiPanel: () {
+                                                _closeAtelierPanel();
+                                                widget.onAtelierOpenAiPanel
+                                                    ?.call();
+                                              },
+                                              onInsertCodeBlock: () {
+                                                _closeAtelierPanel();
+                                                widget.onAtelierInsertRequested
+                                                    ?.call('addCodeBlock');
+                                              },
+                                              onOpenStyleSettings: () {
+                                                _closeAtelierPanel();
+                                                widget
+                                                    .onAtelierOpenStyleSettings
+                                                    ?.call();
+                                              },
+                                            );
+                                          }()
                                         : atelierPanel ==
                                               AtelierPanel.projectSettings
                                         ? AtelierProjectSettingsPanel(

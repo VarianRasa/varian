@@ -1,0 +1,603 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:varian/domain/models/design_tokens.dart';
+import 'package:varian/domain/models/node.dart';
+import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/domain/models/stacki_style.dart';
+import 'package:varian/features/canvas/domain/dev_framework_codegen.dart';
+import 'package:varian/features/canvas/presentation/widgets/atelier_dock_panels.dart';
+import 'package:varian/features/canvas/state/design_token_provider.dart';
+import 'package:varian/features/canvas/state/document_nodes_provider.dart';
+import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
+
+import '../../test_app.dart';
+
+CanvasNode _frameNode({
+  required String id,
+  String? parentId,
+  String? pageId,
+  bool visible = true,
+  StackiStyle style = const StackiStyle(),
+}) {
+  return CanvasNode(
+    id: id,
+    type: NodeType.frame,
+    parentId: parentId,
+    pageId: pageId,
+    visible: visible,
+    x: 0,
+    y: 0,
+    width: 400,
+    height: 200,
+    payload: FramePayload(name: id).withStackiStyle(style),
+  );
+}
+
+void main() {
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+  });
+
+  group('DevFrameworkCodegen.generateAtelierPageHtmlCss', () {
+    test(
+      'emits semantic hierarchy without nested body, plus htmlId, cssClass, and data-* attrs',
+      () {
+        final bodyNode = _frameNode(
+          id: 'body-root',
+          style: const StackiStyle(
+            settingsAttributes: StackiSettingsAttributes(
+              tag: 'body',
+              cssClass: 'page-shell',
+              htmlId: 'top',
+            ),
+          ),
+        );
+        final headerNode = _frameNode(
+          id: 'site-header',
+          parentId: 'body-root',
+          style: const StackiStyle(
+            settingsAttributes: StackiSettingsAttributes(
+              tag: 'header',
+              cssClass: 'top-bar',
+              attributes: [MapEntry('data-text', 'Varian Studio')],
+            ),
+          ),
+        );
+        final mainNode = _frameNode(
+          id: 'main-content',
+          parentId: 'body-root',
+          style: const StackiStyle(
+            settingsAttributes: StackiSettingsAttributes(tag: 'main'),
+          ),
+        );
+        final heroSection = _frameNode(
+          id: 'hero-sec',
+          parentId: 'main-content',
+          style: const StackiStyle(
+            settingsAttributes: StackiSettingsAttributes(
+              tag: 'section',
+              htmlId: 'hero',
+              cssClass: 'hero-wrap',
+              attributes: [MapEntry('data-track', 'hero-impression')],
+            ),
+          ),
+        );
+        final leadText = CanvasNode(
+          id: 'lead-p',
+          type: NodeType.text,
+          parentId: 'hero-sec',
+          x: 0,
+          y: 0,
+          width: 300,
+          height: 40,
+          payload: TextPayload(text: 'Build responsive pages fast'),
+        );
+        final ctaLink = CanvasNode(
+          id: 'cta-link',
+          type: NodeType.linkCard,
+          parentId: 'hero-sec',
+          x: 0,
+          y: 50,
+          width: 140,
+          height: 40,
+          payload:
+              LinkPayload(
+                title: 'Get started',
+                url: 'https://example.com/start',
+              ).withStackiStyle(
+                const StackiStyle(
+                  settingsAttributes: StackiSettingsAttributes(
+                    cssClass: 'cta-link',
+                  ),
+                ),
+              ),
+        );
+        final actionBtn = CanvasNode(
+          id: 'submit-btn',
+          type: NodeType.actionButton,
+          parentId: 'hero-sec',
+          x: 0,
+          y: 100,
+          width: 140,
+          height: 40,
+          payload: ActionButtonPayload(label: 'Launch').withStackiStyle(
+            const StackiStyle(
+              settingsAttributes: StackiSettingsAttributes(tag: 'button'),
+            ),
+          ),
+        );
+
+        final output = DevFrameworkCodegen.generateAtelierPageHtmlCss(
+          nodes: [
+            bodyNode,
+            headerNode,
+            mainNode,
+            heroSection,
+            leadText,
+            ctaLink,
+            actionBtn,
+          ],
+          pageTitle: 'Landing',
+        );
+
+        expect(output, contains('<title>Landing</title>'));
+        // Single body root unwraps onto <body> (no nested <body> inside <body>).
+        expect('<body'.allMatches(output).length, 1);
+        expect(
+          output,
+          contains('<body id="top" class="page-shell el-body-root">'),
+        );
+        expect(
+          output,
+          contains(
+            '<header class="top-bar el-site-header" data-text="Varian Studio">Varian Studio</header>',
+          ),
+        );
+        expect(output, contains('<main class="el-main-content">'));
+        expect(
+          output,
+          contains(
+            '<section id="hero" class="hero-wrap el-hero-sec" data-track="hero-impression">',
+          ),
+        );
+        expect(
+          output,
+          contains('<p class="el-lead-p">Build responsive pages fast</p>'),
+        );
+        expect(
+          output,
+          contains(
+            '<a class="cta-link el-cta-link" href="https://example.com/start">Get started</a>',
+          ),
+        );
+        expect(
+          output,
+          contains('<button class="el-submit-btn">Launch</button>'),
+        );
+      },
+    );
+
+    test(
+      'visible == false omits element by default, while keepInHtml: true emits hidden + display: none;',
+      () {
+        final omitted = _frameNode(
+          id: 'hidden-omitted',
+          visible: false,
+          style: const StackiStyle(
+            settingsAttributes: StackiSettingsAttributes(
+              htmlId: 'omitted',
+              keepInHtml: false,
+            ),
+          ),
+        );
+        final omittedChild = CanvasNode(
+          id: 'omitted-child',
+          type: NodeType.text,
+          parentId: 'hidden-omitted',
+          x: 0,
+          y: 0,
+          width: 100,
+          height: 20,
+          payload: TextPayload(text: 'Should not appear'),
+        );
+        final kept = _frameNode(
+          id: 'hidden-kept',
+          visible: false,
+          style: const StackiStyle(
+            display: StackiDisplay.flex,
+            settingsAttributes: StackiSettingsAttributes(
+              htmlId: 'kept-box',
+              keepInHtml: true,
+            ),
+          ),
+        );
+
+        final output = DevFrameworkCodegen.generateAtelierPageHtmlCss(
+          nodes: [omitted, omittedChild, kept],
+        );
+
+        expect(output, isNot(contains('id="omitted"')));
+        expect(output, isNot(contains('Should not appear')));
+        expect(
+          output,
+          contains('<div id="kept-box" class="el-hidden-kept" hidden></div>'),
+        );
+        expect(output, contains('.el-hidden-kept {\n  display: none;'));
+        expect(output, isNot(contains('display: flex;')));
+      },
+    );
+
+    test(
+      'excludeFromSearch emits data-nosnippet and excludePageFromSearch emits robots noindex',
+      () {
+        final privateNode = CanvasNode(
+          id: 'secret-note',
+          type: NodeType.text,
+          x: 0,
+          y: 0,
+          width: 200,
+          height: 40,
+          payload: TextPayload(text: 'Internal draft').withStackiStyle(
+            const StackiStyle(
+              settingsAttributes: StackiSettingsAttributes(
+                excludeFromSearch: true,
+              ),
+            ),
+          ),
+        );
+
+        final output = DevFrameworkCodegen.generateAtelierPageHtmlCss(
+          nodes: [privateNode],
+          excludePageFromSearch: true,
+        );
+
+        expect(output, contains('<meta name="robots" content="noindex">'));
+        expect(
+          output,
+          contains(
+            '<p class="el-secret-note" data-nosnippet>Internal draft</p>',
+          ),
+        );
+      },
+    );
+
+    test(
+      'emits :root tokens/stylesheetVariables, base CSS, :hover rules, and responsive @media queries',
+      () {
+        final tokenSet = DesignTokenSet(
+          entries: {
+            'brand-accent': DesignToken(
+              id: 'brand-accent',
+              name: 'Brand Accent',
+              type: DesignTokenType.color,
+              value: '#2563EB',
+              updatedAt: DateTime.utc(2026),
+            ),
+          },
+          stackiProject: const StackiProjectConfig(
+            stylesheetVariables: {'--surface-bg': '#0F172A'},
+          ),
+        );
+
+        final card = _frameNode(
+          id: 'card',
+          style: const StackiStyle(
+            selectorCss: '.hero-card',
+            display: StackiDisplay.flex,
+            paddingTop: 24,
+            backgroundColor: Color(0xFF1E293B),
+            contextOverrides: {
+              'main|hover': StackiStyle(backgroundColor: Color(0xFF2563EB)),
+              'large': StackiStyle(widthCss: '1120px'),
+              'medium': StackiStyle(paddingTop: 16),
+              'medium|hover': StackiStyle(backgroundColor: Color(0xFF1D4ED8)),
+              'small': StackiStyle(paddingTop: 8, widthCss: '100%'),
+            },
+          ),
+        );
+
+        final output = DevFrameworkCodegen.generateAtelierPageHtmlCss(
+          nodes: [card],
+          tokenSet: tokenSet,
+        );
+
+        expect(output, contains(':root {'));
+        expect(output, contains('--brand-accent: #2563EB;'));
+        expect(output, contains('--surface-bg: #0F172A;'));
+        expect(output, contains('.hero-card {'));
+        expect(output, contains('display: flex;'));
+        expect(output, contains('padding-top: 24px;'));
+        expect(output, contains('.hero-card:hover {'));
+        expect(output, contains('background-color: #FF2563EB;'));
+        expect(output, contains('@media (min-width: 1280px) {'));
+        expect(output, contains('width: 1120px;'));
+        expect(output, contains('@media (max-width: 991px) {'));
+        expect(output, contains('padding-top: 16px;'));
+        expect(output, contains('.hero-card:hover {'));
+        expect(output, contains('background-color: #FF1D4ED8;'));
+        expect(output, contains('@media (max-width: 767px) {'));
+        expect(output, contains('padding-top: 8px;'));
+        expect(output, contains('width: 100%;'));
+      },
+    );
+
+    test(
+      'sanitizes unsafe tags, onclick/javascript: attributes, links, images, and escapes HTML text',
+      () {
+        final unsafeBox = _frameNode(
+          id: 'xss-box',
+          style: const StackiStyle(
+            settingsAttributes: StackiSettingsAttributes(
+              tag: 'script',
+              htmlId: 'bad id"><script>',
+              cssClass: 'good-class <img/onerror=1> another_ok',
+              attributes: [
+                MapEntry('onclick', 'alert(1)'),
+                MapEntry('onmouseover', 'steal()'),
+                MapEntry('style', 'color:red'),
+                MapEntry('srcdoc', '<script>alert(1)</script>'),
+                MapEntry('formaction', 'javascript:alert(1)'),
+                MapEntry('data-url', 'javascript:alert(1)'),
+                MapEntry('data-safe', 'ok"value<1>'),
+              ],
+            ),
+          ),
+        );
+        final unsafeText = CanvasNode(
+          id: 'xss-text',
+          type: NodeType.text,
+          parentId: 'xss-box',
+          x: 0,
+          y: 0,
+          width: 200,
+          height: 30,
+          payload: TextPayload(text: '<img src=x onerror=alert(1)> & "quote"'),
+        );
+        final unsafeLink = CanvasNode(
+          id: 'xss-link',
+          type: NodeType.linkCard,
+          parentId: 'xss-box',
+          x: 0,
+          y: 40,
+          width: 200,
+          height: 30,
+          payload: LinkPayload(
+            title: 'Click <here>',
+            url: 'javascript:alert(1)',
+          ),
+        );
+        final unsafeImage = CanvasNode(
+          id: 'xss-img',
+          type: NodeType.image,
+          parentId: 'xss-box',
+          x: 0,
+          y: 80,
+          width: 200,
+          height: 100,
+          payload: ImagePayload(
+            url: 'data:text/html,<script>alert(1)</script>',
+            caption: 'Hero "pic" <1>',
+          ),
+        );
+
+        final output = DevFrameworkCodegen.generateAtelierPageHtmlCss(
+          nodes: [unsafeBox, unsafeText, unsafeLink, unsafeImage],
+          pageTitle: '<script>alert(1)</script>',
+        );
+
+        expect(
+          output,
+          contains('<title>&lt;script&gt;alert(1)&lt;/script&gt;</title>'),
+        );
+        expect(output, isNot(contains('<script>')));
+        expect(output, isNot(contains('onclick=')));
+        expect(output, isNot(contains('onmouseover=')));
+        expect(output, isNot(contains('srcdoc=')));
+        expect(output, isNot(contains('formaction=')));
+        expect(output, isNot(contains('javascript:')));
+        expect(output, isNot(contains('data:text/html')));
+        expect(
+          output,
+          contains(
+            '<div class="good-class another_ok el-xss-box" data-safe="ok&quot;value&lt;1&gt;">',
+          ),
+        );
+        expect(
+          output,
+          contains(
+            '&lt;img src=x onerror=alert(1)&gt; &amp; &quot;quote&quot;',
+          ),
+        );
+        expect(
+          output,
+          contains('<a class="el-xss-link">Click &lt;here&gt;</a>'),
+        );
+        expect(
+          output,
+          contains(
+            '<img class="el-xss-img" alt="Hero &quot;pic&quot; &lt;1&gt;">',
+          ),
+        );
+      },
+    );
+
+    test(
+      'generateCode uses Atelier HTML+CSS when stackiStyle is set and preserves legacy output when null',
+      () {
+        final legacyNode = CanvasNode(
+          id: 'legacy-frame',
+          type: NodeType.frame,
+          name: 'Legacy Box',
+          x: 0,
+          y: 0,
+          width: 420,
+          height: 260,
+          payload: FramePayload(name: 'Legacy Box'),
+        );
+        final legacyHtml = DevFrameworkCodegen.generateCode(
+          WorkspaceDevFramework.htmlCss,
+          legacyNode,
+          allNodes: [legacyNode],
+        );
+        expect(legacyHtml, contains('<div class="canvas-node">'));
+        expect(legacyHtml, contains('width: 420px;'));
+        expect(legacyHtml, isNot(contains('<!DOCTYPE html>')));
+
+        final atelierNode = _frameNode(
+          id: 'atelier-sec',
+          style: const StackiStyle(
+            display: StackiDisplay.grid,
+            settingsAttributes: StackiSettingsAttributes(tag: 'section'),
+          ),
+        );
+        final atelierChild = CanvasNode(
+          id: 'atelier-heading',
+          type: NodeType.text,
+          parentId: 'atelier-sec',
+          x: 0,
+          y: 0,
+          width: 240,
+          height: 32,
+          payload: TextPayload(text: 'Atelier Heading').withStackiStyle(
+            const StackiStyle(
+              settingsAttributes: StackiSettingsAttributes(tag: 'h1'),
+            ),
+          ),
+        );
+        final atelierHtml = DevFrameworkCodegen.generateCode(
+          WorkspaceDevFramework.htmlCss,
+          atelierNode,
+          allNodes: [atelierNode, atelierChild],
+        );
+        expect(atelierHtml, contains('<!DOCTYPE html>'));
+        expect(atelierHtml, contains('<section class="el-atelier-sec">'));
+        expect(
+          atelierHtml,
+          contains('<h1 class="el-atelier-heading">Atelier Heading</h1>'),
+        );
+        expect(atelierHtml, contains('display: grid;'));
+      },
+    );
+  });
+
+  group('AtelierCodeAttributesPanel live HTML & CSS viewer', () {
+    testWidgets(
+      'renders atelier-code-preview-html for active page and copies via atelier-code-copy-html',
+      (tester) async {
+        String? copiedClipboardText;
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+              if (call.method == 'Clipboard.setData') {
+                final args = call.arguments as Map<dynamic, dynamic>?;
+                copiedClipboardText = args?['text'] as String?;
+              }
+              return null;
+            });
+        addTearDown(() {
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(SystemChannels.platform, null);
+        });
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        final page1Hero = _frameNode(
+          id: 'p1-hero',
+          pageId: 'page-1',
+          style: const StackiStyle(
+            selectorCss: '.hero-p1',
+            display: StackiDisplay.flex,
+            settingsAttributes: StackiSettingsAttributes(tag: 'section'),
+          ),
+        );
+        final page1Text = CanvasNode(
+          id: 'p1-title',
+          type: NodeType.text,
+          parentId: 'p1-hero',
+          pageId: 'page-1',
+          x: 0,
+          y: 0,
+          width: 200,
+          height: 30,
+          payload: TextPayload(text: 'Page One Title'),
+        );
+        final page2Text = CanvasNode(
+          id: 'p2-title',
+          type: NodeType.text,
+          pageId: 'page-2',
+          x: 0,
+          y: 0,
+          width: 200,
+          height: 30,
+          payload: TextPayload(text: 'Page Two Secret'),
+        );
+
+        container.read(documentNodesProvider.notifier).setNodes([
+          page1Hero,
+          page1Text,
+          page2Text,
+        ]);
+        container
+            .read(designTokenSetProvider.notifier)
+            .setSet(
+              DesignTokenSet(
+                entries: {
+                  'accent-main': DesignToken(
+                    id: 'accent-main',
+                    name: 'Accent',
+                    type: DesignTokenType.color,
+                    value: '#3B82F6',
+                    updatedAt: DateTime.utc(2026),
+                  ),
+                },
+              ),
+            );
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: testApp(
+              Scaffold(
+                body: SizedBox(
+                  width: 340,
+                  height: 600,
+                  child: AtelierCodeAttributesPanel(
+                    readOnly: false,
+                    aiEnabled: true,
+                    activePageId: 'page-1',
+                    pageTitle: 'Home Page',
+                    onOpenAiPanel: () {},
+                    onInsertCodeBlock: () {},
+                    onOpenStyleSettings: () {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final preview = find.byKey(const ValueKey('atelier-code-preview-html'));
+        expect(preview, findsOneWidget);
+        expect(find.textContaining('Page One Title'), findsOneWidget);
+        expect(find.textContaining('--accent-main: #3B82F6;'), findsOneWidget);
+        expect(find.textContaining('Page Two Secret'), findsNothing);
+
+        final copyBtn = find.byKey(const ValueKey('atelier-code-copy-html'));
+        expect(copyBtn, findsOneWidget);
+        await tester.ensureVisible(copyBtn);
+        await tester.tap(copyBtn);
+        await tester.pump();
+
+        expect(find.text('Copied HTML & CSS'), findsOneWidget);
+        expect(copiedClipboardText, isNotNull);
+        expect(copiedClipboardText, contains('<title>Home Page</title>'));
+        expect(copiedClipboardText, contains('Page One Title'));
+        expect(copiedClipboardText, isNot(contains('Page Two Secret')));
+      },
+    );
+  });
+}

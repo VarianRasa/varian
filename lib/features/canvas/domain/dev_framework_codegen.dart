@@ -4,8 +4,10 @@ import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../app/theme.dart';
+import '../../../domain/models/design_tokens.dart';
 import '../../../domain/models/node.dart';
 import '../../../domain/models/node_payload.dart';
+import '../../../domain/models/stacki_style.dart';
 import '../state/workspace_studio_provider.dart';
 
 /// UI blueprints users can materialize directly onto the Canvas in [WorkspaceStudioMode.dev].
@@ -206,6 +208,13 @@ export default function $componentName() {
 </div>''';
 
       case WorkspaceDevFramework.htmlCss:
+        if (node != null && node.payload.stackiStyle != null) {
+          final subtree = _collectSubtree(node, allNodes);
+          return generateAtelierPageHtmlCss(
+            nodes: subtree,
+            pageTitle: _primaryText(node),
+          );
+        }
         return '''<!-- $componentName -->
 <div class="canvas-node">
   ${children.isEmpty ? '<p>$label</p>' : children.take(4).map((c) => '<div class="child">${_primaryText(c)}</div>').join('\n  ')}
@@ -739,4 +748,698 @@ struct ${componentName}View: View {
 
     return [frame, ...children, codeBlock];
   }
+
+  static const Set<String> _allowedHtmlTags = {
+    'body',
+    'header',
+    'footer',
+    'nav',
+    'main',
+    'section',
+    'article',
+    'aside',
+    'address',
+    'figure',
+    'div',
+    'h1',
+    'h2',
+    'h3',
+    'h4',
+    'h5',
+    'h6',
+    'p',
+    'blockquote',
+    'a',
+    'button',
+    'span',
+    'img',
+    'video',
+    'audio',
+    'ul',
+    'ol',
+    'li',
+    'code',
+    'pre',
+  };
+
+  static const Set<String> _voidHtmlTags = {'img'};
+
+  static const Set<String> _reservedOrUnsafeAttrNames = {
+    'style',
+    'srcdoc',
+    'formaction',
+    'action',
+    'href',
+    'src',
+    'xlink:href',
+    'xmlns',
+    'class',
+    'id',
+    'hidden',
+    'data-nosnippet',
+  };
+
+  static final RegExp _htmlIdPattern = RegExp(r'^[A-Za-z][A-Za-z0-9_-]*$');
+  static final RegExp _cssClassPattern = RegExp(r'^[A-Za-z_][A-Za-z0-9_-]*$');
+  static final RegExp _safeAttrNamePattern = RegExp(
+    r'^[A-Za-z][A-Za-z0-9_-]*$',
+  );
+  static final RegExp _simpleClassSelectorPattern = RegExp(
+    r'^\.([A-Za-z_][A-Za-z0-9_-]*)$',
+  );
+  static final RegExp _cssVarKeyPattern = RegExp(r'^--[A-Za-z0-9_-]+$');
+
+  static final Set<String> _defaultCssLines = StackiStyle.empty
+      .toCssText()
+      .split('\n')
+      .map((line) => line.trim())
+      .where((line) => line.isNotEmpty)
+      .toSet();
+
+  static const List<({String key, String query})> _responsiveBreakpoints = [
+    (key: 'large', query: '(min-width: 1280px)'),
+    (key: 'xl', query: '(min-width: 1440px)'),
+    (key: 'xxl', query: '(min-width: 1920px)'),
+    (key: 'medium', query: '(max-width: 991px)'),
+    (key: 'small', query: '(max-width: 767px)'),
+    (key: 'tiny', query: '(max-width: 479px)'),
+  ];
+
+  static List<CanvasNode> _collectSubtree(
+    CanvasNode root,
+    List<CanvasNode> allNodes,
+  ) {
+    final collected = <CanvasNode>[root.copyWith(parentId: null)];
+    final includedIds = <String>{root.id};
+    var changed = true;
+    while (changed) {
+      changed = false;
+      for (final candidate in allNodes) {
+        if (includedIds.contains(candidate.id)) continue;
+        if (candidate.parentId != null &&
+            includedIds.contains(candidate.parentId)) {
+          includedIds.add(candidate.id);
+          collected.add(candidate);
+          changed = true;
+        }
+      }
+    }
+    return collected;
+  }
+
+  /// Generates a complete, sanitized responsive HTML5 + CSS document from
+  /// [nodes] and [tokenSet].
+  static String generateAtelierPageHtmlCss({
+    required List<CanvasNode> nodes,
+    DesignTokenSet tokenSet = const DesignTokenSet(),
+    String pageTitle = 'Atelier Page',
+    bool excludePageFromSearch = false,
+  }) {
+    final generatedClassById = _assignGeneratedClasses(nodes);
+    final childrenByParent = <String, List<CanvasNode>>{};
+    final nodeIds = {for (final n in nodes) n.id};
+    final roots = <CanvasNode>[];
+
+    for (final node in nodes) {
+      final parentId = node.parentId;
+      if (parentId == null || !nodeIds.contains(parentId)) {
+        roots.add(node);
+      } else {
+        childrenByParent.putIfAbsent(parentId, () => []).add(node);
+      }
+    }
+
+    final renderedNodes = <({CanvasNode node, String selector})>[];
+    final visited = <String>{};
+    final bodyBuffer = StringBuffer();
+
+    CanvasNode? singleBodyRoot;
+    if (roots.length == 1) {
+      final candidate = roots.first;
+      final candidateTag = _resolveAtelierTag(
+        candidate,
+        candidate.payload.effectiveStackiStyle.settingsAttributes,
+      );
+      if (candidateTag == 'body') {
+        singleBodyRoot = candidate;
+      }
+    }
+
+    String bodyOpenTag = '<body>';
+    if (singleBodyRoot != null) {
+      final bodyAttrs =
+          singleBodyRoot.payload.effectiveStackiStyle.settingsAttributes;
+      if (!singleBodyRoot.visible && !bodyAttrs.keepInHtml) {
+        // Hidden body without keepInHtml omits its subtree.
+        visited.add(singleBodyRoot.id);
+      } else {
+        visited.add(singleBodyRoot.id);
+        final selector = _resolveRuleSelector(
+          singleBodyRoot,
+          generatedClassById[singleBodyRoot.id]!,
+        );
+        renderedNodes.add((node: singleBodyRoot, selector: selector));
+        final attrStr = _buildElementAttributes(
+          singleBodyRoot,
+          tag: 'body',
+          generatedClass: generatedClassById[singleBodyRoot.id]!,
+        );
+        bodyOpenTag = attrStr.isEmpty ? '<body>' : '<body $attrStr>';
+        final bodyChildren = childrenByParent[singleBodyRoot.id] ?? const [];
+        for (final child in bodyChildren) {
+          _renderNodeHtml(
+            node: child,
+            indent: 2,
+            childrenByParent: childrenByParent,
+            generatedClassById: generatedClassById,
+            visited: visited,
+            renderedNodes: renderedNodes,
+            out: bodyBuffer,
+          );
+        }
+      }
+    } else {
+      for (final root in roots) {
+        _renderNodeHtml(
+          node: root,
+          indent: 2,
+          childrenByParent: childrenByParent,
+          generatedClassById: generatedClassById,
+          visited: visited,
+          renderedNodes: renderedNodes,
+          out: bodyBuffer,
+        );
+      }
+    }
+
+    final cssText = _buildStylesheetCss(
+      renderedNodes: renderedNodes,
+      tokenSet: tokenSet,
+    );
+
+    final safeTitle = _escapeHtml(
+      pageTitle.trim().isEmpty ? 'Atelier Page' : pageTitle.trim(),
+    );
+
+    final headBuffer = StringBuffer()
+      ..writeln('  <meta charset="UTF-8">')
+      ..writeln(
+        '  <meta name="viewport" content="width=device-width, initial-scale=1.0">',
+      )
+      ..writeln('  <title>$safeTitle</title>');
+    if (excludePageFromSearch) {
+      headBuffer.writeln('  <meta name="robots" content="noindex">');
+    }
+    if (cssText.isNotEmpty) {
+      headBuffer
+        ..writeln('  <style>')
+        ..writeln(cssText)
+        ..writeln('  </style>');
+    }
+
+    final htmlBuffer = StringBuffer()
+      ..writeln('<!DOCTYPE html>')
+      ..writeln('<html lang="en">')
+      ..writeln('<head>')
+      ..write(headBuffer.toString())
+      ..writeln('</head>')
+      ..writeln(bodyOpenTag)
+      ..write(bodyBuffer.toString())
+      ..writeln('</body>')
+      ..write('</html>');
+
+    return htmlBuffer.toString();
+  }
+
+  static Map<String, String> _assignGeneratedClasses(List<CanvasNode> nodes) {
+    final used = <String>{};
+    final result = <String, String>{};
+    for (final node in nodes) {
+      final cleaned = node.id
+          .replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '-')
+          .replaceAll(RegExp(r'^-+'), '');
+      final shortId = cleaned.isEmpty
+          ? 'node'
+          : (cleaned.length > 16 ? cleaned.substring(0, 16) : cleaned);
+      var candidate = 'el-$shortId';
+      var suffix = 2;
+      while (used.contains(candidate)) {
+        candidate = 'el-$shortId-$suffix';
+        suffix++;
+      }
+      used.add(candidate);
+      result[node.id] = candidate;
+    }
+    return result;
+  }
+
+  static String _resolveAtelierTag(
+    CanvasNode node,
+    StackiSettingsAttributes attrs, {
+    bool allowBody = true,
+  }) {
+    final raw = attrs.tag.trim().toLowerCase();
+    String tag;
+    if (raw.isNotEmpty) {
+      tag = _allowedHtmlTags.contains(raw) ? raw : 'div';
+    } else {
+      tag = switch (node.type) {
+        NodeType.text => 'p',
+        NodeType.linkCard => 'a',
+        NodeType.image => 'img',
+        NodeType.codeBlock => 'pre',
+        _ => 'div',
+      };
+    }
+    if (!allowBody && tag == 'body') {
+      return 'div';
+    }
+    return tag;
+  }
+
+  static String _resolveRuleSelector(CanvasNode node, String generatedClass) {
+    final raw = node.payload.stackiStyle?.selectorCss?.trim();
+    if (raw != null &&
+        raw.isNotEmpty &&
+        !raw.contains(',') &&
+        !raw.contains(':') &&
+        !raw.contains('<') &&
+        !raw.contains('>') &&
+        stackiSafeSelectorText(raw) != null) {
+      return raw;
+    }
+    return '.$generatedClass';
+  }
+
+  static void _renderNodeHtml({
+    required CanvasNode node,
+    required int indent,
+    required Map<String, List<CanvasNode>> childrenByParent,
+    required Map<String, String> generatedClassById,
+    required Set<String> visited,
+    required List<({CanvasNode node, String selector})> renderedNodes,
+    required StringBuffer out,
+  }) {
+    if (!visited.add(node.id)) return;
+    final style = node.payload.effectiveStackiStyle;
+    final attrs = style.settingsAttributes;
+    if (!node.visible && !attrs.keepInHtml) {
+      return;
+    }
+
+    final tag = _resolveAtelierTag(node, attrs, allowBody: false);
+    final generatedClass = generatedClassById[node.id]!;
+    final selector = _resolveRuleSelector(node, generatedClass);
+    renderedNodes.add((node: node, selector: selector));
+
+    final attrStr = _buildElementAttributes(
+      node,
+      tag: tag,
+      generatedClass: generatedClass,
+    );
+    final pad = ' ' * indent;
+    final openTag = attrStr.isEmpty ? '<$tag>' : '<$tag $attrStr>';
+
+    if (_voidHtmlTags.contains(tag)) {
+      out.writeln('$pad$openTag');
+      return;
+    }
+
+    final children = childrenByParent[node.id] ?? const [];
+    final innerText = _resolveInnerText(
+      node,
+      tag: tag,
+      hasChildren: children.isNotEmpty,
+    );
+
+    if (children.isEmpty) {
+      if (innerText == null || innerText.isEmpty) {
+        out.writeln('$pad$openTag</$tag>');
+      } else {
+        out.writeln('$pad$openTag$innerText</$tag>');
+      }
+      return;
+    }
+
+    out.writeln('$pad$openTag');
+    if (innerText != null && innerText.isNotEmpty) {
+      out.writeln('$pad  $innerText');
+    }
+    for (final child in children) {
+      _renderNodeHtml(
+        node: child,
+        indent: indent + 2,
+        childrenByParent: childrenByParent,
+        generatedClassById: generatedClassById,
+        visited: visited,
+        renderedNodes: renderedNodes,
+        out: out,
+      );
+    }
+    out.writeln('$pad</$tag>');
+  }
+
+  static String _buildElementAttributes(
+    CanvasNode node, {
+    required String tag,
+    required String generatedClass,
+  }) {
+    final style = node.payload.effectiveStackiStyle;
+    final attrs = style.settingsAttributes;
+    final parts = <String>[];
+
+    var resolvedId = _sanitizeHtmlId(attrs.htmlId);
+    if (resolvedId.isEmpty) {
+      for (final entry in attrs.attributes) {
+        if (entry.key.trim().toLowerCase() == 'id') {
+          resolvedId = _sanitizeHtmlId(entry.value);
+          if (resolvedId.isNotEmpty) break;
+        }
+      }
+    }
+    if (resolvedId.isNotEmpty) {
+      parts.add('id="${_escapeAttr(resolvedId)}"');
+    }
+
+    final classTokens = <String>[];
+    void addClass(String token) {
+      final t = token.trim();
+      if (t.isEmpty || t.length > 64) return;
+      if (!_cssClassPattern.hasMatch(t)) return;
+      if (!classTokens.contains(t)) classTokens.add(t);
+    }
+
+    for (final token in attrs.cssClass.split(RegExp(r'\s+'))) {
+      addClass(token);
+    }
+    final selector = style.selectorCss?.trim();
+    if (selector != null) {
+      final match = _simpleClassSelectorPattern.firstMatch(selector);
+      if (match != null) {
+        addClass(match.group(1)!);
+      }
+    }
+    addClass(generatedClass);
+    if (classTokens.isNotEmpty) {
+      parts.add('class="${classTokens.join(' ')}"');
+    }
+
+    final payload = node.payload;
+    if (payload is LinkPayload && tag == 'a') {
+      final safeHref = _sanitizeSafeUrl(payload.url);
+      if (safeHref != null) {
+        parts.add('href="${_escapeAttr(safeHref)}"');
+      }
+    } else if (payload is ImagePayload && tag == 'img') {
+      final safeSrc = _sanitizeSafeUrl(payload.url, allowImageDataUri: true);
+      if (safeSrc != null) {
+        parts.add('src="${_escapeAttr(safeSrc)}"');
+      }
+      final alt = (payload.caption ?? payload.description ?? node.name ?? '')
+          .trim();
+      parts.add('alt="${_escapeAttr(alt)}"');
+    }
+
+    if (attrs.excludeFromSearch) {
+      parts.add('data-nosnippet');
+    }
+    if (!node.visible && attrs.keepInHtml) {
+      parts.add('hidden');
+    }
+
+    final seenAttrs = <String>{};
+    for (final entry in attrs.attributes) {
+      final name = entry.key.trim();
+      if (!_isSafeHtmlAttrName(name)) continue;
+      final lower = name.toLowerCase();
+      if (!seenAttrs.add(lower)) continue;
+      if (!_isSafeHtmlAttrValue(entry.value)) continue;
+      parts.add('$name="${_escapeAttr(entry.value)}"');
+    }
+
+    return parts.join(' ');
+  }
+
+  static String? _resolveInnerText(
+    CanvasNode node, {
+    required String tag,
+    required bool hasChildren,
+  }) {
+    final payload = node.payload;
+    if (payload is TextPayload) {
+      return payload.text.isEmpty ? null : _escapeHtml(payload.text);
+    }
+    if (payload is LinkPayload && !hasChildren) {
+      final safeHref = _sanitizeSafeUrl(payload.url);
+      final label = payload.title.trim().isNotEmpty
+          ? payload.title.trim()
+          : (safeHref ?? '');
+      return label.isEmpty ? null : _escapeHtml(label);
+    }
+    if (payload is CodeBlockPayload && !hasChildren) {
+      final escaped = _escapeHtml(payload.code);
+      if (escaped.isEmpty) return null;
+      return tag == 'pre' ? '<code>$escaped</code>' : escaped;
+    }
+    if (!hasChildren) {
+      if (payload is ActionButtonPayload && payload.label.trim().isNotEmpty) {
+        return _escapeHtml(payload.label.trim());
+      }
+      if (payload is ShapePayload && payload.label.trim().isNotEmpty) {
+        return _escapeHtml(payload.label.trim());
+      }
+      if (payload is StickyNotePayload && payload.text.trim().isNotEmpty) {
+        return _escapeHtml(payload.text.trim());
+      }
+      for (final entry
+          in payload.effectiveStackiStyle.settingsAttributes.attributes) {
+        if (entry.key.trim().toLowerCase() == 'data-text' &&
+            entry.value.trim().isNotEmpty &&
+            _isSafeHtmlAttrValue(entry.value)) {
+          return _escapeHtml(entry.value.trim());
+        }
+      }
+    }
+    return null;
+  }
+
+  static String _buildStylesheetCss({
+    required List<({CanvasNode node, String selector})> renderedNodes,
+    required DesignTokenSet tokenSet,
+  }) {
+    final blocks = <String>[];
+
+    // 1. :root tokens & stylesheetVariables
+    final rootDecls = <String>[];
+    final seenVars = <String>{};
+    for (final token in tokenSet.entries.values) {
+      final varName = _cssVariableName(token.id);
+      if (varName == null) continue;
+      final value = token.value.toString().trim();
+      if (!_isSafeCssDeclarationValue(value)) continue;
+      if (seenVars.add(varName)) {
+        rootDecls.add('  $varName: $value;');
+      }
+    }
+    for (final entry in tokenSet.stackiProject.stylesheetVariables.entries) {
+      final varName = entry.key.trim();
+      if (!_cssVarKeyPattern.hasMatch(varName)) continue;
+      final value = entry.value.trim();
+      if (!_isSafeCssDeclarationValue(value)) continue;
+      if (seenVars.add(varName)) {
+        rootDecls.add('  $varName: $value;');
+      }
+    }
+    if (rootDecls.isNotEmpty) {
+      blocks.add(':root {\n${rootDecls.join('\n')}\n}');
+    }
+
+    // 2. Base & main pseudo-state rules
+    for (final item in renderedNodes) {
+      final node = item.node;
+      final selector = item.selector;
+      final style = node.payload.stackiStyle;
+      final attrs = node.payload.effectiveStackiStyle.settingsAttributes;
+      final baseDecls = style == null
+          ? <String>[]
+          : style
+                .toCssText()
+                .split('\n')
+                .map((l) => l.trim())
+                .where(
+                  (l) => l.isNotEmpty && !l.contains('<') && !l.contains('>'),
+                )
+                .toList();
+      if (!node.visible && attrs.keepInHtml) {
+        baseDecls.removeWhere((l) => l.startsWith('display:'));
+        baseDecls.insert(0, 'display: none;');
+      }
+      if (baseDecls.isNotEmpty) {
+        blocks.add(
+          '$selector {\n${baseDecls.map((d) => '  $d').join('\n')}\n}',
+        );
+      }
+
+      if (style != null) {
+        for (final pseudo in const ['hover', 'focus', 'active']) {
+          final override = style.contextOverrides['main|$pseudo'];
+          if (override == null) continue;
+          final delta = _deltaCssDeclarations(override);
+          if (delta.isNotEmpty) {
+            blocks.add(
+              '$selector:$pseudo {\n${delta.map((d) => '  $d').join('\n')}\n}',
+            );
+          }
+        }
+      }
+    }
+
+    // 3. Responsive @media rules
+    for (final bp in _responsiveBreakpoints) {
+      final bpBlocks = <String>[];
+      for (final item in renderedNodes) {
+        final style = item.node.payload.stackiStyle;
+        if (style == null) continue;
+        final selector = item.selector;
+        final resting = style.contextOverrides[bp.key];
+        if (resting != null) {
+          final delta = _deltaCssDeclarations(resting);
+          if (delta.isNotEmpty) {
+            bpBlocks.add(
+              '  $selector {\n${delta.map((d) => '    $d').join('\n')}\n  }',
+            );
+          }
+        }
+        for (final pseudo in const ['hover', 'focus', 'active']) {
+          final override = style.contextOverrides['${bp.key}|$pseudo'];
+          if (override == null) continue;
+          final delta = _deltaCssDeclarations(override);
+          if (delta.isNotEmpty) {
+            bpBlocks.add(
+              '  $selector:$pseudo {\n${delta.map((d) => '    $d').join('\n')}\n  }',
+            );
+          }
+        }
+      }
+      if (bpBlocks.isNotEmpty) {
+        blocks.add('@media ${bp.query} {\n${bpBlocks.join('\n')}\n}');
+      }
+    }
+
+    return blocks.join('\n\n');
+  }
+
+  static List<String> _deltaCssDeclarations(StackiStyle override) {
+    return override
+        .toCssText()
+        .split('\n')
+        .map((line) => line.trim())
+        .where(
+          (line) =>
+              line.isNotEmpty &&
+              !line.contains('<') &&
+              !line.contains('>') &&
+              !_defaultCssLines.contains(line),
+        )
+        .toList(growable: false);
+  }
+
+  static String? _cssVariableName(String rawId) {
+    var s = rawId.trim();
+    if (s.startsWith('--')) s = s.substring(2);
+    s = s.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '-');
+    s = s.replaceAll(RegExp(r'-{2,}'), '-').replaceAll(RegExp(r'^-+|-+$'), '');
+    if (s.isEmpty) return null;
+    final name = '--$s';
+    return _cssVarKeyPattern.hasMatch(name) ? name : null;
+  }
+
+  static bool _isSafeCssDeclarationValue(String value) {
+    if (value.isEmpty || value.length > 1024) return false;
+    if (value.contains(';') || value.contains('<') || value.contains('>')) {
+      return false;
+    }
+    return stackiSafeCssValue(value) != null;
+  }
+
+  static String _sanitizeHtmlId(String raw) {
+    final t = raw.trim();
+    if (t.isEmpty || t.length > 64) return '';
+    return _htmlIdPattern.hasMatch(t) ? t : '';
+  }
+
+  static bool _isSafeHtmlAttrName(String raw) {
+    final t = raw.trim();
+    if (t.isEmpty || t.length > 64) return false;
+    if (!_safeAttrNamePattern.hasMatch(t)) return false;
+    final lower = t.toLowerCase();
+    if (lower.startsWith('on')) return false;
+    return !_reservedOrUnsafeAttrNames.contains(lower);
+  }
+
+  static bool _isSafeHtmlAttrValue(String raw) {
+    if (raw.length > 1024) return false;
+    final normalized = raw
+        .replaceAll(RegExp(r'[\x00-\x20\x7F]+'), '')
+        .toLowerCase();
+    if (normalized.contains('javascript:') ||
+        normalized.contains('vbscript:') ||
+        normalized.contains('data:text/html')) {
+      return false;
+    }
+    return true;
+  }
+
+  static String? _sanitizeSafeUrl(
+    String? raw, {
+    bool allowImageDataUri = false,
+  }) {
+    if (raw == null) return null;
+    final trimmed = raw.replaceAll(RegExp(r'[\x00-\x1F\x7F]'), '').trim();
+    if (trimmed.isEmpty || trimmed.length > 2048) return null;
+    final compact = trimmed.replaceAll(RegExp(r'\s+'), '').toLowerCase();
+    if (compact.startsWith('javascript:') ||
+        compact.startsWith('vbscript:') ||
+        compact.startsWith('data:text/html')) {
+      return null;
+    }
+    if (compact.startsWith('data:')) {
+      if (!allowImageDataUri) return null;
+      final isSafeImageData = RegExp(
+        r'^data:image/(png|jpeg|jpg|gif|webp|avif);base64,[a-z0-9+/=]+$',
+      ).hasMatch(compact);
+      return isSafeImageData ? trimmed : null;
+    }
+    if (compact.startsWith('https://') ||
+        compact.startsWith('http://') ||
+        compact.startsWith('mailto:') ||
+        compact.startsWith('tel:')) {
+      return trimmed;
+    }
+    if (trimmed.startsWith('/') && !trimmed.startsWith('//')) {
+      return trimmed;
+    }
+    if (trimmed.startsWith('./') ||
+        trimmed.startsWith('../') ||
+        trimmed.startsWith('#') ||
+        trimmed.startsWith('?')) {
+      return trimmed;
+    }
+    // Relative path with no scheme colon before path/query delimiters.
+    final colonIdx = compact.indexOf(':');
+    if (colonIdx < 0) return trimmed;
+    final slashIdx = compact.indexOf('/');
+    if (slashIdx >= 0 && slashIdx < colonIdx) return trimmed;
+    return null;
+  }
+
+  static String _escapeHtml(String raw) => raw
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;')
+      .replaceAll('"', '&quot;')
+      .replaceAll("'", '&#39;');
+
+  static String _escapeAttr(String raw) =>
+      _escapeHtml(raw.replaceAll(RegExp(r'[\x00-\x1F\x7F]'), ' '));
 }
