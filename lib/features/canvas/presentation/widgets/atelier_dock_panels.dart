@@ -1899,6 +1899,9 @@ class AtelierCodeAttributesPanel extends ConsumerStatefulWidget {
   /// Reveals the inspector Style panel's Settings tab.
   final VoidCallback onOpenStyleSettings;
 
+  /// Opens the HTML/CSS fragment import dialog.
+  final VoidCallback? onImportHtmlCss;
+
   /// Optional override for the active page's nodes (when omitted,
   /// computed from [documentNodesProvider] filtered by [activePageId]).
   final List<CanvasNode>? activePageNodes;
@@ -1932,6 +1935,7 @@ class AtelierCodeAttributesPanel extends ConsumerStatefulWidget {
     required this.onOpenAiPanel,
     required this.onInsertCodeBlock,
     required this.onOpenStyleSettings,
+    this.onImportHtmlCss,
     this.activePageNodes,
     this.activePageId,
     this.pageTitle,
@@ -2190,6 +2194,23 @@ class _AtelierCodeAttributesPanelState
                 ),
               ),
           ],
+          const SizedBox(height: AppSpacing.xs),
+          Row(
+            children: [
+              Expanded(
+                child: UiButton(
+                  key: const ValueKey('atelier-import-html-btn'),
+                  onPressed: widget.readOnly || widget.onImportHtmlCss == null
+                      ? null
+                      : widget.onImportHtmlCss,
+                  variant: UiButtonVariant.outline,
+                  size: UiButtonSize.sm,
+                  prefix: const Icon(LucideIcons.fileCode2, size: 16),
+                  child: const Text('Import HTML / CSS'),
+                ),
+              ),
+            ],
+          ),
           const Divider(height: AppSpacing.lg),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),

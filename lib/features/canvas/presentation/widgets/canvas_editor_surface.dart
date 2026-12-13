@@ -58,6 +58,7 @@ import 'package:varian/features/canvas/domain/board_a11y_checker.dart';
 import 'package:varian/features/canvas/domain/kanban_table_converter.dart';
 import 'package:varian/features/canvas/domain/draw_shape_recognizer.dart';
 import 'package:varian/features/canvas/domain/deck_template_composer.dart';
+import 'package:varian/features/canvas/domain/atelier_html_importer.dart';
 import 'package:varian/features/canvas/domain/dev_framework_codegen.dart';
 import 'package:varian/features/canvas/domain/motion_clip_exporter.dart';
 import 'package:varian/features/canvas/domain/motion_timeline_engine.dart';
@@ -10138,6 +10139,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   onAtelierOpenStyleSettings: () {
                     ref.read(stackiPanelTabProvider.notifier).state = 1;
                   },
+                  onAtelierImportHtmlCss: _openImportHtmlCssDialog,
                   onAtelierOpenFullLibrary: _openAssetLibrary,
                 ),
               );
@@ -16692,6 +16694,172 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     );
     notifier.commitTransaction();
     ref.read(selectionProvider.notifier).select(bodyId);
+  }
+
+  Future<void> _openImportHtmlCssDialog() async {
+    if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
+    final htmlController = TextEditingController();
+    final cssController = TextEditingController();
+    ({String html, String css})? submitted;
+    try {
+      submitted = await showUiDialog<({String html, String css})>(
+        context: context,
+        builder: (dialogContext) => UiDialog(
+          key: const ValueKey('atelier-import-html-dialog'),
+          semanticsLabel: 'Import HTML and CSS',
+          constraints: const BoxConstraints(maxWidth: 560),
+          builder: (context, style) => Padding(
+            padding: const EdgeInsets.all(AppSpacing.pageWide),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Import HTML / CSS', style: style.titleTextStyle),
+                  const SizedBox(height: AppSpacing.md),
+                  UiTextField(
+                    key: const ValueKey('atelier-import-html-input'),
+                    controller: htmlController,
+                    autofocus: true,
+                    label: 'HTML fragment',
+                    hint: '<section class="hero"><h1>Hello</h1></section>',
+                    minLines: 5,
+                    maxLines: 10,
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  UiTextField(
+                    key: const ValueKey('atelier-import-css-input'),
+                    controller: cssController,
+                    label: 'CSS rules (optional)',
+                    hint:
+                        '.hero { display: flex; flex-direction: column; gap: 12px; padding: 24px; }',
+                    minLines: 4,
+                    maxLines: 8,
+                  ),
+                  const SizedBox(height: AppSpacing.lg),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      UiButton(
+                        onPressed: () => Navigator.pop(dialogContext),
+                        variant: UiButtonVariant.ghost,
+                        child: const Text('Cancel'),
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
+                      UiButton(
+                        key: const ValueKey('atelier-import-html-submit'),
+                        onPressed: () => Navigator.pop(dialogContext, (
+                          html: htmlController.text,
+                          css: cssController.text,
+                        )),
+                        child: const Text('Import'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    } finally {
+      htmlController.dispose();
+      cssController.dispose();
+    }
+
+    if (submitted == null) return;
+    if (!mounted ||
+        !_canMutateCanvas ||
+        _stackiInspectBlocksMutation ||
+        ref.read(workspaceStudioModeProvider) != WorkspaceStudioMode.atelier) {
+      return;
+    }
+
+    final activePageId = _navigationState.activePageId;
+    final allNodes = ref.read(documentNodesProvider);
+    final pageNodes = CanvasNavigationMath.nodesForPage(allNodes, activePageId);
+    final selectedIds = ref.read(selectionProvider);
+
+    CanvasNode? anchorContainer;
+    if (selectedIds.length == 1) {
+      final selectedNode = pageNodes
+          .where((n) => n.id == selectedIds.first)
+          .firstOrNull;
+      if (selectedNode != null && selectedNode.payload is FramePayload) {
+        anchorContainer = selectedNode;
+      }
+    }
+    anchorContainer ??= pageNodes.where((n) {
+      if (n.payload is! FramePayload) return false;
+      final tag = n.payload.effectiveStackiStyle.settingsAttributes.tag
+          .toLowerCase();
+      return tag == 'main' || n.name?.toLowerCase() == 'main';
+    }).firstOrNull;
+    anchorContainer ??= pageNodes.where((n) {
+      if (n.payload is! FramePayload) return false;
+      final tag = n.payload.effectiveStackiStyle.settingsAttributes.tag
+          .toLowerCase();
+      return tag == 'body' || n.name?.toLowerCase() == 'body';
+    }).firstOrNull;
+
+    final Offset origin;
+    if (anchorContainer != null) {
+      origin = Offset(anchorContainer.x + 24, anchorContainer.y + 24);
+    } else {
+      final viewportSize = _canvasKey.currentContext?.size;
+      final center = viewportSize == null || viewportSize.isEmpty
+          ? const Offset(720, 408)
+          : ref
+                .read(viewportProvider.notifier)
+                .toWorld(
+                  Offset(viewportSize.width / 2, viewportSize.height / 2),
+                );
+      origin = Offset(center.dx - 320, center.dy - 120);
+    }
+
+    final parsed = AtelierHtmlImporter.parse(
+      html: submitted.html,
+      css: submitted.css,
+      origin: origin,
+      parentId: anchorContainer?.id,
+      pageId: activePageId,
+    );
+
+    if (parsed.isEmpty) {
+      showUiToast(
+        context,
+        'No valid HTML elements found to import.',
+        variant: UiToastVariant.warning,
+      );
+      return;
+    }
+
+    final notifier = ref.read(documentNodesProvider.notifier);
+    notifier.beginTransaction(name: 'Import HTML / CSS');
+    for (final node in parsed.nodes) {
+      notifier.addNode(node);
+    }
+    notifier.commitTransaction();
+
+    final rootIds = parsed.nodes
+        .where((n) => n.parentId == anchorContainer?.id)
+        .map((n) => n.id)
+        .toList(growable: false);
+    if (rootIds.length == 1) {
+      ref.read(selectionProvider.notifier).select(rootIds.first);
+    } else if (rootIds.isNotEmpty) {
+      ref.read(selectionProvider.notifier).selectAll(rootIds);
+    }
+
+    if (parsed.truncatedNodes > 0 || parsed.strippedUnsafeElements > 0) {
+      final details = <String>[
+        if (parsed.strippedUnsafeElements > 0)
+          '${parsed.strippedUnsafeElements} unsafe element(s) stripped',
+        if (parsed.truncatedNodes > 0)
+          '${parsed.truncatedNodes} element(s) truncated',
+      ].join(', ');
+      showUiToast(context, 'Imported HTML ($details).');
+    }
   }
 
   /// Dispatches an empty-canvas context action (extracted so the

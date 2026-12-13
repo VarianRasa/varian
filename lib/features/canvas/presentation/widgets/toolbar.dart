@@ -491,6 +491,7 @@ class CanvasToolbar extends ConsumerStatefulWidget {
   final VoidCallback? onAtelierOpenShortcutHelp;
   final ValueChanged<String>? onAtelierFocusIssueNode;
   final VoidCallback? onAtelierOpenStyleSettings;
+  final VoidCallback? onAtelierImportHtmlCss;
   final VoidCallback? onAtelierOpenFullLibrary;
 
   /// Mutation gate for Atelier panels (inspect || collaboration).
@@ -535,6 +536,7 @@ class CanvasToolbar extends ConsumerStatefulWidget {
     this.onAtelierOpenShortcutHelp,
     this.onAtelierFocusIssueNode,
     this.onAtelierOpenStyleSettings,
+    this.onAtelierImportHtmlCss,
     this.onAtelierOpenFullLibrary,
     this.atelierPanelReadOnly = false,
     this.atelierNavigation,
@@ -2336,6 +2338,16 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                                                     .onAtelierOpenStyleSettings
                                                     ?.call();
                                               },
+                                              onImportHtmlCss:
+                                                  widget.onAtelierImportHtmlCss ==
+                                                      null
+                                                  ? null
+                                                  : () {
+                                                      _closeAtelierPanel();
+                                                      widget
+                                                          .onAtelierImportHtmlCss
+                                                          ?.call();
+                                                    },
                                             );
                                           }()
                                         : atelierPanel ==
