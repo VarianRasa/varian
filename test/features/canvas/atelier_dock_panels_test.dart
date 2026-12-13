@@ -27,6 +27,8 @@ import 'package:varian/features/canvas/state/stacki_preview_provider.dart';
 import 'package:varian/features/canvas/state/viewport_provider.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 import 'package:varian/features/canvas/presentation/widgets/atelier_dock_panels.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_empty_context_menu.dart';
+import 'package:varian/features/canvas/presentation/widgets/stacki_insert_palette.dart';
 import '../../test_app.dart';
 
 CanvasNode _textNode(String id, String? selector) {
@@ -2688,6 +2690,196 @@ void main() {
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'StackiInsertPalette renders Forms and Interactive primitives, filters via search, and respects mutationsDisabled',
+    (tester) async {
+      final inserted = <CanvasEmptyContextAction>[];
+
+      Future<void> pumpPalette({required bool mutationsDisabled}) async {
+        await tester.pumpWidget(
+          testApp(
+            Scaffold(
+              body: SizedBox(
+                width: 340,
+                height: 760,
+                child: StackiInsertPalette(
+                  mutationsDisabled: mutationsDisabled,
+                  autofocusSearch: false,
+                  onInsert: inserted.add,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await pumpPalette(mutationsDisabled: false);
+
+      expect(find.byKey(const ValueKey('atelier-group-Forms')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('atelier-group-Interactive')),
+        findsOneWidget,
+      );
+
+      final expectedActions =
+          <CanvasEmptyContextAction, ({String name, String tag})>{
+            CanvasEmptyContextAction.addForm: (name: 'Form', tag: 'form'),
+            CanvasEmptyContextAction.addTextInput: (
+              name: 'Text Input',
+              tag: 'input',
+            ),
+            CanvasEmptyContextAction.addTextarea: (
+              name: 'Textarea',
+              tag: 'textarea',
+            ),
+            CanvasEmptyContextAction.addSelect: (name: 'Select', tag: 'select'),
+            CanvasEmptyContextAction.addTabs: (name: 'Tabs', tag: 'div'),
+            CanvasEmptyContextAction.addDropdown: (
+              name: 'Dropdown',
+              tag: 'div',
+            ),
+            CanvasEmptyContextAction.addModal: (name: 'Modal', tag: 'dialog'),
+          };
+
+      for (final entry in expectedActions.entries) {
+        final info = atelierElementInfo(entry.key);
+        expect(info, isNotNull);
+        expect(info!.name, entry.value.name);
+        expect(info.tag, entry.value.tag);
+
+        final tile = find.byKey(
+          ValueKey('stacki-insert-tile-${entry.key.name}'),
+        );
+        await tester.ensureVisible(tile);
+        await tester.tap(tile);
+        await tester.pump();
+      }
+
+      expect(inserted, expectedActions.keys.toList());
+
+      // Search filters by htmlTag and keywords.
+      final searchField = find.byKey(const ValueKey('stacki-insert-search'));
+      await tester.enterText(searchField, 'dialog');
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('stacki-insert-tile-addModal')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('stacki-insert-tile-addForm')),
+        findsNothing,
+      );
+
+      await tester.enterText(searchField, 'multiline');
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('stacki-insert-tile-addTextarea')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('stacki-insert-tile-addModal')),
+        findsNothing,
+      );
+
+      // Clear search and verify mutationsDisabled blocks onInsert.
+      await tester.enterText(searchField, '');
+      await tester.pumpAndSettle();
+      inserted.clear();
+      await pumpPalette(mutationsDisabled: true);
+      final modalTile = find.byKey(
+        const ValueKey('stacki-insert-tile-addModal'),
+      );
+      await tester.ensureVisible(modalTile);
+      await tester.tap(modalTile);
+      await tester.pump();
+      expect(inserted, isEmpty);
+    },
+  );
+
+  testWidgets(
+    'CanvasEditorSurface spawns Forms and Interactive primitives with semantic attributes and respects Inspect veto',
+    (tester) async {
+      final container = await pumpSurface(
+        tester,
+        nodes: const [],
+        interact: true,
+      );
+
+      final expected = <String, ({String tag, Map<String, String> attrs})>{
+        'addForm': (tag: 'form', attrs: const {}),
+        'addTextInput': (
+          tag: 'input',
+          attrs: const {'type': 'text', 'placeholder': 'Enter text...'},
+        ),
+        'addTextarea': (
+          tag: 'textarea',
+          attrs: const {'placeholder': 'Write a message...', 'rows': '4'},
+        ),
+        'addSelect': (
+          tag: 'select',
+          attrs: const {'aria-label': 'Select an option'},
+        ),
+        'addTabs': (
+          tag: 'div',
+          attrs: const {'role': 'tablist', 'data-atelier-widget': 'tabs'},
+        ),
+        'addDropdown': (
+          tag: 'div',
+          attrs: const {'data-atelier-widget': 'dropdown'},
+        ),
+        'addModal': (
+          tag: 'dialog',
+          attrs: const {'aria-modal': 'true', 'data-atelier-widget': 'modal'},
+        ),
+      };
+
+      var seq = 1;
+      for (final entry in expected.entries) {
+        final beforeIds = container
+            .read(documentNodesProvider)
+            .map((n) => n.id)
+            .toSet();
+        container.read(atelierInsertRequestProvider.notifier).state =
+            AtelierInsertRequest(entry.key, seq++);
+        await tester.pumpAndSettle();
+
+        final added = container
+            .read(documentNodesProvider)
+            .where((n) => !beforeIds.contains(n.id))
+            .where(
+              (n) =>
+                  n.payload.effectiveStackiStyle.settingsAttributes.tag !=
+                  'body',
+            )
+            .toList();
+        expect(added, hasLength(1), reason: 'Expected 1 node for ${entry.key}');
+        final attrs =
+            added.single.payload.effectiveStackiStyle.settingsAttributes;
+        expect(attrs.tag, entry.value.tag, reason: 'Tag for ${entry.key}');
+        final attrMap = {for (final a in attrs.attributes) a.key: a.value};
+        for (final kv in entry.value.attrs.entries) {
+          expect(
+            attrMap[kv.key],
+            kv.value,
+            reason: 'Attr ${kv.key} for ${entry.key}',
+          );
+        }
+      }
+
+      // Inspect mode vetoes new spawns.
+      container.read(stackiInteractModeProvider.notifier).state = false;
+      await tester.pumpAndSettle();
+      final countBeforeInspect = container.read(documentNodesProvider).length;
+      for (final name in expected.keys) {
+        container.read(atelierInsertRequestProvider.notifier).state =
+            AtelierInsertRequest(name, seq++);
+        await tester.pumpAndSettle();
+      }
+      expect(container.read(documentNodesProvider).length, countBeforeInspect);
     },
   );
 }

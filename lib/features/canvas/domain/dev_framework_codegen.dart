@@ -780,9 +780,28 @@ struct ${componentName}View: View {
     'li',
     'code',
     'pre',
+    'form',
+    'input',
+    'textarea',
+    'select',
+    'option',
+    'label',
+    'fieldset',
+    'legend',
+    'dialog',
   };
 
-  static const Set<String> _voidHtmlTags = {'img'};
+  static const Set<String> _voidHtmlTags = {
+    'img',
+    'input',
+    'br',
+    'hr',
+    'meta',
+    'link',
+    'source',
+    'track',
+    'wbr',
+  };
 
   static const Set<String> _reservedOrUnsafeAttrNames = {
     'style',

@@ -1028,4 +1028,163 @@ void main() {
       );
     },
   );
+
+  test(
+    'HTML codegen emits semantic form controls, void input without closing tag, and dialog',
+    () {
+      final form = _frameNode(
+        id: 'contact-form',
+        style: const StackiStyle(
+          settingsAttributes: StackiSettingsAttributes(tag: 'form'),
+        ),
+      );
+      final fieldset = _frameNode(
+        id: 'details-fieldset',
+        parentId: 'contact-form',
+        style: const StackiStyle(
+          settingsAttributes: StackiSettingsAttributes(tag: 'fieldset'),
+        ),
+      );
+      final legend = CanvasNode(
+        id: 'details-legend',
+        type: NodeType.text,
+        parentId: 'details-fieldset',
+        x: 0,
+        y: 0,
+        width: 200,
+        height: 24,
+        payload: TextPayload(text: 'Contact').withStackiStyle(
+          const StackiStyle(
+            settingsAttributes: StackiSettingsAttributes(tag: 'legend'),
+          ),
+        ),
+      );
+      final label = CanvasNode(
+        id: 'email-label',
+        type: NodeType.text,
+        parentId: 'details-fieldset',
+        x: 0,
+        y: 30,
+        width: 200,
+        height: 24,
+        payload: TextPayload(text: 'Email').withStackiStyle(
+          const StackiStyle(
+            settingsAttributes: StackiSettingsAttributes(tag: 'label'),
+          ),
+        ),
+      );
+      final input = _frameNode(
+        id: 'email-input',
+        parentId: 'details-fieldset',
+        style: const StackiStyle(
+          settingsAttributes: StackiSettingsAttributes(
+            tag: 'input',
+            attributes: [
+              MapEntry('type', 'text'),
+              MapEntry('placeholder', 'Enter text...'),
+            ],
+          ),
+        ),
+      );
+      final textarea = _frameNode(
+        id: 'msg-textarea',
+        parentId: 'contact-form',
+        style: const StackiStyle(
+          settingsAttributes: StackiSettingsAttributes(
+            tag: 'textarea',
+            attributes: [
+              MapEntry('placeholder', 'Write a message...'),
+              MapEntry('rows', '4'),
+            ],
+          ),
+        ),
+      );
+      final select = _frameNode(
+        id: 'topic-select',
+        parentId: 'contact-form',
+        style: const StackiStyle(
+          settingsAttributes: StackiSettingsAttributes(
+            tag: 'select',
+            attributes: [MapEntry('aria-label', 'Select an option')],
+          ),
+        ),
+      );
+      final option = CanvasNode(
+        id: 'topic-opt-1',
+        type: NodeType.text,
+        parentId: 'topic-select',
+        x: 0,
+        y: 0,
+        width: 160,
+        height: 24,
+        payload: TextPayload(text: 'General').withStackiStyle(
+          const StackiStyle(
+            settingsAttributes: StackiSettingsAttributes(tag: 'option'),
+          ),
+        ),
+      );
+      final dialog = _frameNode(
+        id: 'confirm-modal',
+        style: const StackiStyle(
+          settingsAttributes: StackiSettingsAttributes(
+            tag: 'dialog',
+            attributes: [
+              MapEntry('aria-modal', 'true'),
+              MapEntry('data-atelier-widget', 'modal'),
+            ],
+          ),
+        ),
+      );
+
+      final html = DevFrameworkCodegen.generateAtelierPageHtmlCss(
+        nodes: [
+          form,
+          fieldset,
+          legend,
+          label,
+          input,
+          textarea,
+          select,
+          option,
+          dialog,
+        ],
+      );
+
+      expect(html, contains('<form class="el-contact-form">'));
+      expect(html, contains('</form>'));
+      expect(html, contains('<fieldset class="el-details-fieldset">'));
+      expect(
+        html,
+        contains('<legend class="el-details-legend">Contact</legend>'),
+      );
+      expect(html, contains('<label class="el-email-label">Email</label>'));
+      expect(
+        html,
+        contains(
+          '<input class="el-email-input" type="text" placeholder="Enter text...">',
+        ),
+      );
+      expect(html, isNot(contains('</input>')));
+      expect(
+        html,
+        contains(
+          '<textarea class="el-msg-textarea" placeholder="Write a message..." rows="4"></textarea>',
+        ),
+      );
+      expect(
+        html,
+        contains(
+          '<select class="el-topic-select" aria-label="Select an option">',
+        ),
+      );
+      expect(html, contains('<option class="el-topic-opt-1">General</option>'));
+      expect(html, contains('</select>'));
+      expect(
+        html,
+        contains(
+          '<dialog class="el-confirm-modal" aria-modal="true" data-atelier-widget="modal"></dialog>',
+        ),
+      );
+    },
+  );
 }

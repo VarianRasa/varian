@@ -16214,6 +16214,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       'addAudio': CanvasEmptyContextAction.addAudio,
       'addMap': CanvasEmptyContextAction.addMap,
       'addEmbed': CanvasEmptyContextAction.addEmbed,
+      'addForm': CanvasEmptyContextAction.addForm,
+      'addTextInput': CanvasEmptyContextAction.addTextInput,
+      'addTextarea': CanvasEmptyContextAction.addTextarea,
+      'addSelect': CanvasEmptyContextAction.addSelect,
+      'addTabs': CanvasEmptyContextAction.addTabs,
+      'addDropdown': CanvasEmptyContextAction.addDropdown,
+      'addModal': CanvasEmptyContextAction.addModal,
       'addHeaderBlock': CanvasEmptyContextAction.addHeaderBlock,
       'addMainBlock': CanvasEmptyContextAction.addMainBlock,
       'addFooterBlock': CanvasEmptyContextAction.addFooterBlock,
@@ -16742,6 +16749,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       CanvasEmptyContextAction.addAudio,
       CanvasEmptyContextAction.addMap,
       CanvasEmptyContextAction.addEmbed,
+      CanvasEmptyContextAction.addForm,
+      CanvasEmptyContextAction.addTextInput,
+      CanvasEmptyContextAction.addTextarea,
+      CanvasEmptyContextAction.addSelect,
+      CanvasEmptyContextAction.addTabs,
+      CanvasEmptyContextAction.addDropdown,
+      CanvasEmptyContextAction.addModal,
       // Page-structure blocks (batch 10) are creations too.
       CanvasEmptyContextAction.addHeaderBlock,
       CanvasEmptyContextAction.addMainBlock,
@@ -17148,6 +17162,254 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           size: const Size(360, 240),
           center: worldPos,
           payload: EmbedPayload(),
+        );
+        break;
+      case CanvasEmptyContextAction.addForm:
+        if (_collaborationReadOnly) break;
+        _spawnInsertPresetNode(
+          choice,
+          fromPanel,
+          type: NodeType.frame,
+          size: const Size(420, 320),
+          center: worldPos,
+          payload:
+              FramePayload(
+                name: 'Form',
+                background: _canvasObjectDefaults.cardBackground,
+                borderColor: _canvasObjectDefaults.inkMuted,
+                borderWidth: 1,
+                paddingLeft: 20,
+                paddingRight: 20,
+                paddingTop: 20,
+                paddingBottom: 20,
+                itemSpacing: 12,
+              ).withStackiStyle(
+                StackiStyle(
+                  display: StackiDisplay.flex,
+                  flexDirection: StackiFlexDirectionMode.column,
+                  gridGap: 12,
+                  paddingLeft: 20,
+                  paddingRight: 20,
+                  paddingTop: 20,
+                  paddingBottom: 20,
+                  settingsAttributes: const StackiSettingsAttributes(
+                    tag: 'form',
+                  ),
+                ),
+              ),
+        );
+        break;
+      case CanvasEmptyContextAction.addTextInput:
+        if (_collaborationReadOnly) break;
+        _spawnInsertPresetNode(
+          choice,
+          fromPanel,
+          type: NodeType.frame,
+          size: const Size(280, 44),
+          center: worldPos,
+          payload:
+              FramePayload(
+                name: 'Text Input',
+                background: _canvasObjectDefaults.cardBackground,
+                borderColor: _canvasObjectDefaults.inkMuted,
+                borderWidth: 1,
+                paddingLeft: 12,
+                paddingRight: 12,
+                paddingTop: 10,
+                paddingBottom: 10,
+              ).withStackiStyle(
+                StackiStyle(
+                  paddingLeft: 12,
+                  paddingRight: 12,
+                  paddingTop: 10,
+                  paddingBottom: 10,
+                  settingsAttributes: const StackiSettingsAttributes(
+                    tag: 'input',
+                    attributes: [
+                      MapEntry('type', 'text'),
+                      MapEntry('placeholder', 'Enter text...'),
+                    ],
+                  ),
+                ),
+              ),
+        );
+        break;
+      case CanvasEmptyContextAction.addTextarea:
+        if (_collaborationReadOnly) break;
+        _spawnInsertPresetNode(
+          choice,
+          fromPanel,
+          type: NodeType.frame,
+          size: const Size(320, 120),
+          center: worldPos,
+          payload:
+              FramePayload(
+                name: 'Textarea',
+                background: _canvasObjectDefaults.cardBackground,
+                borderColor: _canvasObjectDefaults.inkMuted,
+                borderWidth: 1,
+                paddingLeft: 12,
+                paddingRight: 12,
+                paddingTop: 10,
+                paddingBottom: 10,
+              ).withStackiStyle(
+                StackiStyle(
+                  paddingLeft: 12,
+                  paddingRight: 12,
+                  paddingTop: 10,
+                  paddingBottom: 10,
+                  settingsAttributes: const StackiSettingsAttributes(
+                    tag: 'textarea',
+                    attributes: [
+                      MapEntry('placeholder', 'Write a message...'),
+                      MapEntry('rows', '4'),
+                    ],
+                  ),
+                ),
+              ),
+        );
+        break;
+      case CanvasEmptyContextAction.addSelect:
+        if (_collaborationReadOnly) break;
+        _spawnInsertPresetNode(
+          choice,
+          fromPanel,
+          type: NodeType.frame,
+          size: const Size(240, 44),
+          center: worldPos,
+          payload:
+              FramePayload(
+                name: 'Select',
+                background: _canvasObjectDefaults.cardBackground,
+                borderColor: _canvasObjectDefaults.inkMuted,
+                borderWidth: 1,
+                paddingLeft: 12,
+                paddingRight: 12,
+                paddingTop: 10,
+                paddingBottom: 10,
+              ).withStackiStyle(
+                StackiStyle(
+                  paddingLeft: 12,
+                  paddingRight: 12,
+                  paddingTop: 10,
+                  paddingBottom: 10,
+                  settingsAttributes: const StackiSettingsAttributes(
+                    tag: 'select',
+                    attributes: [MapEntry('aria-label', 'Select an option')],
+                  ),
+                ),
+              ),
+        );
+        break;
+      case CanvasEmptyContextAction.addTabs:
+        if (_collaborationReadOnly) break;
+        _spawnInsertPresetNode(
+          choice,
+          fromPanel,
+          type: NodeType.frame,
+          size: const Size(420, 220),
+          center: worldPos,
+          payload:
+              FramePayload(
+                name: 'Tabs',
+                background: Colors.transparent,
+                borderColor: _canvasObjectDefaults.inkMuted,
+                borderWidth: 1,
+                isDashedBorder: true,
+                paddingLeft: 16,
+                paddingRight: 16,
+                paddingTop: 16,
+                paddingBottom: 16,
+                itemSpacing: 12,
+              ).withStackiStyle(
+                StackiStyle(
+                  display: StackiDisplay.flex,
+                  flexDirection: StackiFlexDirectionMode.column,
+                  gridGap: 12,
+                  paddingLeft: 16,
+                  paddingRight: 16,
+                  paddingTop: 16,
+                  paddingBottom: 16,
+                  settingsAttributes: const StackiSettingsAttributes(
+                    tag: 'div',
+                    attributes: [
+                      MapEntry('role', 'tablist'),
+                      MapEntry('data-atelier-widget', 'tabs'),
+                    ],
+                  ),
+                ),
+              ),
+        );
+        break;
+      case CanvasEmptyContextAction.addDropdown:
+        if (_collaborationReadOnly) break;
+        _spawnInsertPresetNode(
+          choice,
+          fromPanel,
+          type: NodeType.frame,
+          size: const Size(220, 44),
+          center: worldPos,
+          payload:
+              FramePayload(
+                name: 'Dropdown',
+                background: _canvasObjectDefaults.cardBackground,
+                borderColor: _canvasObjectDefaults.inkMuted,
+                borderWidth: 1,
+                paddingLeft: 12,
+                paddingRight: 12,
+                paddingTop: 10,
+                paddingBottom: 10,
+              ).withStackiStyle(
+                StackiStyle(
+                  paddingLeft: 12,
+                  paddingRight: 12,
+                  paddingTop: 10,
+                  paddingBottom: 10,
+                  settingsAttributes: const StackiSettingsAttributes(
+                    tag: 'div',
+                    attributes: [MapEntry('data-atelier-widget', 'dropdown')],
+                  ),
+                ),
+              ),
+        );
+        break;
+      case CanvasEmptyContextAction.addModal:
+        if (_collaborationReadOnly) break;
+        _spawnInsertPresetNode(
+          choice,
+          fromPanel,
+          type: NodeType.frame,
+          size: const Size(480, 320),
+          center: worldPos,
+          payload:
+              FramePayload(
+                name: 'Modal',
+                background: _canvasObjectDefaults.cardBackground,
+                borderColor: _canvasObjectDefaults.inkMuted,
+                borderWidth: 1,
+                paddingLeft: 24,
+                paddingRight: 24,
+                paddingTop: 24,
+                paddingBottom: 24,
+                itemSpacing: 16,
+              ).withStackiStyle(
+                StackiStyle(
+                  display: StackiDisplay.flex,
+                  flexDirection: StackiFlexDirectionMode.column,
+                  gridGap: 16,
+                  paddingLeft: 24,
+                  paddingRight: 24,
+                  paddingTop: 24,
+                  paddingBottom: 24,
+                  settingsAttributes: const StackiSettingsAttributes(
+                    tag: 'dialog',
+                    attributes: [
+                      MapEntry('aria-modal', 'true'),
+                      MapEntry('data-atelier-widget', 'modal'),
+                    ],
+                  ),
+                ),
+              ),
         );
         break;
       // Page-structure blocks (batch 10): Header/Main/Footer are

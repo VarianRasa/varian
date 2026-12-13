@@ -53,6 +53,13 @@ enum CanvasEmptyContextAction {
   addAudio,
   addMap,
   addEmbed,
+  addForm,
+  addTextInput,
+  addTextarea,
+  addSelect,
+  addTabs,
+  addDropdown,
+  addModal,
 
   /// Page-structure blocks (merge plan, batch 10): a site-builder
   /// page is born with Body > Header (+ drop targets); these
