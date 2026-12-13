@@ -1,4 +1,4 @@
-param(
+﻿param(
     [string]$CommitMessage = "",
     [string[]]$CommitPaths = @("lib", "test", "tool"),
     [switch]$SkipChecks,
@@ -74,7 +74,7 @@ try {
     }
     $buildFileCount = (Get-ChildItem -Recurse -File $hostingPublicPath).Count
     if ($missingBuildFiles.Count -gt 0 -or $buildFileCount -lt 100) {
-        throw "Hasil build tidak lengkap ($buildFileCount file). Hilang/kosong: $($missingBuildFiles -join ', '). Deploy DIBATALKAN — rebuild bersih diperlukan (hapus build/web lalu flutter build web --release)."
+        throw "Hasil build tidak lengkap ($buildFileCount file). Hilang/kosong: $($missingBuildFiles -join ', '). Deploy DIBATALKAN - rebuild bersih diperlukan (hapus build/web lalu flutter build web --release)."
     }
     Write-Host "    Build lengkap: $buildFileCount file, semua aset boot kritis hadir." -ForegroundColor Green
 
