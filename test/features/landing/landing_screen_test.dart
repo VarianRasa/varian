@@ -11,7 +11,9 @@ import 'package:varian/data/local/durable/durable_project_store.dart';
 import 'package:varian/data/local/durable/project_session.dart';
 import 'package:varian/data/remote/supabase_service.dart';
 import 'package:varian/features/canvas/presentation/canvas_screen.dart';
+import 'package:varian/features/landing/presentation/feature_guides.dart';
 import 'package:varian/features/landing/presentation/kinetic_mark.dart';
+import 'package:varian/features/landing/presentation/landing_feature_video.dart';
 import 'package:varian/features/landing/presentation/landing_screen.dart';
 import 'package:varian/main.dart';
 
@@ -81,17 +83,27 @@ void main() {
     );
   });
 
-  testWidgets('rotation focus border stays above the first tour heading', (
+  testWidgets('orbit preview opens the matching guide', (tester) async {
+    await pumpLanding(tester);
+    final preview = find.byKey(const ValueKey('orbit-engage-activities'));
+    final router = GoRouter.of(tester.element(preview));
+    await tester.tap(preview);
+    await tester.pumpAndSettle();
+    expect(
+      router.routeInformationProvider.value.uri.path,
+      '/docs/engage-activities',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('rotation focus border stays clear of the first tour heading', (
     tester,
   ) async {
     await pumpLanding(tester, size: const Size(1280, 800));
     final object = find.byType(KineticMark);
-    final borderBottom =
-        tester.getBottomLeft(object).dy -
-        tester.widget<KineticMark>(object).focusBottomInset;
     expect(
-      borderBottom,
-      lessThan(tester.getTopLeft(find.text('One shared canvas.')).dy),
+      tester.getTopRight(object).dx,
+      lessThan(tester.getTopLeft(find.text('One shared canvas.')).dx),
     );
   });
 
@@ -268,9 +280,35 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('gallery pagination reaches every recording exactly once', (
+    tester,
+  ) async {
+    await pumpLanding(tester);
+    final expected = featureGuides.where((g) => g.hasVideo).map((g) => g.slug);
+    final visited = <String>[];
+    final next = find.byWidgetPredicate(
+      (widget) => widget is IconButton && widget.tooltip == 'Next videos',
+    );
+    for (var page = 0; page < expected.length; page++) {
+      final clips = tester.widgetList<LandingFeatureVideo>(
+        find.byType(LandingFeatureVideo),
+      );
+      visited.addAll(clips.map((clip) => clip.slug));
+      if (tester.widget<IconButton>(next).onPressed == null) break;
+      await tester.ensureVisible(next);
+      await tester.pumpAndSettle();
+      await tester.tap(next);
+      await tester.pumpAndSettle();
+    }
+    expect(visited, unorderedEquals(expected));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('tour moves in both directions and loops', (tester) async {
     await pumpLanding(tester);
     expect(find.text('One shared canvas.'), findsOneWidget);
+    await tester.ensureVisible(find.byKey(const ValueKey('tour-previous')));
+    await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('tour-previous')));
     await tester.pumpAndSettle();
     expect(find.text('Explore in 3D.'), findsOneWidget);

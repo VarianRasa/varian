@@ -27,6 +27,7 @@ import 'package:varian/features/landing/presentation/landing_feature_video.dart'
 import 'docs_screen.dart';
 import 'feature_guides.dart';
 import 'kinetic_mark.dart';
+import 'landing_orbit.dart';
 
 class LandingScreen extends ConsumerStatefulWidget {
   const LandingScreen({super.key});
@@ -207,7 +208,7 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
                         _ExhibitDivider(compact: compact, flipped: true),
                         _FeatureIndex(key: _featureSectionKey),
                         ColoredBox(
-                          color: AppTokens.exhibitBlue,
+                          color: AppTokens.exhibitPaper,
                           child: Padding(
                             padding: EdgeInsets.symmetric(
                               horizontal: compact ? 20 : 54,
@@ -224,9 +225,9 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
                                       : 'Start your own board.',
                                   style: TextStyle(
                                     fontSize: compact ? 36 : 56,
-                                    fontWeight: FontWeight.w900,
+                                    fontWeight: FontWeight.w500,
                                     letterSpacing: -1.45,
-                                    color: AppTokens.exhibitPaper,
+                                    color: AppTokens.exhibitInk,
                                   ),
                                 ),
                                 FilledButton.icon(
@@ -234,8 +235,8 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
                                     'landing-footer-start-creating',
                                   ),
                                   style: FilledButton.styleFrom(
-                                    backgroundColor: AppTokens.exhibitPaper,
-                                    foregroundColor: AppTokens.exhibitInk,
+                                    backgroundColor: AppTokens.exhibitInk,
+                                    foregroundColor: AppTokens.exhibitPaper,
                                     minimumSize: const Size(140, 52),
                                     shape: const StadiumBorder(),
                                     padding: const EdgeInsets.symmetric(
@@ -260,6 +261,13 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
                               ],
                             ),
                           ),
+                        ),
+                        Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: compact ? 16 : 48,
+                            vertical: 48,
+                          ),
+                          child: const VarianWordmark(),
                         ),
                       ],
                     ),
@@ -309,7 +317,7 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
         MediaQuery.sizeOf(context).width < 568 ||
         MediaQuery.textScalerOf(context).scale(16) > 19;
     final shortLabel =
-        MediaQuery.sizeOf(context).width < 360 ||
+        MediaQuery.sizeOf(context).width < 480 ||
         MediaQuery.textScalerOf(context).scale(16) > 19;
     final condensed =
         compact || MediaQuery.textScalerOf(context).scale(16) > 19;
@@ -322,23 +330,35 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 18),
         textStyle: const TextStyle(
           fontFamily: AppTypography.primaryFamily,
-          fontWeight: FontWeight.w600,
-          fontSize: 16,
+          fontWeight: FontWeight.w500,
+          fontSize: 14,
         ),
       ),
       child: Text(links[index].label),
     );
     return Container(
-      height: 72,
-      color: AppTokens.exhibitPaper,
-      padding: EdgeInsets.symmetric(
-        horizontal: compact ? 12 : MediaQuery.sizeOf(context).width * .03,
+      height: 64,
+      margin: EdgeInsets.symmetric(
+        horizontal: compact ? 12 : MediaQuery.sizeOf(context).width * .042,
+        vertical: 12,
       ),
+      decoration: const ShapeDecoration(
+        color: Colors.white,
+        shape: StadiumBorder(),
+        shadows: [
+          BoxShadow(
+            color: Color(0x14000000),
+            blurRadius: 24,
+            offset: Offset(0, 6),
+          ),
+        ],
+      ),
+      padding: EdgeInsets.only(left: tiny ? 6 : 20, right: tiny ? 0 : 10),
       child: Row(
         children: [
           TextButton.icon(
             onPressed: () => _scrollTo(_topKey),
-            icon: VarianBrandMark(size: tiny ? 30 : 40),
+            icon: VarianBrandMark(size: tiny ? 28 : 34),
             style: TextButton.styleFrom(
               padding: EdgeInsets.zero,
               minimumSize: const Size(44, 48),
@@ -349,49 +369,77 @@ class _LandingScreenState extends ConsumerState<LandingScreen> {
                 : const Text(
                     'Varian',
                     style: TextStyle(
-                      fontSize: 28,
+                      fontSize: 18,
                       letterSpacing: -1.1,
                       fontWeight: FontWeight.w800,
                     ),
                   ),
           ),
-          const Spacer(flex: 2),
+          const Spacer(),
           if (!condensed) ...[
+            TextButton(
+              onPressed: () => _scrollTo(_topKey),
+              style: TextButton.styleFrom(
+                backgroundColor: const Color(0xfff1f1f1),
+                foregroundColor: AppTokens.exhibitInk,
+                minimumSize: const Size(76, 44),
+              ),
+              child: Text(id ? 'Beranda' : 'Home'),
+            ),
             link(0),
             link(1),
             link(2),
-            const Spacer(),
             link(3),
-          ],
+          ] else if (MediaQuery.sizeOf(context).width >= 380 &&
+              MediaQuery.textScalerOf(context).scale(16) <= 17)
+            SizedBox(
+              width: 74,
+              child: TextButton(
+                onPressed: () => _scrollTo(_featureSectionKey),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  foregroundColor: AppTokens.exhibitInk,
+                ),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(id ? 'Fitur' : 'Features'),
+                ),
+              ),
+            ),
           const GuideLanguageButton(color: AppTokens.exhibitInk),
           const SizedBox(width: 6),
           ConstrainedBox(
             constraints: BoxConstraints(
-              maxWidth: tiny ? MediaQuery.sizeOf(context).width - 176 : 240,
+              maxWidth: tiny ? MediaQuery.sizeOf(context).width - 198 : 240,
             ),
             child: FilledButton.icon(
               key: const ValueKey('landing-start-creating'),
               style: FilledButton.styleFrom(
-                backgroundColor: AppTokens.exhibitBlue,
-                foregroundColor: AppTokens.exhibitPaper,
+                backgroundColor: const Color(0xffeaeaea),
+                foregroundColor: AppTokens.exhibitInk,
                 minimumSize: const Size(0, 48),
                 shape: const StadiumBorder(),
                 visualDensity: VisualDensity.standard,
-                padding: EdgeInsets.symmetric(horizontal: tiny ? 12 : 22),
+                padding: EdgeInsets.only(left: tiny ? 10 : 20, right: 6),
               ),
               onPressed: () => openWorkspaceCanvas(context),
               iconAlignment: IconAlignment.end,
-              icon: const Icon(shadcn.LucideIcons.arrowUpRight, size: 19),
+              icon: const CircleAvatar(
+                radius: 16,
+                backgroundColor: Colors.white,
+                child: Icon(
+                  shadcn.LucideIcons.arrowUpRight,
+                  color: AppTokens.exhibitInk,
+                  size: 16,
+                ),
+              ),
               label: Text(
                 shortLabel
                     ? (id ? 'Mulai' : 'Start')
                     : (id ? 'Mulai membuat' : 'Start creating'),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: tiny ? 14 : 16,
-                  fontWeight: FontWeight.w600,
-                ),
+                style: TextStyle(fontSize: 14, fontWeight: FontWeight.w500),
               ),
             ),
           ),
@@ -789,7 +837,7 @@ Widget _sectionTitle(String text, bool compact) => Semantics(
       fontSize: compact ? 36 : 56,
       letterSpacing: -1.45,
       height: 1.06,
-      fontWeight: FontWeight.w900,
+      fontWeight: FontWeight.w500,
       fontFamily: AppTypography.primaryFamily,
     ),
   ),
@@ -979,7 +1027,7 @@ class _TourState extends State<_Tour> {
               child: Text(
                 stories[_index].$1,
                 style: TextStyle(
-                  fontWeight: FontWeight.w900,
+                  fontWeight: FontWeight.w500,
                   color: AppTokens.exhibitInk,
                   height: 1.06,
                   letterSpacing: narrow ? -1 : -1.55,
@@ -1049,135 +1097,103 @@ class _TourState extends State<_Tour> {
           child: Opacity(opacity: opacity, child: child),
         );
       },
-      child: TextButton(
+      child: TextButton.icon(
         key: const ValueKey('landing-scroll-cue'),
         onPressed: widget.onExplore,
-        style: TextButton.styleFrom(foregroundColor: AppTokens.exhibitInk),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Text(
-              id ? 'Gulir' : 'Scroll down',
-              style: TextStyle(
-                fontSize: narrow ? 14 : 16,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-            const SizedBox(height: 5),
-            const Icon(shadcn.LucideIcons.arrowDown, size: 24),
-          ],
+        style: TextButton.styleFrom(
+          foregroundColor: AppTokens.exhibitInk,
+          minimumSize: const Size(0, 48),
         ),
+        iconAlignment: IconAlignment.end,
+        icon: const Icon(shadcn.LucideIcons.arrowDown, size: 20),
+        label: Text(id ? 'Jelajahi' : 'Explore'),
       ),
     );
-    return ColoredBox(
-      color: AppTokens.exhibitPaper,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(minHeight: widget.viewport.height),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            SizedBox(
-              height: math.max(
-                narrow ? 300.0 : 345.0,
-                widget.viewport.height -
-                    (narrow ? 212 : (w * .1).clamp(145, 190)),
-              ),
-              child: LayoutBuilder(
-                builder: (context, area) {
-                  final h = area.maxHeight;
-                  final markWidth = math.min(w * (narrow ? 1 : .733), h * 1.53);
-                  final markHeight = markWidth * .67;
-                  final markTop =
-                      (h - markHeight) * .5 + h * (narrow ? .16 : .061);
-                  return Stack(
-                    clipBehavior: Clip.none,
-                    alignment: Alignment.center,
+    final mark = SizedBox(
+      height: narrow ? 220 : 320,
+      child: KineticMark(
+        focusBottomInset: 0,
+        slide: _index,
+        scroll: widget.scroll,
+        label: id ? 'Putar objek 3D' : 'Rotate 3D object',
+      ),
+    );
+    final story = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [description, const SizedBox(height: 24), pager],
+    );
+    return Column(
+      children: [
+        SizedBox(
+          width: double.infinity,
+          height: math.max(340, widget.viewport.height - 106),
+          child: LandingOrbit(scroll: widget.scroll, id: id),
+        ),
+        Padding(
+          padding: EdgeInsets.fromLTRB(gap, 12, gap, 32),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text.rich(
+                  TextSpan(
                     children: [
-                      Positioned(
-                        left: w * .008,
-                        right: w * .008,
-                        top: h * (narrow ? 0.075 : .004),
-                        height: h * (narrow ? 0.53 : .89),
-                        child: ExcludeSemantics(
-                          child: FittedBox(
-                            fit: BoxFit.fill,
-                            child: Text(
-                              'VARIAN',
-                              textScaler: TextScaler.noScaling,
-                              style: const TextStyle(
-                                color: AppTokens.exhibitInk,
-                                fontSize: 160,
-                                fontWeight: FontWeight.w900,
-                                fontVariations: [FontVariation('wght', 900)],
-                                letterSpacing: -6.4,
-                                height: .86,
-                                fontFamily: AppTypography.primaryFamily,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      Positioned(
-                        top: markTop,
-                        width: markWidth,
-                        height: markHeight,
-                        child: KineticMark(
-                          // Only the painted shadow may extend into the caption.
-                          focusBottomInset: math.max(
-                            0.0,
-                            markTop + markHeight - h,
-                          ),
-                          slide: _index,
-                          scroll: widget.scroll,
-                          label: id ? 'Putar objek 3D' : 'Rotate 3D object',
-                        ),
+                      TextSpan(text: id ? 'Ruang kerja\n' : 'Visual canvas\n'),
+                      TextSpan(
+                        text: id ? 'visual bersama' : 'and local notes',
+                        style: const TextStyle(color: Color(0xff72726e)),
                       ),
                     ],
-                  );
-                },
+                  ),
+                  style: TextStyle(
+                    color: AppTokens.exhibitInk,
+                    fontSize: narrow ? 21 : 29,
+                    height: 1.02,
+                    letterSpacing: -1.1,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
               ),
-            ),
-            Padding(
-              padding: EdgeInsets.fromLTRB(gap, 8, gap, narrow ? 22 : 26),
-              child: narrow
-                  ? Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        description,
-                        const SizedBox(height: 22),
-                        Wrap(
-                          alignment: WrapAlignment.spaceBetween,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [cue, pager],
-                        ),
-                      ],
-                    )
-                  : Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Expanded(child: description),
-                        SizedBox(
-                          width: w * .18,
-                          child: Padding(
-                            padding: EdgeInsets.only(top: w * .023),
-                            child: Center(child: cue),
-                          ),
-                        ),
-                        Expanded(
-                          child: Align(
-                            alignment: Alignment.centerRight,
-                            child: Padding(
-                              padding: EdgeInsets.only(top: w * .023),
-                              child: pager,
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-            ),
-          ],
+              cue,
+            ],
+          ),
         ),
-      ),
+        const _ExhibitDivider(compact: true),
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: gap, vertical: 64),
+          child: Column(
+            children: [
+              Text(
+                id
+                    ? 'Satu ruang untuk\nsemua ide Anda.'
+                    : 'One space for\nall your ideas.',
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  color: AppTokens.exhibitInk,
+                  fontWeight: FontWeight.w500,
+                  fontSize: (w * .067).clamp(40, 102),
+                  height: 1,
+                  letterSpacing: narrow ? -2 : -5,
+                ),
+              ),
+              const SizedBox(height: 44),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 1100),
+                child: narrow
+                    ? Column(
+                        children: [mark, const SizedBox(height: 24), story],
+                      )
+                    : Row(
+                        children: [
+                          Expanded(child: mark),
+                          const SizedBox(width: 48),
+                          Expanded(child: story),
+                        ],
+                      ),
+              ),
+            ],
+          ),
+        ),
+      ],
     );
   }
 }
@@ -1321,7 +1337,7 @@ class _FeatureIndexState extends State<_FeatureIndex> {
                   ),
                 ],
               ),
-              const SizedBox(height: 28),
+              const SizedBox(height: 48),
               for (int i = 0; i < clips.length; i += compact ? 1 : 2) ...[
                 if (compact)
                   clip(clips[i])
@@ -1329,11 +1345,15 @@ class _FeatureIndexState extends State<_FeatureIndex> {
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(child: clip(clips[i])),
-                      const SizedBox(width: 32),
+                      Expanded(flex: i == 0 ? 6 : 5, child: clip(clips[i])),
+                      const SizedBox(width: 52),
                       Expanded(
+                        flex: i == 0 ? 5 : 6,
                         child: i + 1 < clips.length
-                            ? clip(clips[i + 1])
+                            ? Padding(
+                                padding: const EdgeInsets.only(top: 76),
+                                child: clip(clips[i + 1]),
+                              )
                             : const SizedBox.shrink(),
                       ),
                     ],

@@ -766,9 +766,9 @@ class _LandingFeatureVideoState extends State<LandingFeatureVideo>
     final exhibit = widget.exhibitTheme;
     final frameSurface = exhibit ? AppTokens.exhibitPaper : tokens.canvas;
     final frameBorder = exhibit
-        ? AppTokens.exhibitInk.withValues(alpha: 0.85)
+        ? AppTokens.exhibitInk.withValues(alpha: 0.14)
         : tokens.panelBorder;
-    final frameRadius = exhibit ? 14.0 : tokens.panelRadius;
+    final frameRadius = exhibit ? 2.0 : tokens.panelRadius;
     final textColor = exhibit ? AppTokens.exhibitInk : tokens.text;
     final mutedTextColor = exhibit
         ? AppTokens.exhibitInk.withValues(alpha: 0.72)
@@ -945,9 +945,9 @@ class _LandingFeatureVideoState extends State<LandingFeatureVideo>
           style: exhibit
               ? const TextStyle(
                   color: AppTokens.exhibitInk,
-                  fontSize: 19,
-                  fontWeight: FontWeight.w800,
-                  letterSpacing: -0.4,
+                  fontSize: 28,
+                  fontWeight: FontWeight.w500,
+                  letterSpacing: -1.1,
                   height: 1.2,
                   fontFamily: AppTypography.primaryFamily,
                 )

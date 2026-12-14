@@ -326,7 +326,7 @@ shadcn.ColorScheme shadcnColorSchemeFor(
 class AppTokens extends ThemeExtension<AppTokens> {
   // Fixed ink and paper of the public kinetic exhibit. The editor, manuals
   // and configuration controls continue to follow the selected palette.
-  static const exhibitPaper = Color(0xFFFAF8F5);
+  static const exhibitPaper = Color(0xFFFBFBF9);
   static const exhibitInk = Color(0xFF090909);
   static const exhibitBlue = Color(0xFF1235EF);
   static const Color paperTextureHighlight = Color(0xFFFFFFFF);
