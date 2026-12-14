@@ -142,7 +142,28 @@
       #varian-boot-snapshot, .boot-3d-slot { transition: none; animation: none; }
       .boot-bar-fill { animation: none; transform: scaleX(1); }
     }
+    html.no-boot-splash #varian-boot-snapshot {
+      display: none;
+      animation: none;
+      transition: none;
+    }
   </style>
+  <script>
+    (function () {
+      try {
+        var host = (window.location.hostname || window.location.host || '')
+          .toLowerCase()
+          .split(':')[0];
+        var path = (window.location.pathname || '').toLowerCase();
+        if (host.indexOf('plus.') === 0 || host === 'plus-varian.web.app' || path.indexOf('/plus') === 0) {
+          document.documentElement.classList.add('is-exhibit');
+        }
+        if (host === 'varian.web.app') {
+          document.documentElement.classList.add('no-boot-splash');
+        }
+      } catch (_) {}
+    })();
+  </script>
 </head>
 <body>
   <div id="varian-boot-snapshot" aria-hidden="true">
@@ -159,17 +180,6 @@
        it reads the bounded persisted copy written by the Dart
        BootSnapshotWriter and assigns text via textContent only. -->
   <script>
-    (function () {
-      try {
-        var host = (window.location.host || '').toLowerCase();
-        var path = (window.location.pathname || '').toLowerCase();
-        if (host.indexOf('plus.') === 0 || host === 'plus-varian.web.app' || path.indexOf('/plus') === 0) {
-          document.documentElement.classList.add('is-exhibit');
-        }
-      } catch (_) {}
-    })();
-  </script>
-  <script>
     // Stacki Jalur C persisted snapshot: hydrate the generic snapshot
     // from the bounded, last-validated persisted copy (written by the
     // Dart boot-snapshot writer after the first real frame, read back
@@ -178,6 +188,7 @@
     // or oversized payload falls back to the static copy above.
     (function () {
       try {
+        if (document.documentElement.classList.contains('no-boot-splash')) return;
         var raw = window.localStorage && window.localStorage.getItem('varian-boot-snapshot-v1');
         if (!raw) return;
         var data = JSON.parse(raw);

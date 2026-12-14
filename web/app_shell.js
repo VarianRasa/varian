@@ -429,17 +429,44 @@
     }
   }
 
+  function shouldHideBootSplashForHost() {
+    try {
+      if (document.documentElement.classList.contains('no-boot-splash')) {
+        return true;
+      }
+      var host = (window.location.hostname || window.location.host || '')
+        .toLowerCase()
+        .split(':')[0];
+      return host === 'varian.web.app';
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function removeBootSnapshotNow() {
+    var snapshot = document.getElementById('varian-boot-snapshot');
+    if (!snapshot) return;
+    snapshot.setAttribute('aria-hidden', 'true');
+    snapshot.style.pointerEvents = 'none';
+    snapshot.style.display = 'none';
+    if (snapshot.parentNode) snapshot.parentNode.removeChild(snapshot);
+  }
+
   function bootFlutterApp() {
     if (window.__varianBootStarted) return;
     window.__varianBootStarted = true;
     setHostRelativeSeoUrls();
-    try {
-      mountBoot3dMark();
-    } catch (_) {
-      // Never let decorative 3D boot rendering block Flutter startup.
+    if (shouldHideBootSplashForHost()) {
+      removeBootSnapshotNow();
+    } else {
+      try {
+        mountBoot3dMark();
+      } catch (_) {
+        // Never let decorative 3D boot rendering block Flutter startup.
+      }
+      window.addEventListener('flutter-first-frame', hideBootSnapshot, { once: true });
     }
     window.addEventListener('flutter-first-frame', hidePublicShell, { once: true });
-    window.addEventListener('flutter-first-frame', hideBootSnapshot, { once: true });
     appendScript('assets/assets/mermaid/mermaid.min.js');
     appendScript(
       'https://cdn.jsdelivr.net/gh/Knightro63/flutter_angle/assets/gles_bindings.js',
