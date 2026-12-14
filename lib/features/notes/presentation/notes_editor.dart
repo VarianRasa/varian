@@ -86,17 +86,22 @@ class NotesEditor extends ConsumerStatefulWidget {
   const NotesEditor({
     required this.noteId,
     this.anchorFragment,
+    this.anchorRequestToken = 0,
     this.exportFileSaver,
     this.attachmentPicker,
     this.embeddedInWorkspace = false,
+    this.onLiveDocumentChanged,
     super.key,
   });
 
   final String noteId;
   final String? anchorFragment;
+  final int anchorRequestToken;
   final ExportFileSaver? exportFileSaver;
   final NotesAttachmentPicker? attachmentPicker;
   final bool embeddedInWorkspace;
+  final void Function(String noteId, String markdown, bool isDirty)?
+  onLiveDocumentChanged;
 
   @override
   ConsumerState<NotesEditor> createState() => NotesEditorState();
@@ -167,6 +172,32 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
   String? _findMatchesForText;
   final _findController = TextEditingController();
   final _replaceController = TextEditingController();
+  String? _lastNotifiedNoteId;
+  String? _lastNotifiedMarkdown;
+  bool? _lastNotifiedDirty;
+
+  void _notifyLiveDocumentState({bool defer = false}) {
+    final callback = widget.onLiveDocumentChanged;
+    final noteId = _note?.id;
+    if (callback == null || noteId == null) return;
+    final markdown = _markdownController.text;
+    final dirty = _dirty;
+    if (_lastNotifiedNoteId == noteId &&
+        _lastNotifiedMarkdown == markdown &&
+        _lastNotifiedDirty == dirty) {
+      return;
+    }
+    _lastNotifiedNoteId = noteId;
+    _lastNotifiedMarkdown = markdown;
+    _lastNotifiedDirty = dirty;
+    if (defer) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) callback(noteId, markdown, dirty);
+      });
+    } else {
+      callback(noteId, markdown, dirty);
+    }
+  }
 
   @override
   void initState() {
@@ -205,10 +236,14 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
       _slashDismissed = false;
       _findOpen = false;
       _findIndex = -1;
+      _lastNotifiedNoteId = null;
+      _lastNotifiedMarkdown = null;
+      _lastNotifiedDirty = null;
       _load();
     }
     final anchorFragment = widget.anchorFragment;
-    if (oldWidget.anchorFragment != anchorFragment &&
+    if ((oldWidget.anchorFragment != anchorFragment ||
+            oldWidget.anchorRequestToken != widget.anchorRequestToken) &&
         anchorFragment != null &&
         _note != null) {
       _navigateToAnchor(anchorFragment);
@@ -414,6 +449,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
     }
     _dirty = false;
     _saveTimer?.cancel();
+    _notifyLiveDocumentState(defer: true);
     unawaited(_initializeCrdt(note, generation));
   }
 
@@ -539,6 +575,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
       _dirty = true;
       _saveTimer?.cancel();
       _saveTimer = Timer(const Duration(milliseconds: 650), _save);
+      _notifyLiveDocumentState();
     } catch (_) {
       // Invalid remote envelopes are ignored without disturbing the local draft.
     }
@@ -2280,23 +2317,35 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
 
   void _navigateToAnchor(String fragment) {
     final markdown = _markdownController.text;
-    final anchor = resolveWorkspaceNoteAnchor(markdown, fragment);
-    if (anchor == null) {
-      _anchorNavigationMessage =
-          'Anchor "$fragment" is missing or ambiguous in this Note.';
-      if (mounted) setState(() {});
-      return;
-    }
     final body = parseNoteMarkdownMetadata(markdown).body;
     final lines = body.split('\n');
-    if (anchor.line >= lines.length) return;
+    int? targetLine;
+    if (fragment.startsWith('__line__:')) {
+      final parsed = int.tryParse(fragment.substring('__line__:'.length));
+      if (parsed != null && lines.isNotEmpty) {
+        targetLine = parsed.clamp(0, lines.length - 1);
+      }
+    } else {
+      final anchor = resolveWorkspaceNoteAnchor(markdown, fragment);
+      if (anchor == null) {
+        _anchorNavigationMessage =
+            'Anchor "$fragment" is missing or ambiguous in this Note.';
+        if (mounted) setState(() {});
+        return;
+      }
+      targetLine = anchor.line;
+    }
+    if (targetLine == null || targetLine >= lines.length) return;
     var offset = markdown.length - body.length;
-    for (var line = 0; line < anchor.line; line++) {
+    for (var line = 0; line < targetLine; line++) {
       offset += lines[line].length + 1;
     }
-    ref
-        .read(obsidianWorkspaceProvider.notifier)
-        .setViewMode(ObsidianViewMode.editing);
+    if (ref.read(obsidianWorkspaceProvider).viewMode ==
+        ObsidianViewMode.reading) {
+      ref
+          .read(obsidianWorkspaceProvider.notifier)
+          .setViewMode(ObsidianViewMode.editing);
+    }
     _anchorNavigationMessage = null;
     _settingControllers = true;
     _markdownController.value = _markdownController.value.copyWith(
@@ -2318,6 +2367,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
     _dirty = true;
     _saveTimer?.cancel();
     _saveTimer = Timer(const Duration(milliseconds: 650), _save);
+    _notifyLiveDocumentState();
     if (mounted) setState(() {});
   }
 
@@ -2373,6 +2423,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
         _dirty = true;
         break;
     }
+    _notifyLiveDocumentState();
     setState(() {});
   }
 
@@ -2425,7 +2476,10 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
       _dirty = true;
       _inFlightSnapshot = edited;
     }
-    if (mounted) setState(() {});
+    if (mounted) {
+      _notifyLiveDocumentState();
+      setState(() {});
+    }
   }
 
   Future<void> _saveAndRename(
@@ -2516,7 +2570,10 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
             'Could not rename this Note and update its links. Your draft is preserved.';
         _dirty = true;
     }
-    if (mounted) setState(() {});
+    if (mounted) {
+      _notifyLiveDocumentState();
+      setState(() {});
+    }
   }
 
   Future<void> _showBlockedRenameDialog(Set<String> sourceIds) async {
@@ -2637,6 +2694,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
       _renameFailureMessage = null;
       _renameBlocked = false;
     });
+    _notifyLiveDocumentState();
   }
 
   void _reloadRemote() {
@@ -2652,6 +2710,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
       _setMarkdownText(remote.markdownContent);
       _settingControllers = false;
     });
+    _notifyLiveDocumentState();
   }
 
   Future<void> _recoverLocalDraft() async {

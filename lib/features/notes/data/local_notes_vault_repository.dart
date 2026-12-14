@@ -330,10 +330,22 @@ class LocalNotesVaultRepository implements WorkspaceNoteRepository {
     required String title,
     String markdownContent = '',
     String? projectId,
+    String? folderId,
     String? expectedAccountId,
   }) => _synchronized(() async {
     final accountId = _requireAccount(expectedAccountId);
     final vault = await _readVault(accountId);
+    if (folderId != null) {
+      final folder = vault.folders
+          .where(
+            (item) =>
+                item.id == folderId &&
+                item.projectId == projectId &&
+                (projectId != null || item.ownerUserId == accountId),
+          )
+          .firstOrNull;
+      if (folder == null) throw StateError('Folder scope mismatch.');
+    }
     final now = DateTime.now().toUtc();
     final normalizedTitle = title.trim();
     final effectiveTitle =
@@ -345,6 +357,7 @@ class LocalNotesVaultRepository implements WorkspaceNoteRepository {
       ownerUserId: accountId,
       createdBy: accountId,
       projectId: projectId,
+      folderId: folderId,
       title: effectiveTitle,
       markdownContent: markdownContent,
       createdAt: now,

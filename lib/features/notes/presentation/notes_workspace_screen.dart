@@ -10,8 +10,10 @@ import 'package:varian/app/localization/app_localizations.dart';
 import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
+import 'package:varian/data/local/local_storage_service.dart';
 import 'package:varian/data/remote/supabase_service.dart';
 import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
+import 'package:varian/features/home/state/home_provider.dart';
 import 'package:varian/features/export/data/export_file_saver.dart';
 import 'package:varian/features/notes/data/local_notes_vault_repository.dart';
 import 'package:varian/features/notes/data/notes_export_service.dart';
@@ -95,17 +97,21 @@ class NotesWorkspaceScreen extends ConsumerStatefulWidget {
 class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
   String query = '';
   final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocusNode = FocusNode();
   String? selectedId;
   String? selectedTag;
   String? selectedProjectId;
-  String? selectedFolderId;
   bool showNarrowContext = false;
   final _editorKey = GlobalKey<NotesEditorState>();
   String? _headingAnchorNoteId;
   String? _headingAnchorSlug;
   String? _bookmarkAnchorNoteId;
   String? _bookmarkAnchorFragment;
+  int _anchorRequestToken = 0;
   String? _syncedRouteNoteId;
+  String? _liveNoteId;
+  String _liveMarkdown = '';
+  bool _liveDirty = false;
 
   @override
   void initState() {
@@ -117,6 +123,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
   @override
   void dispose() {
     _searchController.dispose();
+    _searchFocusNode.dispose();
     super.dispose();
   }
 
@@ -146,7 +153,45 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
     }
   }
 
-  Future<void> _openNote(String noteId) async {
+  void _selectLeftTab(ObsidianLeftTab tab, {bool clearFolder = false}) {
+    final notifier = ref.read(obsidianWorkspaceProvider.notifier);
+    if (clearFolder) {
+      notifier.setSelectedFolderId(null);
+    }
+    notifier.setLeftTab(tab);
+    if (tab == ObsidianLeftTab.search) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _searchFocusNode.requestFocus();
+      });
+    }
+  }
+
+  Future<void> _activateResolvedNote(
+    WorkspaceNote note, {
+    String? anchorFragment,
+  }) async {
+    await ref
+        .read(activeDocumentTabControllerProvider)
+        .select(OpenDocumentTab.note(note));
+    if (!mounted) return;
+    setState(() {
+      selectedId = note.id;
+      _syncedRouteNoteId = note.id;
+      if (anchorFragment != null) {
+        _bookmarkAnchorNoteId = note.id;
+        _bookmarkAnchorFragment = anchorFragment;
+        _anchorRequestToken++;
+      }
+    });
+    context.go('/notes/${Uri.encodeComponent(note.id)}');
+  }
+
+  Future<void> _openNote(
+    String noteId, {
+    bool inNewTab = false,
+    bool replaceActive = false,
+    String? anchorFragment,
+  }) async {
     final before = ref.read(workspaceNotesProvider);
     final accountId = before.accountId;
     if (accountId == null) return;
@@ -160,33 +205,164 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
     }
     final current = ref.read(workspaceNotesProvider);
     if (current.accountId != accountId) return;
-    await ref
-        .read(activeDocumentTabControllerProvider)
-        .select(OpenDocumentTab.note(note));
-    if (!mounted || ref.read(workspaceNotesProvider).accountId != accountId) {
-      return;
-    }
-    ref.read(obsidianWorkspaceProvider.notifier).syncRouteNote(note.id);
-    setState(() => selectedId = note.id);
-    context.go('/notes/${Uri.encodeComponent(note.id)}');
+    ref
+        .read(obsidianWorkspaceProvider.notifier)
+        .openTab(note.id, inNewTab: inNewTab, replaceActive: replaceActive);
+    _syncedRouteNoteId = note.id;
+    await _activateResolvedNote(note, anchorFragment: anchorFragment);
   }
 
-  Future<void> _createAndOpenNote({String title = 'Untitled Note'}) async {
+  void _openEmptyTab() {
+    ref.read(obsidianWorkspaceProvider.notifier).openEmptyTab();
+    final activeTab = ref.read(activeDocumentTabProvider);
+    if (activeTab != null && activeTab.isNote) {
+      ref.read(activeDocumentTabControllerProvider).clearIfActive(activeTab);
+    }
+    setState(() {
+      selectedId = null;
+      _syncedRouteNoteId = null;
+      _liveNoteId = null;
+      _liveMarkdown = '';
+      _liveDirty = false;
+    });
+    context.go('/notes');
+  }
+
+  Future<void> _selectTabById(String tabId) async {
+    final noteId = ref
+        .read(obsidianWorkspaceProvider.notifier)
+        .selectTabById(tabId);
+    if (noteId == null) {
+      final activeTab = ref.read(activeDocumentTabProvider);
+      if (activeTab != null && activeTab.isNote) {
+        ref.read(activeDocumentTabControllerProvider).clearIfActive(activeTab);
+      }
+      setState(() {
+        selectedId = null;
+        _syncedRouteNoteId = null;
+      });
+      context.go('/notes');
+      return;
+    }
+    final before = ref.read(workspaceNotesProvider);
+    final accountId = before.accountId;
+    if (accountId == null) return;
+    final note =
+        before.notes.where((item) => item.id == noteId).firstOrNull ??
+        await ref.read(workspaceNotesProvider.notifier).openNote(noteId);
+    if (!mounted || note == null) return;
+    await _activateResolvedNote(note);
+  }
+
+  Future<void> _createAndOpenNote({
+    String title = 'Untitled Note',
+    String? folderId,
+  }) async {
+    final state = ref.read(workspaceNotesProvider);
+    final obsidian = ref.read(obsidianWorkspaceProvider);
+    var targetFolderId = folderId ?? obsidian.selectedFolderId;
+    if (targetFolderId != null && state.accountId != null) {
+      final folders =
+          ref
+              .read(
+                workspaceScopedNoteFoldersProvider((
+                  state.accountId!,
+                  selectedProjectId,
+                )),
+              )
+              .valueOrNull ??
+          const <WorkspaceNoteFolder>[];
+      if (!folders.any((f) => f.id == targetFolderId)) {
+        targetFolderId = null;
+      }
+    }
     final note = await ref
         .read(workspaceNotesProvider.notifier)
-        .createNote(title: title, projectId: selectedProjectId);
-    if (note != null && mounted) await _openNote(note.id);
+        .createNote(
+          title: title,
+          projectId: selectedProjectId,
+          folderId: targetFolderId,
+        );
+    if (note != null && mounted) {
+      if (targetFolderId != null &&
+          ref
+              .read(obsidianWorkspaceProvider)
+              .collapsedFolderIds
+              .contains(targetFolderId)) {
+        ref
+            .read(obsidianWorkspaceProvider.notifier)
+            .toggleFolderCollapsed(targetFolderId);
+      }
+      await _openNote(note.id);
+    }
   }
 
   Future<void> _closeTab(String noteId) async {
     final nextId = ref
         .read(obsidianWorkspaceProvider.notifier)
         .closeTab(noteId);
-    if (nextId != null && nextId != noteId) {
+    await _finishTabClose(nextId, closedNoteId: noteId);
+  }
+
+  Future<void> _closeTabById(String tabId) async {
+    final closingTab = ref
+        .read(obsidianWorkspaceProvider)
+        .tabs
+        .where((t) => t.id == tabId)
+        .firstOrNull;
+    final nextId = ref
+        .read(obsidianWorkspaceProvider.notifier)
+        .closeTabById(tabId);
+    await _finishTabClose(nextId, closedNoteId: closingTab?.noteId);
+  }
+
+  Future<void> _finishTabClose(String? nextId, {String? closedNoteId}) async {
+    if (nextId != null && nextId != closedNoteId) {
       await _openNote(nextId);
-    } else {
-      setState(() => selectedId = null);
-      if (mounted) context.go('/notes');
+      return;
+    }
+    if (nextId != null) {
+      final notes = ref.read(workspaceNotesProvider).notes;
+      final note = notes.where((n) => n.id == nextId).firstOrNull;
+      if (note != null) {
+        await _activateResolvedNote(note);
+        return;
+      }
+    }
+    final activeTab = ref.read(activeDocumentTabProvider);
+    if (activeTab != null && activeTab.isNote) {
+      ref.read(activeDocumentTabControllerProvider).clearIfActive(activeTab);
+    }
+    setState(() {
+      selectedId = null;
+      _syncedRouteNoteId = null;
+      _liveNoteId = null;
+      _liveMarkdown = '';
+      _liveDirty = false;
+    });
+    if (mounted) context.go('/notes');
+  }
+
+  Future<void> _handleDeletedNote(String noteId) async {
+    final accountId = ref.read(workspaceNotesProvider).accountId;
+    if (accountId != null) {
+      await ref
+          .read(openNoteTabsProvider.notifier)
+          .closeDeletedNote(noteId, accountId);
+    }
+    if (!mounted) return;
+    final active = ref.read(activeDocumentTabProvider);
+    if (active?.isNote == true && active?.documentId == noteId) {
+      ref.read(activeDocumentTabControllerProvider).clearIfActive(active!);
+    }
+    final workspaceState = ref.read(obsidianWorkspaceProvider);
+    final wasActive =
+        workspaceState.activeNoteId == noteId || selectedId == noteId;
+    final nextId = ref
+        .read(obsidianWorkspaceProvider.notifier)
+        .closeTab(noteId);
+    if (wasActive) {
+      await _finishTabClose(nextId, closedNoteId: noteId);
     }
   }
 
@@ -239,19 +415,90 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
         notifier.toggleFolderCollapsed(folderId);
       }
     }
-    setState(() => selectedFolderId = folderId);
+    notifier.setSelectedFolderId(folderId);
   }
 
-  void _jumpToHeading(String title) {
+  void _jumpToHeading(String slugOrTitle) {
     final currentId = selectedId;
     if (currentId == null) return;
-    final slug = workspaceHeadingSlug(title);
+    final slug = slugOrTitle.trim();
     setState(() {
       _headingAnchorNoteId = currentId;
       _headingAnchorSlug = slug;
       _bookmarkAnchorNoteId = currentId;
       _bookmarkAnchorFragment = slug;
+      _anchorRequestToken++;
     });
+  }
+
+  void _searchByTag(String tag, {required bool isNarrow}) {
+    final nextQuery = 'tag:$tag';
+    if (_searchController.text != nextQuery) {
+      _searchController.value = TextEditingValue(
+        text: nextQuery,
+        selection: TextSelection.collapsed(offset: nextQuery.length),
+      );
+    }
+    setState(() {
+      query = nextQuery;
+      selectedTag = null;
+      if (isNarrow) showNarrowContext = false;
+    });
+    _selectLeftTab(ObsidianLeftTab.search);
+    if (isNarrow && mounted) {
+      context.go('/notes');
+    }
+  }
+
+  Future<void> _linkUnlinkedMention(
+    WorkspaceNote source,
+    WorkspaceNote target,
+  ) async {
+    final state = ref.read(workspaceNotesProvider);
+    final accountId = state.accountId;
+    if (accountId == null) return;
+    final hydratedSource = source.hasMarkdownContent
+        ? source
+        : await ref.read(workspaceNotesProvider.notifier).openNote(source.id);
+    if (!mounted || hydratedSource == null) return;
+    final activeNotes = ref
+        .read(workspaceNotesProvider)
+        .notes
+        .where((n) => n.deletedAt == null)
+        .toList(growable: false);
+    final scoped = activeNotes
+        .where(
+          (n) => n.id == target.id || notesShareLinkScope(hydratedSource, n),
+        )
+        .toList(growable: false);
+    final index = WorkspaceNotesIndex(scoped);
+    final updatedMarkdown = index.linkUnlinkedMentions(
+      sourceId: hydratedSource.id,
+      targetId: target.id,
+    );
+    if (updatedMarkdown == hydratedSource.markdownContent) return;
+    final outcome = await ref
+        .read(workspaceNotesProvider.notifier)
+        .saveNote(
+          hydratedSource.copyWith(
+            markdownContent: updatedMarkdown,
+            updatedAt: DateTime.now().toUtc(),
+          ),
+        );
+    if (!mounted) return;
+    if (outcome is WorkspaceNoteSaveSuccess) {
+      showUiToast(
+        context,
+        'Linked mention in "${hydratedSource.title}".',
+        variant: UiToastVariant.success,
+      );
+    } else {
+      showUiToast(
+        context,
+        'Could not link mention. Try again.',
+        variant: UiToastVariant.error,
+      );
+    }
   }
 
   Future<void> _openBookmarkNote(String noteId, String? fragment) async {
@@ -282,9 +529,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
       query = searchQuery;
       selectedTag = null;
     });
-    ref
-        .read(obsidianWorkspaceProvider.notifier)
-        .setLeftTab(ObsidianLeftTab.search);
+    _selectLeftTab(ObsidianLeftTab.search);
   }
 
   Future<void> _setBookmark(WorkspaceNoteBookmark bookmark) async {
@@ -420,8 +665,19 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
         .read(obsidianWorkspaceProvider.notifier)
         .stepHistory(delta);
     if (targetId == null) return;
-    setState(() => selectedId = targetId);
-    context.go('/notes/${Uri.encodeComponent(targetId)}');
+    final before = ref.read(workspaceNotesProvider);
+    final accountId = before.accountId;
+    if (accountId == null) return;
+    final note =
+        before.notes.where((item) => item.id == targetId).firstOrNull ??
+        await ref.read(workspaceNotesProvider.notifier).openNote(targetId);
+    if (!mounted ||
+        note == null ||
+        ref.read(workspaceNotesProvider).accountId != accountId ||
+        (note.projectId == null && note.ownerUserId != accountId)) {
+      return;
+    }
+    await _activateResolvedNote(note);
   }
 
   Future<void> _moveSelectedNoteScope(
@@ -640,7 +896,8 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
         notes: notes,
         folders: folders,
         onSelectNote: (note) => unawaited(_openNote(note.id)),
-        onSelectNoteInNewTab: (note) => unawaited(_openNote(note.id)),
+        onSelectNoteInNewTab: (note) =>
+            unawaited(_openNote(note.id, inNewTab: true)),
         onCreateNote: (title) => unawaited(_createAndOpenNote(title: title)),
       ),
     );
@@ -679,7 +936,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
       ObsidianPaletteCommand(
         id: 'quick-switcher',
         label: 'Open quick switcher',
-        icon: shadcn.LucideIcons.search,
+        icon: shadcn.LucideIcons.compass,
         shortcutHint: 'Ctrl+O',
         onExecute: () => unawaited(_openQuickSwitcher(scopedNotes, folderList)),
       ),
@@ -852,17 +1109,14 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
         id: 'open-files',
         label: 'Open File Explorer pane',
         icon: shadcn.LucideIcons.folder,
-        onExecute: () => ref
-            .read(obsidianWorkspaceProvider.notifier)
-            .setLeftTab(ObsidianLeftTab.files),
+        onExecute: () =>
+            _selectLeftTab(ObsidianLeftTab.files, clearFolder: true),
       ),
       ObsidianPaletteCommand(
         id: 'open-search',
         label: 'Open Search pane',
         icon: shadcn.LucideIcons.search,
-        onExecute: () => ref
-            .read(obsidianWorkspaceProvider.notifier)
-            .setLeftTab(ObsidianLeftTab.search),
+        onExecute: () => _selectLeftTab(ObsidianLeftTab.search),
       ),
       ObsidianPaletteCommand(
         id: 'open-bookmarks',
@@ -976,8 +1230,10 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
           selectedId = widget.selectedNoteId;
           selectedTag = null;
           selectedProjectId = null;
-          selectedFolderId = null;
           query = '';
+          _liveNoteId = null;
+          _liveMarkdown = '';
+          _liveDirty = false;
         });
       }
     });
@@ -993,6 +1249,13 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
     final state = ref.watch(workspaceNotesProvider);
     final obsidian = ref.watch(obsidianWorkspaceProvider);
     final obsidianCtrl = ref.read(obsidianWorkspaceProvider.notifier);
+    final projects =
+        ref.watch(homeProjectsProvider).valueOrNull ??
+        const <LocalProjectMetadata>[];
+    final projectNames = {
+      for (final project in projects)
+        if (project.name.trim().isNotEmpty) project.id: project.name.trim(),
+    };
     final activeNotes = state.notes
         .where((note) => note.deletedAt == null)
         .toList(growable: false);
@@ -1040,7 +1303,6 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
     final bookmarks = state.accountId == null
         ? const AsyncData<List<WorkspaceNoteBookmark>>([])
         : ref.watch(workspaceBookmarksProvider(state.accountId!));
-    final index = WorkspaceNotesIndex(scopedNotes, folders: folderList);
 
     final activeTab = ref.watch(activeDocumentTabProvider);
     final activeTabId =
@@ -1048,21 +1310,56 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
             activeTab!.ownerAccountId == state.accountId
         ? activeTab.documentId
         : null;
-    final effectiveSelectedId =
-        widget.selectedNoteId ?? selectedId ?? activeTabId;
+    final effectiveSelectedId = obsidian.activeTab?.isEmpty == true
+        ? null
+        : (widget.selectedNoteId ?? selectedId ?? activeTabId);
     final selected = activeNotes
         .where((n) => n.id == effectiveSelectedId)
         .firstOrNull;
+    final hasLiveSelected = selected != null && _liveNoteId == selected.id;
+    final liveMarkdown = hasLiveSelected
+        ? _liveMarkdown
+        : selected?.markdownContent;
+    final isEditorDirty = hasLiveSelected && _liveDirty;
+    final liveSelected = selected == null || !hasLiveSelected
+        ? selected
+        : selected.copyWith(markdownContent: _liveMarkdown);
+    final indexNotes = liveSelected == null
+        ? scopedNotes
+        : [
+            for (final n in scopedNotes)
+              if (n.id == liveSelected.id) liveSelected else n,
+          ];
+    final index = WorkspaceNotesIndex(indexNotes, folders: folderList);
 
-    final openTabNotes = <WorkspaceNote>[];
     final byId = {for (final n in activeNotes) n.id: n};
-    for (final tabId in obsidian.openTabIds) {
-      final found = byId[tabId];
-      if (found != null) openTabNotes.add(found);
+    final tabItems = <ObsidianTabItem>[
+      for (final tab in obsidian.tabs)
+        if (tab.isEmpty)
+          ObsidianTabItem(tabId: tab.id)
+        else if (byId[tab.noteId] != null)
+          ObsidianTabItem(
+            tabId: tab.id,
+            note: byId[tab.noteId],
+            isDirty:
+                isEditorDirty &&
+                (obsidian.activeTab?.id == tab.id ||
+                    (obsidian.activeTab == null &&
+                        tab.noteId == effectiveSelectedId)),
+          ),
+    ];
+    if (selected != null && !tabItems.any((t) => t.note?.id == selected.id)) {
+      tabItems.add(
+        ObsidianTabItem(
+          tabId: 'route-${selected.id}',
+          note: selected,
+          isDirty: isEditorDirty,
+        ),
+      );
     }
-    if (selected != null && !openTabNotes.any((n) => n.id == selected.id)) {
-      openTabNotes.add(selected);
-    }
+    final activeObsidianTabId =
+        obsidian.activeTab?.id ??
+        (selected != null ? 'route-${selected.id}' : null);
 
     final localOnly =
         ref.watch(workspaceNoteRepositoryProvider) is LocalNotesVaultRepository;
@@ -1076,16 +1373,22 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
             )),
           );
     final canManageScopeChange = scopeChangeAccess.valueOrNull == true;
+    final viewportWidth = MediaQuery.sizeOf(context).width;
     final narrow = AppResponsive.isNarrow(context);
-    final compact = MediaQuery.sizeOf(context).width < 1100;
-    final showDesktopRightPanel =
-        obsidian.rightSidebarOpen && MediaQuery.sizeOf(context).width >= 1100;
+    final compact = viewportWidth < 1100;
+    final showDockedRightPanel =
+        obsidian.rightSidebarOpen && viewportWidth >= 1100;
+    final showOverlayRightPanel =
+        obsidian.rightSidebarOpen && !narrow && viewportWidth < 1100;
     final tokens = context.appTokens;
     final accountLabel = state.accountId == null
         ? 'Guest'
         : state.accountId == localNotesGuestAccountId
         ? 'Guest'
         : 'Account';
+
+    final recentScopedNotes = List<WorkspaceNote>.of(scopedNotes)
+      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
 
     final actionsMenu = UiMenuButton<String>(
       tooltip: 'More Notes actions',
@@ -1109,7 +1412,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
           const UiMenuAction(
             value: 'quickSwitcher',
             label: 'Quick switcher',
-            icon: shadcn.LucideIcons.search,
+            icon: shadcn.LucideIcons.compass,
           ),
         if (narrow)
           const UiMenuAction(
@@ -1267,12 +1570,14 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
                   alignment: WrapAlignment.center,
                   children: [
                     UiButton(
+                      key: const ValueKey('obsidian-empty-new-note'),
                       onPressed: () => unawaited(_createAndOpenNote()),
                       prefix: const Icon(shadcn.LucideIcons.plus, size: 15),
                       child: const Text('New note'),
                     ),
                     if (state.accountId != null)
                       UiButton(
+                        key: const ValueKey('obsidian-empty-daily-note'),
                         variant: UiButtonVariant.outline,
                         onPressed: state.loading
                             ? null
@@ -1288,11 +1593,33 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
                         child: const Text('Daily note'),
                       ),
                     UiButton(
+                      key: const ValueKey('obsidian-empty-open-recent'),
+                      variant: UiButtonVariant.outline,
+                      onPressed: () {
+                        if (recentScopedNotes.isNotEmpty) {
+                          unawaited(_openNote(recentScopedNotes.first.id));
+                        } else {
+                          unawaited(
+                            _openQuickSwitcher(scopedNotes, folderList),
+                          );
+                        }
+                      },
+                      prefix: const Icon(shadcn.LucideIcons.clock, size: 15),
+                      child: const Text('Open recent'),
+                    ),
+                    UiButton(
+                      key: const ValueKey('obsidian-empty-search-vault'),
+                      variant: UiButtonVariant.ghost,
+                      onPressed: () => _selectLeftTab(ObsidianLeftTab.search),
+                      prefix: const Icon(shadcn.LucideIcons.search, size: 15),
+                      child: const Text('Search vault'),
+                    ),
+                    UiButton(
                       variant: UiButtonVariant.ghost,
                       onPressed: () => unawaited(
                         _openQuickSwitcher(scopedNotes, folderList),
                       ),
-                      prefix: const Icon(shadcn.LucideIcons.search, size: 15),
+                      prefix: const Icon(shadcn.LucideIcons.compass, size: 15),
                       child: const Text('Quick switcher'),
                     ),
                   ],
@@ -1314,14 +1641,14 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
                 : selected?.projectId == null
                 ? 'Private Note'
                 : 'Shared project note',
-            openTabs: openTabNotes,
-            activeNoteId: selected?.id,
-            rightSidebarOpen: showDesktopRightPanel,
+            tabItems: tabItems,
+            activeTabId: activeObsidianTabId,
+            rightSidebarOpen: obsidian.rightSidebarOpen,
             showLeftSidebarButton: !obsidian.leftSidebarOpen,
             onToggleLeftSidebar: obsidianCtrl.toggleLeftSidebar,
-            onSelectTab: (id) => unawaited(_openNote(id)),
-            onCloseTab: (id) => unawaited(_closeTab(id)),
-            onNewTab: () => unawaited(_createAndOpenNote()),
+            onSelectTab: (tabId) => unawaited(_selectTabById(tabId)),
+            onCloseTab: (tabId) => unawaited(_closeTabById(tabId)),
+            onNewTab: _openEmptyTab,
             onToggleRightSidebar: obsidianCtrl.toggleRightSidebar,
             trailingActions: [
               if (compact) actionsMenu,
@@ -1344,6 +1671,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
             onToggleReadingMode: obsidianCtrl.toggleReadingMode,
             onSelectViewMode: obsidianCtrl.setViewMode,
             isSaving: state.savingNoteIds.contains(selected.id),
+            isDirty: isEditorDirty,
             trailingActions: [
               if (state.accountId != null && canManageScopeChange)
                 UiIconButton(
@@ -1371,10 +1699,44 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
                       : _headingAnchorNoteId == selected.id
                       ? _headingAnchorSlug
                       : widget.selectedAnchorFragment,
+                  anchorRequestToken: _anchorRequestToken,
                   embeddedInWorkspace: true,
+                  onLiveDocumentChanged: (noteId, markdown, dirty) {
+                    if (!mounted) return;
+                    if (_liveNoteId == noteId &&
+                        _liveMarkdown == markdown &&
+                        _liveDirty == dirty) {
+                      return;
+                    }
+                    setState(() {
+                      _liveNoteId = noteId;
+                      _liveMarkdown = markdown;
+                      _liveDirty = dirty;
+                    });
+                  },
                 ),
         ),
       ],
+    );
+
+    final rightSidebarWidget = ObsidianRightSidebar(
+      note: liveSelected,
+      index: index,
+      activeTab: obsidian.rightTab,
+      onSelectTab: obsidianCtrl.setRightTab,
+      onOpenNote: (n) => unawaited(_openNote(n.id)),
+      onOpenNoteAtLine: (n, line) =>
+          unawaited(_openNote(n.id, anchorFragment: '__line__:$line')),
+      onOpenProperties: () => unawaited(
+        _editorKey.currentState?.openProperties() ?? Future<void>.value(),
+      ),
+      onJumpToHeading: _jumpToHeading,
+      onCreateNoteForLink: (title) =>
+          unawaited(_createAndOpenNote(title: title)),
+      onLinkUnlinkedMention: liveSelected == null
+          ? null
+          : (source) => unawaited(_linkUnlinkedMention(source, liveSelected)),
+      onTagTap: (tag) => _searchByTag(tag, isNarrow: narrow),
     );
 
     final leftSidebar = ObsidianLeftSidebar(
@@ -1382,7 +1744,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
       accountLabel: accountLabel,
       isLocalVault: localOnly,
       activeTab: obsidian.leftTab,
-      onSelectTab: obsidianCtrl.setLeftTab,
+      onSelectTab: _selectLeftTab,
       scopedNotes: scopedNotes,
       resolveIds: resolveIds,
       folders: folders,
@@ -1390,13 +1752,13 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
       selectedNoteId: selected?.id,
       selectedProjectId: selectedScopeProjectId,
       projectIds: projectIds,
-      onProjectSelected: (projectId) => setState(() {
-        selectedProjectId = projectId;
-        selectedFolderId = null;
-      }),
-      selectedFolderId: selectedFolderId,
-      onFolderSelected: (folderId) =>
-          setState(() => selectedFolderId = folderId),
+      projectNames: projectNames,
+      onProjectSelected: (projectId) {
+        obsidianCtrl.setSelectedFolderId(null);
+        setState(() => selectedProjectId = projectId);
+      },
+      selectedFolderId: obsidian.selectedFolderId,
+      onFolderSelected: obsidianCtrl.setSelectedFolderId,
       collapsedFolderIds: obsidian.collapsedFolderIds,
       onToggleFolderCollapsed: obsidianCtrl.toggleFolderCollapsed,
       onToggleCollapseAll: obsidianCtrl.toggleCollapseAll,
@@ -1404,10 +1766,17 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
       onToggleSort: obsidianCtrl.toggleSortOrder,
       query: query,
       searchController: _searchController,
+      searchFocusNode: _searchFocusNode,
       onQueryChanged: (v) => setState(() => query = v),
       selectedTag: selectedTag,
       onTagSelected: (tag) => setState(() => selectedTag = tag),
       onOpenNote: (id) => unawaited(_openNote(id)),
+      onOpenNoteInActiveTab: (id) =>
+          unawaited(_openNote(id, replaceActive: true)),
+      onOpenNoteInNewTab: (id) => unawaited(_openNote(id, inNewTab: true)),
+      onOpenNoteAtLine: (id, line) =>
+          unawaited(_openNote(id, anchorFragment: '__line__:$line')),
+      onNoteDeleted: (id) => unawaited(_handleDeletedNote(id)),
       onNewNote: () => unawaited(_createAndOpenNote()),
       onImportNotes: () => unawaited(_importNotes(state)),
       onExportVault: scopedNotes.isEmpty
@@ -1460,21 +1829,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
                     children: [
                       Expanded(child: centerEditorPane),
                       if (showNarrowContext)
-                        SizedBox(
-                          height: 240,
-                          child: ObsidianRightSidebar(
-                            note: selected,
-                            index: index,
-                            activeTab: obsidian.rightTab,
-                            onSelectTab: obsidianCtrl.setRightTab,
-                            onOpenNote: (n) => unawaited(_openNote(n.id)),
-                            onOpenProperties: () => unawaited(
-                              _editorKey.currentState?.openProperties() ??
-                                  Future<void>.value(),
-                            ),
-                            onJumpToHeading: _jumpToHeading,
-                          ),
-                        ),
+                        SizedBox(height: 240, child: rightSidebarWidget),
                     ],
                   ),
           )
@@ -1485,78 +1840,105 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Expanded(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                    child: Stack(
                       children: [
-                        ObsidianRibbon(
-                          leftTab: obsidian.leftTab,
-                          onSelectLeftTab: obsidianCtrl.setLeftTab,
-                          onOpenSettings: () => context.go('/settings'),
-                          leftSidebarOpen: obsidian.leftSidebarOpen,
-                          onToggleLeftSidebar: obsidianCtrl.toggleLeftSidebar,
-                          onQuickSwitcher: () => unawaited(
-                            _openQuickSwitcher(scopedNotes, folderList),
-                          ),
-                          onNewNote: () => unawaited(_createAndOpenNote()),
-                          onDailyNote: state.accountId == null
-                              ? null
-                              : () => unawaited(
-                                  _openDailyNote(
-                                    localDate: DateTime.now(),
-                                    projectId: selectedScopeProjectId,
-                                    accountId: state.accountId!,
-                                  ),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            ObsidianRibbon(
+                              leftTab: obsidian.leftTab,
+                              onSelectLeftTab: (tab) => _selectLeftTab(
+                                tab,
+                                clearFolder: tab == ObsidianLeftTab.files,
+                              ),
+                              onOpenSettings: () => context.go('/settings'),
+                              leftSidebarOpen: obsidian.leftSidebarOpen,
+                              onToggleLeftSidebar:
+                                  obsidianCtrl.toggleLeftSidebar,
+                              onQuickSwitcher: () => unawaited(
+                                _openQuickSwitcher(scopedNotes, folderList),
+                              ),
+                              onNewNote: () => unawaited(_createAndOpenNote()),
+                              onDailyNote: state.accountId == null
+                                  ? null
+                                  : () => unawaited(
+                                      _openDailyNote(
+                                        localDate: DateTime.now(),
+                                        projectId: selectedScopeProjectId,
+                                        accountId: state.accountId!,
+                                      ),
+                                    ),
+                              onOpenGraph: () => context.go('/notes/graph'),
+                              onOpenCanvasBoards: () => context.go(
+                                notesCanvasRoute(
+                                  projectId: selectedScopeProjectId,
                                 ),
-                          onOpenGraph: () => context.go('/notes/graph'),
-                          onOpenCanvasBoards: () => context.go(
-                            notesCanvasRoute(projectId: selectedScopeProjectId),
-                          ),
-                          onOpenTemplates: () =>
-                              _openTemplates(selectedScopeProjectId),
-                          onCommandPalette: () => unawaited(
-                            _openCommandPalette(
-                              state: state,
-                              scopedNotes: scopedNotes,
-                              folderList: folderList,
-                              selectedScopeProjectId: selectedScopeProjectId,
-                              selected: selected,
-                              localOnly: localOnly,
-                              canManageScopeChange: canManageScopeChange,
+                              ),
+                              onOpenTemplates: () =>
+                                  _openTemplates(selectedScopeProjectId),
+                              onCommandPalette: () => unawaited(
+                                _openCommandPalette(
+                                  state: state,
+                                  scopedNotes: scopedNotes,
+                                  folderList: folderList,
+                                  selectedScopeProjectId:
+                                      selectedScopeProjectId,
+                                  selected: selected,
+                                  localOnly: localOnly,
+                                  canManageScopeChange: canManageScopeChange,
+                                ),
+                              ),
+                              onOpenTrash: () => context.go('/notes/trash'),
+                              onBackToCanvas: () => _goBackToCanvas(context),
+                              loading: state.loading,
                             ),
-                          ),
-                          onOpenTrash: () => context.go('/notes/trash'),
-                          onBackToCanvas: () => _goBackToCanvas(context),
-                          loading: state.loading,
+                            if (obsidian.leftSidebarOpen) leftSidebar,
+                            Expanded(child: centerEditorPane),
+                            if (showDockedRightPanel) rightSidebarWidget,
+                          ],
                         ),
-                        if (obsidian.leftSidebarOpen) leftSidebar,
-                        Expanded(child: centerEditorPane),
-                        if (showDesktopRightPanel)
-                          ObsidianRightSidebar(
-                            note: selected,
-                            index: index,
-                            activeTab: obsidian.rightTab,
-                            onSelectTab: obsidianCtrl.setRightTab,
-                            onOpenNote: (n) => unawaited(_openNote(n.id)),
-                            onOpenProperties: () => unawaited(
-                              _editorKey.currentState?.openProperties() ??
-                                  Future<void>.value(),
+                        if (showOverlayRightPanel) ...[
+                          PositionedDirectional(
+                            top: 44,
+                            bottom: 0,
+                            start: 44,
+                            end: 0,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTap: () =>
+                                  obsidianCtrl.setRightSidebarOpen(false),
+                              child: ColoredBox(
+                                color: Colors.black.withValues(alpha: 0.25),
+                              ),
                             ),
-                            onJumpToHeading: _jumpToHeading,
                           ),
+                          PositionedDirectional(
+                            top: 44,
+                            bottom: 0,
+                            end: 0,
+                            child: Material(
+                              color: tokens.canvas,
+                              elevation: 8,
+                              child: rightSidebarWidget,
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   ),
                   ObsidianStatusBar(
                     accountLabel: accountLabel,
                     isLocalVault: localOnly,
-                    activeNote: selected,
-                    backlinkCount: selected == null
+                    activeNote: liveSelected,
+                    liveMarkdownContent: liveMarkdown,
+                    backlinkCount: liveSelected == null
                         ? 0
-                        : index.backlinksFor(selected.id).length,
+                        : index.backlinksFor(liveSelected.id).length,
                     viewMode: obsidian.viewMode,
                     onBacklinksTap: () =>
                         obsidianCtrl.setRightTab(ObsidianRightTab.backlinks),
                     onToggleViewMode: obsidianCtrl.toggleReadingMode,
+                    onSelectViewMode: obsidianCtrl.setViewMode,
                     onOpenQuickSwitcher: () =>
                         unawaited(_openQuickSwitcher(scopedNotes, folderList)),
                     onOpenCommandPalette: () => unawaited(
@@ -1652,22 +2034,24 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
           ),
           _NextTabIntent: CallbackAction<_NextTabIntent>(
             onInvoke: (_) {
-              final id = obsidianCtrl.stepTab(1);
-              if (id != null) unawaited(_openNote(id));
+              obsidianCtrl.stepTab(1);
+              final activeTab = ref.read(obsidianWorkspaceProvider).activeTab;
+              if (activeTab != null) unawaited(_selectTabById(activeTab.id));
               return null;
             },
           ),
           _PreviousTabIntent: CallbackAction<_PreviousTabIntent>(
             onInvoke: (_) {
-              final id = obsidianCtrl.stepTab(-1);
-              if (id != null) unawaited(_openNote(id));
+              obsidianCtrl.stepTab(-1);
+              final activeTab = ref.read(obsidianWorkspaceProvider).activeTab;
+              if (activeTab != null) unawaited(_selectTabById(activeTab.id));
               return null;
             },
           ),
           _CloseTabIntent: CallbackAction<_CloseTabIntent>(
             onInvoke: (_) {
-              final active = obsidian.activeNoteId;
-              if (active != null) unawaited(_closeTab(active));
+              final activeTab = obsidian.activeTab;
+              if (activeTab != null) unawaited(_closeTabById(activeTab.id));
               return null;
             },
           ),
@@ -1679,8 +2063,9 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
           ),
           _GoToTabIntent: CallbackAction<_GoToTabIntent>(
             onInvoke: (intent) {
-              final id = obsidianCtrl.activateTabAt(intent.index);
-              if (id != null) unawaited(_openNote(id));
+              obsidianCtrl.activateTabAt(intent.index);
+              final activeTab = ref.read(obsidianWorkspaceProvider).activeTab;
+              if (activeTab != null) unawaited(_selectTabById(activeTab.id));
               return null;
             },
           ),

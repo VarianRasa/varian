@@ -1,6 +1,10 @@
+import 'dart:async';
+
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
+import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/notes/data/workspace_note_repository.dart';
@@ -11,6 +15,7 @@ import 'package:varian/features/notes/domain/workspace_note_folder.dart';
 import 'package:varian/features/notes/domain/workspace_notes_index.dart';
 import 'package:varian/features/notes/presentation/notes_folder_dialog.dart';
 import 'package:varian/features/notes/presentation/notes_organization_panel.dart';
+import 'package:varian/features/notes/presentation/widgets/obsidian_snippet_text.dart';
 import 'package:varian/features/notes/state/obsidian_workspace_state.dart';
 import 'package:varian/features/notes/state/workspace_notes_provider.dart';
 
@@ -51,6 +56,12 @@ class ObsidianLeftSidebar extends ConsumerWidget {
     required this.onRestoreSearchBookmark,
     required this.onRemoveBookmark,
     required this.onBookmarkSearch,
+    this.searchFocusNode,
+    this.projectNames = const {},
+    this.onOpenNoteInNewTab,
+    this.onOpenNoteInActiveTab,
+    this.onOpenNoteAtLine,
+    this.onNoteDeleted,
     this.resolveIds,
     super.key,
   });
@@ -76,10 +87,15 @@ class ObsidianLeftSidebar extends ConsumerWidget {
   final VoidCallback onToggleSort;
   final String query;
   final TextEditingController searchController;
+  final FocusNode? searchFocusNode;
   final ValueChanged<String> onQueryChanged;
   final String? selectedTag;
   final ValueChanged<String?> onTagSelected;
   final ValueChanged<String> onOpenNote;
+  final ValueChanged<String>? onOpenNoteInNewTab;
+  final ValueChanged<String>? onOpenNoteInActiveTab;
+  final void Function(String noteId, int line)? onOpenNoteAtLine;
+  final ValueChanged<String>? onNoteDeleted;
   final VoidCallback onNewNote;
   final VoidCallback onImportNotes;
   final VoidCallback? onExportVault;
@@ -90,6 +106,7 @@ class ObsidianLeftSidebar extends ConsumerWidget {
   final ValueChanged<WorkspaceNoteBookmark> onRestoreSearchBookmark;
   final ValueChanged<WorkspaceNoteBookmark> onRemoveBookmark;
   final void Function(String query, String? selectedTag) onBookmarkSearch;
+  final Map<String, String> projectNames;
   final Set<String>? resolveIds;
 
   Future<void> _createFolder(
@@ -150,9 +167,13 @@ class ObsidianLeftSidebar extends ConsumerWidget {
     final pinsList = pinnedNotes.valueOrNull ?? const <WorkspaceNote>[];
     final pinnedIds = pinsList.map((note) => note.id).toSet();
     final index = WorkspaceNotesIndex(scopedNotes, folders: folderItems);
+    final rawSearchMatches = index.searchWithMatches(query);
+    final searchHitById = {
+      for (final hit in rawSearchMatches) hit.note.id: hit,
+    };
     final filteredNotes = _sortedNotes(
-      index
-          .search(query)
+      rawSearchMatches
+          .map((hit) => hit.note)
           .where(
             (note) =>
                 selectedTag == null ||
@@ -163,6 +184,15 @@ class ObsidianLeftSidebar extends ConsumerWidget {
           .where((note) => resolveIds == null || resolveIds!.contains(note.id))
           .toList(growable: false),
     );
+    final filteredSearchHits = [
+      for (final note in filteredNotes)
+        searchHitById[note.id] ??
+            WorkspaceNoteSearchMatch(
+              note: note,
+              snippets: const [],
+              matchCount: 0,
+            ),
+    ];
 
     final filesTab = _FilesTab(
       accountId: accountId,
@@ -178,6 +208,7 @@ class ObsidianLeftSidebar extends ConsumerWidget {
       isFiltered:
           query.trim().isNotEmpty || selectedTag != null || resolveIds != null,
       resolveMode: resolveIds != null,
+      projectNames: projectNames,
       onNewNote: onNewNote,
       onNewFolder: () => _createFolder(context, ref),
       onCreateSubfolder: (parentId) =>
@@ -195,6 +226,9 @@ class ObsidianLeftSidebar extends ConsumerWidget {
         }
       },
       onOpenNote: onOpenNote,
+      onOpenNoteInActiveTab: onOpenNoteInActiveTab ?? onOpenNote,
+      onOpenNoteInNewTab: onOpenNoteInNewTab ?? onOpenNote,
+      onNoteDeleted: onNoteDeleted,
       onImportNotes: onImportNotes,
     );
 
@@ -265,15 +299,11 @@ class ObsidianLeftSidebar extends ConsumerWidget {
                 key: const ValueKey('notes-scope-selector'),
                 label: 'Note scope',
                 value: selectedProjectId,
-                items: {
-                  'Private notes': null,
-                  for (final projectId in projectIds)
-                    'Shared project · $projectId': projectId,
-                },
+                items: _buildScopeSelectItems(projectIds, projectNames),
                 onChanged: onProjectSelected,
               ),
             ),
-          ...[
+          if (activeTab != ObsidianLeftTab.bookmarks) ...[
             Padding(
               padding: const EdgeInsets.fromLTRB(
                 AppSpacing.sm,
@@ -287,6 +317,7 @@ class ObsidianLeftSidebar extends ConsumerWidget {
                     child: UiTextField(
                       key: const ValueKey('notes-workspace-search'),
                       controller: searchController,
+                      focusNode: searchFocusNode,
                       prefix: const Icon(shadcn.LucideIcons.search),
                       hint: 'Search… (path: file: tag: [property])',
                       onChanged: onQueryChanged,
@@ -335,47 +366,36 @@ class ObsidianLeftSidebar extends ConsumerWidget {
               ObsidianLeftTab.files => filesTab,
               ObsidianLeftTab.search => _SearchResultsList(
                 accountId: accountId,
-                matches: filteredNotes,
+                matches: filteredSearchHits,
+                hasQuery:
+                    query.trim().isNotEmpty ||
+                    selectedTag != null ||
+                    resolveIds != null,
                 selectedNoteId: selectedNoteId,
                 pinnedIds: pinnedIds,
                 folderItems: folderItems,
+                projectNames: projectNames,
                 onOpenNote: onOpenNote,
+                onOpenNoteInActiveTab: onOpenNoteInActiveTab ?? onOpenNote,
+                onOpenNoteInNewTab: onOpenNoteInNewTab ?? onOpenNote,
+                onOpenNoteAtLine: onOpenNoteAtLine,
+                onNoteDeleted: onNoteDeleted,
               ),
-              ObsidianLeftTab.bookmarks => Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(child: filesTab),
-                  const Divider(height: 1),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      AppSpacing.sm,
-                      AppSpacing.sm,
-                      AppSpacing.sm,
-                      AppSpacing.xs,
-                    ),
-                    child: Text(
-                      'Bookmarks',
-                      style: Theme.of(context).textTheme.titleSmall,
-                    ),
-                  ),
-                  Flexible(
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(maxHeight: 220),
-                      child: _BookmarksTab(
-                        accountId: accountId,
-                        pinnedNotes: pinnedNotes,
-                        bookmarks: bookmarks,
-                        scopedNotes: scopedNotes,
-                        selectedNoteId: selectedNoteId,
-                        folderItems: folderItems,
-                        onOpenNote: onOpenNote,
-                        onOpenBookmarkNote: onOpenBookmarkNote,
-                        onRestoreSearchBookmark: onRestoreSearchBookmark,
-                        onRemoveBookmark: onRemoveBookmark,
-                      ),
-                    ),
-                  ),
-                ],
+              ObsidianLeftTab.bookmarks => _BookmarksTab(
+                accountId: accountId,
+                pinnedNotes: pinnedNotes,
+                bookmarks: bookmarks,
+                scopedNotes: scopedNotes,
+                selectedNoteId: selectedNoteId,
+                folderItems: folderItems,
+                projectNames: projectNames,
+                onOpenNote: onOpenNote,
+                onOpenNoteInActiveTab: onOpenNoteInActiveTab ?? onOpenNote,
+                onOpenNoteInNewTab: onOpenNoteInNewTab ?? onOpenNote,
+                onNoteDeleted: onNoteDeleted,
+                onOpenBookmarkNote: onOpenBookmarkNote,
+                onRestoreSearchBookmark: onRestoreSearchBookmark,
+                onRemoveBookmark: onRemoveBookmark,
               ),
             },
           ),
@@ -494,6 +514,30 @@ class _SidebarTabButton extends StatelessWidget {
   }
 }
 
+Map<String, String?> _buildScopeSelectItems(
+  List<String> projectIds,
+  Map<String, String> projectNames,
+) {
+  final items = <String, String?>{'Private notes': null};
+  final used = <String>{'Private notes'};
+  for (final projectId in projectIds) {
+    final resolved = projectNames[projectId]?.trim();
+    final baseName = resolved != null && resolved.isNotEmpty
+        ? resolved
+        : projectId;
+    var label = 'Shared project · $baseName';
+    if (!used.add(label)) {
+      final shortId = projectId.length <= 8
+          ? projectId
+          : projectId.substring(0, 8);
+      label = 'Shared project · $baseName ($shortId)';
+      used.add(label);
+    }
+    items[label] = projectId;
+  }
+  return items;
+}
+
 class _FilesTab extends ConsumerWidget {
   const _FilesTab({
     required this.accountId,
@@ -508,6 +552,7 @@ class _FilesTab extends ConsumerWidget {
     required this.sortAlphabetical,
     required this.isFiltered,
     required this.resolveMode,
+    required this.projectNames,
     required this.onNewNote,
     required this.onNewFolder,
     required this.onCreateSubfolder,
@@ -517,6 +562,9 @@ class _FilesTab extends ConsumerWidget {
     required this.onSelectFolder,
     required this.onFoldersChanged,
     required this.onOpenNote,
+    required this.onOpenNoteInActiveTab,
+    required this.onOpenNoteInNewTab,
+    required this.onNoteDeleted,
     required this.onImportNotes,
   });
 
@@ -532,6 +580,7 @@ class _FilesTab extends ConsumerWidget {
   final bool sortAlphabetical;
   final bool isFiltered;
   final bool resolveMode;
+  final Map<String, String> projectNames;
   final VoidCallback onNewNote;
   final VoidCallback onNewFolder;
   final Future<void> Function(String?) onCreateSubfolder;
@@ -541,6 +590,9 @@ class _FilesTab extends ConsumerWidget {
   final ValueChanged<String?> onSelectFolder;
   final VoidCallback onFoldersChanged;
   final ValueChanged<String> onOpenNote;
+  final ValueChanged<String> onOpenNoteInActiveTab;
+  final ValueChanged<String> onOpenNoteInNewTab;
+  final ValueChanged<String>? onNoteDeleted;
   final VoidCallback onImportNotes;
 
   @override
@@ -564,7 +616,10 @@ class _FilesTab extends ConsumerWidget {
               )
               .toList(growable: false);
     final showRecent =
-        !isFiltered && selectedFolderId == null && rootNotes.isNotEmpty;
+        !isFiltered &&
+        selectedFolderId == null &&
+        !sortAlphabetical &&
+        rootNotes.isNotEmpty;
     final recentNotes = showRecent
         ? rootNotes.take(5).toList(growable: false)
         : const <WorkspaceNote>[];
@@ -662,11 +717,15 @@ class _FilesTab extends ConsumerWidget {
                             selectedNoteId: selectedNoteId,
                             selectedFolderId: selectedFolderId,
                             collapsedFolderIds: collapsedFolderIds,
+                            projectNames: projectNames,
                             onToggleCollapsed: onToggleFolderCollapsed,
                             onSelectFolder: onSelectFolder,
                             onFoldersChanged: onFoldersChanged,
                             onCreateSubfolder: onCreateSubfolder,
                             onOpenNote: onOpenNote,
+                            onOpenNoteInActiveTab: onOpenNoteInActiveTab,
+                            onOpenNoteInNewTab: onOpenNoteInNewTab,
+                            onNoteDeleted: onNoteDeleted,
                           ),
                       ],
                     );
@@ -697,8 +756,11 @@ class _FilesTab extends ConsumerWidget {
                     folders: folderItems
                         .where((f) => f.projectId == note.projectId)
                         .toList(growable: false),
+                    projectNames: projectNames,
                     onTap: () => onOpenNote(note.id),
-                    onSecondaryTap: () => onOpenNote(note.id),
+                    onOpenInActiveTab: () => onOpenNoteInActiveTab(note.id),
+                    onOpenInNewTab: () => onOpenNoteInNewTab(note.id),
+                    onNoteDeleted: onNoteDeleted,
                   ),
               ],
               if (remainingRootNotes.isNotEmpty) ...[
@@ -714,6 +776,8 @@ class _FilesTab extends ConsumerWidget {
                         ? 'Resolve links'
                         : isFiltered
                         ? 'Search results'
+                        : sortAlphabetical
+                        ? 'All Notes (A–Z)'
                         : 'All notes',
                     style: Theme.of(
                       context,
@@ -730,8 +794,11 @@ class _FilesTab extends ConsumerWidget {
                     folders: folderItems
                         .where((f) => f.projectId == note.projectId)
                         .toList(growable: false),
+                    projectNames: projectNames,
                     onTap: () => onOpenNote(note.id),
-                    onSecondaryTap: () => onOpenNote(note.id),
+                    onOpenInActiveTab: () => onOpenNoteInActiveTab(note.id),
+                    onOpenInNewTab: () => onOpenNoteInNewTab(note.id),
+                    onNoteDeleted: onNoteDeleted,
                   ),
               ],
               if (filteredNotes.isEmpty && !folders.isLoading)
@@ -778,11 +845,15 @@ class _ObsidianFolderNode extends StatelessWidget {
     required this.selectedNoteId,
     required this.selectedFolderId,
     required this.collapsedFolderIds,
+    required this.projectNames,
     required this.onToggleCollapsed,
     required this.onSelectFolder,
     required this.onFoldersChanged,
     required this.onCreateSubfolder,
     required this.onOpenNote,
+    required this.onOpenNoteInActiveTab,
+    required this.onOpenNoteInNewTab,
+    required this.onNoteDeleted,
     this.depth = 0,
     this.ancestors = const {},
   });
@@ -795,11 +866,15 @@ class _ObsidianFolderNode extends StatelessWidget {
   final String? selectedNoteId;
   final String? selectedFolderId;
   final Set<String> collapsedFolderIds;
+  final Map<String, String> projectNames;
   final ValueChanged<String> onToggleCollapsed;
   final ValueChanged<String?> onSelectFolder;
   final VoidCallback onFoldersChanged;
   final Future<void> Function(String?) onCreateSubfolder;
   final ValueChanged<String> onOpenNote;
+  final ValueChanged<String> onOpenNoteInActiveTab;
+  final ValueChanged<String> onOpenNoteInNewTab;
+  final ValueChanged<String>? onNoteDeleted;
   final int depth;
   final Set<String> ancestors;
 
@@ -888,11 +963,15 @@ class _ObsidianFolderNode extends StatelessWidget {
               selectedNoteId: selectedNoteId,
               selectedFolderId: selectedFolderId,
               collapsedFolderIds: collapsedFolderIds,
+              projectNames: projectNames,
               onToggleCollapsed: onToggleCollapsed,
               onSelectFolder: onSelectFolder,
               onFoldersChanged: onFoldersChanged,
               onCreateSubfolder: onCreateSubfolder,
               onOpenNote: onOpenNote,
+              onOpenNoteInActiveTab: onOpenNoteInActiveTab,
+              onOpenNoteInNewTab: onOpenNoteInNewTab,
+              onNoteDeleted: onNoteDeleted,
               depth: depth + 1,
               ancestors: path,
             ),
@@ -906,8 +985,11 @@ class _ObsidianFolderNode extends StatelessWidget {
               folders: allFolders
                   .where((f) => f.projectId == note.projectId)
                   .toList(growable: false),
+              projectNames: projectNames,
               onTap: () => onOpenNote(note.id),
-              onSecondaryTap: () => onOpenNote(note.id),
+              onOpenInActiveTab: () => onOpenNoteInActiveTab(note.id),
+              onOpenInNewTab: () => onOpenNoteInNewTab(note.id),
+              onNoteDeleted: onNoteDeleted,
             ),
         ],
       ],
@@ -915,7 +997,7 @@ class _ObsidianFolderNode extends StatelessWidget {
   }
 }
 
-class _ObsidianFileRow extends StatelessWidget {
+class _ObsidianFileRow extends ConsumerWidget {
   const _ObsidianFileRow({
     required this.note,
     required this.depth,
@@ -923,9 +1005,12 @@ class _ObsidianFileRow extends StatelessWidget {
     required this.accountId,
     required this.isPinned,
     required this.folders,
+    required this.projectNames,
     required this.onTap,
-    this.rowKey,
-    this.onSecondaryTap,
+    required this.onOpenInActiveTab,
+    required this.onOpenInNewTab,
+    this.onNoteDeleted,
+    this.matchCount,
   });
 
   final WorkspaceNote note;
@@ -934,86 +1019,400 @@ class _ObsidianFileRow extends StatelessWidget {
   final String? accountId;
   final bool isPinned;
   final List<WorkspaceNoteFolder> folders;
+  final Map<String, String> projectNames;
   final VoidCallback onTap;
-  final Key? rowKey;
-  final VoidCallback? onSecondaryTap;
+  final VoidCallback onOpenInActiveTab;
+  final VoidCallback onOpenInNewTab;
+  final ValueChanged<String>? onNoteDeleted;
+  final int? matchCount;
+
+  Future<void> _showContextMenu(
+    BuildContext context,
+    WidgetRef ref,
+    Offset position,
+  ) async {
+    final activeAccountId = accountId;
+    final action = await showUiContextMenu<String>(
+      context: context,
+      position: position,
+      semanticsLabel: 'Note actions for ${note.title}',
+      items: [
+        const UiMenuAction(
+          value: 'open_active',
+          label: 'Open in active tab',
+          icon: shadcn.LucideIcons.fileText,
+        ),
+        const UiMenuAction(
+          value: 'open_new',
+          label: 'Open in new tab',
+          icon: shadcn.LucideIcons.externalLink,
+        ),
+        if (activeAccountId != null) ...[
+          UiMenuAction(
+            value: 'toggle_bookmark',
+            label: isPinned ? 'Remove from Bookmarks' : 'Add to Bookmarks',
+            icon: shadcn.LucideIcons.bookmark,
+            separatorBefore: true,
+          ),
+          const UiMenuAction(
+            value: 'move_folder',
+            label: 'Move to folder...',
+            icon: shadcn.LucideIcons.folder,
+          ),
+          const UiMenuAction(
+            value: 'rename',
+            label: 'Rename',
+            icon: shadcn.LucideIcons.pencil,
+          ),
+          const UiMenuAction(
+            value: 'delete',
+            label: 'Delete',
+            icon: shadcn.LucideIcons.trash2,
+            destructive: true,
+            separatorBefore: true,
+          ),
+        ],
+      ],
+    );
+    if (action == null || !context.mounted) return;
+    if (action == 'open_active') {
+      onOpenInActiveTab();
+      return;
+    }
+    if (action == 'open_new') {
+      onOpenInNewTab();
+      return;
+    }
+    if (activeAccountId == null) return;
+    final repository = ref.read(workspaceNoteRepositoryProvider);
+    if (action == 'toggle_bookmark') {
+      try {
+        await repository.setPinned(
+          noteId: note.id,
+          pinned: !isPinned,
+          expectedAccountId: activeAccountId,
+        );
+        ref.invalidate(workspacePinnedNotesProvider(activeAccountId));
+      } catch (_) {
+        if (context.mounted) {
+          showUiToast(
+            context,
+            'Could not update bookmark.',
+            variant: UiToastVariant.error,
+          );
+        }
+      }
+      return;
+    }
+    if (action == 'move_folder') {
+      final chosen = await _chooseNoteFolder(context, folders, note.folderId);
+      if (chosen == null || !context.mounted) return;
+      try {
+        await repository.moveNoteToFolder(
+          noteId: note.id,
+          folderId: chosen.isEmpty ? null : chosen,
+          expectedAccountId: activeAccountId,
+        );
+        await ref.read(workspaceNotesProvider.notifier).load();
+      } catch (_) {
+        if (context.mounted) {
+          showUiToast(
+            context,
+            'Could not move note to folder.',
+            variant: UiToastVariant.error,
+          );
+        }
+      }
+      return;
+    }
+    if (action == 'rename') {
+      final nextTitle = await _promptRenameNote(context, note.title);
+      if (nextTitle == null ||
+          nextTitle.trim().isEmpty ||
+          nextTitle.trim() == note.title ||
+          !context.mounted) {
+        return;
+      }
+      final outcome = await ref
+          .read(workspaceNotesProvider.notifier)
+          .renameNoteWithLinks(noteId: note.id, title: nextTitle.trim());
+      if (!context.mounted) return;
+      if (outcome is WorkspaceNoteRenameBlocked) {
+        showUiToast(
+          context,
+          'Rename blocked by ambiguous links.',
+          variant: UiToastVariant.error,
+        );
+      } else if (outcome is WorkspaceNoteRenameFailure ||
+          outcome is WorkspaceNoteRenameUnavailable) {
+        showUiToast(
+          context,
+          'Could not rename note.',
+          variant: UiToastVariant.error,
+        );
+      }
+      return;
+    }
+    if (action == 'delete') {
+      final confirmed = await showUiConfirmationDialog(
+        context: context,
+        title: 'Move Note to Trash?',
+        message: 'You can restore "${note.title}" from Trash.',
+        confirmLabel: 'Move to Trash',
+        icon: shadcn.LucideIcons.trash2,
+        destructive: true,
+      );
+      if (confirmed != true || !context.mounted) return;
+      final deleted = await ref
+          .read(workspaceNotesProvider.notifier)
+          .deleteNote(note);
+      if (deleted) {
+        onNoteDeleted?.call(note.id);
+      } else if (context.mounted) {
+        showUiToast(
+          context,
+          'Could not move note to Trash.',
+          variant: UiToastVariant.error,
+        );
+      }
+    }
+  }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final tokens = context.appTokens;
-    return AppInteractiveRow(
-      key: rowKey ?? ValueKey('workspace-note-${note.id}'),
-      selected: selected,
-      padding: EdgeInsetsDirectional.only(
-        start: AppSpacing.md + depth * AppSpacing.md,
-        end: AppSpacing.xs,
-        top: 4,
-        bottom: 4,
+    final projectSubtitle = note.projectId == null
+        ? null
+        : (projectNames[note.projectId!]?.trim().isNotEmpty == true
+              ? projectNames[note.projectId!]!.trim()
+              : 'Shared project');
+    return Listener(
+      onPointerDown: (event) {
+        if (event.kind == PointerDeviceKind.mouse &&
+            event.buttons == kTertiaryButton) {
+          onOpenInNewTab();
+        }
+      },
+      child: AppInteractiveRow(
+        key: ValueKey('workspace-note-${note.id}'),
+        selected: selected,
+        padding: EdgeInsetsDirectional.only(
+          start: AppSpacing.md + depth * AppSpacing.md,
+          end: AppSpacing.xs,
+          top: 4,
+          bottom: 4,
+        ),
+        onTap: onTap,
+        onSecondaryTapUp: (details) =>
+            unawaited(_showContextMenu(context, ref, details.globalPosition)),
+        child: Row(
+          children: [
+            Icon(
+              shadcn.LucideIcons.fileText,
+              size: 13,
+              color: selected ? tokens.accent : tokens.textMuted,
+            ),
+            const SizedBox(width: AppSpacing.xs),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    note.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: selected ? tokens.text : tokens.textMuted,
+                      fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                    ),
+                  ),
+                  if (projectSubtitle != null)
+                    Text(
+                      projectSubtitle,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        fontSize: AppTypography.metadataSize,
+                        color: tokens.textMuted,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            if (matchCount != null && matchCount! > 0) ...[
+              const SizedBox(width: AppSpacing.xs),
+              UiBadge('$matchCount', variant: UiBadgeVariant.secondary),
+            ],
+            if (accountId != null)
+              NotesNoteActions(
+                noteId: note.id,
+                accountId: accountId!,
+                isPinned: isPinned,
+                folders: folders,
+              ),
+          ],
+        ),
       ),
-      onTap: onTap,
-      onSecondaryTap: onSecondaryTap,
-      child: Row(
+    );
+  }
+}
+
+Future<String?> _chooseNoteFolder(
+  BuildContext context,
+  List<WorkspaceNoteFolder> folders,
+  String? currentFolderId,
+) => showUiDialog<String>(
+  context: context,
+  builder: (routeContext) => UiDialog(
+    semanticsLabel: 'Move note to folder',
+    constraints: AppResponsive.dialogConstraints(
+      context,
+      maxWidth: 420,
+      maxHeight: 480,
+    ),
+    builder: (dialogContext, _) => Padding(
+      padding: AppResponsive.dialogPadding(dialogContext),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Icon(
-            shadcn.LucideIcons.fileText,
-            size: 13,
-            color: selected ? tokens.accent : tokens.textMuted,
+          AppDialogHeader(
+            title: 'Move to folder',
+            icon: shadcn.LucideIcons.folder,
+            onClose: () => Navigator.pop(routeContext),
           ),
-          const SizedBox(width: AppSpacing.xs),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
+          const SizedBox(height: AppSpacing.sm),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 340),
+            child: ListView(
+              shrinkWrap: true,
               children: [
-                Text(
-                  note.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: selected ? tokens.text : tokens.textMuted,
-                    fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+                UiButton(
+                  mainAxisSize: MainAxisSize.max,
+                  variant: currentFolderId == null
+                      ? UiButtonVariant.secondary
+                      : UiButtonVariant.ghost,
+                  onPressed: () => Navigator.pop(routeContext, ''),
+                  child: const Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text('Top level (no folder)'),
                   ),
                 ),
-                if (note.projectId != null)
-                  Text(
-                    'Shared project',
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      fontSize: AppTypography.metadataSize,
-                      color: tokens.textMuted,
+                for (final folder in folders)
+                  UiButton(
+                    mainAxisSize: MainAxisSize.max,
+                    variant: currentFolderId == folder.id
+                        ? UiButtonVariant.secondary
+                        : UiButtonVariant.ghost,
+                    onPressed: () => Navigator.pop(routeContext, folder.id),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(folder.name),
                     ),
                   ),
               ],
             ),
           ),
-          if (accountId != null)
-            NotesNoteActions(
-              noteId: note.id,
-              accountId: accountId!,
-              isPinned: isPinned,
-              folders: folders,
+          const AppDivider(
+            padding: EdgeInsets.symmetric(vertical: AppSpacing.sm),
+          ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: UiButton(
+              variant: UiButtonVariant.ghost,
+              onPressed: () => Navigator.pop(routeContext),
+              child: const Text('Cancel'),
             ),
+          ),
         ],
       ),
-    );
-  }
+    ),
+  ),
+);
+
+Future<String?> _promptRenameNote(BuildContext context, String initialTitle) {
+  return showUiDialog<String>(
+    context: context,
+    builder: (routeContext) {
+      final controller = TextEditingController(text: initialTitle);
+      return UiDialog(
+        semanticsLabel: 'Rename note',
+        constraints: AppResponsive.dialogConstraints(context, maxWidth: 420),
+        builder: (dialogContext, _) => Padding(
+          padding: AppResponsive.dialogPadding(dialogContext),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              AppDialogHeader(
+                title: 'Rename note',
+                icon: shadcn.LucideIcons.pencil,
+                onClose: () => Navigator.pop(routeContext),
+              ),
+              const SizedBox(height: AppSpacing.md),
+              UiTextField(
+                controller: controller,
+                autofocus: true,
+                hint: 'Note title',
+                onSubmitted: (value) =>
+                    Navigator.pop(routeContext, value.trim()),
+              ),
+              const AppDivider(
+                padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+              ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  UiButton(
+                    variant: UiButtonVariant.ghost,
+                    onPressed: () => Navigator.pop(routeContext),
+                    child: const Text('Cancel'),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  UiButton(
+                    onPressed: () =>
+                        Navigator.pop(routeContext, controller.text.trim()),
+                    child: const Text('Save'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+    },
+  );
 }
 
 class _SearchResultsList extends StatelessWidget {
   const _SearchResultsList({
     required this.accountId,
     required this.matches,
+    required this.hasQuery,
     required this.selectedNoteId,
     required this.pinnedIds,
     required this.folderItems,
+    required this.projectNames,
     required this.onOpenNote,
+    required this.onOpenNoteInActiveTab,
+    required this.onOpenNoteInNewTab,
+    required this.onOpenNoteAtLine,
+    required this.onNoteDeleted,
   });
 
   final String? accountId;
-  final List<WorkspaceNote> matches;
+  final List<WorkspaceNoteSearchMatch> matches;
+  final bool hasQuery;
   final String? selectedNoteId;
   final Set<String> pinnedIds;
   final List<WorkspaceNoteFolder> folderItems;
+  final Map<String, String> projectNames;
   final ValueChanged<String> onOpenNote;
+  final ValueChanged<String> onOpenNoteInActiveTab;
+  final ValueChanged<String> onOpenNoteInNewTab;
+  final void Function(String noteId, int line)? onOpenNoteAtLine;
+  final ValueChanged<String>? onNoteDeleted;
 
   @override
   Widget build(BuildContext context) {
@@ -1034,19 +1433,58 @@ class _SearchResultsList extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.only(bottom: AppSpacing.md),
       children: [
-        for (final note in matches)
+        for (final hit in matches) ...[
           _ObsidianFileRow(
-            note: note,
+            note: hit.note,
             depth: 0,
-            selected: note.id == selectedNoteId,
+            selected: hit.note.id == selectedNoteId,
             accountId: accountId,
-            isPinned: pinnedIds.contains(note.id),
+            isPinned: pinnedIds.contains(hit.note.id),
             folders: folderItems
-                .where((f) => f.projectId == note.projectId)
+                .where((f) => f.projectId == hit.note.projectId)
                 .toList(growable: false),
-            onTap: () => onOpenNote(note.id),
-            onSecondaryTap: () => onOpenNote(note.id),
+            projectNames: projectNames,
+            matchCount: hasQuery ? hit.matchCount : null,
+            onTap: () {
+              if (hasQuery &&
+                  hit.snippets.isNotEmpty &&
+                  onOpenNoteAtLine != null) {
+                onOpenNoteAtLine!(hit.note.id, hit.snippets.first.lineNumber);
+              } else {
+                onOpenNote(hit.note.id);
+              }
+            },
+            onOpenInActiveTab: () => onOpenNoteInActiveTab(hit.note.id),
+            onOpenInNewTab: () => onOpenNoteInNewTab(hit.note.id),
+            onNoteDeleted: onNoteDeleted,
           ),
+          if (hasQuery)
+            for (final snippet in hit.snippets)
+              Padding(
+                padding: const EdgeInsetsDirectional.only(
+                  start: AppSpacing.lg,
+                  end: AppSpacing.sm,
+                  bottom: 2,
+                ),
+                child: AppInteractiveRow(
+                  key: ValueKey(
+                    'search-snippet-${hit.note.id}-${snippet.lineNumber}',
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.xs,
+                    vertical: AppSpacing.xs,
+                  ),
+                  onTap: () {
+                    if (onOpenNoteAtLine != null) {
+                      onOpenNoteAtLine!(hit.note.id, snippet.lineNumber);
+                    } else {
+                      onOpenNote(hit.note.id);
+                    }
+                  },
+                  child: ObsidianHighlightedSnippet(snippet: snippet),
+                ),
+              ),
+        ],
       ],
     );
   }
@@ -1060,7 +1498,11 @@ class _BookmarksTab extends StatelessWidget {
     required this.scopedNotes,
     required this.selectedNoteId,
     required this.folderItems,
+    required this.projectNames,
     required this.onOpenNote,
+    required this.onOpenNoteInActiveTab,
+    required this.onOpenNoteInNewTab,
+    required this.onNoteDeleted,
     required this.onOpenBookmarkNote,
     required this.onRestoreSearchBookmark,
     required this.onRemoveBookmark,
@@ -1072,7 +1514,11 @@ class _BookmarksTab extends StatelessWidget {
   final List<WorkspaceNote> scopedNotes;
   final String? selectedNoteId;
   final List<WorkspaceNoteFolder> folderItems;
+  final Map<String, String> projectNames;
   final ValueChanged<String> onOpenNote;
+  final ValueChanged<String> onOpenNoteInActiveTab;
+  final ValueChanged<String> onOpenNoteInNewTab;
+  final ValueChanged<String>? onNoteDeleted;
   final void Function(String noteId, String? fragment) onOpenBookmarkNote;
   final ValueChanged<WorkspaceNoteBookmark> onRestoreSearchBookmark;
   final ValueChanged<WorkspaceNoteBookmark> onRemoveBookmark;
@@ -1105,8 +1551,15 @@ class _BookmarksTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
     final notesById = {for (final note in scopedNotes) note.id: note};
+    final scopedIds = scopedNotes.map((n) => n.id).toSet();
     final richBookmarks =
-        bookmarks.valueOrNull ?? const <WorkspaceNoteBookmark>[];
+        (bookmarks.valueOrNull ?? const <WorkspaceNoteBookmark>[])
+            .where(
+              (bookmark) =>
+                  bookmark.noteId == null ||
+                  scopedIds.contains(bookmark.noteId),
+            )
+            .toList(growable: false);
     return pinnedNotes.when(
       loading: () => Padding(
         padding: const EdgeInsets.all(AppSpacing.lg),
@@ -1127,7 +1580,6 @@ class _BookmarksTab extends StatelessWidget {
         ),
       ),
       data: (items) {
-        final scopedIds = scopedNotes.map((n) => n.id).toSet();
         final visible = items
             .where((n) => scopedIds.contains(n.id))
             .toList(growable: false);
@@ -1145,20 +1597,38 @@ class _BookmarksTab extends StatelessWidget {
         return ListView(
           padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
           children: [
-            for (final note in visible)
-              _ObsidianFileRow(
-                note: note,
-                depth: 0,
-                selected: note.id == selectedNoteId,
-                accountId: accountId,
-                isPinned: true,
-                folders: folderItems
-                    .where((f) => f.projectId == note.projectId)
-                    .toList(growable: false),
-                onTap: () => onOpenNote(note.id),
-                onSecondaryTap: () => onOpenNote(note.id),
-                rowKey: ValueKey('bookmark-note-${note.id}'),
+            if (visible.isNotEmpty) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.md,
+                  AppSpacing.xs,
+                  AppSpacing.md,
+                  AppSpacing.xs,
+                ),
+                child: Text(
+                  'Pinned notes',
+                  style: Theme.of(
+                    context,
+                  ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
+                ),
               ),
+              for (final note in visible)
+                _ObsidianFileRow(
+                  note: note,
+                  depth: 0,
+                  selected: note.id == selectedNoteId,
+                  accountId: accountId,
+                  isPinned: true,
+                  folders: folderItems
+                      .where((f) => f.projectId == note.projectId)
+                      .toList(growable: false),
+                  projectNames: projectNames,
+                  onTap: () => onOpenNote(note.id),
+                  onOpenInActiveTab: () => onOpenNoteInActiveTab(note.id),
+                  onOpenInNewTab: () => onOpenNoteInNewTab(note.id),
+                  onNoteDeleted: onNoteDeleted,
+                ),
+            ],
             if (richBookmarks.isNotEmpty) ...[
               Padding(
                 padding: const EdgeInsets.fromLTRB(
@@ -1168,7 +1638,7 @@ class _BookmarksTab extends StatelessWidget {
                   AppSpacing.xs,
                 ),
                 child: Text(
-                  'Bookmarks',
+                  'Saved bookmarks',
                   style: Theme.of(
                     context,
                   ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),

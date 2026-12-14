@@ -1,16 +1,20 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/app/workspace_timestamp.dart';
 import 'package:go_router/go_router.dart';
+import 'package:varian/data/local/local_storage_service.dart';
 import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
+import 'package:varian/features/home/state/home_provider.dart';
 import 'package:varian/features/notes/data/workspace_note_repository.dart';
 import 'package:varian/features/notes/domain/note_bookmark.dart';
 import 'package:varian/features/notes/domain/notes_settings.dart';
@@ -21,6 +25,7 @@ import 'package:varian/features/notes/domain/workspace_note_scope_change_job.dar
 import 'package:varian/features/notes/presentation/notes_graph_screen.dart';
 import 'package:varian/features/notes/presentation/notes_workspace_screen.dart';
 import 'package:varian/features/notes/presentation/widgets/obsidian_left_sidebar.dart';
+import 'package:varian/features/notes/presentation/widgets/obsidian_status_bar.dart';
 import 'package:varian/features/auth/state/auth_provider.dart';
 import 'package:varian/features/notes/state/notes_preferences_provider.dart';
 import 'package:varian/features/notes/state/obsidian_workspace_state.dart';
@@ -84,6 +89,59 @@ class _TabController extends ActiveDocumentTabController {
   }
 
   late final Ref _ref;
+}
+
+class _WritableNotes extends _Notes {
+  _WritableNotes(super.initial);
+
+  final List<({String title, String? projectId, String? folderId})>
+  createRequests = [];
+  int _seq = 0;
+
+  @override
+  Future<WorkspaceNote?> createNote({
+    String title = 'Untitled Note',
+    String? projectId,
+    String? folderId,
+  }) async {
+    createRequests.add((
+      title: title,
+      projectId: projectId,
+      folderId: folderId,
+    ));
+    final note = _note(
+      id: 'created-${++_seq}',
+      title: title,
+      ownerId: state.accountId ?? 'owner-a',
+      projectId: projectId,
+      folderId: folderId,
+    );
+    state = state.copyWith(notes: [note, ...state.notes], clearError: true);
+    return note;
+  }
+
+  @override
+  Future<WorkspaceNoteSaveOutcome?> saveNote(WorkspaceNote note) async {
+    final saved = note.copyWith(revision: note.revision + 1);
+    state = state.copyWith(
+      notes: [saved, ...state.notes.where((item) => item.id != saved.id)],
+    );
+    return WorkspaceNoteSaveSuccess(saved);
+  }
+}
+
+class _FakeHomeProjects extends HomeProjectsNotifier {
+  _FakeHomeProjects(Ref ref, List<LocalProjectMetadata> projects)
+    : super(
+        ref,
+        LocalStorageService(),
+        OpenDocumentTabsNotifier(LocalStorageService()),
+      ) {
+    state = AsyncData(projects);
+  }
+
+  @override
+  Future<void> loadProjects() async {}
 }
 
 class _OrganizationRepository implements WorkspaceNoteRepository {
@@ -1719,6 +1777,685 @@ void main() {
       ),
       findsNothing,
     );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'ribbon icons are distinct, files clears folder scope, and search focuses input',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1440, 900);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final repository = _OrganizationRepository();
+      final now = DateTime.utc(2026);
+      repository.folders.add(
+        WorkspaceNoteFolder(
+          id: 'folder-1',
+          ownerUserId: 'owner-a',
+          name: 'Work',
+          sortOrder: 0,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      final noteInFolder = _note(
+        id: 'note-in',
+        title: 'In Folder',
+        folderId: 'folder-1',
+      );
+      final rootNote = _note(id: 'note-root', title: 'Root Note');
+      final router = _router();
+      addTearDown(router.dispose);
+      final container = ProviderContainer(
+        overrides: [
+          workspaceNotesProvider.overrideWith(
+            (ref) => _Notes(
+              WorkspaceNotesState(
+                accountId: 'owner-a',
+                notes: [noteInFolder, rootNote],
+              ),
+            ),
+          ),
+          workspaceNoteRepositoryProvider.overrideWithValue(repository),
+          workspaceScopedNoteFoldersProvider.overrideWith(
+            (ref, scope) => repository.listFolders(
+              projectId: scope.$2,
+              expectedAccountId: scope.$1,
+            ),
+          ),
+          workspacePinnedNotesProvider.overrideWith(
+            (ref, accountId) async => const <WorkspaceNote>[],
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp.router(
+            theme: AppTheme.darkTheme,
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final ribbonSearchIcon = tester
+          .widget<UiIconButton>(
+            find.byKey(const ValueKey('obsidian-ribbon-search')),
+          )
+          .icon;
+      final quickSwitcherIcon = tester
+          .widget<UiIconButton>(
+            find.byKey(const ValueKey('obsidian-quick-switcher-btn')),
+          )
+          .icon;
+      expect(ribbonSearchIcon, shadcn.LucideIcons.search);
+      expect(quickSwitcherIcon, isNot(ribbonSearchIcon));
+
+      await tester.tap(find.byKey(const ValueKey('notes-folder-folder-1')));
+      await tester.pumpAndSettle();
+      expect(
+        container.read(obsidianWorkspaceProvider).selectedFolderId,
+        'folder-1',
+      );
+
+      // Collapse left sidebar then click ribbon search -> opens & focuses search.
+      container
+          .read(obsidianWorkspaceProvider.notifier)
+          .setLeftSidebarOpen(false);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('obsidian-ribbon-search')));
+      await tester.pumpAndSettle();
+      expect(
+        container.read(obsidianWorkspaceProvider).leftTab,
+        ObsidianLeftTab.search,
+      );
+      expect(container.read(obsidianWorkspaceProvider).leftSidebarOpen, isTrue);
+      final searchField = tester.widget<UiTextField>(
+        find.byKey(const ValueKey('notes-workspace-search')),
+      );
+      expect(searchField.focusNode?.hasFocus, isTrue);
+
+      // Clicking ribbon files clears selectedFolderId and reveals all notes.
+      await tester.tap(find.byKey(const ValueKey('obsidian-ribbon-files')));
+      await tester.pumpAndSettle();
+      expect(
+        container.read(obsidianWorkspaceProvider).leftTab,
+        ObsidianLeftTab.files,
+      );
+      expect(
+        container.read(obsidianWorkspaceProvider).selectedFolderId,
+        isNull,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'folder-scoped note creation, human project names, and A-Z sort label',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1440, 900);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final repository = _OrganizationRepository();
+      final now = DateTime.utc(2026);
+      repository.folders.add(
+        WorkspaceNoteFolder(
+          id: 'folder-work',
+          ownerUserId: 'owner-a',
+          name: 'Work',
+          sortOrder: 0,
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      final notes = [
+        for (var i = 0; i < 6; i++)
+          _note(
+            id: 'n-$i',
+            title: 'Note ${String.fromCharCode(90 - i)}',
+          ).copyWith(updatedAt: DateTime.utc(2026, 10, 1, i)),
+        _note(
+          id: 'proj-note',
+          title: 'Project Doc',
+          ownerId: 'owner-b',
+          projectId: 'proj-uuid-1234',
+        ),
+      ];
+      final writable = _WritableNotes(
+        WorkspaceNotesState(accountId: 'owner-a', notes: notes),
+      );
+      final router = _router();
+      addTearDown(router.dispose);
+      final container = ProviderContainer(
+        overrides: [
+          workspaceNotesProvider.overrideWith((ref) => writable),
+          workspaceNoteRepositoryProvider.overrideWithValue(repository),
+          workspaceScopedNoteFoldersProvider.overrideWith(
+            (ref, scope) => repository.listFolders(
+              projectId: scope.$2,
+              expectedAccountId: scope.$1,
+            ),
+          ),
+          workspacePinnedNotesProvider.overrideWith(
+            (ref, accountId) async => const <WorkspaceNote>[],
+          ),
+          activeDocumentTabControllerProvider.overrideWith(
+            (ref) => _TabController(ref),
+          ),
+          homeProjectsProvider.overrideWith(
+            (ref) => _FakeHomeProjects(ref, [
+              LocalProjectMetadata(
+                id: 'proj-uuid-1234',
+                name: 'Apollo Design',
+                createdAt: now,
+                updatedAt: now,
+              ),
+            ]),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp.router(
+            theme: AppTheme.darkTheme,
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Project selector uses human-readable project name instead of raw UUID.
+      expect(
+        find.byKey(const ValueKey('notes-scope-selector')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('notes-scope-selector')));
+      await tester.pumpAndSettle();
+      expect(find.text('Shared project · Apollo Design'), findsOneWidget);
+      expect(find.text('Shared project · proj-uuid-1234'), findsNothing);
+      await tester.tap(find.text('Private notes').last);
+      await tester.pumpAndSettle();
+
+      // Toggling alphabetical sort removes "Recent" and labels "All Notes (A–Z)".
+      expect(find.text('Recent'), findsOneWidget);
+      await tester.tap(find.byTooltip('Sort alphabetically (A-Z)'));
+      await tester.pumpAndSettle();
+      expect(find.text('Recent'), findsNothing);
+      expect(find.text('All Notes (A–Z)'), findsOneWidget);
+
+      // Selecting a folder then tapping "New note here" creates note in that folder.
+      await tester.tap(find.byKey(const ValueKey('notes-folder-folder-work')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('New note here'));
+      await tester.pumpAndSettle();
+      expect(writable.createRequests, hasLength(1));
+      expect(writable.createRequests.single.folderId, 'folder-work');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'bookmarks tab is full-height and filters rich bookmarks by active scope',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1440, 900);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final repository = _OrganizationRepository();
+      final privateNote = _note(id: 'priv-1', title: 'Private Note');
+      final sharedNote = _note(
+        id: 'shared-1',
+        title: 'Shared Note',
+        ownerId: 'owner-b',
+        projectId: 'project-1',
+      );
+      repository.notes.addAll([privateNote, sharedNote]);
+      repository.bookmarks.addAll([
+        const WorkspaceNoteBookmark(
+          id: 'bm-priv',
+          type: WorkspaceNoteBookmarkType.file,
+          label: 'Private Bookmark',
+          noteId: 'priv-1',
+        ),
+        const WorkspaceNoteBookmark(
+          id: 'bm-shared',
+          type: WorkspaceNoteBookmarkType.file,
+          label: 'Shared Bookmark',
+          noteId: 'shared-1',
+        ),
+      ]);
+      final router = _router();
+      addTearDown(router.dispose);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            workspaceNotesProvider.overrideWith(
+              (ref) => _Notes(
+                WorkspaceNotesState(
+                  accountId: 'owner-a',
+                  notes: [privateNote, sharedNote],
+                ),
+              ),
+            ),
+            workspaceNoteRepositoryProvider.overrideWithValue(repository),
+            workspaceScopedNoteFoldersProvider.overrideWith(
+              (ref, scope) async => const <WorkspaceNoteFolder>[],
+            ),
+            workspacePinnedNotesProvider.overrideWith(
+              (ref, accountId) async => const <WorkspaceNote>[],
+            ),
+            workspaceBookmarksProvider.overrideWith(
+              (ref, accountId) =>
+                  repository.listBookmarks(expectedAccountId: accountId),
+            ),
+          ],
+          child: MaterialApp.router(
+            theme: AppTheme.darkTheme,
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('notes-bookmarks')));
+      await tester.pumpAndSettle();
+      // Full-height bookmarks view does not render the folder tree alongside it.
+      expect(find.byKey(const ValueKey('notes-folder-tree')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('rich-bookmark-bm-priv')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('rich-bookmark-bm-shared')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'new tab (+) opens empty tab without creating notes and Ctrl+Enter opens distinct tab',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1440, 900);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final noteA = _note(id: 'note-a', title: 'Alpha note');
+      final noteB = _note(id: 'note-b', title: 'Beta note');
+      final writable = _WritableNotes(
+        WorkspaceNotesState(accountId: 'owner-a', notes: [noteA, noteB]),
+      );
+      final router = _router(initialLocation: '/notes/note-a');
+      addTearDown(router.dispose);
+      final container = ProviderContainer(
+        overrides: [
+          workspaceNotesProvider.overrideWith((ref) => writable),
+          activeDocumentTabControllerProvider.overrideWith(
+            (ref) => _TabController(ref),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp.router(
+            theme: AppTheme.darkTheme,
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Clicking '+' opens clean empty tab without creating any note in vault.
+      await tester.tap(find.byKey(const ValueKey('obsidian-new-tab')));
+      await tester.pumpAndSettle();
+      expect(writable.createRequests, isEmpty);
+      expect(find.byKey(const ValueKey('obsidian-empty-tab')), findsOneWidget);
+      expect(find.byKey(const ValueKey('obsidian-tab-empty')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('obsidian-empty-open-recent')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('obsidian-empty-search-vault')),
+        findsOneWidget,
+      );
+
+      // Re-open note-a from tab chip.
+      await tester.tap(find.byKey(const ValueKey('obsidian-tab-note-a')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('obsidian-empty-tab')), findsNothing);
+
+      // Open Quick Switcher and press Ctrl+Enter on first item (note-a) -> opens distinct tab!
+      await tester.tap(
+        find.byKey(const ValueKey('obsidian-quick-switcher-btn')),
+      );
+      await tester.pumpAndSettle();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(container.read(obsidianWorkspaceProvider).openTabIds, [
+        'note-a',
+        'note-a',
+      ]);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'right sidebar opens as overlay at 960px and narrow pane keeps history and view mode',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(960, 840);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final noteA = _note(
+        id: 'note-a',
+        title: 'Alpha note',
+        markdown: 'Hello world',
+      );
+      final router = _router(initialLocation: '/notes/note-a');
+      addTearDown(router.dispose);
+      final container = ProviderContainer(
+        overrides: [
+          workspaceNotesProvider.overrideWith(
+            (ref) => _Notes(
+              WorkspaceNotesState(accountId: 'owner-a', notes: [noteA]),
+            ),
+          ),
+          activeDocumentTabControllerProvider.overrideWith(
+            (ref) => _TabController(ref),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp.router(
+            theme: AppTheme.darkTheme,
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // At 960px, right sidebar is visible when open and toggles cleanly.
+      expect(
+        find.byKey(const ValueKey('obsidian-right-sidebar')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('obsidian-toggle-right-sidebar')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('obsidian-right-sidebar')),
+        findsNothing,
+      );
+
+      // Clicking status bar backlinks opens the right sidebar overlay again.
+      await tester.tap(find.byKey(const ValueKey('obsidian-status-backlinks')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('obsidian-right-sidebar')),
+        findsOneWidget,
+      );
+
+      // Resize to narrow (<840px): history & view mode controls remain accessible.
+      tester.view.physicalSize = const Size(390, 844);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('obsidian-history-back')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('obsidian-history-forward')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('obsidian-view-mode-menu')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'backlink 1-click Link, unresolved outgoing link creation, clickable tag, and live status counts',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1440, 900);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      const targetId = '123e4567-e89b-12d3-a456-426614174000';
+      final target = _note(
+        id: targetId,
+        title: 'Target Note',
+        markdown:
+            '---\n# yaml comment should stay hidden\ntags: [design]\n---\n'
+            'Body words <!--varian-note-id:$targetId-->\n[[Missing Note]]',
+      );
+      final source = _note(
+        id: 'source-1',
+        title: 'Source Note',
+        markdown: 'We met about Target Note today.',
+      );
+      final writable = _WritableNotes(
+        WorkspaceNotesState(accountId: 'owner-a', notes: [target, source]),
+      );
+      final router = _router(initialLocation: '/notes/$targetId');
+      addTearDown(router.dispose);
+      final container = ProviderContainer(
+        overrides: [
+          workspaceNotesProvider.overrideWith((ref) => writable),
+          activeDocumentTabControllerProvider.overrideWith(
+            (ref) => _TabController(ref),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp.router(
+            theme: AppTheme.darkTheme,
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Status bar strips YAML frontmatter and marker comments from counts.
+      final stats = ObsidianStatusBar.countStats(target.markdownContent);
+      expect(stats.words, 4);
+      expect(stats.chars, 'Body words \n[[Missing Note]]'.length);
+      expect(
+        find.byKey(const ValueKey('obsidian-status-counts')),
+        findsOneWidget,
+      );
+
+      // Unlinked mention shows 1-click Link button & snippet; clicking converts it.
+      expect(find.text('Unlinked mentions (1)'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('obsidian-link-mention-source-1')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('obsidian-link-mention-source-1')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Linked mentions (1)'), findsOneWidget);
+      expect(find.text('Unlinked mentions (0)'), findsOneWidget);
+
+      // Outline excludes YAML comment lines.
+      await tester.tap(
+        find.byKey(const ValueKey('obsidian-right-tab-outline')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('yaml comment should stay hidden'), findsNothing);
+
+      // Clickable tag switches left sidebar to Search with tag:design.
+      await tester.tap(find.byKey(const ValueKey('obsidian-right-tab-tags')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('obsidian-right-tag-design')));
+      await tester.pumpAndSettle();
+      expect(
+        container.read(obsidianWorkspaceProvider).leftTab,
+        ObsidianLeftTab.search,
+      );
+      expect(find.text('Target Note'), findsWidgets);
+      expect(find.text('Source Note'), findsNothing);
+
+      // Unresolved outgoing link shows Create note button.
+      await tester.tap(
+        find.byKey(const ValueKey('obsidian-right-tab-outgoing')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('obsidian-create-unresolved-Missing Note')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('obsidian-create-unresolved-Missing Note')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        writable.createRequests.any((r) => r.title == 'Missing Note'),
+        isTrue,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'live edits update Unsaved indicator, tab dirty dot, and status bar counts',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1440, 900);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final note = _note(
+        id: 'note-a',
+        title: 'Draft Note',
+        markdown: 'Initial text',
+      );
+      final writable = _WritableNotes(
+        WorkspaceNotesState(accountId: 'owner-a', notes: [note]),
+      );
+      final router = _router(initialLocation: '/notes/note-a');
+      addTearDown(router.dispose);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            workspaceNotesProvider.overrideWith((ref) => writable),
+            activeDocumentTabControllerProvider.overrideWith(
+              (ref) => _TabController(ref),
+            ),
+          ],
+          child: MaterialApp.router(
+            theme: AppTheme.darkTheme,
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('2 words · 12 characters'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('obsidian-unsaved-indicator')),
+        findsNothing,
+      );
+
+      await tester.enterText(
+        find.byKey(const ValueKey('note-markdown-editor')),
+        '---\nowner: guest\n---\nOne two three four',
+      );
+      await tester.pump();
+
+      expect(
+        find.byKey(const ValueKey('obsidian-unsaved-indicator')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('obsidian-tab-dirty-note-a')),
+        findsOneWidget,
+      );
+      expect(find.text('4 words · 18 characters'), findsOneWidget);
+
+      await tester.pump(const Duration(milliseconds: 750));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('obsidian-unsaved-indicator')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('note row secondary tap opens context menu with actions', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1440, 900);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final noteA = _note(id: 'note-a', title: 'Alpha note');
+    final noteB = _note(id: 'note-b', title: 'Beta note');
+    final router = _router(initialLocation: '/notes/note-a');
+    addTearDown(router.dispose);
+    final container = ProviderContainer(
+      overrides: [
+        workspaceNotesProvider.overrideWith(
+          (ref) => _Notes(
+            WorkspaceNotesState(accountId: 'owner-a', notes: [noteA, noteB]),
+          ),
+        ),
+        activeDocumentTabControllerProvider.overrideWith(
+          (ref) => _TabController(ref),
+        ),
+      ],
+    );
+    addTearDown(container.dispose);
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp.router(
+          theme: AppTheme.darkTheme,
+          routerConfig: router,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byKey(const ValueKey('workspace-note-note-b')),
+      buttons: kSecondaryButton,
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Open in active tab'), findsOneWidget);
+    expect(find.text('Open in new tab'), findsOneWidget);
+    expect(find.text('Add to Bookmarks'), findsOneWidget);
+    expect(find.text('Move to folder...'), findsOneWidget);
+    expect(find.text('Rename'), findsOneWidget);
+    expect(find.text('Delete'), findsOneWidget);
+
+    await tester.tap(find.text('Open in new tab'));
+    await tester.pumpAndSettle();
+    expect(container.read(obsidianWorkspaceProvider).openTabIds, [
+      'note-a',
+      'note-b',
+    ]);
+    expect(router.routeInformationProvider.value.uri.path, '/notes/note-b');
     expect(tester.takeException(), isNull);
   });
 }

@@ -900,6 +900,7 @@ class WorkspaceNotesNotifier extends StateNotifier<WorkspaceNotesState> {
     String accountId,
     int generation, {
     String title = 'Untitled Note',
+    String? folderId,
   }) async {
     final offline = _offlineService;
     final key = await offline?.keyForAccount(accountId);
@@ -912,6 +913,7 @@ class WorkspaceNotesNotifier extends StateNotifier<WorkspaceNotesState> {
       id: noteId,
       ownerUserId: accountId,
       createdBy: accountId,
+      folderId: folderId,
       title: title.trim().isEmpty ? 'Untitled Note' : title.trim(),
       markdownContent: '',
       createdAt: now,
@@ -927,7 +929,7 @@ class WorkspaceNotesNotifier extends StateNotifier<WorkspaceNotesState> {
         'opId': '$noteId:mutation:1',
         'ownerUserId': accountId,
         'projectId': null,
-        'folderId': null,
+        'folderId': folderId,
         'title': note.title,
         'markdownContent': note.markdownContent,
       },
@@ -952,6 +954,7 @@ class WorkspaceNotesNotifier extends StateNotifier<WorkspaceNotesState> {
   Future<WorkspaceNote?> createNote({
     String title = 'Untitled Note',
     String? projectId,
+    String? folderId,
   }) async {
     final repository = _repository;
     final accountId = state.accountId;
@@ -971,6 +974,7 @@ class WorkspaceNotesNotifier extends StateNotifier<WorkspaceNotesState> {
       final note = await repository.create(
         title: normalizedTitle,
         projectId: projectId,
+        folderId: folderId,
         expectedAccountId: accountId,
       );
       if (!_isCurrent(accountId, generation)) return null;
@@ -984,6 +988,7 @@ class WorkspaceNotesNotifier extends StateNotifier<WorkspaceNotesState> {
             accountId,
             generation,
             title: normalizedTitle,
+            folderId: folderId,
           );
           if (queued != null) return queued;
         } catch (_) {

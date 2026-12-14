@@ -50,6 +50,7 @@ class _FakeWorkspaceNotesNotifier extends WorkspaceNotesNotifier {
   Future<WorkspaceNote?> createNote({
     String title = 'Untitled Note',
     String? projectId,
+    String? folderId,
   }) async {
     createCalls++;
     if (_createError || state.accountId == null) {

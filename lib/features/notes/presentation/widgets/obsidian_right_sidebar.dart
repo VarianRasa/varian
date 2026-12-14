@@ -4,7 +4,9 @@ import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/notes/domain/note_markdown_metadata.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
+import 'package:varian/features/notes/domain/workspace_note_links.dart';
 import 'package:varian/features/notes/domain/workspace_notes_index.dart';
+import 'package:varian/features/notes/presentation/widgets/obsidian_snippet_text.dart';
 import 'package:varian/features/notes/state/obsidian_workspace_state.dart';
 
 class ObsidianRightSidebar extends StatelessWidget {
@@ -14,8 +16,12 @@ class ObsidianRightSidebar extends StatelessWidget {
     required this.activeTab,
     required this.onSelectTab,
     required this.onOpenNote,
+    this.onOpenNoteAtLine,
     this.onOpenProperties,
     this.onJumpToHeading,
+    this.onCreateNoteForLink,
+    this.onLinkUnlinkedMention,
+    this.onTagTap,
     super.key,
   });
 
@@ -24,8 +30,12 @@ class ObsidianRightSidebar extends StatelessWidget {
   final ObsidianRightTab activeTab;
   final ValueChanged<ObsidianRightTab> onSelectTab;
   final ValueChanged<WorkspaceNote> onOpenNote;
+  final void Function(WorkspaceNote note, int line)? onOpenNoteAtLine;
   final VoidCallback? onOpenProperties;
   final ValueChanged<String>? onJumpToHeading;
+  final ValueChanged<String>? onCreateNoteForLink;
+  final ValueChanged<WorkspaceNote>? onLinkUnlinkedMention;
+  final ValueChanged<String>? onTagTap;
 
   Widget _mentionRow(
     BuildContext context,
@@ -60,6 +70,79 @@ class ObsidianRightSidebar extends StatelessWidget {
     );
   }
 
+  Widget _detailedMentionCard(
+    BuildContext context,
+    AppTokens tokens,
+    WorkspaceNoteMentionMatch match, {
+    Widget? trailingAction,
+  }) {
+    final item = match.source;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        AppInteractiveRow(
+          key: ValueKey('obsidian-mention-${item.id}'),
+          onTap: () {
+            if (match.snippets.isNotEmpty && onOpenNoteAtLine != null) {
+              onOpenNoteAtLine!(item, match.snippets.first.lineNumber);
+            } else {
+              onOpenNote(item);
+            }
+          },
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.sm,
+            vertical: AppSpacing.xs,
+          ),
+          child: Row(
+            children: [
+              Icon(shadcn.LucideIcons.fileText, size: 13, color: tokens.accent),
+              const SizedBox(width: AppSpacing.xs),
+              Expanded(
+                child: Text(
+                  item.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: tokens.text,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              UiBadge('${match.matchCount}', variant: UiBadgeVariant.secondary),
+              if (trailingAction != null) ...[
+                const SizedBox(width: AppSpacing.xs),
+                trailingAction,
+              ],
+            ],
+          ),
+        ),
+        for (final snippet in match.snippets)
+          Padding(
+            padding: const EdgeInsetsDirectional.only(
+              start: AppSpacing.lg,
+              end: AppSpacing.xs,
+              bottom: 2,
+            ),
+            child: AppInteractiveRow(
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.xs,
+                vertical: AppSpacing.xs,
+              ),
+              onTap: () {
+                if (onOpenNoteAtLine != null) {
+                  onOpenNoteAtLine!(item, snippet.lineNumber);
+                } else {
+                  onOpenNote(item);
+                }
+              },
+              child: ObsidianHighlightedSnippet(snippet: snippet),
+            ),
+          ),
+      ],
+    );
+  }
+
   String _propertyValue(Object? value) {
     if (value is Iterable && value is! String) {
       return value.map(_propertyValue).join(', ');
@@ -72,24 +155,6 @@ class ObsidianRightSidebar extends StatelessWidget {
     return value?.toString() ?? 'null';
   }
 
-  List<({int level, String title})> _extractHeadings(String markdown) {
-    final result = <({int level, String title})>[];
-    var inCode = false;
-    for (final line in markdown.split('\n')) {
-      final trimmed = line.trim();
-      if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
-        inCode = !inCode;
-        continue;
-      }
-      if (inCode) continue;
-      final match = RegExp(r'^(#{1,6})\s+(.+?)\s*#*$').firstMatch(trimmed);
-      if (match != null) {
-        result.add((level: match.group(1)!.length, title: match.group(2)!));
-      }
-    }
-    return result;
-  }
-
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
@@ -98,20 +163,23 @@ class ObsidianRightSidebar extends StatelessWidget {
         ? const <WorkspaceNote>[]
         : index.backlinksFor(active.id);
     final linkedMentions = active == null
-        ? const <WorkspaceNote>[]
-        : index.linkedBacklinksFor(active.id);
+        ? const <WorkspaceNoteMentionMatch>[]
+        : index.linkedMentionDetailsFor(active.id);
     final unlinkedMentions = active == null
-        ? const <WorkspaceNote>[]
-        : index.unlinkedMentionsFor(active.id);
+        ? const <WorkspaceNoteMentionMatch>[]
+        : index.unlinkedMentionDetailsFor(active.id);
     final outgoingLinks = active == null
         ? const <WorkspaceNote>[]
         : index.outgoingLinksFor(active.id);
+    final unresolvedOutgoing = active == null
+        ? const <String>[]
+        : index.unresolvedOutgoingLinksFor(active.id);
     final metadata = active == null
         ? null
         : parseNoteMarkdownMetadata(active.markdownContent);
     final headings = active == null
-        ? const <({int level, String title})>[]
-        : _extractHeadings(active.markdownContent);
+        ? const <WorkspaceOutlineHeading>[]
+        : extractWorkspaceOutlineHeadings(active.markdownContent);
 
     return Container(
       key: const ValueKey('obsidian-right-sidebar'),
@@ -149,7 +217,8 @@ class ObsidianRightSidebar extends StatelessWidget {
                 ),
                 _RightTabIcon(
                   key: const ValueKey('obsidian-right-tab-outgoing'),
-                  tooltip: 'Outgoing links (${outgoingLinks.length})',
+                  tooltip:
+                      'Outgoing links (${outgoingLinks.length + unresolvedOutgoing.length})',
                   icon: shadcn.LucideIcons.arrowUpRight,
                   selected: activeTab == ObsidianRightTab.outgoing,
                   onPressed: () => onSelectTab(ObsidianRightTab.outgoing),
@@ -206,7 +275,7 @@ class ObsidianRightSidebar extends StatelessWidget {
                           )
                         else
                           for (final item in linkedMentions)
-                            _mentionRow(context, tokens, item),
+                            _detailedMentionCard(context, tokens, item),
                         const SizedBox(height: AppSpacing.md),
                         UiSectionHeader(
                           title:
@@ -226,7 +295,22 @@ class ObsidianRightSidebar extends StatelessWidget {
                           )
                         else
                           for (final item in unlinkedMentions)
-                            _mentionRow(context, tokens, item),
+                            _detailedMentionCard(
+                              context,
+                              tokens,
+                              item,
+                              trailingAction: UiButton(
+                                key: ValueKey(
+                                  'obsidian-link-mention-${item.source.id}',
+                                ),
+                                variant: UiButtonVariant.outline,
+                                size: UiButtonSize.sm,
+                                onPressed: onLinkUnlinkedMention == null
+                                    ? null
+                                    : () => onLinkUnlinkedMention!(item.source),
+                                child: const Text('Link'),
+                              ),
+                            ),
                       ],
                     ),
                     ObsidianRightTab.outgoing => ListView(
@@ -236,7 +320,7 @@ class ObsidianRightSidebar extends StatelessWidget {
                           title: 'Outgoing links (${outgoingLinks.length})',
                         ),
                         const SizedBox(height: AppSpacing.xs),
-                        if (outgoingLinks.isEmpty)
+                        if (outgoingLinks.isEmpty && unresolvedOutgoing.isEmpty)
                           Padding(
                             padding: const EdgeInsets.symmetric(
                               vertical: AppSpacing.md,
@@ -247,14 +331,74 @@ class ObsidianRightSidebar extends StatelessWidget {
                                   ?.copyWith(color: tokens.textMuted),
                             ),
                           )
-                        else
-                          for (final item in outgoingLinks)
-                            _mentionRow(
-                              context,
-                              tokens,
-                              item,
-                              keyPrefix: 'obsidian-outgoing-',
+                        else ...[
+                          if (outgoingLinks.isEmpty)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                vertical: AppSpacing.sm,
+                              ),
+                              child: Text(
+                                'No resolved outgoing links.',
+                                style: Theme.of(context).textTheme.bodySmall
+                                    ?.copyWith(color: tokens.textMuted),
+                              ),
+                            )
+                          else
+                            for (final item in outgoingLinks)
+                              _mentionRow(
+                                context,
+                                tokens,
+                                item,
+                                keyPrefix: 'obsidian-outgoing-',
+                              ),
+                          if (unresolvedOutgoing.isNotEmpty) ...[
+                            const SizedBox(height: AppSpacing.md),
+                            UiSectionHeader(
+                              title:
+                                  'Unresolved (${unresolvedOutgoing.length})',
                             ),
+                            const SizedBox(height: AppSpacing.xs),
+                            for (final title in unresolvedOutgoing)
+                              Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 2,
+                                ),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      shadcn.LucideIcons.unlink,
+                                      size: 13,
+                                      color: tokens.textMuted,
+                                    ),
+                                    const SizedBox(width: AppSpacing.xs),
+                                    Expanded(
+                                      child: Text(
+                                        title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall
+                                            ?.copyWith(color: tokens.textMuted),
+                                      ),
+                                    ),
+                                    const SizedBox(width: AppSpacing.xs),
+                                    UiButton(
+                                      key: ValueKey(
+                                        'obsidian-create-unresolved-$title',
+                                      ),
+                                      variant: UiButtonVariant.outline,
+                                      size: UiButtonSize.sm,
+                                      onPressed: onCreateNoteForLink == null
+                                          ? null
+                                          : () => onCreateNoteForLink!(title),
+                                      child: const Text('Create note'),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                          ],
+                        ],
                       ],
                     ),
                     ObsidianRightTab.outline => ListView(
@@ -276,9 +420,7 @@ class ObsidianRightSidebar extends StatelessWidget {
                         else
                           for (final heading in headings)
                             AppInteractiveRow(
-                              key: ValueKey(
-                                'obsidian-outline-${heading.title}',
-                              ),
+                              key: ValueKey('obsidian-outline-${heading.slug}'),
                               padding: EdgeInsetsDirectional.only(
                                 start: (heading.level - 1) * 12.0,
                                 end: AppSpacing.xs,
@@ -287,7 +429,7 @@ class ObsidianRightSidebar extends StatelessWidget {
                               ),
                               onTap: onJumpToHeading == null
                                   ? null
-                                  : () => onJumpToHeading!(heading.title),
+                                  : () => onJumpToHeading!(heading.slug),
                               child: Text(
                                 heading.title,
                                 maxLines: 1,
@@ -322,9 +464,14 @@ class ObsidianRightSidebar extends StatelessWidget {
                             runSpacing: AppSpacing.xs,
                             children: [
                               for (final tag in metadata.tags)
-                                UiBadge(
-                                  '#$tag',
-                                  variant: UiBadgeVariant.secondary,
+                                UiButton(
+                                  key: ValueKey('obsidian-right-tag-$tag'),
+                                  variant: UiButtonVariant.outline,
+                                  size: UiButtonSize.sm,
+                                  onPressed: onTagTap == null
+                                      ? null
+                                      : () => onTagTap!(tag),
+                                  child: Text('#$tag'),
                                 ),
                             ],
                           ),

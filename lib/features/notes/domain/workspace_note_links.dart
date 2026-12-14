@@ -6,6 +6,23 @@ final _uuid = RegExp(
 );
 final _marker = RegExp(r'<!--varian-note-id:([^>]+)-->');
 
+/// Removes internal `<!--varian-note-id:...-->` marker comments from [text].
+String stripWorkspaceNoteIdMarkers(String text) => text.replaceAll(_marker, '');
+
+class WorkspaceOutlineHeading {
+  const WorkspaceOutlineHeading({
+    required this.level,
+    required this.title,
+    required this.slug,
+    required this.line,
+  });
+
+  final int level;
+  final String title;
+  final String slug;
+  final int line;
+}
+
 class WorkspaceWikiLink {
   const WorkspaceWikiLink({
     required this.start,
@@ -180,10 +197,10 @@ String workspaceHeadingSlug(String heading) => heading
     .trim()
     .replaceAll(RegExp(r'\s+'), '-');
 
-List<WorkspaceNoteAnchor> parseWorkspaceNoteAnchors(String markdown) {
+List<WorkspaceOutlineHeading> extractWorkspaceOutlineHeadings(String markdown) {
   final body = parseNoteMarkdownMetadata(markdown).body;
   final codeMask = _codeContextMask(body);
-  final anchors = <WorkspaceNoteAnchor>[];
+  final headings = <WorkspaceOutlineHeading>[];
   final headingCounts = <String, int>{};
   var offset = 0;
   final lines = body.split('\n');
@@ -192,24 +209,51 @@ List<WorkspaceNoteAnchor> parseWorkspaceNoteAnchors(String markdown) {
     final line = rawLine.endsWith('\r')
         ? rawLine.substring(0, rawLine.length - 1)
         : rawLine;
-    final heading = RegExp(r'^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$').firstMatch(line);
+    final heading = RegExp(
+      r'^ {0,3}(#{1,6})\s+(.+?)\s*#*\s*$',
+    ).firstMatch(line);
     if (heading != null && !codeMask[offset + heading.start]) {
-      final slug = workspaceHeadingSlug(heading.group(1)!);
+      final title = heading.group(2)!.trim();
+      final slug = workspaceHeadingSlug(title);
       if (slug.isNotEmpty) {
         final occurrence = headingCounts.update(
           slug,
           (count) => count + 1,
           ifAbsent: () => 0,
         );
-        anchors.add(
-          WorkspaceNoteAnchor(
-            id: occurrence == 0 ? slug : '$slug-$occurrence',
-            kind: WorkspaceNoteAnchorKind.heading,
+        headings.add(
+          WorkspaceOutlineHeading(
+            level: heading.group(1)!.length,
+            title: title,
+            slug: occurrence == 0 ? slug : '$slug-$occurrence',
             line: lineIndex,
           ),
         );
       }
     }
+    offset += rawLine.length + 1;
+  }
+  return List.unmodifiable(headings);
+}
+
+List<WorkspaceNoteAnchor> parseWorkspaceNoteAnchors(String markdown) {
+  final body = parseNoteMarkdownMetadata(markdown).body;
+  final codeMask = _codeContextMask(body);
+  final anchors = <WorkspaceNoteAnchor>[
+    for (final heading in extractWorkspaceOutlineHeadings(markdown))
+      WorkspaceNoteAnchor(
+        id: heading.slug,
+        kind: WorkspaceNoteAnchorKind.heading,
+        line: heading.line,
+      ),
+  ];
+  var offset = 0;
+  final lines = body.split('\n');
+  for (var lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+    final rawLine = lines[lineIndex];
+    final line = rawLine.endsWith('\r')
+        ? rawLine.substring(0, rawLine.length - 1)
+        : rawLine;
     final block = RegExp(r'(?:^|\s)\^([A-Za-z0-9_-]+)\s*$').firstMatch(line);
     if (block != null && !codeMask[offset + block.start]) {
       anchors.add(
@@ -262,8 +306,10 @@ WorkspaceNoteAnchor? resolveWorkspaceNoteAnchor(
   return matches.length == 1 ? matches.single : null;
 }
 
-bool containsWorkspaceLinkedMention(String markdown, Iterable<String> names) {
-  final body = parseNoteMarkdownMetadata(markdown).body;
+/// Returns non-overlapping unlinked mention spans inside [body] (frontmatter
+/// should already be stripped via [parseNoteMarkdownMetadata]).
+List<({int start, int end, String matchedText})>
+findWorkspaceUnlinkedMentionRanges(String body, Iterable<String> names) {
   final excluded = _codeContextMask(body);
   void excludeRange(int start, int end) {
     for (var index = start; index < end; index++) {
@@ -277,23 +323,71 @@ bool containsWorkspaceLinkedMention(String markdown, Iterable<String> names) {
   for (final destination in RegExp(r'\]\([^)]*\)').allMatches(body)) {
     excludeRange(destination.start + 1, destination.end);
   }
-  for (final name in names) {
-    if (name.trim().isEmpty) continue;
+  final orderedNames =
+      names.where((name) => name.trim().isNotEmpty).toSet().toList()
+        ..sort((a, b) => b.length.compareTo(a.length));
+  final hits = <({int start, int end, String matchedText})>[];
+  for (final name in orderedNames) {
     final pattern = RegExp(
       r'(?<![\p{L}\p{N}_])' + RegExp.escape(name) + r'(?![\p{L}\p{N}_])',
       caseSensitive: false,
       unicode: true,
     );
     for (final match in pattern.allMatches(body)) {
-      if (!excluded
-          .skip(match.start)
-          .take(match.end - match.start)
-          .any((v) => v)) {
-        return true;
+      var overlaps = false;
+      for (var i = match.start; i < match.end; i++) {
+        if (excluded[i]) {
+          overlaps = true;
+          break;
+        }
       }
+      if (overlaps) continue;
+      excludeRange(match.start, match.end);
+      hits.add((
+        start: match.start,
+        end: match.end,
+        matchedText: body.substring(match.start, match.end),
+      ));
     }
   }
-  return false;
+  hits.sort((a, b) => a.start.compareTo(b.start));
+  return List.unmodifiable(hits);
+}
+
+bool containsWorkspaceLinkedMention(String markdown, Iterable<String> names) {
+  final body = parseNoteMarkdownMetadata(markdown).body;
+  return findWorkspaceUnlinkedMentionRanges(body, names).isNotEmpty;
+}
+
+/// Converts unambiguous plain-text mentions of [target] in [sourceMarkdown]
+/// into `[[Target Title]]` wiki-links (with stable UUID marker when valid).
+String replaceWorkspaceUnlinkedMentions({
+  required String sourceMarkdown,
+  required WorkspaceNote target,
+  required Iterable<String> unambiguousNames,
+}) {
+  final body = parseNoteMarkdownMetadata(sourceMarkdown).body;
+  final hits = findWorkspaceUnlinkedMentionRanges(body, unambiguousNames);
+  if (hits.isEmpty) return sourceMarkdown;
+  final bodyOffset = sourceMarkdown.length - body.length;
+  final markerSuffix = _uuid.hasMatch(target.id)
+      ? '<!--varian-note-id:${target.id}-->'
+      : '';
+  var updated = sourceMarkdown;
+  for (final hit in hits.reversed) {
+    final isExactTitle =
+        hit.matchedText.trim().toLowerCase() ==
+        target.title.trim().toLowerCase();
+    final linkText = isExactTitle
+        ? '[[${target.title}]]$markerSuffix'
+        : '[[${target.title}|${hit.matchedText}]]$markerSuffix';
+    updated = updated.replaceRange(
+      bodyOffset + hit.start,
+      bodyOffset + hit.end,
+      linkText,
+    );
+  }
+  return updated;
 }
 
 bool workspaceNoteMatchesName(WorkspaceNote note, String name) {

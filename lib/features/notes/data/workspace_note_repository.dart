@@ -265,10 +265,24 @@ class WorkspaceNoteRepository {
     required String title,
     String markdownContent = '',
     String? projectId,
+    String? folderId,
     String? expectedAccountId,
   }) async {
     final accountId = _requireAccount(expectedAccountId);
     await _requireProjectEdit(projectId, accountId);
+    if (folderId != null) {
+      final folder = await _client
+          .from('workspace_note_folders')
+          .select('id, owner_user_id, project_id')
+          .eq('id', folderId)
+          .maybeSingle();
+      _requireAccount(accountId);
+      if (folder == null ||
+          folder['project_id'] != projectId ||
+          (projectId == null && folder['owner_user_id'] != accountId)) {
+        throw StateError('Folder scope mismatch.');
+      }
+    }
     final now = DateTime.now().toUtc();
     final normalizedTitle = title.trim();
     final normalizedCreatedTitle =
@@ -282,6 +296,7 @@ class WorkspaceNoteRepository {
           'owner_user_id': accountId,
           'created_by': accountId,
           'project_id': projectId,
+          'folder_id': folderId,
           'title': normalizedCreatedTitle,
           'markdown_content': markdownContent,
           'created_at': now.toIso8601String(),

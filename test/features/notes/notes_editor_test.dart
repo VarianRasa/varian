@@ -79,11 +79,16 @@ class _FakeWorkspaceNotesNotifier extends WorkspaceNotesNotifier {
   Future<WorkspaceNote?> createNote({
     String title = 'Untitled Note',
     String? projectId,
+    String? folderId,
   }) async {
     createRequests.add((title, projectId));
     final handler = createHandler;
     if (handler != null) return handler(title, projectId);
-    return super.createNote(title: title, projectId: projectId);
+    return super.createNote(
+      title: title,
+      projectId: projectId,
+      folderId: folderId,
+    );
   }
 
   @override
