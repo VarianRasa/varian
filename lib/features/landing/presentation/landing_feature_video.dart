@@ -42,6 +42,7 @@ class LandingFeatureVideo extends StatefulWidget {
     this.coordinator,
     this.autoplay = true,
     this.exhibitTheme = false,
+    this.showCaption = true,
   });
 
   /// Asset stem, e.g. `canvas-basics` for
@@ -63,6 +64,7 @@ class LandingFeatureVideo extends StatefulWidget {
   /// When true, renders the card in the public kinetic exhibit palette
   /// (`exhibitPaper`, `exhibitInk`, `exhibitBlue`) instead of active app tokens.
   final bool exhibitTheme;
+  final bool showCaption;
 
   @override
   State<LandingFeatureVideo> createState() => _LandingFeatureVideoState();
@@ -939,37 +941,39 @@ class _LandingFeatureVideoState extends State<LandingFeatureVideo>
             ),
           ),
         ),
-        const SizedBox(height: 16),
-        Text(
-          widget.title,
-          style: exhibit
-              ? const TextStyle(
-                  color: AppTokens.exhibitInk,
-                  fontSize: 28,
-                  fontWeight: FontWeight.w500,
-                  letterSpacing: -1.1,
-                  height: 1.2,
-                  fontFamily: AppTypography.primaryFamily,
-                )
-              : Theme.of(context).textTheme.titleSmall?.copyWith(
-                  color: textColor,
-                  fontWeight: FontWeight.w600,
-                ),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          widget.description,
-          style: exhibit
-              ? TextStyle(
-                  color: mutedTextColor,
-                  fontSize: 15,
-                  height: 1.48,
-                  fontFamily: AppTypography.primaryFamily,
-                )
-              : Theme.of(
-                  context,
-                ).textTheme.bodySmall?.copyWith(color: mutedTextColor),
-        ),
+        if (widget.showCaption) ...[
+          const SizedBox(height: 16),
+          Text(
+            widget.title,
+            style: exhibit
+                ? const TextStyle(
+                    color: AppTokens.exhibitInk,
+                    fontSize: 28,
+                    fontWeight: FontWeight.w500,
+                    letterSpacing: -1.1,
+                    height: 1.2,
+                    fontFamily: AppTypography.primaryFamily,
+                  )
+                : Theme.of(context).textTheme.titleSmall?.copyWith(
+                    color: textColor,
+                    fontWeight: FontWeight.w600,
+                  ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            widget.description,
+            style: exhibit
+                ? TextStyle(
+                    color: mutedTextColor,
+                    fontSize: 15,
+                    height: 1.48,
+                    fontFamily: AppTypography.primaryFamily,
+                  )
+                : Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(color: mutedTextColor),
+          ),
+        ],
       ],
     );
   }

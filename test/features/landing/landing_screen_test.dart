@@ -231,7 +231,9 @@ void main() {
     final scrollable = find
         .descendant(
           of: find.byType(LandingScreen),
-          matching: find.byType(Scrollable),
+          matching: find.byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          ),
         )
         .first;
     final position = tester.state<ScrollableState>(scrollable).position;
@@ -280,28 +282,91 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('gallery pagination reaches every recording exactly once', (
+  testWidgets('vertical scroll pins the showcase and reaches all recordings', (
     tester,
   ) async {
     await pumpLanding(tester);
     final expected = featureGuides.where((g) => g.hasVideo).map((g) => g.slug);
-    final visited = <String>[];
-    final next = find.byWidgetPredicate(
-      (widget) => widget is IconButton && widget.tooltip == 'Next videos',
+    final section = find.byKey(
+      const ValueKey('landing-feature-videos-section'),
     );
-    for (var page = 0; page < expected.length; page++) {
-      final clips = tester.widgetList<LandingFeatureVideo>(
-        find.byType(LandingFeatureVideo),
+    await tester.tap(find.byKey(const ValueKey('landing-features')));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Next videos'), findsNothing);
+    final scroll = Scrollable.of(tester.element(section)).position;
+    final start = scroll.pixels;
+    final distance = tester.getSize(section).height - scroll.viewportDimension;
+    final visited = <String>[];
+    final counter = find.byKey(const ValueKey('feature-position'));
+    final initialY = tester.getCenter(counter).dy;
+    for (int i = 0; i < expected.length; i++) {
+      scroll.jumpTo(start + distance * i / (expected.length - 1));
+      await tester.pumpAndSettle();
+      expect(tester.getCenter(counter).dy, closeTo(initialY, 1));
+      expect(
+        tester.getCenter(find.byType(LandingFeatureVideo)).dx,
+        closeTo(tester.getCenter(section).dx, 1),
       );
-      visited.addAll(clips.map((clip) => clip.slug));
-      if (tester.widget<IconButton>(next).onPressed == null) break;
-      await tester.ensureVisible(next);
-      await tester.pumpAndSettle();
-      await tester.tap(next);
-      await tester.pumpAndSettle();
+      visited.add(
+        tester
+            .widget<LandingFeatureVideo>(find.byType(LandingFeatureVideo))
+            .slug,
+      );
     }
     expect(visited, unorderedEquals(expected));
+    scroll.jumpTo(start);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(counter).data, '01');
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'mobile gallery works with reduced motion and no paging buttons',
+    (tester) async {
+      final platform = tester.binding.platformDispatcher;
+      platform.accessibilityFeaturesTestValue = const FakeAccessibilityFeatures(
+        disableAnimations: true,
+      );
+      addTearDown(platform.clearAccessibilityFeaturesTestValue);
+      await pumpLanding(tester, size: const Size(390, 844));
+      await tester.tap(find.text('Features'));
+      await tester.pumpAndSettle();
+      final counter = find.byKey(const ValueKey('feature-position'));
+      expect(tester.getCenter(counter).dy, lessThan(844));
+      final scroll = Scrollable.of(tester.element(counter)).position;
+      scroll.jumpTo(scroll.pixels + 670);
+      await tester.pumpAndSettle();
+      expect(tester.widget<Text>(counter).data, '02');
+      expect(
+        tester.getCenter(find.byType(LandingFeatureVideo)).dx,
+        closeTo(195, 1),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('header tracks section clicks and scrolling back to home', (
+    tester,
+  ) async {
+    await pumpLanding(tester);
+    final tabs = tester.widget<TabBar>(find.byType(TabBar).first).controller!;
+    expect(tabs.index, 0);
+    for (final (key, index) in [
+      ('landing-canvas-link', 1),
+      ('landing-features', 2),
+      ('landing-home', 0),
+      ('landing-features', 2),
+    ]) {
+      await tester.tap(find.byKey(ValueKey(key)));
+      await tester.pumpAndSettle();
+      expect(tabs.index, index);
+    }
+    final section = find.byKey(
+      const ValueKey('landing-feature-videos-section'),
+    );
+    Scrollable.of(tester.element(section)).position.jumpTo(0);
+    await tester.pumpAndSettle();
+    expect(tabs.index, 0);
   });
 
   testWidgets('tour moves in both directions and loops', (tester) async {
