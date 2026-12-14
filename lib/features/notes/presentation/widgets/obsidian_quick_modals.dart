@@ -129,6 +129,8 @@ class _ObsidianQuickSwitcherDialogState
           }),
           const SingleActivator(LogicalKeyboardKey.enter, control: true): () =>
               activateSelected(inNewTab: true),
+          const SingleActivator(LogicalKeyboardKey.enter, meta: true): () =>
+              activateSelected(inNewTab: true),
           const SingleActivator(LogicalKeyboardKey.enter, shift: true): () {
             final title = _query.trim();
             if (title.isEmpty) return;

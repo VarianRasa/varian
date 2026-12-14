@@ -261,14 +261,109 @@ class WorkspaceNoteRepository {
     return WorkspaceNote.fromJson(row);
   }
 
+  Future<void> deletePermanently(
+    WorkspaceNote note, {
+    required String expectedAccountId,
+  }) async {
+    final accountId = _requireAccount(expectedAccountId);
+    if (note.deletedAt == null) {
+      throw StateError('Only notes in Trash can be deleted permanently.');
+    }
+    if (note.projectId == null && note.ownerUserId != accountId) {
+      throw StateError(
+        'A private note can only be permanently deleted by its owner.',
+      );
+    }
+    await _requireProjectEdit(note.projectId, accountId);
+    await _deleteTrashRowPermanently(
+      note,
+      accountId: accountId,
+      throwIfMissing: true,
+    );
+  }
+
+  Future<bool> _deleteTrashRowPermanently(
+    WorkspaceNote note, {
+    required String accountId,
+    required bool throwIfMissing,
+  }) async {
+    var query = _client
+        .from('workspace_notes')
+        .delete()
+        .eq('id', note.id)
+        .not('deleted_at', 'is', null);
+    if (note.projectId == null) {
+      query = query.eq('owner_user_id', accountId).isFilter('project_id', null);
+    } else {
+      query = query.eq('project_id', note.projectId!);
+    }
+    final row = await query.select('id').maybeSingle();
+    _requireAccount(accountId);
+    if (row == null) {
+      if (throwIfMissing) {
+        throw StateError('The note is unavailable or changed.');
+      }
+      return false;
+    }
+    return true;
+  }
+
+  Future<int> emptyTrash({required String expectedAccountId}) async {
+    final accountId = _requireAccount(expectedAccountId);
+    final trashed = await listTrash(expectedAccountId: accountId);
+    var deletedCount = 0;
+    final projectCanEdit = <String, bool>{};
+    for (final note in trashed) {
+      if (note.deletedAt == null) continue;
+      if (note.projectId == null) {
+        if (note.ownerUserId != accountId) continue;
+      } else {
+        final projectId = note.projectId!;
+        var allowed = projectCanEdit[projectId];
+        if (allowed == null) {
+          final result = await _client.rpc(
+            'can_edit_project',
+            params: {'p_project_id': projectId},
+          );
+          _requireAccount(accountId);
+          allowed = result == true;
+          projectCanEdit[projectId] = allowed;
+        }
+        if (!allowed) continue;
+      }
+      if (await _deleteTrashRowPermanently(
+        note,
+        accountId: accountId,
+        throwIfMissing: false,
+      )) {
+        deletedCount++;
+      }
+    }
+    return deletedCount;
+  }
+
   Future<WorkspaceNote> create({
     required String title,
     String markdownContent = '',
     String? projectId,
+    String? folderId,
     String? expectedAccountId,
   }) async {
     final accountId = _requireAccount(expectedAccountId);
     await _requireProjectEdit(projectId, accountId);
+    if (folderId != null) {
+      final folder = await _client
+          .from('workspace_note_folders')
+          .select('id, owner_user_id, project_id')
+          .eq('id', folderId)
+          .maybeSingle();
+      _requireAccount(accountId);
+      if (folder == null ||
+          folder['project_id'] != projectId ||
+          (projectId == null && folder['owner_user_id'] != accountId)) {
+        throw StateError('Folder scope mismatch.');
+      }
+    }
     final now = DateTime.now().toUtc();
     final normalizedTitle = title.trim();
     final normalizedCreatedTitle =
@@ -282,6 +377,7 @@ class WorkspaceNoteRepository {
           'owner_user_id': accountId,
           'created_by': accountId,
           'project_id': projectId,
+          'folder_id': folderId,
           'title': normalizedCreatedTitle,
           'markdown_content': markdownContent,
           'created_at': now.toIso8601String(),
@@ -1296,5 +1392,36 @@ class WorkspaceNoteRepository {
     _requireAccount(accountId);
     if (row == null) throw StateError('The note is unavailable.');
     return WorkspaceNote.fromJson(row);
+  }
+
+  /// Hydrates full markdown bodies for active [noteIds] in batches (for Vault
+  /// Search, Graph, and Export in cloud mode).
+  Future<List<WorkspaceNote>> listBodiesByIds(
+    List<String> noteIds, {
+    String? expectedAccountId,
+  }) async {
+    final accountId = _requireAccount(expectedAccountId);
+    final uniqueIds = noteIds
+        .map((id) => id.trim())
+        .where((id) => id.isNotEmpty)
+        .toSet()
+        .toList(growable: false);
+    if (uniqueIds.isEmpty) return const [];
+    final hydrated = <WorkspaceNote>[];
+    const batchSize = 50;
+    for (var start = 0; start < uniqueIds.length; start += batchSize) {
+      final end = (start + batchSize).clamp(0, uniqueIds.length);
+      final chunk = uniqueIds.sublist(start, end);
+      final rows = await _client
+          .from('workspace_notes')
+          .select(_columns)
+          .inFilter('id', chunk)
+          .isFilter('deleted_at', null);
+      _requireAccount(accountId);
+      for (final row in rows) {
+        hydrated.add(WorkspaceNote.fromJson(row));
+      }
+    }
+    return hydrated;
   }
 }

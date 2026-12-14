@@ -156,12 +156,20 @@ class _NotesPropertiesPanelState extends State<NotesPropertiesPanel> {
     );
     if (draft == null || !mounted) return;
     try {
-      final updated = setNoteMarkdownProperty(
-        _markdown,
-        key: draft.key,
-        type: draft.type,
-        value: draft.value,
-      );
+      final updated = key != null && draft.key != key
+          ? renameNoteMarkdownProperty(
+              _markdown,
+              oldKey: key,
+              newKey: draft.key,
+              type: draft.type,
+              value: draft.value,
+            )
+          : setNoteMarkdownProperty(
+              _markdown,
+              key: draft.key,
+              type: draft.type,
+              value: draft.value,
+            );
       setState(() {
         _markdown = updated;
         _message = null;
@@ -256,7 +264,6 @@ class _PropertyEditorDialogState extends State<_PropertyEditorDialog> {
             UiTextField(
               key: const ValueKey('note-property-key-input'),
               controller: _keyController,
-              enabled: widget.keyName == null,
               autofocus: widget.keyName == null,
               label: 'Name',
             ),
@@ -285,34 +292,50 @@ class _PropertyEditorDialogState extends State<_PropertyEditorDialog> {
               )
             else ...[
               const SizedBox(height: AppSpacing.md),
-              UiTextField(
-                key: const ValueKey('note-property-value-input'),
-                controller: _valueController,
-                keyboardType: _type == NotePropertyType.number
-                    ? const TextInputType.numberWithOptions(
-                        decimal: true,
-                        signed: true,
-                      )
-                    : TextInputType.multiline,
-                minLines:
-                    _type == NotePropertyType.list ||
-                        _type == NotePropertyType.tags ||
-                        _type == NotePropertyType.aliases
-                    ? 3
-                    : 1,
-                maxLines:
-                    _type == NotePropertyType.list ||
-                        _type == NotePropertyType.tags ||
-                        _type == NotePropertyType.aliases
-                    ? 6
-                    : 3,
-                label: _type == NotePropertyType.dateTime
-                    ? 'ISO date-time'
-                    : _type == NotePropertyType.list ||
-                          _type == NotePropertyType.tags ||
-                          _type == NotePropertyType.aliases
-                    ? 'One value per line'
-                    : 'Value',
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Expanded(
+                    child: UiTextField(
+                      key: const ValueKey('note-property-value-input'),
+                      controller: _valueController,
+                      keyboardType: _type == NotePropertyType.number
+                          ? const TextInputType.numberWithOptions(
+                              decimal: true,
+                              signed: true,
+                            )
+                          : TextInputType.multiline,
+                      minLines:
+                          _type == NotePropertyType.list ||
+                              _type == NotePropertyType.tags ||
+                              _type == NotePropertyType.aliases
+                          ? 3
+                          : 1,
+                      maxLines:
+                          _type == NotePropertyType.list ||
+                              _type == NotePropertyType.tags ||
+                              _type == NotePropertyType.aliases
+                          ? 6
+                          : 3,
+                      label: _type == NotePropertyType.dateTime
+                          ? 'ISO date-time'
+                          : _type == NotePropertyType.list ||
+                                _type == NotePropertyType.tags ||
+                                _type == NotePropertyType.aliases
+                          ? 'One value per line'
+                          : 'Value',
+                    ),
+                  ),
+                  if (_type == NotePropertyType.dateTime) ...[
+                    const SizedBox(width: AppSpacing.xs),
+                    UiIconButton(
+                      key: const ValueKey('note-property-date-picker'),
+                      tooltip: 'Pick date',
+                      icon: shadcn.LucideIcons.calendar,
+                      onPressed: _pickDate,
+                    ),
+                  ],
+                ],
               ),
             ],
             if (_error != null) ...[
@@ -349,9 +372,31 @@ class _PropertyEditorDialogState extends State<_PropertyEditorDialog> {
     );
   }
 
+  Future<void> _pickDate() async {
+    final parsed = DateTime.tryParse(_valueController.text.trim());
+    final initial = (parsed ?? DateTime.now()).toLocal();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial,
+      firstDate: DateTime(1900),
+      lastDate: DateTime(2100),
+    );
+    if (picked == null || !mounted) return;
+    final preserved = DateTime.utc(
+      picked.year,
+      picked.month,
+      picked.day,
+      parsed?.toUtc().hour ?? 0,
+      parsed?.toUtc().minute ?? 0,
+      parsed?.toUtc().second ?? 0,
+    );
+    _valueController.text = preserved.toIso8601String();
+    setState(() => _error = null);
+  }
+
   void _save() {
     final key = _keyController.text;
-    if (widget.keyName == null && widget.existingKeys.contains(key)) {
+    if (key != widget.keyName && widget.existingKeys.contains(key)) {
       setState(() => _error = 'A property with this name already exists.');
       return;
     }

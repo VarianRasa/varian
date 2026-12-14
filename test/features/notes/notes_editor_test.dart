@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,15 +9,19 @@ import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:varian/app/workspace_timestamp.dart';
+import 'package:varian/data/local/local_storage_service.dart';
 import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
 import 'package:varian/features/export/data/export_file_saver.dart';
+import 'package:varian/features/notes/data/local_notes_vault_repository.dart';
 import 'package:varian/features/notes/data/workspace_note_repository.dart';
 import 'package:varian/features/notes/data/workspace_note_attachment_repository.dart';
+import 'package:varian/features/notes/domain/note_markdown_metadata.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
 import 'package:varian/features/notes/domain/workspace_note_attachments.dart';
 import 'package:varian/features/notes/domain/workspace_note_version.dart';
@@ -24,6 +29,7 @@ import 'package:varian/features/notes/domain/workspace_note_template.dart';
 import 'package:varian/features/notes/presentation/notes_editor.dart';
 import 'package:varian/features/notes/presentation/notes_markdown_syntax.dart';
 import 'package:varian/features/notes/presentation/notes_workspace_screen.dart';
+import 'package:varian/features/notes/presentation/widgets/obsidian_live_preview_editor.dart';
 import 'package:varian/features/notes/state/obsidian_workspace_state.dart';
 import 'package:varian/features/notes/state/workspace_notes_provider.dart';
 
@@ -78,11 +84,16 @@ class _FakeWorkspaceNotesNotifier extends WorkspaceNotesNotifier {
   Future<WorkspaceNote?> createNote({
     String title = 'Untitled Note',
     String? projectId,
+    String? folderId,
   }) async {
     createRequests.add((title, projectId));
     final handler = createHandler;
     if (handler != null) return handler(title, projectId);
-    return super.createNote(title: title, projectId: projectId);
+    return super.createNote(
+      title: title,
+      projectId: projectId,
+      folderId: folderId,
+    );
   }
 
   @override
@@ -332,11 +343,14 @@ Future<void> _openEditor(
   WidgetTester tester,
   _FakeWorkspaceNotesNotifier notes, {
   String noteId = 'note-1',
+  String? anchorFragment,
   ExportFileSaver? exportFileSaver,
   bool wrapInScaffold = false,
   WorkspaceNoteRepository? repository,
   WorkspaceNoteAttachmentRepository? attachmentRepository,
   NotesAttachmentPicker? attachmentPicker,
+  NotesExternalLinkLauncher? externalLinkLauncher,
+  ObsidianViewMode initialViewMode = ObsidianViewMode.split,
 }) async {
   tester.view.devicePixelRatio = 1;
   tester.view.physicalSize = const Size(1200, 800);
@@ -347,9 +361,7 @@ Future<void> _openEditor(
       overrides: [
         workspaceNotesProvider.overrideWith((ref) => notes),
         obsidianWorkspaceProvider.overrideWith(
-          (ref) =>
-              ObsidianWorkspaceController()
-                ..setViewMode(ObsidianViewMode.split),
+          (ref) => ObsidianWorkspaceController()..setViewMode(initialViewMode),
         ),
         if (repository != null)
           workspaceNoteRepositoryProvider.overrideWithValue(repository),
@@ -363,14 +375,18 @@ Future<void> _openEditor(
             ? Scaffold(
                 body: NotesEditor(
                   noteId: noteId,
+                  anchorFragment: anchorFragment,
                   exportFileSaver: exportFileSaver,
                   attachmentPicker: attachmentPicker,
+                  externalLinkLauncher: externalLinkLauncher,
                 ),
               )
             : NotesEditor(
                 noteId: noteId,
+                anchorFragment: anchorFragment,
                 exportFileSaver: exportFileSaver,
                 attachmentPicker: attachmentPicker,
+                externalLinkLauncher: externalLinkLauncher,
               ),
       ),
     ),
@@ -483,7 +499,7 @@ void main() {
     notes.pendingOpens['note-1']!.single.complete(note);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    final markdownField = tester.widget<shadcn.TextField>(
+    final markdownField = tester.widget<TextField>(
       find.byKey(const ValueKey('note-markdown-editor')),
     );
     markdownField.controller!.selection = const TextSelection.collapsed(
@@ -524,7 +540,7 @@ void main() {
     notes.pendingOpens['note-1']!.single.complete(note);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    final markdownField = tester.widget<shadcn.TextField>(
+    final markdownField = tester.widget<TextField>(
       find.byKey(const ValueKey('note-markdown-editor')),
     );
 
@@ -709,18 +725,14 @@ void main() {
 
     expect(
       tester
-          .widget<shadcn.TextField>(
-            find.byKey(const ValueKey('note-title-field')),
-          )
+          .widget<TextField>(find.byKey(const ValueKey('note-title-field')))
           .controller!
           .text,
       'Historical title',
     );
     expect(
       tester
-          .widget<shadcn.TextField>(
-            find.byKey(const ValueKey('note-markdown-editor')),
-          )
+          .widget<TextField>(find.byKey(const ValueKey('note-markdown-editor')))
           .controller!
           .text,
       '  # exact\n\n- body  ',
@@ -880,9 +892,7 @@ void main() {
     expect(find.textContaining('Your draft is preserved.'), findsOneWidget);
     expect(
       tester
-          .widget<shadcn.TextField>(
-            find.byKey(const ValueKey('note-markdown-editor')),
-          )
+          .widget<TextField>(find.byKey(const ValueKey('note-markdown-editor')))
           .controller!
           .text,
       'Local draft',
@@ -891,9 +901,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       tester
-          .widget<shadcn.TextField>(
-            find.byKey(const ValueKey('note-markdown-editor')),
-          )
+          .widget<TextField>(find.byKey(const ValueKey('note-markdown-editor')))
           .controller!
           .text,
       'Remote body',
@@ -934,7 +942,7 @@ void main() {
       expect(notes.saved[1].revision, 2);
       expect(
         tester
-            .widget<shadcn.TextField>(
+            .widget<TextField>(
               find.byKey(const ValueKey('note-markdown-editor')),
             )
             .controller!
@@ -1035,7 +1043,7 @@ void main() {
     preview.onTapLink?.call('☐', 'varian-task://toggle/2', '');
     await tester.pump();
 
-    final editor = tester.widget<shadcn.TextField>(
+    final editor = tester.widget<TextField>(
       find.byKey(const ValueKey('note-markdown-editor')),
     );
     expect(editor.controller!.text, '- [x] Review the source');
@@ -1073,9 +1081,7 @@ void main() {
     expect(preview.data, contains('Hidden body'));
     expect(
       tester
-          .widget<shadcn.TextField>(
-            find.byKey(const ValueKey('note-markdown-editor')),
-          )
+          .widget<TextField>(find.byKey(const ValueKey('note-markdown-editor')))
           .controller!
           .text,
       markdown,
@@ -1119,9 +1125,7 @@ $x$
     expect(find.text(r'$\invalidcommand$'), findsOneWidget);
     expect(
       tester
-          .widget<shadcn.TextField>(
-            find.byKey(const ValueKey('note-markdown-editor')),
-          )
+          .widget<TextField>(find.byKey(const ValueKey('note-markdown-editor')))
           .controller!
           .text,
       markdown,
@@ -1139,9 +1143,7 @@ $x$
     expect(find.byType(NotesMermaidBlockPreview), findsOneWidget);
     expect(
       tester
-          .widget<shadcn.TextField>(
-            find.byKey(const ValueKey('note-markdown-editor')),
-          )
+          .widget<TextField>(find.byKey(const ValueKey('note-markdown-editor')))
           .controller!
           .text,
       markdown,
@@ -1159,9 +1161,7 @@ $x$
     expect(find.byType(Image), findsNothing);
     expect(
       tester
-          .widget<shadcn.TextField>(
-            find.byKey(const ValueKey('note-markdown-editor')),
-          )
+          .widget<TextField>(find.byKey(const ValueKey('note-markdown-editor')))
           .controller!
           .text,
       markdown,
@@ -1220,9 +1220,7 @@ $x$
     expect(attachments.uploadCalls, 1);
     expect(
       tester
-          .widget<shadcn.TextField>(
-            find.byKey(const ValueKey('note-markdown-editor')),
-          )
+          .widget<TextField>(find.byKey(const ValueKey('note-markdown-editor')))
           .controller!
           .text,
       contains('![[attachment:$attachmentId]]'),
@@ -1235,9 +1233,7 @@ $x$
     expect(attachments.deleteCalls, 1);
     expect(
       tester
-          .widget<shadcn.TextField>(
-            find.byKey(const ValueKey('note-markdown-editor')),
-          )
+          .widget<TextField>(find.byKey(const ValueKey('note-markdown-editor')))
           .controller!
           .text,
       isNot(contains('![[attachment:$attachmentId]]')),
@@ -1255,7 +1251,7 @@ $x$
       find.byKey(const ValueKey('note-markdown-editor')),
       'hello',
     );
-    final field = tester.widget<shadcn.TextField>(
+    final field = tester.widget<TextField>(
       find.byKey(const ValueKey('note-markdown-editor')),
     );
     field.controller!.selection = const TextSelection(
@@ -1299,7 +1295,7 @@ $x$
     await _openEditor(tester, notes);
     await _completeOpen(tester, notes, _note());
     final editor = find.byKey(const ValueKey('note-markdown-editor'));
-    final field = tester.widget<shadcn.TextField>(editor);
+    final field = tester.widget<TextField>(editor);
     await tester.enterText(editor, 'word');
     field.controller!.selection = const TextSelection(
       baseOffset: 0,
@@ -1335,7 +1331,7 @@ $x$
     await _openEditor(tester, notes);
     await _completeOpen(tester, notes, _note());
     final editor = find.byKey(const ValueKey('note-markdown-editor'));
-    final field = tester.widget<shadcn.TextField>(editor);
+    final field = tester.widget<TextField>(editor);
 
     await tester.enterText(editor, 'plain');
     await tester.pump();
@@ -1377,7 +1373,7 @@ $x$
     await _openEditor(tester, notes);
     await _completeOpen(tester, notes, _note());
     final editor = find.byKey(const ValueKey('note-markdown-editor'));
-    final field = tester.widget<shadcn.TextField>(editor);
+    final field = tester.widget<TextField>(editor);
 
     await tester.enterText(editor, 'word');
     field.controller!.selection = const TextSelection(
@@ -1404,6 +1400,13 @@ $x$
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('markdown-heading-action')));
     await tester.pump();
+    expect(field.controller!.text, '# Title');
+    expect(
+      field.controller!.selection,
+      const TextSelection(baseOffset: 2, extentOffset: 7),
+    );
+    await tester.tap(find.byKey(const ValueKey('markdown-heading-action')));
+    await tester.pump();
     expect(field.controller!.text, '## Title');
     expect(
       field.controller!.selection,
@@ -1421,7 +1424,7 @@ $x$
     await _openEditor(tester, notes);
     await _completeOpen(tester, notes, _note());
     final editor = find.byKey(const ValueKey('note-markdown-editor'));
-    final field = tester.widget<shadcn.TextField>(editor);
+    final field = tester.widget<TextField>(editor);
 
     await tester.enterText(editor, 'word');
     field.controller!.selection = const TextSelection(
@@ -1460,7 +1463,7 @@ $x$
     await _openEditor(tester, notes);
     await _completeOpen(tester, notes, _note());
     final editor = find.byKey(const ValueKey('note-markdown-editor'));
-    final field = tester.widget<shadcn.TextField>(editor);
+    final field = tester.widget<TextField>(editor);
 
     await tester.enterText(editor, '/h1');
     await tester.pump();
@@ -1475,7 +1478,7 @@ $x$
     await _openEditor(tester, notes);
     await _completeOpen(tester, notes, _note());
     final editor = find.byKey(const ValueKey('note-markdown-editor'));
-    final field = tester.widget<shadcn.TextField>(editor);
+    final field = tester.widget<TextField>(editor);
 
     await tester.enterText(editor, 'hello');
     field.controller!.selection = const TextSelection(
@@ -1499,7 +1502,7 @@ $x$
     await _openEditor(tester, notes);
     await _completeOpen(tester, notes, _note(markdown: 'cat scatter cat'));
     final editor = find.byKey(const ValueKey('note-markdown-editor'));
-    final field = tester.widget<shadcn.TextField>(editor);
+    final field = tester.widget<TextField>(editor);
 
     await tester.tap(editor);
     await tester.pump();
@@ -1564,10 +1567,7 @@ $x$
       ),
       findsOneWidget,
     );
-    expect(
-      tester.widget<shadcn.TextField>(editor).controller!.text,
-      'cat and cat',
-    );
+    expect(tester.widget<TextField>(editor).controller!.text, 'cat and cat');
   });
 
   testWidgets('replace keeps the selected match after text edits', (
@@ -1577,7 +1577,7 @@ $x$
     await _openEditor(tester, notes);
     await _completeOpen(tester, notes, _note(markdown: 'cat x cat'));
     final editor = find.byKey(const ValueKey('note-markdown-editor'));
-    final field = tester.widget<shadcn.TextField>(editor);
+    final field = tester.widget<TextField>(editor);
     await tester.tap(editor);
     await tester.pump();
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
@@ -1614,7 +1614,7 @@ $x$
       _note(markdown: '# Main\n\nfirst paragraph\n\nsecond block'),
     );
     final editor = find.byKey(const ValueKey('note-markdown-editor'));
-    final field = tester.widget<shadcn.TextField>(editor);
+    final field = tester.widget<TextField>(editor);
     final state = tester.state<NotesEditorState>(find.byType(NotesEditor));
     field.controller!.selection = TextSelection.collapsed(
       offset: field.controller!.text.indexOf('second'),
@@ -1663,10 +1663,7 @@ $x$
     const exactMarkdown =
         '---\\nstatus: active\\n---\\n## Exact **Markdown**\\n'
         '[[Target]]<!--varian-note-id:123e4567-e89b-12d3-a456-426614174000-->\\n';
-    await tester.enterText(
-      find.byType(shadcn.TextField).first,
-      'Bad:?Changed title',
-    );
+    await tester.enterText(find.byType(TextField).first, 'Bad:?Changed title');
     await tester.enterText(
       find.byKey(const ValueKey('note-markdown-editor')),
       exactMarkdown,
@@ -1678,10 +1675,7 @@ $x$
     expect(savedBytes, Uint8List.fromList(utf8.encode(exactMarkdown)));
     expect(notes.saved, isEmpty);
     expect(
-      tester
-          .widget<shadcn.TextField>(find.byType(shadcn.TextField).first)
-          .controller!
-          .text,
+      tester.widget<TextField>(find.byType(TextField).first).controller!.text,
       'Bad:?Changed title',
     );
   });
@@ -1766,9 +1760,7 @@ $x$
 
     expect(
       tester
-          .widget<shadcn.TextField>(
-            find.byKey(const ValueKey('note-markdown-editor')),
-          )
+          .widget<TextField>(find.byKey(const ValueKey('note-markdown-editor')))
           .controller!
           .text,
       '[[Systems thinking]]<!--varian-note-id:$targetId-->',
@@ -1808,7 +1800,7 @@ $x$
     await tester.pump();
 
     expect(notes.createRequests, [('New topic', 'project-1')]);
-    final markdownField = tester.widget<shadcn.TextField>(
+    final markdownField = tester.widget<TextField>(
       find.byKey(const ValueKey('note-markdown-editor')),
     );
     expect(
@@ -1843,7 +1835,7 @@ $x$
     await tester.pumpAndSettle();
 
     expect(
-      tester.widget<shadcn.TextField>(editor).controller!.text,
+      tester.widget<TextField>(editor).controller!.text,
       '[[Different topic',
     );
     expect(tester.takeException(), isNull);
@@ -1933,7 +1925,7 @@ $x$
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.byKey(const ValueKey('note-markdown-editor')), findsOneWidget);
-    final sourceEditor = tester.widget<shadcn.TextField>(
+    final sourceEditor = tester.widget<TextField>(
       find.byKey(const ValueKey('note-markdown-editor')),
     );
     expect(sourceEditor.controller!.selection.extentOffset, 0);
@@ -1990,9 +1982,7 @@ $x$
     expect(find.text('Related note'), findsOneWidget);
     expect(
       tester
-          .widget<shadcn.TextField>(
-            find.byKey(const ValueKey('note-title-field')),
-          )
+          .widget<TextField>(find.byKey(const ValueKey('note-title-field')))
           .controller!
           .text,
       'Renamed note',
@@ -2101,9 +2091,7 @@ $x$
       expect(find.text('private backend detail'), findsNothing);
       expect(
         tester
-            .widget<shadcn.TextField>(
-              find.byKey(const ValueKey('note-title-field')),
-            )
+            .widget<TextField>(find.byKey(const ValueKey('note-title-field')))
             .controller!
             .text,
         'Keep this rename draft',
@@ -2183,18 +2171,14 @@ $x$
 
     expect(
       tester
-          .widget<shadcn.TextField>(
-            find.byKey(const ValueKey('note-title-field')),
-          )
+          .widget<TextField>(find.byKey(const ValueKey('note-title-field')))
           .controller!
           .text,
       'Remote title',
     );
     expect(
       tester
-          .widget<shadcn.TextField>(
-            find.byKey(const ValueKey('note-markdown-editor')),
-          )
+          .widget<TextField>(find.byKey(const ValueKey('note-markdown-editor')))
           .controller!
           .text,
       'remote body',
@@ -2223,4 +2207,932 @@ $x$
     expect(find.text('Secret content'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'editor fills available vertical height and uses borderless transparent fields',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final notes = _FakeWorkspaceNotesNotifier('account-a');
+      await _openEditor(tester, notes, wrapInScaffold: true);
+      await _completeOpen(tester, notes, _note(markdown: 'Top line'));
+
+      final titleField = tester.widget<TextField>(
+        find.byKey(const ValueKey('note-title-field')),
+      );
+      final bodyFinder = find.byKey(const ValueKey('note-markdown-editor'));
+      final bodyField = tester.widget<TextField>(bodyFinder);
+
+      expect(titleField.decoration?.border, InputBorder.none);
+      expect(titleField.decoration?.filled, isFalse);
+      expect(bodyField.decoration?.border, InputBorder.none);
+      expect(bodyField.decoration?.filled, isFalse);
+
+      final bodyRect = tester.getRect(bodyFinder);
+      final editorRect = tester.getRect(find.byType(NotesEditor));
+      expect(bodyRect.height, greaterThan(500));
+      expect(bodyRect.bottom, closeTo(editorRect.bottom, 1.0));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'bold button wraps word at collapsed caret without trailing **** and keeps focus',
+    (tester) async {
+      final notes = _FakeWorkspaceNotesNotifier('account-a');
+      await _openEditor(tester, notes);
+      await _completeOpen(tester, notes, _note());
+      final editor = find.byKey(const ValueKey('note-markdown-editor'));
+      final field = tester.widget<TextField>(editor);
+
+      await tester.enterText(editor, '## Notes');
+      field.controller!.selection = const TextSelection.collapsed(offset: 8);
+      await tester.pump();
+
+      await tester.tap(find.byKey(const ValueKey('markdown-bold-action')));
+      await tester.pump();
+      expect(field.controller!.text, '## **Notes**');
+      expect(
+        field.controller!.selection,
+        const TextSelection.collapsed(offset: 10),
+      );
+      expect(field.focusNode?.hasFocus, isTrue);
+
+      await tester.tap(find.byKey(const ValueKey('markdown-bold-action')));
+      await tester.pump();
+      expect(field.controller!.text, '## Notes');
+      expect(
+        field.controller!.selection,
+        const TextSelection.collapsed(offset: 8),
+      );
+      expect(field.focusNode?.hasFocus, isTrue);
+
+      await tester.enterText(editor, '## ');
+      field.controller!.selection = const TextSelection.collapsed(offset: 3);
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('markdown-bold-action')));
+      await tester.pump();
+      expect(field.controller!.text, '## ****');
+      await tester.tap(find.byKey(const ValueKey('markdown-bold-action')));
+      await tester.pump();
+      expect(field.controller!.text, '## ');
+    },
+  );
+
+  testWidgets(
+    'bullet, task, quote actions and Enter list continuation work cleanly',
+    (tester) async {
+      final notes = _FakeWorkspaceNotesNotifier('account-a');
+      await _openEditor(tester, notes);
+      await _completeOpen(tester, notes, _note());
+      final editor = find.byKey(const ValueKey('note-markdown-editor'));
+      final field = tester.widget<TextField>(editor);
+
+      await tester.enterText(editor, 'alpha');
+      field.controller!.selection = const TextSelection.collapsed(offset: 2);
+      await tester.pump();
+
+      await tester.tap(find.byKey(const ValueKey('markdown-bullet-action')));
+      await tester.pump();
+      expect(field.controller!.text, '- alpha');
+      expect(field.focusNode?.hasFocus, isTrue);
+
+      await tester.tap(find.byKey(const ValueKey('markdown-task-action')));
+      await tester.pump();
+      expect(field.controller!.text, '- [ ] alpha');
+
+      await tester.tap(find.byKey(const ValueKey('markdown-quote-action')));
+      await tester.pump();
+      expect(field.controller!.text, '> alpha');
+
+      await tester.tap(find.byKey(const ValueKey('markdown-bullet-action')));
+      await tester.pump();
+      expect(field.controller!.text, '- alpha');
+
+      field.controller!.selection = const TextSelection.collapsed(offset: 7);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(field.controller!.text, '- alpha\n- ');
+    },
+  );
+
+  testWidgets(
+    'local-guest vault opens notes and follows wikilinks without StateError',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final guestSource = _note(
+        id: 'guest-src',
+        owner: localNotesGuestAccountId,
+        title: 'Guest Home',
+        markdown: '[[Guest Target]]<!--varian-note-id:guest-target-->',
+      );
+      final guestTarget = _note(
+        id: 'guest-target',
+        owner: localNotesGuestAccountId,
+        title: 'Guest Target',
+        markdown: 'Target body',
+      );
+      final notes = _FakeWorkspaceNotesNotifier(localNotesGuestAccountId)
+        ..state = WorkspaceNotesState(
+          accountId: localNotesGuestAccountId,
+          notes: [guestSource, guestTarget],
+        );
+
+      final container = ProviderContainer(
+        overrides: [
+          notesLocalOnlyModeProvider.overrideWithValue(true),
+          workspaceNotesProvider.overrideWith((ref) => notes),
+          obsidianWorkspaceProvider.overrideWith(
+            (ref) =>
+                ObsidianWorkspaceController()
+                  ..setViewMode(ObsidianViewMode.reading),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final router = GoRouter(
+        initialLocation: '/notes/guest-src',
+        routes: [
+          GoRoute(
+            path: '/notes/:id',
+            builder: (context, state) => Scaffold(
+              body: NotesEditor(noteId: state.pathParameters['id']!),
+            ),
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp.router(
+            theme: AppTheme.darkTheme,
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await _completeOpen(tester, notes, guestSource, noteId: 'guest-src');
+      final preview = tester
+          .widgetList<EditableText>(find.byType(EditableText))
+          .where((field) => field.readOnly)
+          .single;
+      final previewRect = tester.getRect(find.byWidget(preview));
+      await tester.tapAt(Offset(previewRect.left + 20, previewRect.top + 12));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(
+        container.read(activeDocumentTabProvider)?.documentId,
+        'guest-target',
+      );
+      expect(
+        container.read(activeDocumentTabProvider)?.ownerAccountId,
+        localNotesGuestAccountId,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('Live Preview renders blocks and expands active block on tap', (
+    tester,
+  ) async {
+    final notes = _FakeWorkspaceNotesNotifier('account-a');
+    await _openEditor(
+      tester,
+      notes,
+      initialViewMode: ObsidianViewMode.livePreview,
+    );
+    await _completeOpen(
+      tester,
+      notes,
+      _note(
+        markdown:
+            '---\ntags: [live]\n---\n# Live Heading\n\nSecond paragraph\n\n- [ ] Task item',
+      ),
+    );
+
+    expect(
+      find.byKey(const ValueKey('note-live-preview-surface')),
+      findsOneWidget,
+    );
+    expect(find.text('Live Heading'), findsOneWidget);
+    expect(find.text('Second paragraph'), findsOneWidget);
+
+    await tester.tap(find.text('Second paragraph'));
+    await tester.pump();
+    expect(find.byKey(const ValueKey('note-markdown-editor')), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const ValueKey('note-markdown-editor')),
+      'Updated paragraph',
+    );
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.pumpAndSettle();
+
+    expect(notes.saved.last.markdownContent, contains('Updated paragraph'));
+    expect(notes.saved.last.markdownContent, contains('# Live Heading'));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Reading and Split previews strip leading YAML frontmatter', (
+    tester,
+  ) async {
+    final notes = _FakeWorkspaceNotesNotifier('account-a');
+    await _openEditor(tester, notes, initialViewMode: ObsidianViewMode.reading);
+    await _completeOpen(
+      tester,
+      notes,
+      _note(
+        markdown: '---\nstatus: draft\ntags: [yaml]\n---\nVisible body text',
+      ),
+    );
+
+    var preview = tester.widget<Markdown>(
+      find.byKey(const ValueKey('note-markdown-preview')),
+    );
+    expect(preview.data, 'Visible body text');
+    expect(preview.data, isNot(contains('status: draft')));
+
+    // Switch to Split view mode and verify YAML frontmatter stays stripped.
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(NotesEditor)),
+    );
+    container
+        .read(obsidianWorkspaceProvider.notifier)
+        .setViewMode(ObsidianViewMode.split);
+    await tester.pumpAndSettle();
+
+    preview = tester.widget<Markdown>(
+      find.byKey(const ValueKey('note-markdown-preview')),
+    );
+    expect(preview.data, 'Visible body text');
+    expect(preview.data, isNot(contains('status: draft')));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('draggable split divider resizes editor and preview panes', (
+    tester,
+  ) async {
+    final notes = _FakeWorkspaceNotesNotifier('account-a');
+    await _openEditor(tester, notes, initialViewMode: ObsidianViewMode.split);
+    await _completeOpen(tester, notes, _note(markdown: 'Split text'));
+
+    final divider = find.byKey(const ValueKey('notes-split-divider'));
+    expect(divider, findsOneWidget);
+    final beforeEditorWidth = tester
+        .getRect(find.byKey(const ValueKey('note-markdown-editor')))
+        .width;
+
+    await tester.drag(divider, const Offset(180, 0));
+    await tester.pump();
+
+    final afterEditorWidth = tester
+        .getRect(find.byKey(const ValueKey('note-markdown-editor')))
+        .width;
+    expect(afterEditorWidth, greaterThan(beforeEditorWidth + 100));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'renders styled Callout card, code block language pill + copy, and completed task strikethrough',
+    (tester) async {
+      final notes = _FakeWorkspaceNotesNotifier('account-a');
+      await _openEditor(
+        tester,
+        notes,
+        initialViewMode: ObsidianViewMode.reading,
+      );
+      await _completeOpen(
+        tester,
+        notes,
+        _note(
+          markdown:
+              '> [!warning] Watch out\n> Callout content\n\n```dart\nfinal x = 1;\n```\n\n- [x] Finished task',
+        ),
+      );
+
+      expect(
+        find.byKey(const ValueKey('notes-callout-card-warning')),
+        findsOneWidget,
+      );
+      expect(find.text('Watch out'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('notes-code-block-dart')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('notes-code-copy-button')),
+        findsOneWidget,
+      );
+      bool hasLineThrough(InlineSpan span) {
+        if (span is TextSpan) {
+          if (span.style?.decoration == TextDecoration.lineThrough &&
+              (span.text ?? '').contains('Finished task')) {
+            return true;
+          }
+          if (span.children != null && span.children!.any(hasLineThrough)) {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('note-markdown-preview')),
+          matching: find.byWidgetPredicate(
+            (widget) =>
+                (widget is RichText && hasLineThrough(widget.text)) ||
+                (widget is SelectableText &&
+                    widget.textSpan != null &&
+                    hasLineThrough(widget.textSpan!)),
+          ),
+        ),
+        findsAtLeastNWidgets(1),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('launches validated external https links from preview', (
+    tester,
+  ) async {
+    final launchedUris = <Uri>[];
+    final notes = _FakeWorkspaceNotesNotifier('account-a');
+    await _openEditor(
+      tester,
+      notes,
+      initialViewMode: ObsidianViewMode.reading,
+      externalLinkLauncher: (uri) async {
+        launchedUris.add(uri);
+        return true;
+      },
+    );
+    await _completeOpen(
+      tester,
+      notes,
+      _note(markdown: '[Open Docs](https://example.com/docs)'),
+    );
+
+    final preview = tester.widget<Markdown>(
+      find.byKey(const ValueKey('note-markdown-preview')),
+    );
+    preview.onTapLink?.call('Open Docs', 'https://example.com/docs', '');
+    await tester.pump();
+    expect(launchedUris, [Uri.parse('https://example.com/docs')]);
+
+    // Unsafe schemes are ignored.
+    preview.onTapLink?.call('Bad', 'javascript:alert(1)', '');
+    await tester.pump();
+    expect(launchedUris, hasLength(1));
+  });
+
+  testWidgets(
+    'floating /slash overlay does not shift editor, includes /attach, /internalLink opens [[, and supports keyboard nav',
+    (tester) async {
+      final notes = _FakeWorkspaceNotesNotifier('account-a');
+      await _openEditor(
+        tester,
+        notes,
+        initialViewMode: ObsidianViewMode.editing,
+      );
+      final target = _note(
+        id: '123e4567-e89b-12d3-a456-426614174000',
+        title: 'Target Page',
+      );
+      final source = _note(title: 'Current Note');
+      await _completeOpen(tester, notes, source);
+      notes.state = notes.state.copyWith(notes: [source, target]);
+
+      final editor = find.byKey(const ValueKey('note-markdown-editor'));
+      final initialTop = tester.getRect(editor).top;
+
+      await tester.tap(editor);
+      await tester.enterText(editor, '/attach');
+      await tester.pump();
+
+      // Overlay does not push editor down.
+      expect(tester.getRect(editor).top, initialTop);
+      expect(
+        find.byKey(const ValueKey('slash-command-embedAttachment')),
+        findsOneWidget,
+      );
+
+      // Keyboard Escape dismisses overlay.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(find.byKey(const ValueKey('slash-insert-menu')), findsNothing);
+
+      // Keyboard ArrowDown + Enter activates internalLink -> inserts [[ and opens wiki popup.
+      await tester.enterText(editor, '/');
+      await tester.pump();
+      expect(find.byKey(const ValueKey('slash-insert-menu')), findsOneWidget);
+      final field = tester.widget<TextField>(editor);
+      field.controller!.text = '/link';
+      field.controller!.selection = const TextSelection.collapsed(offset: 5);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+
+      expect(field.controller!.text, '[[');
+      expect(
+        find.byKey(
+          const ValueKey(
+            'wiki-suggestion-123e4567-e89b-12d3-a456-426614174000',
+          ),
+        ),
+        findsOneWidget,
+      );
+
+      // Escape dismisses wiki popup.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pump();
+      expect(find.byKey(const ValueKey('wiki-suggestion-menu')), findsNothing);
+    },
+  );
+
+  testWidgets(
+    'supports #tag and [[Note#Heading]] autocomplete with keyboard nav',
+    (tester) async {
+      const targetId = '123e4567-e89b-12d3-a456-426614174000';
+      final notes = _FakeWorkspaceNotesNotifier('account-a');
+      await _openEditor(
+        tester,
+        notes,
+        initialViewMode: ObsidianViewMode.editing,
+      );
+      final source = _note(markdown: '');
+      final target = _note(
+        id: targetId,
+        title: 'Architecture',
+        markdown: '---\ntags: [design, dart]\n---\n# Overview\n## Details',
+      );
+      await _completeOpen(tester, notes, source);
+      notes.state = notes.state.copyWith(notes: [source, target]);
+
+      final editor = find.byKey(const ValueKey('note-markdown-editor'));
+      await tester.tap(editor);
+      await tester.enterText(editor, '#de');
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('tag-suggestion-design')),
+        findsOneWidget,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      final field = tester.widget<TextField>(editor);
+      expect(field.controller!.text, '#design ');
+
+      // [[Note#Heading]] completion
+      await tester.enterText(editor, '[[Architecture#De');
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('wiki-anchor-suggestion-$targetId-Details')),
+        findsOneWidget,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(
+        field.controller!.text,
+        '[[Architecture#Details]]<!--varian-note-id:$targetId-->',
+      );
+    },
+  );
+
+  testWidgets(
+    'Tab and Shift+Tab indent and outdent lines while keeping focus',
+    (tester) async {
+      final notes = _FakeWorkspaceNotesNotifier('account-a');
+      await _openEditor(
+        tester,
+        notes,
+        initialViewMode: ObsidianViewMode.editing,
+      );
+      await _completeOpen(tester, notes, _note(markdown: '- item'));
+
+      final editor = find.byKey(const ValueKey('note-markdown-editor'));
+      await tester.tap(editor);
+      await tester.pump();
+      final field = tester.widget<TextField>(editor);
+      field.controller!.selection = const TextSelection.collapsed(offset: 6);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.pump();
+      expect(field.controller!.text, '  - item');
+      expect(field.focusNode!.hasFocus, isTrue);
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pump();
+      expect(field.controller!.text, '- item');
+      expect(field.focusNode!.hasFocus, isTrue);
+    },
+  );
+
+  testWidgets(
+    'inline Properties shows >6 fields, toggles checkbox, and removes tag pill',
+    (tester) async {
+      final notes = _FakeWorkspaceNotesNotifier('account-a');
+      await _openEditor(
+        tester,
+        notes,
+        initialViewMode: ObsidianViewMode.editing,
+      );
+      await _completeOpen(
+        tester,
+        notes,
+        _note(
+          markdown:
+              '---\n'
+              'p1: a\np2: b\np3: c\np4: d\np5: e\np6: f\n'
+              'seventh: visible\n'
+              'done: false\n'
+              'tags: [alpha, beta]\n'
+              '---\nBody',
+        ),
+      );
+
+      // No .take(6) cap: 7th property is rendered inline.
+      expect(
+        find.byKey(const ValueKey('inline-property-seventh')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('inline-property-checkbox-done')),
+      );
+      await tester.pump();
+      await tester.tap(
+        find.byKey(const ValueKey('inline-property-pill-remove-tags-alpha')),
+      );
+      await tester.pump();
+
+      final field = tester.widget<TextField>(
+        find.byKey(const ValueKey('note-markdown-editor')),
+      );
+      final yaml =
+          parseNoteMarkdownMetadata(field.controller!.text).yaml as Map;
+      expect(yaml['done'], isTrue);
+      expect(yaml['tags'], ['beta']);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('table size picker inserts GFM table at selection', (
+    tester,
+  ) async {
+    final notes = _FakeWorkspaceNotesNotifier('account-a');
+    await _openEditor(tester, notes, initialViewMode: ObsidianViewMode.editing);
+    await _completeOpen(tester, notes, _note());
+
+    await tester.tap(find.byKey(const ValueKey('markdown-table-action')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('table-picker-cell-3-2')));
+    await tester.pumpAndSettle();
+
+    final field = tester.widget<TextField>(
+      find.byKey(const ValueKey('note-markdown-editor')),
+    );
+    expect(
+      field.controller!.text,
+      '| Column 1 | Column 2 |\n| --- | --- |\n|   |   |\n|   |   |\n',
+    );
+  });
+
+  testWidgets(
+    'ArrowDown/ArrowUp cycles autocomplete selection and title focus ignores autocomplete shortcuts',
+    (tester) async {
+      final notes = _FakeWorkspaceNotesNotifier('account-a');
+      await _openEditor(
+        tester,
+        notes,
+        initialViewMode: ObsidianViewMode.editing,
+      );
+      final targetA = _note(id: 'note-alpha', title: 'Page Alpha');
+      final targetB = _note(id: 'note-beta', title: 'Page Beta');
+      final source = _note(title: 'Current');
+      await _completeOpen(tester, notes, source);
+      notes.state = notes.state.copyWith(notes: [source, targetA, targetB]);
+
+      final editor = find.byKey(const ValueKey('note-markdown-editor'));
+      await tester.tap(editor);
+      await tester.enterText(editor, '/');
+      await tester.pump();
+      expect(find.byKey(const ValueKey('slash-insert-menu')), findsOneWidget);
+
+      // Focus the title field while '/' autocomplete query is still active:
+      // ArrowDown and Enter inside title must NOT activate slash insertion.
+      await tester.tap(find.byKey(const ValueKey('note-title-field')));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      final field = tester.widget<TextField>(editor);
+      expect(field.controller!.text, '/');
+
+      // Refocus markdown editor (away from the top-left floating menu overlay),
+      // cycle Down -> Down -> Up (index 1: heading2).
+      await tester.tapAt(tester.getTopRight(editor) + const Offset(-40, 20));
+      await tester.pump();
+      expect(field.focusNode!.hasFocus, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(field.controller!.text, '## ');
+
+      // Wikilink ArrowDown picks second matching note (Page Beta).
+      await tester.enterText(editor, '[[Page');
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('wiki-suggestion-menu')),
+        findsOneWidget,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(
+        field.controller!.text,
+        '[[Page Beta]]<!--varian-note-id:note-beta-->',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'initial mount in Live Preview with anchorFragment activates matching heading block',
+    (tester) async {
+      final notes = _FakeWorkspaceNotesNotifier('account-a');
+      await _openEditor(
+        tester,
+        notes,
+        anchorFragment: 'target-section',
+        initialViewMode: ObsidianViewMode.livePreview,
+      );
+      await _completeOpen(
+        tester,
+        notes,
+        _note(
+          markdown:
+              '# Intro\n\nOpening paragraph\n\n## Target Section\n\nMatched body',
+        ),
+      );
+
+      final editor = find.byKey(const ValueKey('note-markdown-editor'));
+      expect(editor, findsOneWidget);
+      final activeBlockField = tester.widget<TextField>(editor);
+      expect(activeBlockField.controller!.text, '## Target Section');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'inline Properties supports inline key rename and visual date picker',
+    (tester) async {
+      final notes = _FakeWorkspaceNotesNotifier('account-a');
+      await _openEditor(
+        tester,
+        notes,
+        initialViewMode: ObsidianViewMode.editing,
+      );
+      await _completeOpen(
+        tester,
+        notes,
+        _note(markdown: '---\nstatus: open\ndue: 2026-10-11\n---\nBody'),
+      );
+
+      // Rename key inline: status -> stage.
+      await tester.tap(
+        find.byKey(const ValueKey('inline-property-key-status')),
+      );
+      await tester.pump();
+      final keyInput = find.byKey(
+        const ValueKey('inline-property-key-input-status'),
+      );
+      await tester.enterText(keyInput, 'stage');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('inline-property-stage')),
+        findsOneWidget,
+      );
+      final field = tester.widget<TextField>(
+        find.byKey(const ValueKey('note-markdown-editor')),
+      );
+      var yaml = parseNoteMarkdownMetadata(field.controller!.text).yaml as Map;
+      expect(yaml.containsKey('status'), isFalse);
+      expect(yaml['stage'], 'open');
+
+      // Visual showDatePicker on inline date field: pick 15 -> OK.
+      await tester.tap(find.byKey(const ValueKey('inline-property-date-due')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('15'));
+      await tester.pump();
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+
+      yaml = parseNoteMarkdownMetadata(field.controller!.text).yaml as Map;
+      final pickedDate = yaml['due'] as DateTime;
+      expect(pickedDate.toLocal().year, 2026);
+      expect(pickedDate.toLocal().month, 10);
+      expect(pickedDate.toLocal().day, 15);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'transforms [[canvas://...]] links in preview and routes varian-canvas:// clicks',
+    (tester) async {
+      final notes = _FakeWorkspaceNotesNotifier('account-a');
+      final openedCanvasIds = <String>[];
+
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1200, 800);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            workspaceNotesProvider.overrideWith((ref) => notes),
+            obsidianWorkspaceProvider.overrideWith(
+              (ref) =>
+                  ObsidianWorkspaceController()
+                    ..setViewMode(ObsidianViewMode.livePreview),
+            ),
+          ],
+          child: testApp(
+            NotesEditor(
+              noteId: 'note-1',
+              onOpenCanvasProject: openedCanvasIds.add,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await _completeOpen(
+        tester,
+        notes,
+        _note(markdown: 'Open [[canvas://proj-abc|System Map]]'),
+      );
+
+      final chip = find.byKey(
+        const ValueKey('canvas-link-preview-chip-proj-abc'),
+      );
+      expect(chip, findsOneWidget);
+      expect(find.text('Canvas: System Map'), findsOneWidget);
+
+      await tester.tap(chip);
+      await tester.pumpAndSettle();
+
+      expect(openedCanvasIds, ['proj-abc']);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    '/canvas slash command opens project picker and inserts canvas markdown link',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'ccs_local_projects_list': jsonEncode([
+          LocalProjectMetadata(
+            id: 'canvas-proj-1',
+            name: 'Roadmap Board',
+            createdAt: DateTime.utc(2026, 1, 1),
+            updatedAt: DateTime.utc(2026, 1, 2),
+          ).toJson(),
+        ]),
+      });
+
+      final notes = _FakeWorkspaceNotesNotifier('account-a');
+      await _openEditor(
+        tester,
+        notes,
+        initialViewMode: ObsidianViewMode.editing,
+      );
+      await _completeOpen(tester, notes, _note(markdown: ''));
+
+      final editor = find.byKey(const ValueKey('note-markdown-editor'));
+      await tester.enterText(editor, '/canvas');
+      await tester.pump();
+
+      final slashCanvas = find.byKey(
+        const ValueKey('slash-command-canvasLink'),
+      );
+      expect(slashCanvas, findsOneWidget);
+      await tester.tap(slashCanvas);
+      await tester.pumpAndSettle();
+
+      final projectRow = find.byKey(
+        const ValueKey('canvas-link-project-canvas-proj-1'),
+      );
+      expect(projectRow, findsOneWidget);
+      await tester.tap(projectRow);
+      await tester.pumpAndSettle();
+
+      final field = tester.widget<TextField>(editor);
+      expect(
+        field.controller!.text,
+        '[Canvas: Roadmap Board](varian-canvas://canvas-proj-1)',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'hovering wikilink preview chip shows debounced popover and disposes cleanly',
+    (tester) async {
+      final notes = _FakeWorkspaceNotesNotifier('account-a');
+      final target = _note(
+        id: 'target-9',
+        title: 'Target Spec',
+        markdown: '---\ntags: [spec]\n---\nClean excerpt from target note.',
+      );
+      final source = _note(
+        id: 'note-1',
+        markdown: 'Link to [[Target Spec]]<!--varian-note-id:target-9-->',
+      );
+      notes.state = notes.state.copyWith(notes: [source, target]);
+
+      await _openEditor(
+        tester,
+        notes,
+        initialViewMode: ObsidianViewMode.livePreview,
+      );
+      await _completeOpen(tester, notes, source);
+
+      final chip = find.byKey(const ValueKey('wikilink-preview-chip-target-9'));
+      expect(chip, findsOneWidget);
+
+      final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await gesture.addPointer(location: Offset.zero);
+      addTearDown(gesture.removePointer);
+      await gesture.moveTo(tester.getCenter(chip));
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(
+        find.byKey(const ValueKey('note-hover-preview-target-9')),
+        findsOneWidget,
+      );
+      expect(find.text('Clean excerpt from target note.'), findsOneWidget);
+
+      await gesture.moveTo(Offset.zero);
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('note-hover-preview-target-9')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Live Preview toggles exact task checkbox offset when preceded by attachment embed',
+    (tester) async {
+      const attachmentId = '123e4567-e89b-12d3-a456-426614174000';
+      final attachments = _FakeAttachmentRepository(
+        base64Decode(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+8k8AAAAASUVORK5CYII=',
+        ),
+        [_attachment(id: attachmentId)],
+      );
+      final notes = _FakeWorkspaceNotesNotifier('account-a');
+      const initialMarkdown = '![[attachment:$attachmentId]]\n- [ ] Check me';
+      await _openEditor(
+        tester,
+        notes,
+        attachmentRepository: attachments,
+        initialViewMode: ObsidianViewMode.livePreview,
+      );
+      await _completeOpen(tester, notes, _note(markdown: initialMarkdown));
+
+      await tester.tap(find.byIcon(shadcn.LucideIcons.square));
+      await tester.pump();
+
+      final livePreview = tester.widget<ObsidianLivePreviewEditor>(
+        find.byType(ObsidianLivePreviewEditor),
+      );
+      expect(
+        livePreview.markdownController.text,
+        '![[attachment:$attachmentId]]\n- [x] Check me',
+      );
+
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pumpAndSettle();
+      expect(
+        notes.saved.last.markdownContent,
+        '![[attachment:$attachmentId]]\n- [x] Check me',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

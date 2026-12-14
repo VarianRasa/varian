@@ -22,6 +22,7 @@ import 'package:varian/features/canvas/utils/color_swatch_utils.dart';
 import 'package:varian/features/canvas/utils/frame_presets.dart';
 import 'package:varian/features/media/media_size_presets.dart';
 import 'package:varian/features/media/universal_media_classifier.dart';
+import 'package:varian/features/notes/domain/notes_canvas_bridge.dart';
 
 /// Miro-style floating context settings bar anchored above a selected canvas
 /// object. Adapts its primary controls to each tool/node type and always
@@ -43,6 +44,8 @@ class CanvasObjectContextToolbar extends StatelessWidget {
   final VoidCallback? onEditUrl;
   final VoidCallback? onExportDocument;
   final VoidCallback? onDocumentPageSettings;
+  final VoidCallback? onOpenLinkedNote;
+  final VoidCallback? onSendToNote;
   final VoidCallback? onUploadUniversalFile;
   final ValueChanged<String>? onSubmitUniversalUrl;
   final VoidCallback? onToggleMediaViewMode;
@@ -73,6 +76,8 @@ class CanvasObjectContextToolbar extends StatelessWidget {
     this.onEditUrl,
     this.onExportDocument,
     this.onDocumentPageSettings,
+    this.onOpenLinkedNote,
+    this.onSendToNote,
     this.onUploadUniversalFile,
     this.onSubmitUniversalUrl,
     this.onToggleMediaViewMode,
@@ -129,6 +134,9 @@ class CanvasObjectContextToolbar extends StatelessWidget {
       ...typeControls,
     ];
 
+    final linkedNoteId = node.payload is DocumentPayload
+        ? NotesCanvasBridge.extractLinkedNoteIdFromNode(node)
+        : null;
     return Material(
       color: Colors.transparent,
       child: Container(
@@ -232,6 +240,26 @@ class CanvasObjectContextToolbar extends StatelessWidget {
                 ],
                 _divider(tokens),
               ],
+              if ((node.locked || readOnly) &&
+                  linkedNoteId != null &&
+                  onOpenLinkedNote != null) ...[
+                _pillAction(
+                  tokens,
+                  key: const ValueKey('context-bar-document-open-note'),
+                  icon: LucideIcons.bookOpen,
+                  label: 'Open in Notes Vault',
+                  onTap: onOpenLinkedNote!,
+                ),
+                _divider(tokens),
+              ],
+              if (!readOnly && onSendToNote != null)
+                UiIconButton(
+                  key: const ValueKey('canvas-send-selection-to-note'),
+                  icon: LucideIcons.squarePen,
+                  tooltip: 'Send Selection to Note',
+                  size: UiButtonSize.sm,
+                  onPressed: onSendToNote,
+                ),
               if (canComment)
                 UiIconButton(
                   key: const ValueKey('context-bar-comment'),
@@ -2441,6 +2469,7 @@ class CanvasObjectContextToolbar extends StatelessWidget {
     }
 
     if (payload is DocumentPayload) {
+      final linkedNoteId = NotesCanvasBridge.extractLinkedNoteIdFromNode(node);
       return [
         _pillAction(
           tokens,
@@ -2448,6 +2477,16 @@ class CanvasObjectContextToolbar extends StatelessWidget {
           label: 'Edit Doc',
           onTap: onPrimaryEdit,
         ),
+        if (linkedNoteId != null && onOpenLinkedNote != null) ...[
+          const SizedBox(width: 4),
+          _pillAction(
+            tokens,
+            key: const ValueKey('context-bar-document-open-note'),
+            icon: LucideIcons.bookOpen,
+            label: 'Open in Notes Vault',
+            onTap: onOpenLinkedNote!,
+          ),
+        ],
         const SizedBox(width: 4),
         UiIconButton(
           key: const ValueKey('context-bar-document-export-pdf'),

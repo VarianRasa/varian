@@ -362,6 +362,8 @@ class WorkspaceNotesNotifier extends StateNotifier<WorkspaceNotesState> {
   int _accountGeneration = 0;
   int _loadGeneration = 0;
   final Map<String, int> _saveGenerations = {};
+  final Set<String> _hydratedNoteIds = {};
+  Future<void>? _hydrationInFlight;
 
   Future<WorkspaceNote?> syncCrdtEdit({
     required WorkspaceNote note,
@@ -560,6 +562,8 @@ class WorkspaceNotesNotifier extends StateNotifier<WorkspaceNotesState> {
     _generation++;
     _accountGeneration++;
     _saveGenerations.clear();
+    _hydratedNoteIds.clear();
+    _hydrationInFlight = null;
     state = WorkspaceNotesState(accountId: accountId);
     _offlineService?.sync.accountChanged();
     if (accountId != null) {
@@ -602,6 +606,7 @@ class WorkspaceNotesNotifier extends StateNotifier<WorkspaceNotesState> {
     }
     final loadGeneration = ++_loadGeneration;
     final generation = ++_generation;
+    _hydratedNoteIds.clear();
     state = state.copyWith(loading: true, clearError: true);
     try {
       var notes = await repository.list(expectedAccountId: accountId);
@@ -805,6 +810,66 @@ class WorkspaceNotesNotifier extends StateNotifier<WorkspaceNotesState> {
     }
   }
 
+  Future<bool> permanentlyDeleteNote(WorkspaceNote note) async {
+    final repository = _repository;
+    final accountId = state.accountId;
+    if (repository == null ||
+        accountId == null ||
+        note.deletedAt == null ||
+        (note.projectId == null && note.ownerUserId != accountId) ||
+        !_isAuthenticated(accountId)) {
+      return false;
+    }
+    final generation = _generation;
+    try {
+      await repository.deletePermanently(note, expectedAccountId: accountId);
+      if (!_isCurrent(accountId, generation)) return false;
+      state = state.copyWith(
+        trashNotes: state.trashNotes
+            .where((item) => item.id != note.id)
+            .toList(growable: false),
+        clearTrashError: true,
+      );
+      return true;
+    } catch (error) {
+      if (_isCurrent(accountId, generation)) {
+        state = state.copyWith(trashError: error);
+      }
+      return false;
+    }
+  }
+
+  Future<bool> emptyTrash() async {
+    final repository = _repository;
+    final accountId = state.accountId;
+    if (repository == null ||
+        accountId == null ||
+        !_isAuthenticated(accountId)) {
+      return false;
+    }
+    final generation = _generation;
+    state = state.copyWith(trashLoading: true, clearTrashError: true);
+    try {
+      await repository.emptyTrash(expectedAccountId: accountId);
+      if (!_isCurrent(accountId, generation)) return false;
+      final remaining = await repository.listTrash(
+        expectedAccountId: accountId,
+      );
+      if (!_isCurrent(accountId, generation)) return false;
+      state = state.copyWith(
+        trashNotes: remaining,
+        trashLoading: false,
+        clearTrashError: true,
+      );
+      return true;
+    } catch (error) {
+      if (_isCurrent(accountId, generation)) {
+        state = state.copyWith(trashLoading: false, trashError: error);
+      }
+      return false;
+    }
+  }
+
   Future<List<WorkspaceNoteVersion>> listNoteVersions(String noteId) async {
     final repository = _repository;
     final accountId = state.accountId;
@@ -900,6 +965,7 @@ class WorkspaceNotesNotifier extends StateNotifier<WorkspaceNotesState> {
     String accountId,
     int generation, {
     String title = 'Untitled Note',
+    String? folderId,
   }) async {
     final offline = _offlineService;
     final key = await offline?.keyForAccount(accountId);
@@ -912,6 +978,7 @@ class WorkspaceNotesNotifier extends StateNotifier<WorkspaceNotesState> {
       id: noteId,
       ownerUserId: accountId,
       createdBy: accountId,
+      folderId: folderId,
       title: title.trim().isEmpty ? 'Untitled Note' : title.trim(),
       markdownContent: '',
       createdAt: now,
@@ -927,7 +994,7 @@ class WorkspaceNotesNotifier extends StateNotifier<WorkspaceNotesState> {
         'opId': '$noteId:mutation:1',
         'ownerUserId': accountId,
         'projectId': null,
-        'folderId': null,
+        'folderId': folderId,
         'title': note.title,
         'markdownContent': note.markdownContent,
       },
@@ -952,6 +1019,7 @@ class WorkspaceNotesNotifier extends StateNotifier<WorkspaceNotesState> {
   Future<WorkspaceNote?> createNote({
     String title = 'Untitled Note',
     String? projectId,
+    String? folderId,
   }) async {
     final repository = _repository;
     final accountId = state.accountId;
@@ -971,6 +1039,7 @@ class WorkspaceNotesNotifier extends StateNotifier<WorkspaceNotesState> {
       final note = await repository.create(
         title: normalizedTitle,
         projectId: projectId,
+        folderId: folderId,
         expectedAccountId: accountId,
       );
       if (!_isCurrent(accountId, generation)) return null;
@@ -984,6 +1053,7 @@ class WorkspaceNotesNotifier extends StateNotifier<WorkspaceNotesState> {
             accountId,
             generation,
             title: normalizedTitle,
+            folderId: folderId,
           );
           if (queued != null) return queued;
         } catch (_) {
@@ -1268,6 +1338,73 @@ class WorkspaceNotesNotifier extends StateNotifier<WorkspaceNotesState> {
       }
       return null;
     }
+  }
+
+  /// Hydrates full note bodies for summary notes in cloud mode so Vault
+  /// Search, Graph, and Export have full tags, links, and body text.
+  Future<void> hydrateAllNoteBodies({Iterable<String>? noteIds}) async {
+    var repository = _repository;
+    final initialAccountId = state.accountId;
+    if (_localOnly ||
+        repository == null ||
+        initialAccountId == null ||
+        !_isAuthenticated(initialAccountId)) {
+      return;
+    }
+    final initialGeneration = _generation;
+    if (_hydrationInFlight != null) {
+      await _hydrationInFlight;
+      if (!_isCurrent(initialAccountId, initialGeneration)) return;
+      repository = _repository;
+      final currentAccountId = state.accountId;
+      if (_localOnly ||
+          repository == null ||
+          currentAccountId == null ||
+          currentAccountId != initialAccountId ||
+          !_isAuthenticated(currentAccountId)) {
+        return;
+      }
+    }
+    final targetSet = noteIds?.toSet();
+    final missingIds = [
+      for (final note in state.notes)
+        if (note.deletedAt == null &&
+            !note.hasMarkdownContent &&
+            !_hydratedNoteIds.contains(note.id) &&
+            (targetSet == null || targetSet.contains(note.id)))
+          note.id,
+    ];
+    if (missingIds.isEmpty) return;
+    final generation = _generation;
+    final accountId = initialAccountId;
+    final future = () async {
+      try {
+        final hydrated = await repository!.listBodiesByIds(
+          missingIds,
+          expectedAccountId: accountId,
+        );
+        if (!_isCurrent(accountId, generation)) return;
+        _hydratedNoteIds.addAll(missingIds);
+        if (hydrated.isEmpty) return;
+        final byId = {for (final item in hydrated) item.id: item};
+        final nextNotes = [
+          for (final existing in state.notes)
+            if (byId[existing.id] case final fetched?
+                when !existing.hasMarkdownContent &&
+                    fetched.revision >= existing.revision)
+              fetched
+            else
+              existing,
+        ];
+        state = state.copyWith(notes: nextNotes);
+      } catch (_) {
+        // Keep summary notes intact if hydration fails transiently.
+      } finally {
+        _hydrationInFlight = null;
+      }
+    }();
+    _hydrationInFlight = future;
+    await future;
   }
 
   void _clearCurrentLoad(String accountId, int loadGeneration) {

@@ -9,6 +9,7 @@ import 'package:varian/data/local/local_storage_service.dart';
 import 'package:varian/features/auth/state/auth_provider.dart';
 import 'package:varian/data/remote/supabase_service.dart';
 import 'package:varian/features/canvas/state/autosave_controller.dart';
+import 'package:varian/features/notes/data/local_notes_vault_repository.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
 
 enum OpenDocumentTabType { canvas, note }
@@ -82,6 +83,13 @@ class ActiveDocumentTabController {
     return client?.auth.currentSession?.user ?? client?.auth.currentUser;
   }
 
+  String? _accountIdFor(User? user, {required bool localOnly}) {
+    if (localOnly) {
+      return localNotesAccountIdForUser(user);
+    }
+    return user != null && !user.isAnonymous ? user.id : null;
+  }
+
   Future<void> select(OpenDocumentTab tab) async {
     if (tab.isCanvas) {
       await _ref.read(openDocumentTabsProvider.notifier).openTab(tab);
@@ -89,9 +97,9 @@ class ActiveDocumentTabController {
       return;
     }
 
-    final user = _authenticatedUser;
-    final accountId = user?.id;
-    if (user == null || user.isAnonymous || accountId == null) {
+    final localOnly = _ref.read(notesLocalOnlyModeProvider);
+    final accountId = _accountIdFor(_authenticatedUser, localOnly: localOnly);
+    if (accountId == null) {
       throw StateError('Sign in to access private notes.');
     }
     if (tab.ownerAccountId != accountId && tab.noteProjectId == null) {
@@ -106,8 +114,11 @@ class ActiveDocumentTabController {
       noteProjectId: tab.noteProjectId,
     );
     await _ref.read(openNoteTabsProvider.notifier).openTab(accountScopedTab);
-    final currentUser = _authenticatedUser;
-    if (currentUser?.id != accountId || currentUser?.isAnonymous != false) {
+    final currentAccountId = _accountIdFor(
+      _authenticatedUser,
+      localOnly: localOnly,
+    );
+    if (currentAccountId != accountId) {
       throw StateError('The signed-in account changed during this action.');
     }
     _ref.read(activeDocumentTabProvider.notifier).state = accountScopedTab;
@@ -138,53 +149,84 @@ List<OpenDocumentTab> openDocumentTabsFor(WidgetRef ref) {
 final openNoteTabsProvider =
     StateNotifierProvider<OpenNoteTabsNotifier, List<OpenDocumentTab>>((ref) {
       final client = ref.watch(supabaseClientProvider);
-      final notifier = OpenNoteTabsNotifier(client);
+      final localOnly = ref.watch(notesLocalOnlyModeProvider);
+      User? resolveUser() => client != null
+          ? (client.auth.currentSession?.user ?? client.auth.currentUser)
+          : ref.read(authUserProvider).asData?.value;
+      final notifier = OpenNoteTabsNotifier(
+        client,
+        localOnly: localOnly,
+        userProvider: resolveUser,
+      );
+      void handleUserChange(User? user) {
+        final nextAccountId = localOnly
+            ? localNotesAccountIdForUser(user)
+            : (user == null || user.isAnonymous ? null : user.id);
+        final active = ref.read(activeDocumentTabProvider);
+        if (active?.isNote == true && active!.ownerAccountId != nextAccountId) {
+          ref.read(activeDocumentTabProvider.notifier).state = null;
+        }
+        unawaited(notifier.setAccount(nextAccountId));
+      }
+
       final subscription = client?.auth.onAuthStateChange.listen(
-        (change) {
-          final user = change.session?.user;
-          final nextAccountId = user == null || user.isAnonymous
-              ? null
-              : user.id;
-          final active = ref.read(activeDocumentTabProvider);
-          if (active?.isNote == true &&
-              active!.ownerAccountId != nextAccountId) {
-            ref.read(activeDocumentTabProvider.notifier).state = null;
-          }
-          unawaited(notifier.setAccount(nextAccountId));
-        },
+        (change) => handleUserChange(change.session?.user),
         // Retryable auth transport failures do not mean the signed-in account
         // changed. Keep note tabs scoped to the current session until auth emits
         // an actual state transition.
         onError: (Object _, StackTrace _) {},
       );
+      if (client == null) {
+        ref.listen(authUserProvider, (_, next) {
+          if (next.hasValue) handleUserChange(next.valueOrNull);
+        });
+      }
       ref.onDispose(() => subscription?.cancel());
       return notifier;
     });
 
 class OpenNoteTabsNotifier extends StateNotifier<List<OpenDocumentTab>> {
-  OpenNoteTabsNotifier(this._client) : super(const []) {
-    final user = _client?.auth.currentUser;
-    if (user != null && !user.isAnonymous) {
-      unawaited(setAccount(user.id));
+  OpenNoteTabsNotifier(
+    this._client, {
+    this.localOnly = false,
+    this.userProvider,
+  }) : super(const []) {
+    final user = _currentUser;
+    final initialAccountId = localOnly
+        ? localNotesAccountIdForUser(user)
+        : (user != null && !user.isAnonymous ? user.id : null);
+    if (initialAccountId != null) {
+      unawaited(setAccount(initialAccountId));
     }
   }
 
   final SupabaseClient? _client;
+  final bool localOnly;
+  final User? Function()? userProvider;
   Future<void> _writeQueue = Future<void>.value();
   String? _accountId;
   int _generation = 0;
   static const _keyPrefix = 'ccs_open_note_tabs_';
 
+  User? get _currentUser =>
+      userProvider?.call() ??
+      _client?.auth.currentSession?.user ??
+      _client?.auth.currentUser;
+
+  bool _matchesAccount(String? accountId) {
+    if (accountId == null || accountId.isEmpty) return false;
+    final user = _currentUser;
+    if (localOnly) {
+      return localNotesAccountIdForUser(user) == accountId;
+    }
+    return user?.id == accountId && user?.isAnonymous == false;
+  }
+
   Future<void> setAccount(String? accountId) async {
     final normalized = accountId?.trim();
-    final authenticatedUser = _client?.auth.currentUser;
-    final nextAccountId =
-        normalized == null ||
-            normalized.isEmpty ||
-            authenticatedUser?.id != normalized ||
-            authenticatedUser?.isAnonymous != false
-        ? null
-        : normalized;
+    final nextAccountId = normalized != null && _matchesAccount(normalized)
+        ? normalized
+        : null;
     if (_accountId == nextAccountId) return;
     final generation = ++_generation;
     _accountId = nextAccountId;
@@ -227,8 +269,7 @@ class OpenNoteTabsNotifier extends StateNotifier<List<OpenDocumentTab>> {
     final accountId = _accountId;
     if (accountId == null ||
         tab.ownerAccountId != accountId ||
-        _client?.auth.currentUser?.id != accountId ||
-        _client?.auth.currentUser?.isAnonymous != false) {
+        !_matchesAccount(accountId)) {
       throw StateError('Sign in to access private notes.');
     }
     final index = state.indexWhere((item) => item.documentId == tab.documentId);
@@ -266,8 +307,7 @@ class OpenNoteTabsNotifier extends StateNotifier<List<OpenDocumentTab>> {
   }
 
   Future<void> closeDeletedNote(String noteId, String ownerAccountId) async {
-    if (_accountId != ownerAccountId ||
-        _client?.auth.currentUser?.id != ownerAccountId) {
+    if (_accountId != ownerAccountId || !_matchesAccount(ownerAccountId)) {
       return;
     }
     final next = state
@@ -288,16 +328,14 @@ class OpenNoteTabsNotifier extends StateNotifier<List<OpenDocumentTab>> {
     );
     final previous = _writeQueue;
     final next = previous.then((_) async {
-      if (!mounted ||
-          _accountId != accountId ||
-          _client?.auth.currentUser?.id != accountId) {
+      if (!mounted || _accountId != accountId || !_matchesAccount(accountId)) {
         return;
       }
       try {
         final prefs = await SharedPreferences.getInstance();
         if (!mounted ||
             _accountId != accountId ||
-            _client?.auth.currentUser?.id != accountId) {
+            !_matchesAccount(accountId)) {
           return;
         }
         await prefs.setString('$_keyPrefix$accountId', serialized);

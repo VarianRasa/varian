@@ -9,7 +9,6 @@ import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/auth/state/auth_provider.dart';
 import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
 import 'package:varian/features/notes/data/local_notes_vault_repository.dart';
-import 'package:varian/features/notes/presentation/notes_editor.dart';
 import 'package:varian/features/notes/presentation/notes_workspace_screen.dart';
 import 'package:varian/features/notes/state/workspace_notes_provider.dart';
 
@@ -197,12 +196,6 @@ class _NotesRouteScreenState extends ConsumerState<NotesRouteScreen> {
             padding: AppResponsive.pagePadding(context),
             child: _checking
                 ? const Center(child: UiLoadingState())
-                : _available
-                ? NotesEditor(
-                    key: ValueKey('notes-editor-${widget.noteId}'),
-                    noteId: widget.noteId,
-                    anchorFragment: widget.anchorFragment,
-                  )
                 : const Center(
                     child: Text('This Note is unavailable for this account.'),
                   ),

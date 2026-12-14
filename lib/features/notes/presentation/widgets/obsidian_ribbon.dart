@@ -93,7 +93,7 @@ class ObsidianRibbon extends StatelessWidget {
           UiIconButton(
             key: const ValueKey('obsidian-quick-switcher-btn'),
             tooltip: 'Quick switcher (Ctrl+O)',
-            icon: shadcn.LucideIcons.search,
+            icon: shadcn.LucideIcons.compass,
             size: UiButtonSize.lg,
             onPressed: onQuickSwitcher,
           ),

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:varian/features/collaboration/domain/crdt_primitives.dart';
 import 'package:varian/features/notes/data/notes_canvas_repository.dart';
 import 'package:varian/features/notes/domain/notes_canvas_board.dart';
 import 'package:varian/features/notes/domain/notes_canvas_document.dart';
@@ -164,17 +165,26 @@ class LocalNotesCanvasRepository implements NotesCanvasRepository {
     final board = store.boards[boardId];
     if (board == null) throw const NotesCanvasUnavailableException();
     final ops = store.operations.putIfAbsent(boardId, () => []);
-    final nextSequence =
-        (ops.isEmpty ? board.snapshotServerSequence : ops.last.serverSequence) +
-        1;
+    final currentSequence = ops.isEmpty
+        ? board.snapshotServerSequence
+        : ops.last.serverSequence;
+    final existing = ops
+        .where((record) => record.operation.opId == operation.opId)
+        .firstOrNull;
+    if (existing != null) {
+      return existing.serverSequence;
+    }
+    final document = NotesCanvasDocument.fromSnapshot(board.crdtSnapshot);
+    if (document.applyRemoteOperation(operation) != CrdtApplyStatus.applied) {
+      return currentSequence;
+    }
+    final nextSequence = currentSequence + 1;
     ops.add(
       NotesCanvasOperationRecord(
         serverSequence: nextSequence,
         operation: operation,
       ),
     );
-    final document = NotesCanvasDocument.fromSnapshot(board.crdtSnapshot);
-    document.applyRemoteOperation(operation);
     store.boards[boardId] = NotesCanvasBoard(
       id: board.id,
       ownerUserId: board.ownerUserId,
@@ -185,6 +195,66 @@ class LocalNotesCanvasRepository implements NotesCanvasRepository {
       crdtSnapshot: Map.unmodifiable(document.snapshotState()),
       versionVector: document.versionVector,
       revision: board.revision + 1,
+      snapshotServerSequence: nextSequence,
+      createdAt: board.createdAt,
+      updatedAt: DateTime.now().toUtc(),
+    );
+    await _writeStore(accountId, store);
+    return nextSequence;
+  });
+
+  @override
+  Future<int> appendOperations({
+    required String boardId,
+    required List<NotesCanvasOperation> operations,
+    required String expectedAccountId,
+  }) => _synchronized(() async {
+    final accountId = _requireAccount(expectedAccountId);
+    if (operations.isEmpty) return 0;
+    for (final operation in operations) {
+      operation.validate();
+      if (operation.boardId != boardId) {
+        throw const FormatException('Canvas operation targets another board.');
+      }
+    }
+    final store = await _readStore(accountId);
+    final board = store.boards[boardId];
+    if (board == null) throw const NotesCanvasUnavailableException();
+    final ops = store.operations.putIfAbsent(boardId, () => []);
+    var nextSequence = ops.isEmpty
+        ? board.snapshotServerSequence
+        : ops.last.serverSequence;
+    final document = NotesCanvasDocument.fromSnapshot(board.crdtSnapshot);
+    var appliedCount = 0;
+    for (final operation in operations) {
+      if (ops.any((record) => record.operation.opId == operation.opId)) {
+        continue;
+      }
+      if (document.applyRemoteOperation(operation) != CrdtApplyStatus.applied) {
+        continue;
+      }
+      nextSequence += 1;
+      appliedCount += 1;
+      ops.add(
+        NotesCanvasOperationRecord(
+          serverSequence: nextSequence,
+          operation: operation,
+        ),
+      );
+    }
+    if (appliedCount == 0) {
+      return nextSequence;
+    }
+    store.boards[boardId] = NotesCanvasBoard(
+      id: board.id,
+      ownerUserId: board.ownerUserId,
+      createdBy: board.createdBy,
+      projectId: board.projectId,
+      title: board.title,
+      state: document.boardState,
+      crdtSnapshot: Map.unmodifiable(document.snapshotState()),
+      versionVector: document.versionVector,
+      revision: board.revision + appliedCount,
       snapshotServerSequence: nextSequence,
       createdAt: board.createdAt,
       updatedAt: DateTime.now().toUtc(),
@@ -245,6 +315,39 @@ class LocalNotesCanvasRepository implements NotesCanvasRepository {
       versionVector: document.versionVector,
       revision: board.revision + 1,
       snapshotServerSequence: throughServerSequence,
+      createdAt: board.createdAt,
+      updatedAt: DateTime.now().toUtc(),
+    );
+    store.boards[boardId] = updated;
+    await _writeStore(accountId, store);
+    return updated;
+  });
+
+  @override
+  Future<NotesCanvasBoard> renameBoard({
+    required String boardId,
+    required String title,
+    required String expectedAccountId,
+  }) => _synchronized(() async {
+    final accountId = _requireAccount(expectedAccountId);
+    final trimmed = title.trim();
+    if (trimmed.isEmpty || trimmed.length > 120) {
+      throw const FormatException('Notes Canvas board input is invalid.');
+    }
+    final store = await _readStore(accountId);
+    final board = store.boards[boardId];
+    if (board == null) throw const NotesCanvasUnavailableException();
+    final updated = NotesCanvasBoard(
+      id: board.id,
+      ownerUserId: board.ownerUserId,
+      createdBy: board.createdBy,
+      projectId: board.projectId,
+      title: trimmed,
+      state: board.state,
+      crdtSnapshot: board.crdtSnapshot,
+      versionVector: board.versionVector,
+      revision: board.revision + 1,
+      snapshotServerSequence: board.snapshotServerSequence,
       createdAt: board.createdAt,
       updatedAt: DateTime.now().toUtc(),
     );

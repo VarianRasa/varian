@@ -2296,4 +2296,82 @@ void main() {
       expect(requests, hasLength(2));
     },
   );
+
+  test(
+    'emptyTrash caches project permission checks and continues past missing rows',
+    () async {
+      var permissionChecks = 0;
+      final deletedIds = <String>[];
+      final client = SupabaseClient(
+        'https://example.supabase.co',
+        'test-publishable-key',
+        httpClient: MockClient((request) async {
+          if (request.url.path.endsWith('/rpc/can_edit_project')) {
+            permissionChecks++;
+            return _response(true, request);
+          }
+          if (request.method == 'GET' &&
+              request.url.path.endsWith('/workspace_notes')) {
+            return _response([
+              {
+                'id': 'p1-first',
+                'owner_user_id': 'owner-b',
+                'created_by': 'owner-b',
+                'project_id': 'proj-1',
+                'title': 'First project trash',
+                'created_at': '2026-10-11T00:00:00Z',
+                'updated_at': '2026-10-11T00:00:00Z',
+                'deleted_at': '2026-10-12T00:00:00Z',
+              },
+              {
+                'id': 'p1-missing',
+                'owner_user_id': 'owner-b',
+                'created_by': 'owner-b',
+                'project_id': 'proj-1',
+                'title': 'Already purged row',
+                'created_at': '2026-10-11T00:00:00Z',
+                'updated_at': '2026-10-11T00:00:00Z',
+                'deleted_at': '2026-10-12T00:00:00Z',
+              },
+              {
+                'id': 'p1-second',
+                'owner_user_id': 'owner-b',
+                'created_by': 'owner-b',
+                'project_id': 'proj-1',
+                'title': 'Second project trash',
+                'created_at': '2026-10-11T00:00:00Z',
+                'updated_at': '2026-10-11T00:00:00Z',
+                'deleted_at': '2026-10-12T00:00:00Z',
+              },
+            ], request);
+          }
+          if (request.method == 'DELETE' &&
+              request.url.path.endsWith('/workspace_notes')) {
+            final idFilter = request.url.queryParameters['id'] ?? '';
+            final id = idFilter.startsWith('eq.')
+                ? idFilter.substring(3)
+                : idFilter;
+            if (id == 'p1-missing') {
+              return _noRows(request);
+            }
+            deletedIds.add(id);
+            return _response({'id': id}, request);
+          }
+          throw StateError(
+            'Unexpected ${request.method} request: ${request.url}',
+          );
+        }),
+      );
+      addTearDown(client.dispose);
+      await _authenticate(client);
+
+      final removed = await WorkspaceNoteRepository(
+        client,
+      ).emptyTrash(expectedAccountId: 'owner-a');
+
+      expect(permissionChecks, 1);
+      expect(deletedIds, ['p1-first', 'p1-second']);
+      expect(removed, 2);
+    },
+  );
 }

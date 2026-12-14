@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -902,6 +903,75 @@ void main() {
       await store.close();
     }
   });
+
+  testWidgets(
+    'quick-entry pills navigate to Notes Vault, Daily Note, Graph, and Canvas',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final store = DurableProjectStore(
+        database: ProjectDurableDatabase(NativeDatabase.memory()),
+      );
+      final router = GoRouter(
+        initialLocation: '/library',
+        routes: [
+          GoRoute(path: '/library', builder: (_, _) => const HomeScreen()),
+          GoRoute(
+            path: '/notes',
+            builder: (_, state) => Scaffold(
+              body: Text(
+                state.uri.queryParameters['daily'] == '1'
+                    ? 'DailyNoteRoute'
+                    : 'NotesVaultRoute',
+              ),
+            ),
+          ),
+          GoRoute(
+            path: '/notes/graph',
+            builder: (_, _) => const Scaffold(body: Text('NotesGraphRoute')),
+          ),
+          GoRoute(
+            path: '/notes/canvas',
+            builder: (_, _) => const Scaffold(body: Text('NotesCanvasRoute')),
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+
+      try {
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [durableProjectStoreProvider.overrideWithValue(store)],
+            child: MaterialApp.router(
+              theme: AppTheme.darkTheme,
+              routerConfig: router,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        Future<void> verifyPill(String key, String expectedText) async {
+          await tester.tap(find.byKey(ValueKey(key)));
+          await tester.pumpAndSettle();
+          expect(find.text(expectedText), findsOneWidget);
+          router.go('/library');
+          await tester.pumpAndSettle();
+        }
+
+        await verifyPill('home-quick-notes-vault', 'NotesVaultRoute');
+        await verifyPill('home-quick-daily-note', 'DailyNoteRoute');
+        await verifyPill('home-quick-notes-graph', 'NotesGraphRoute');
+        await verifyPill('home-quick-notes-canvas', 'NotesCanvasRoute');
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await store.close();
+      }
+    },
+  );
 }
 
 class _FailedHomeProjectsNotifier extends HomeProjectsNotifier {

@@ -50,6 +50,7 @@ import 'features/notes/data/local_notes_vault_repository.dart';
 import 'features/notes/presentation/notes_route_screen.dart';
 import 'features/notes/presentation/notes_workspace_screen.dart';
 import 'features/notes/presentation/notes_graph_screen.dart';
+import 'features/notes/presentation/notes_library_screen.dart';
 import 'features/notes/presentation/notes_trash_screen.dart';
 import 'features/notes/presentation/notes_templates_screen.dart';
 import 'features/notes/presentation/notes_canvas_screen.dart';
@@ -367,13 +368,25 @@ final _router = GoRouter(
       path: '/notes/graph',
       redirect: (context, state) =>
           _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
-      builder: (context, state) => const NotesGraphScreen(),
+      builder: (context, state) => NotesGraphScreen(
+        initialFocusNoteId: state.uri.queryParameters['focus'],
+        initialDepth: int.tryParse(state.uri.queryParameters['depth'] ?? ''),
+      ),
     ),
     GoRoute(
       path: '/notes',
       redirect: (context, state) =>
           _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
-      builder: (context, state) => const NotesWorkspaceScreen(),
+      builder: (context, state) => NotesWorkspaceScreen(
+        initialSearchQuery: state.uri.queryParameters['q'],
+        openDailyNoteOnStart: state.uri.queryParameters['daily'] == '1',
+      ),
+    ),
+    GoRoute(
+      path: '/notes/library',
+      redirect: (context, state) =>
+          _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
+      builder: (context, state) => const NotesLibraryScreen(),
     ),
     GoRoute(
       path: '/notes/:noteId',

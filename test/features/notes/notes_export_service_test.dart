@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:archive/archive.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/features/notes/data/notes_export_service.dart';
+import 'package:varian/features/notes/domain/note_archive_manifest.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
 import 'package:varian/features/notes/domain/workspace_note_folder.dart';
 
@@ -77,5 +78,37 @@ void main() {
       () => NotesExportService().exportZip([], folders),
       throwsArgumentError,
     );
+  });
+
+  test('exports >100 notes across multiple valid ZIP batches', () {
+    final manyNotes = [
+      for (var i = 0; i < 205; i++)
+        WorkspaceNote(
+          id: '10000000-0000-4000-8000-${(i + 1).toString().padLeft(12, '0')}',
+          ownerUserId: 'private-user-id',
+          title: 'Note ${i + 1}',
+          markdownContent: 'Body ${i + 1}',
+          createdAt: DateTime.utc(2026),
+          updatedAt: DateTime.utc(2026),
+        ),
+    ];
+
+    final batches = NotesExportService().exportZipBatches(manyNotes, folders);
+    expect(batches, hasLength(3));
+
+    final exportedIds = <String>{};
+    for (final (idx, bytes) in batches.indexed) {
+      final archive = ZipDecoder().decodeBytes(bytes);
+      final manifestFile = archive.files.firstWhere(
+        (file) => file.name == 'manifest.json',
+      );
+      final manifest = NoteArchiveManifest.parse(manifestFile.content);
+      final expectedCount = idx < 2 ? 100 : 5;
+      expect(manifest.notes, hasLength(expectedCount));
+      for (final entry in manifest.notes) {
+        exportedIds.add(entry.sourceId);
+      }
+    }
+    expect(exportedIds, hasLength(205));
   });
 }

@@ -61,15 +61,16 @@ String? toggleWorkspaceTaskCheckbox(String markdown, int markerStart) {
   );
 }
 
-String renderWorkspaceTaskCheckboxes(String markdown) {
+String renderWorkspaceTaskCheckboxes(String markdown, {int baseOffset = 0}) {
   final tasks = parseWorkspaceTaskCheckboxes(markdown);
   var rendered = markdown;
   for (final task in tasks.reversed) {
     final icon = task.checked ? '☑' : '☐';
+    final docOffset = baseOffset + task.markerStart;
     rendered = rendered.replaceRange(
       task.markerStart,
       task.markerStart + 3,
-      '[$icon](varian-task://toggle/${task.markerStart})',
+      '[$icon](varian-task://toggle/$docOffset)',
     );
   }
   return rendered;

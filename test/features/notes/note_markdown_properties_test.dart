@@ -211,4 +211,36 @@ void main() {
       expect(metadata.body, 'Body');
     });
   });
+
+  group('renameNoteMarkdownProperty', () {
+    test('renames key while preserving other keys and body', () {
+      const source = '---\nstatus: "Draft"\npriority: 2\n---\nBody';
+      final updated = renameNoteMarkdownProperty(
+        source,
+        oldKey: 'status',
+        newKey: 'stage',
+        type: NotePropertyType.text,
+        value: 'Review',
+      );
+      final yaml = parseNoteMarkdownMetadata(updated).yaml as Map;
+      expect(yaml.containsKey('status'), isFalse);
+      expect(yaml['stage'], 'Review');
+      expect(yaml['priority'], 2);
+      expect(parseNoteMarkdownMetadata(updated).body, 'Body');
+    });
+
+    test('rejects renaming onto an existing property key', () {
+      const source = '---\nstatus: "Draft"\npriority: 2\n---\nBody';
+      expect(
+        () => renameNoteMarkdownProperty(
+          source,
+          oldKey: 'status',
+          newKey: 'priority',
+          type: NotePropertyType.text,
+          value: 'Review',
+        ),
+        throwsArgumentError,
+      );
+    });
+  });
 }

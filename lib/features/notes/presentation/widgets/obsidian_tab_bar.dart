@@ -6,10 +6,18 @@ import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
 import 'package:varian/features/notes/state/obsidian_workspace_state.dart';
 
+class ObsidianTabItem {
+  const ObsidianTabItem({required this.tabId, this.note, this.isDirty = false});
+
+  final String tabId;
+  final WorkspaceNote? note;
+  final bool isDirty;
+}
+
 class ObsidianTabBar extends StatelessWidget {
   const ObsidianTabBar({
-    required this.openTabs,
-    required this.activeNoteId,
+    required this.tabItems,
+    required this.activeTabId,
     required this.rightSidebarOpen,
     required this.showLeftSidebarButton,
     required this.onToggleLeftSidebar,
@@ -22,8 +30,8 @@ class ObsidianTabBar extends StatelessWidget {
     super.key,
   });
 
-  final List<WorkspaceNote> openTabs;
-  final String? activeNoteId;
+  final List<ObsidianTabItem> tabItems;
+  final String? activeTabId;
   final bool rightSidebarOpen;
   final bool showLeftSidebarButton;
   final VoidCallback onToggleLeftSidebar;
@@ -37,6 +45,8 @@ class ObsidianTabBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
+    final seenNoteIds = <String>{};
+    var seenEmpty = false;
     return Container(
       key: const ValueKey('obsidian-tab-bar'),
       height: 44,
@@ -71,12 +81,28 @@ class ObsidianTabBar extends StatelessWidget {
             child: ListView(
               scrollDirection: Axis.horizontal,
               children: [
-                for (final note in openTabs)
-                  _TabChip(
-                    note: note,
-                    active: note.id == activeNoteId,
-                    onTap: () => onSelectTab(note.id),
-                    onClose: () => onCloseTab(note.id),
+                for (final item in tabItems)
+                  Builder(
+                    builder: (_) {
+                      final note = item.note;
+                      final String keySuffix;
+                      if (note == null) {
+                        keySuffix = !seenEmpty ? 'empty' : item.tabId;
+                        seenEmpty = true;
+                      } else if (seenNoteIds.add(note.id)) {
+                        keySuffix = note.id;
+                      } else {
+                        keySuffix = item.tabId;
+                      }
+                      return _TabChip(
+                        note: note,
+                        keySuffix: keySuffix,
+                        active: item.tabId == activeTabId,
+                        isDirty: item.isDirty,
+                        onTap: () => onSelectTab(item.tabId),
+                        onClose: () => onCloseTab(item.tabId),
+                      );
+                    },
                   ),
                 Center(
                   child: UiIconButton(
@@ -107,27 +133,35 @@ class ObsidianTabBar extends StatelessWidget {
 class _TabChip extends StatelessWidget {
   const _TabChip({
     required this.note,
+    required this.keySuffix,
     required this.active,
+    required this.isDirty,
     required this.onTap,
     required this.onClose,
   });
 
-  final WorkspaceNote note;
+  final WorkspaceNote? note;
+  final String keySuffix;
   final bool active;
+  final bool isDirty;
   final VoidCallback onTap;
   final VoidCallback onClose;
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
+    final label = note?.title ?? 'New tab';
     return Material(
       color: active ? tokens.canvas : Colors.transparent,
       child: InkWell(
-        key: ValueKey('obsidian-tab-${note.id}'),
+        key: ValueKey('obsidian-tab-$keySuffix'),
         onTap: onTap,
         child: Container(
-          constraints: const BoxConstraints(minWidth: 110, maxWidth: 200),
-          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+          constraints: const BoxConstraints(minWidth: 108, maxWidth: 200),
+          padding: const EdgeInsets.only(
+            left: AppSpacing.sm,
+            right: AppSpacing.xs,
+          ),
           decoration: BoxDecoration(
             border: Border(
               right: BorderSide(
@@ -144,14 +178,16 @@ class _TabChip extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
-                shadcn.LucideIcons.fileText,
+                note == null
+                    ? shadcn.LucideIcons.compass
+                    : shadcn.LucideIcons.fileText,
                 size: 13,
                 color: active ? tokens.text : tokens.textMuted,
               ),
               const SizedBox(width: AppSpacing.xs),
               Flexible(
                 child: Text(
-                  note.title,
+                  label,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: Theme.of(context).textTheme.labelMedium?.copyWith(
@@ -160,20 +196,38 @@ class _TabChip extends StatelessWidget {
                   ),
                 ),
               ),
-              const SizedBox(width: AppSpacing.xs),
-              InkWell(
-                key: ValueKey('obsidian-close-tab-${note.id}'),
-                onTap: onClose,
-                borderRadius: BorderRadius.circular(4),
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    minWidth: AppControlSize.minimumHitTarget,
-                    minHeight: AppControlSize.minimumHitTarget,
+              if (isDirty) ...[
+                const SizedBox(width: AppSpacing.xs),
+                Tooltip(
+                  message: 'Unsaved changes',
+                  child: Container(
+                    key: ValueKey('obsidian-tab-dirty-$keySuffix'),
+                    width: 6,
+                    height: 6,
+                    decoration: BoxDecoration(
+                      color: tokens.accent,
+                      shape: BoxShape.circle,
+                    ),
                   ),
-                  child: Icon(
-                    shadcn.LucideIcons.x,
-                    size: 12,
-                    color: tokens.textMuted,
+                ),
+              ],
+              const SizedBox(width: 2),
+              Tooltip(
+                message: 'Close tab',
+                child: InkWell(
+                  key: ValueKey('obsidian-close-tab-$keySuffix'),
+                  onTap: onClose,
+                  borderRadius: BorderRadius.circular(AppRadius.control),
+                  child: SizedBox(
+                    width: 24,
+                    height: 24,
+                    child: Center(
+                      child: Icon(
+                        shadcn.LucideIcons.x,
+                        size: 12,
+                        color: tokens.textMuted,
+                      ),
+                    ),
                   ),
                 ),
               ),
@@ -218,9 +272,12 @@ class ObsidianPaneSubheader extends StatelessWidget {
     final tokens = context.appTokens;
     final narrow = AppResponsive.isNarrow(context);
     final isReading = viewMode == ObsidianViewMode.reading;
+    final buttonSize = narrow ? UiButtonSize.sm : UiButtonSize.md;
     return Container(
       height: 44,
-      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+      padding: EdgeInsets.symmetric(
+        horizontal: narrow ? AppSpacing.xs : AppSpacing.sm,
+      ),
       decoration: BoxDecoration(
         color: tokens.canvas,
         border: Border(
@@ -232,21 +289,21 @@ class ObsidianPaneSubheader extends StatelessWidget {
       ),
       child: Row(
         children: [
-          if (!narrow) ...[
-            UiIconButton(
-              key: const ValueKey('obsidian-history-back'),
-              tooltip: 'Navigate back',
-              icon: shadcn.LucideIcons.arrowLeft,
-              onPressed: canGoBack ? onGoBack : null,
-            ),
-            UiIconButton(
-              key: const ValueKey('obsidian-history-forward'),
-              tooltip: 'Navigate forward',
-              icon: shadcn.LucideIcons.arrowRight,
-              onPressed: canGoForward ? onGoForward : null,
-            ),
-            const SizedBox(width: AppSpacing.xs),
-          ],
+          UiIconButton(
+            key: const ValueKey('obsidian-history-back'),
+            tooltip: 'Navigate back',
+            icon: shadcn.LucideIcons.arrowLeft,
+            size: buttonSize,
+            onPressed: canGoBack ? onGoBack : null,
+          ),
+          UiIconButton(
+            key: const ValueKey('obsidian-history-forward'),
+            tooltip: 'Navigate forward',
+            icon: shadcn.LucideIcons.arrowRight,
+            size: buttonSize,
+            onPressed: canGoForward ? onGoForward : null,
+          ),
+          const SizedBox(width: AppSpacing.xs),
           Expanded(
             child: Text(
               breadcrumb,
@@ -270,6 +327,7 @@ class ObsidianPaneSubheader extends StatelessWidget {
               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
               child: Text(
                 'Unsaved',
+                key: const ValueKey('obsidian-unsaved-indicator'),
                 style: Theme.of(
                   context,
                 ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
@@ -283,38 +341,43 @@ class ObsidianPaneSubheader extends StatelessWidget {
             icon: isReading
                 ? shadcn.LucideIcons.pencil
                 : shadcn.LucideIcons.bookOpen,
+            size: buttonSize,
             selected: isReading,
             onPressed: onToggleReadingMode,
           ),
-          if (!narrow) ...[
-            UiMenuButton<ObsidianViewMode>(
-              key: const ValueKey('obsidian-view-mode-menu'),
-              tooltip: 'Editor layout mode',
-              icon: shadcn.LucideIcons.columns2,
-              items: [
-                UiMenuAction(
-                  value: ObsidianViewMode.editing,
-                  label: 'Editing (Single pane)',
-                  icon: shadcn.LucideIcons.pencil,
-                  enabled: viewMode != ObsidianViewMode.editing,
-                ),
-                UiMenuAction(
-                  value: ObsidianViewMode.reading,
-                  label: 'Reading view',
-                  icon: shadcn.LucideIcons.bookOpen,
-                  enabled: viewMode != ObsidianViewMode.reading,
-                ),
-                UiMenuAction(
-                  value: ObsidianViewMode.split,
-                  label: 'Split Source & Preview',
-                  icon: shadcn.LucideIcons.columns2,
-                  enabled: viewMode != ObsidianViewMode.split,
-                ),
-              ],
-              onSelected: onSelectViewMode,
-            ),
-            ...trailingActions,
-          ],
+          UiMenuButton<ObsidianViewMode>(
+            key: const ValueKey('obsidian-view-mode-menu'),
+            tooltip: 'Editor layout mode',
+            icon: shadcn.LucideIcons.columns2,
+            items: [
+              UiMenuAction(
+                value: ObsidianViewMode.livePreview,
+                label: 'Live Preview',
+                icon: shadcn.LucideIcons.sparkles,
+                enabled: viewMode != ObsidianViewMode.livePreview,
+              ),
+              UiMenuAction(
+                value: ObsidianViewMode.editing,
+                label: 'Source (Editing)',
+                icon: shadcn.LucideIcons.pencil,
+                enabled: viewMode != ObsidianViewMode.editing,
+              ),
+              UiMenuAction(
+                value: ObsidianViewMode.reading,
+                label: 'Reading view',
+                icon: shadcn.LucideIcons.bookOpen,
+                enabled: viewMode != ObsidianViewMode.reading,
+              ),
+              UiMenuAction(
+                value: ObsidianViewMode.split,
+                label: 'Split Source & Preview',
+                icon: shadcn.LucideIcons.columns2,
+                enabled: viewMode != ObsidianViewMode.split,
+              ),
+            ],
+            onSelected: onSelectViewMode,
+          ),
+          if (!narrow) ...trailingActions,
         ],
       ),
     );

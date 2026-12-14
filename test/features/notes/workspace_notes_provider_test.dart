@@ -1185,4 +1185,250 @@ void main() {
     );
     expect(notifier.state.renamingNoteIds, isEmpty);
   });
+
+  test(
+    'hydrateAllNoteBodies hydrates unhydrated summaries once and merges matching revisions',
+    () async {
+      final client = SupabaseClient(
+        'https://example.supabase.co',
+        'test-publishable-key',
+        httpClient: MockClient((request) async => _response([], request)),
+      );
+      addTearDown(client.dispose);
+      await _authenticate(client, 'owner-a');
+      final repo = _FakeBodyAndTrashRepository(
+        client,
+        summaryNotes: [
+          WorkspaceNote(
+            id: 'n1',
+            ownerUserId: 'owner-a',
+            title: 'Summary 1',
+            markdownContent: '',
+            createdAt: DateTime.utc(2026),
+            updatedAt: DateTime.utc(2026),
+            revision: 2,
+          ),
+          WorkspaceNote(
+            id: 'n2',
+            ownerUserId: 'owner-a',
+            title: 'Already loaded',
+            markdownContent: 'Loaded body',
+            createdAt: DateTime.utc(2026),
+            updatedAt: DateTime.utc(2026),
+            revision: 1,
+          ),
+        ],
+        hydratedBodies: [
+          WorkspaceNote(
+            id: 'n1',
+            ownerUserId: 'owner-a',
+            title: 'Summary 1',
+            markdownContent: '# Hydrated\n#tag',
+            createdAt: DateTime.utc(2026),
+            updatedAt: DateTime.utc(2026),
+            revision: 2,
+          ),
+        ],
+      );
+      final notifier = WorkspaceNotesNotifier(client, repo);
+      addTearDown(notifier.dispose);
+      await notifier.load();
+
+      await notifier.hydrateAllNoteBodies();
+      expect(repo.requestedBodyIdBatches, [
+        ['n1'],
+      ]);
+      expect(
+        notifier.state.notes.firstWhere((n) => n.id == 'n1').markdownContent,
+        '# Hydrated\n#tag',
+      );
+      expect(
+        notifier.state.notes.firstWhere((n) => n.id == 'n1').hasMarkdownContent,
+        isTrue,
+      );
+
+      // Second call skips already hydrated notes.
+      await notifier.hydrateAllNoteBodies();
+      expect(repo.requestedBodyIdBatches, hasLength(1));
+    },
+  );
+
+  test(
+    'concurrent hydrateAllNoteBodies aborts cleanly if account changes while waiting',
+    () async {
+      final firstBatchCompleter = Completer<List<WorkspaceNote>>();
+      final client = SupabaseClient(
+        'https://example.supabase.co',
+        'test-publishable-key',
+        httpClient: MockClient((request) async => _response([], request)),
+      );
+      addTearDown(client.dispose);
+      await _authenticate(client, 'owner-a');
+      final repo = _FakeBodyAndTrashRepository(
+        client,
+        summaryNotes: [
+          WorkspaceNote(
+            id: 'n1',
+            ownerUserId: 'owner-a',
+            title: 'Summary 1',
+            markdownContent: '',
+            createdAt: DateTime.utc(2026),
+            updatedAt: DateTime.utc(2026),
+          ),
+          WorkspaceNote(
+            id: 'n2',
+            ownerUserId: 'owner-a',
+            title: 'Summary 2',
+            markdownContent: '',
+            createdAt: DateTime.utc(2026),
+            updatedAt: DateTime.utc(2026),
+          ),
+        ],
+        listBodiesCompleter: firstBatchCompleter,
+      );
+      final notifier = WorkspaceNotesNotifier(client, repo);
+      addTearDown(notifier.dispose);
+      await notifier.load();
+
+      final firstCall = notifier.hydrateAllNoteBodies(noteIds: ['n1']);
+      await Future<void>.delayed(Duration.zero);
+      final secondCall = notifier.hydrateAllNoteBodies(noteIds: ['n2']);
+
+      // Account switches while second caller is awaiting the first hydration.
+      await _authenticate(client, 'owner-b');
+      notifier.refreshAccount();
+      firstBatchCompleter.complete([]);
+      await Future.wait([firstCall, secondCall]);
+
+      expect(repo.requestedBodyIdBatches, [
+        ['n1'],
+      ]);
+      expect(repo.requestedBodyAccountIds, ['owner-a']);
+    },
+  );
+
+  test('permanentlyDeleteNote and emptyTrash honor owner/scope rules', () async {
+    final client = SupabaseClient(
+      'https://example.supabase.co',
+      'test-publishable-key',
+      httpClient: MockClient((request) async => _response([], request)),
+    );
+    addTearDown(client.dispose);
+    await _authenticate(client, 'owner-a');
+    final ownedTrashed = WorkspaceNote(
+      id: 't1',
+      ownerUserId: 'owner-a',
+      title: 'Owned trash',
+      markdownContent: '',
+      createdAt: DateTime.utc(2026),
+      updatedAt: DateTime.utc(2026),
+      deletedAt: DateTime.utc(2026, 2),
+    );
+    final foreignPrivateTrashed = WorkspaceNote(
+      id: 't2',
+      ownerUserId: 'owner-b',
+      title: 'Foreign private',
+      markdownContent: '',
+      createdAt: DateTime.utc(2026),
+      updatedAt: DateTime.utc(2026),
+      deletedAt: DateTime.utc(2026, 2),
+    );
+    final secondOwnedTrashed = WorkspaceNote(
+      id: 't3',
+      ownerUserId: 'owner-a',
+      title: 'Second trash',
+      markdownContent: '',
+      createdAt: DateTime.utc(2026),
+      updatedAt: DateTime.utc(2026),
+      deletedAt: DateTime.utc(2026, 2),
+    );
+    final repo = _FakeBodyAndTrashRepository(
+      client,
+      trashNotes: [ownedTrashed, secondOwnedTrashed],
+    );
+    final notifier = WorkspaceNotesNotifier(client, repo);
+    addTearDown(notifier.dispose);
+    await notifier.loadTrash();
+
+    // Rejects deleting another owner's private note without hitting repository.
+    expect(
+      await notifier.permanentlyDeleteNote(foreignPrivateTrashed),
+      isFalse,
+    );
+    expect(repo.deletedPermanentIds, isEmpty);
+
+    // Removes owned trashed note permanently.
+    expect(await notifier.permanentlyDeleteNote(ownedTrashed), isTrue);
+    expect(repo.deletedPermanentIds, ['t1']);
+    expect(notifier.state.trashNotes.map((n) => n.id), ['t3']);
+
+    // Empty trash clears remaining owned trashed notes.
+    expect(await notifier.emptyTrash(), isTrue);
+    expect(repo.emptiedTrashAccounts, ['owner-a']);
+    expect(notifier.state.trashNotes, isEmpty);
+  });
+}
+
+class _FakeBodyAndTrashRepository extends WorkspaceNoteRepository {
+  _FakeBodyAndTrashRepository(
+    super.client, {
+    this.summaryNotes = const [],
+    this.hydratedBodies = const [],
+    this.listBodiesCompleter,
+    List<WorkspaceNote> trashNotes = const [],
+  }) : _trashNotes = List<WorkspaceNote>.from(trashNotes);
+
+  final List<WorkspaceNote> summaryNotes;
+  final List<WorkspaceNote> hydratedBodies;
+  final Completer<List<WorkspaceNote>>? listBodiesCompleter;
+  final List<WorkspaceNote> _trashNotes;
+  final List<List<String>> requestedBodyIdBatches = [];
+  final List<String?> requestedBodyAccountIds = [];
+  final List<String> deletedPermanentIds = [];
+  final List<String> emptiedTrashAccounts = [];
+
+  @override
+  Future<List<WorkspaceNote>> list({String? expectedAccountId}) async =>
+      summaryNotes;
+
+  @override
+  Future<List<WorkspaceNote>> renameLegacyUntitledNotes({
+    String? expectedAccountId,
+  }) async => const [];
+
+  @override
+  Future<List<WorkspaceNote>> listTrash({String? expectedAccountId}) async =>
+      List<WorkspaceNote>.unmodifiable(_trashNotes);
+
+  @override
+  Future<List<WorkspaceNote>> listBodiesByIds(
+    List<String> noteIds, {
+    String? expectedAccountId,
+  }) async {
+    requestedBodyIdBatches.add(noteIds);
+    requestedBodyAccountIds.add(expectedAccountId);
+    if (listBodiesCompleter != null && !listBodiesCompleter!.isCompleted) {
+      return listBodiesCompleter!.future;
+    }
+    return hydratedBodies
+        .where((note) => noteIds.contains(note.id))
+        .toList(growable: false);
+  }
+
+  @override
+  Future<void> deletePermanently(
+    WorkspaceNote note, {
+    required String expectedAccountId,
+  }) async {
+    deletedPermanentIds.add(note.id);
+    _trashNotes.removeWhere((item) => item.id == note.id);
+  }
+
+  @override
+  Future<int> emptyTrash({required String expectedAccountId}) async {
+    emptiedTrashAccounts.add(expectedAccountId);
+    final removed = _trashNotes.length;
+    _trashNotes.clear();
+    return removed;
+  }
 }

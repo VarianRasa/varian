@@ -267,7 +267,16 @@ import 'package:varian/features/canvas/presentation/widgets/layers_panel.dart';
 import 'package:varian/features/auth/presentation/auth_screen.dart';
 import 'package:varian/features/auth/state/auth_provider.dart';
 import 'package:varian/features/notes/data/local_notes_vault_repository.dart';
+import 'package:varian/features/notes/data/workspace_note_repository.dart'
+    show WorkspaceNoteSaveSuccess;
+import 'package:varian/features/notes/domain/note_bookmark.dart';
+import 'package:varian/features/notes/domain/note_markdown_metadata.dart';
+import 'package:varian/features/notes/domain/notes_canvas_bridge.dart';
+import 'package:varian/features/notes/domain/workspace_note.dart';
+import 'package:varian/features/notes/domain/workspace_note_folder.dart';
+import 'package:varian/features/notes/presentation/widgets/note_hover_preview.dart';
 import 'package:varian/features/notes/state/workspace_notes_provider.dart';
+import 'workspace_notes_dialogs.dart';
 import 'package:varian/features/onboarding/state/onboarding_provider.dart';
 import 'package:varian/features/canvas/presentation/widgets/panel_visibility_toggle.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_toolbar_editor_dock.dart';
@@ -640,6 +649,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   final TextEditingController _workspaceProjectSearchController =
       TextEditingController();
   String _workspaceProjectQuery = '';
+  final TextEditingController _workspaceNoteSearchController =
+      TextEditingController();
+  String _workspaceNoteQuery = '';
+  String? _workspaceNoteFolderFilterId;
+  bool _workspaceNotePinnedOnly = false;
+  bool _showEmbeddedWorkspaceAuth = false;
   late final TransientMediaSourceResolver _mediaSourceResolver;
   late final PortableAssetCollector _portableAssetCollector;
   late final CanvasImageCache _imageCache;
@@ -3509,6 +3524,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       ),
                     ),
                   ),
+                  if (_showEmbeddedWorkspaceAuth && !signedIn)
+                    UiIconButton(
+                      key: const ValueKey('workspace-auth-back'),
+                      tooltip: 'Back to Notes',
+                      onPressed: () =>
+                          setState(() => _showEmbeddedWorkspaceAuth = false),
+                      icon: LucideIcons.arrowLeft,
+                      iconSize: 18,
+                    ),
                   if (signedIn) const WorkspaceHelpButton(),
                   if (signedIn)
                     UiIconButton(
@@ -3531,7 +3555,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             ),
           ),
           Divider(height: 1, color: tokens.panelBorder),
-          if (!signedIn)
+          if (!signedIn && (!notesLocalOnly || _showEmbeddedWorkspaceAuth))
             Expanded(
               child: AuthScreen(
                 embedded: true,
@@ -3540,13 +3564,80 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     unawaited(
                       ref.read(homeProjectsProvider.notifier).loadProjects(),
                     );
-                    setState(() {});
+                    setState(() => _showEmbeddedWorkspaceAuth = false);
                   }
                 },
-                onClose: () => _closeWorkspacePanel(context),
+                onClose: () {
+                  if (_showEmbeddedWorkspaceAuth) {
+                    setState(() => _showEmbeddedWorkspaceAuth = false);
+                  } else {
+                    _closeWorkspacePanel(context);
+                  }
+                },
               ),
             )
-          else ...[
+          else if (!signedIn) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.md,
+                AppSpacing.sm,
+                AppSpacing.md,
+                AppSpacing.sm,
+              ),
+              child: Container(
+                key: const ValueKey('workspace-guest-vault-banner'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.sm,
+                  vertical: AppSpacing.xs,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.panel,
+                  borderRadius: BorderRadius.circular(tokens.controlRadius),
+                  border: Border.all(
+                    color: tokens.panelBorder,
+                    width: AppBorder.thin,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      LucideIcons.hardDrive,
+                      size: 14,
+                      color: tokens.textMuted,
+                    ),
+                    const SizedBox(width: AppSpacing.xs),
+                    Expanded(
+                      child: Text(
+                        'Local guest vault · Sign in for cloud',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: tokens.textMuted,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.xs),
+                    UiButton(
+                      key: const ValueKey('workspace-sign-in-action'),
+                      variant: UiButtonVariant.ghost,
+                      size: UiButtonSize.xs,
+                      onPressed: () =>
+                          setState(() => _showEmbeddedWorkspaceAuth = true),
+                      child: const Text('Sign in'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Divider(height: 1, color: tokens.panelBorder),
+            ..._buildWorkspaceNotesSection(
+              context,
+              notes: notes,
+              notesLocalOnly: notesLocalOnly,
+              notesCloudReady: notesCloudReady,
+              tokens: tokens,
+            ),
+          ] else ...[
             SizedBox(
               height: 44,
               child: Padding(
@@ -3780,195 +3871,1113 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             ),
             Expanded(flex: 2, child: _buildWorkspaceCanvasList(context)),
             Divider(height: 1, color: tokens.panelBorder),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.md,
-                AppSpacing.sm,
-                AppSpacing.md,
-                AppSpacing.xs,
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Notes',
-                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  if (notesLocalOnly)
-                    Tooltip(
-                      message: notes.accountId == localNotesGuestAccountId
-                          ? 'Local Notes Vault · Saved on this device (Guest)'
-                          : 'Local Notes Vault · Saved on this device for this account',
-                      child: const Icon(LucideIcons.hardDrive, size: 16),
-                    )
-                  else if (notes.accountId == null)
-                    const Tooltip(
-                      message: 'Private Notes require a signed-in account.',
-                      child: Icon(LucideIcons.cloud, size: 16),
-                    )
-                  else if (notes.error != null)
-                    Tooltip(
-                      message: workspaceNotesFailureMessage(
-                        notes.error,
-                        accountId: notes.accountId,
-                        cloudReady: notesCloudReady,
-                      ),
-                      child: const Icon(LucideIcons.cloud, size: 16),
-                    )
-                  else if (notes.loading)
-                    const Tooltip(
-                      message: 'Loading private Notes from cloud.',
-                      child: Icon(LucideIcons.cloud, size: 16),
-                    )
-                  else
-                    const Tooltip(
-                      message: 'Private Notes are stored in cloud.',
-                      child: Icon(LucideIcons.cloud, size: 16),
-                    ),
-                  UiIconButton(
-                    key: const ValueKey('workspace-notes-open-vault'),
-                    tooltip: 'Open Notes Vault',
-                    onPressed: () => GoRouter.maybeOf(context)?.push('/notes'),
-                    icon: LucideIcons.bookOpen,
-                    iconSize: 18,
-                  ),
-                  UiIconButton(
-                    key: const ValueKey('workspace-notes-create'),
-                    tooltip: 'Create Note',
-                    onPressed: () => unawaited(_createBlankNote(context)),
-                    icon: LucideIcons.plus,
-                    iconSize: 18,
-                  ),
-                  UiIconButton(
-                    key: const ValueKey('workspace-notes-refresh'),
-                    tooltip: 'Refresh Notes',
-                    onPressed: () => unawaited(
-                      ref.read(workspaceNotesProvider.notifier).load(),
-                    ),
-                    icon: LucideIcons.refreshCw,
-                    iconSize: 18,
-                  ),
-                ],
+            ..._buildWorkspaceNotesSection(
+              context,
+              notes: notes,
+              notesLocalOnly: notesLocalOnly,
+              notesCloudReady: notesCloudReady,
+              tokens: tokens,
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _buildWorkspaceNotesSection(
+    BuildContext context, {
+    required WorkspaceNotesState notes,
+    required bool notesLocalOnly,
+    required bool notesCloudReady,
+    required AppTokens tokens,
+  }) {
+    final accountId = notes.accountId;
+    final canQueryNoteMeta =
+        accountId != null && (notesLocalOnly || notesCloudReady);
+    final foldersAsync = canQueryNoteMeta
+        ? ref.watch(workspaceNoteFoldersProvider(accountId))
+        : const AsyncData<List<WorkspaceNoteFolder>>([]);
+    final scopedFoldersAsync = canQueryNoteMeta
+        ? ref.watch(
+            workspaceScopedNoteFoldersProvider((accountId, widget.projectId)),
+          )
+        : const AsyncData<List<WorkspaceNoteFolder>>([]);
+    final pinnedNotesAsync = canQueryNoteMeta
+        ? ref.watch(workspacePinnedNotesProvider(accountId))
+        : const AsyncData<List<WorkspaceNote>>([]);
+    final bookmarksAsync = canQueryNoteMeta
+        ? ref.watch(workspaceBookmarksProvider(accountId))
+        : const AsyncData<List<WorkspaceNoteBookmark>>([]);
+
+    final folderById = <String, WorkspaceNoteFolder>{};
+    for (final folder
+        in foldersAsync.valueOrNull ?? const <WorkspaceNoteFolder>[]) {
+      folderById[folder.id] = folder;
+    }
+    for (final folder
+        in scopedFoldersAsync.valueOrNull ?? const <WorkspaceNoteFolder>[]) {
+      folderById[folder.id] = folder;
+    }
+    final folders = folderById.values.toList()
+      ..sort((a, b) {
+        final order = a.sortOrder.compareTo(b.sortOrder);
+        return order != 0
+            ? order
+            : a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      });
+
+    final pinnedNoteIds = <String>{
+      for (final pinned
+          in pinnedNotesAsync.valueOrNull ?? const <WorkspaceNote>[])
+        pinned.id,
+      for (final bookmark
+          in bookmarksAsync.valueOrNull ?? const <WorkspaceNoteBookmark>[])
+        if (bookmark.noteId != null && bookmark.noteId!.isNotEmpty)
+          bookmark.noteId!,
+    };
+
+    final activeFolderId =
+        _workspaceNoteFolderFilterId != null &&
+            folderById.containsKey(_workspaceNoteFolderFilterId)
+        ? _workspaceNoteFolderFilterId
+        : null;
+    final activeFolder = activeFolderId == null
+        ? null
+        : folderById[activeFolderId];
+    final canMutateCanvas = _canMutateCanvas && !_stackiInspectBlocksMutation;
+
+    final needle = _workspaceNoteQuery.trim().toLowerCase();
+    final tagNeedle = needle.startsWith('#') ? needle.substring(1) : needle;
+    final activeNotes = notes.notes
+        .where((note) => note.deletedAt == null)
+        .toList(growable: false);
+    final filteredEntries =
+        <({WorkspaceNote note, NoteMarkdownMetadata metadata})>[];
+    for (final note in activeNotes) {
+      if (activeFolderId != null && note.folderId != activeFolderId) continue;
+      if (_workspaceNotePinnedOnly && !pinnedNoteIds.contains(note.id)) {
+        continue;
+      }
+      final metadata = parseNoteMarkdownMetadata(note.markdownContent);
+      if (needle.isNotEmpty) {
+        final matchesTitle = note.title.toLowerCase().contains(needle);
+        final matchesBody = note.markdownContent.toLowerCase().contains(needle);
+        final matchesTags =
+            tagNeedle.isNotEmpty &&
+            metadata.tags.any((tag) => tag.toLowerCase().contains(tagNeedle));
+        if (!matchesTitle && !matchesBody && !matchesTags) continue;
+      }
+      filteredEntries.add((note: note, metadata: metadata));
+    }
+
+    return [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.md,
+          AppSpacing.sm,
+          AppSpacing.md,
+          AppSpacing.xs,
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                'Notes',
+                style: Theme.of(
+                  context,
+                ).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
               ),
             ),
-            Expanded(
-              flex: 2,
-              child: notes.loading
-                  ? const Center(
-                      child: UiProgressIndicator(
-                        semanticsLabel: 'Loading Notes',
+            if (notesLocalOnly)
+              Tooltip(
+                message: accountId == localNotesGuestAccountId
+                    ? 'Local Notes Vault · Saved on this device (Guest)'
+                    : 'Local Notes Vault · Saved on this device for this account',
+                child: const Icon(LucideIcons.hardDrive, size: 16),
+              )
+            else if (accountId == null)
+              const Tooltip(
+                message: 'Private Notes require a signed-in account.',
+                child: Icon(LucideIcons.cloud, size: 16),
+              )
+            else if (notes.error != null)
+              Tooltip(
+                message: workspaceNotesFailureMessage(
+                  notes.error,
+                  accountId: accountId,
+                  cloudReady: notesCloudReady,
+                ),
+                child: const Icon(LucideIcons.cloud, size: 16),
+              )
+            else if (notes.loading)
+              const Tooltip(
+                message: 'Loading private Notes from cloud.',
+                child: Icon(LucideIcons.cloud, size: 16),
+              )
+            else
+              const Tooltip(
+                message: 'Private Notes are stored in cloud.',
+                child: Icon(LucideIcons.cloud, size: 16),
+              ),
+            UiIconButton(
+              key: const ValueKey('workspace-notes-open-vault'),
+              tooltip: 'Open Notes Vault',
+              onPressed: () => GoRouter.maybeOf(context)?.push('/notes'),
+              icon: LucideIcons.bookOpen,
+              iconSize: 18,
+            ),
+            UiIconButton(
+              key: const ValueKey('workspace-notes-create'),
+              tooltip: 'Create Note',
+              onPressed: () => unawaited(_createBlankNote(context)),
+              icon: LucideIcons.plus,
+              iconSize: 18,
+            ),
+            UiIconButton(
+              key: const ValueKey('workspace-notes-refresh'),
+              tooltip: 'Refresh Notes',
+              onPressed: () =>
+                  unawaited(ref.read(workspaceNotesProvider.notifier).load()),
+              icon: LucideIcons.refreshCw,
+              iconSize: 18,
+            ),
+          ],
+        ),
+      ),
+      if (accountId != null) ...[
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+          child: UiTextField(
+            key: const ValueKey('workspace-notes-search'),
+            controller: _workspaceNoteSearchController,
+            hint: 'Search Notes',
+            prefix: const Icon(LucideIcons.search, size: 16),
+            clearable: true,
+            onChanged: (value) => setState(() => _workspaceNoteQuery = value),
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.md,
+            AppSpacing.xs,
+            AppSpacing.md,
+            AppSpacing.xs,
+          ),
+          child: Row(
+            children: [
+              Flexible(
+                child: UiMenuButton<String>(
+                  buttonKey: const ValueKey('workspace-notes-folder-filter'),
+                  tooltip: 'Filter notes by folder',
+                  trigger: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                      vertical: AppSpacing.xs,
+                    ),
+                    decoration: BoxDecoration(
+                      color: activeFolder != null
+                          ? tokens.accentSoft
+                          : tokens.panel,
+                      borderRadius: BorderRadius.circular(AppRadius.pill),
+                      border: Border.all(
+                        color: activeFolder != null
+                            ? tokens.accent.withValues(alpha: 0.45)
+                            : tokens.panelBorder,
+                        width: AppBorder.thin,
                       ),
-                    )
-                  : notes.accountId == null
-                  ? Center(
-                      child: Text(
-                        'Sign in to access private Notes.',
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          LucideIcons.folder,
+                          size: 13,
+                          color: activeFolder != null
+                              ? tokens.accent
+                              : tokens.textMuted,
+                        ),
+                        const SizedBox(width: AppSpacing.xs),
+                        Flexible(
+                          child: Text(
+                            activeFolder?.name ?? 'All folders',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.labelSmall
+                                ?.copyWith(
+                                  color: activeFolder != null
+                                      ? tokens.text
+                                      : tokens.textMuted,
+                                ),
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.xxs),
+                        Icon(
+                          LucideIcons.chevronDown,
+                          size: 13,
+                          color: tokens.textMuted,
+                        ),
+                      ],
+                    ),
+                  ),
+                  onSelected: (value) => setState(
+                    () => _workspaceNoteFolderFilterId = value.isEmpty
+                        ? null
+                        : value,
+                  ),
+                  items: [
+                    UiMenuAction<String>(
+                      value: '',
+                      label: 'All folders',
+                      icon: LucideIcons.folderOpen,
+                      selected: activeFolderId == null,
+                    ),
+                    for (final folder in folders)
+                      UiMenuAction<String>(
+                        value: folder.id,
+                        label: folder.name,
+                        icon: LucideIcons.folder,
+                        selected: activeFolderId == folder.id,
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              Tooltip(
+                message: _workspaceNotePinnedOnly
+                    ? 'Show all notes'
+                    : 'Filter pinned & bookmarked notes',
+                child: UiPressable(
+                  key: const ValueKey('workspace-notes-pinned-filter'),
+                  onTap: () => setState(
+                    () => _workspaceNotePinnedOnly = !_workspaceNotePinnedOnly,
+                  ),
+                  borderRadius: BorderRadius.circular(AppRadius.pill),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                      vertical: AppSpacing.xs,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _workspaceNotePinnedOnly
+                          ? tokens.accentSoft
+                          : tokens.panel,
+                      borderRadius: BorderRadius.circular(AppRadius.pill),
+                      border: Border.all(
+                        color: _workspaceNotePinnedOnly
+                            ? tokens.accent.withValues(alpha: 0.45)
+                            : tokens.panelBorder,
+                        width: AppBorder.thin,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          LucideIcons.bookmark,
+                          size: 13,
+                          color: _workspaceNotePinnedOnly
+                              ? tokens.accent
+                              : tokens.textMuted,
+                        ),
+                        const SizedBox(width: AppSpacing.xs),
+                        Text(
+                          'Pinned',
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                color: _workspaceNotePinnedOnly
+                                    ? tokens.text
+                                    : tokens.textMuted,
+                              ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+      Expanded(
+        flex: 2,
+        child: notes.loading
+            ? const Center(
+                child: UiProgressIndicator(semanticsLabel: 'Loading Notes'),
+              )
+            : accountId == null
+            ? Center(
+                child: Text(
+                  'Sign in to access private Notes.',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+                ),
+              )
+            : notes.error != null
+            ? Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(AppSpacing.md),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        LucideIcons.cloud,
+                        size: 20,
+                        color: tokens.textMuted,
+                      ),
+                      const SizedBox(height: AppSpacing.xs),
+                      Text(
+                        'Notes could not be loaded',
                         textAlign: TextAlign.center,
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
                           color: tokens.textMuted,
                         ),
                       ),
-                    )
-                  : notes.error != null
-                  ? Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(AppSpacing.md),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              LucideIcons.cloud,
-                              size: 20,
-                              color: tokens.textMuted,
-                            ),
-                            const SizedBox(height: AppSpacing.xs),
-                            Text(
-                              'Notes could not be loaded',
-                              textAlign: TextAlign.center,
-                              style: Theme.of(context).textTheme.bodySmall
-                                  ?.copyWith(color: tokens.textMuted),
-                            ),
-                            const SizedBox(height: AppSpacing.xs),
-                            Text(
-                              workspaceNotesFailureMessage(
-                                notes.error,
-                                accountId: notes.accountId,
-                                cloudReady: notesCloudReady,
-                              ),
-                              textAlign: TextAlign.center,
-                              style: Theme.of(context).textTheme.bodySmall
-                                  ?.copyWith(color: tokens.textMuted),
-                            ),
-                            const SizedBox(height: AppSpacing.xs),
-                            UiButton(
-                              key: const ValueKey('workspace-notes-retry'),
-                              onPressed: () => unawaited(
-                                ref
-                                    .read(workspaceNotesProvider.notifier)
-                                    .load(),
-                              ),
-                              variant: UiButtonVariant.ghost,
-                              prefix: const Icon(
-                                LucideIcons.refreshCw,
-                                size: 16,
-                              ),
-                              child: const Text('Retry Notes'),
-                            ),
-                          ],
+                      const SizedBox(height: AppSpacing.xs),
+                      Text(
+                        workspaceNotesFailureMessage(
+                          notes.error,
+                          accountId: accountId,
+                          cloudReady: notesCloudReady,
                         ),
-                      ),
-                    )
-                  : notes.notes.isEmpty
-                  ? Center(
-                      child: Text(
-                        'No Notes yet',
+                        textAlign: TextAlign.center,
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
                           color: tokens.textMuted,
                         ),
                       ),
-                    )
-                  : ListView.builder(
-                      itemCount: notes.notes.length,
-                      itemBuilder: (context, index) {
-                        final note = notes.notes[index];
-                        return AppInteractiveRow(
-                          key: ValueKey('workspace-note-${note.id}'),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppSpacing.md,
-                            vertical: AppSpacing.xs,
-                          ),
-                          onTap: () => unawaited(
-                            _selectTypedTab(
-                              context,
-                              OpenDocumentTab.note(note),
+                      const SizedBox(height: AppSpacing.xs),
+                      UiButton(
+                        key: const ValueKey('workspace-notes-retry'),
+                        onPressed: () => unawaited(
+                          ref.read(workspaceNotesProvider.notifier).load(),
+                        ),
+                        variant: UiButtonVariant.ghost,
+                        prefix: const Icon(LucideIcons.refreshCw, size: 16),
+                        child: const Text('Retry Notes'),
+                      ),
+                    ],
+                  ),
+                ),
+              )
+            : activeNotes.isEmpty
+            ? Center(
+                child: Text(
+                  'No Notes yet',
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+                ),
+              )
+            : filteredEntries.isEmpty
+            ? Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(AppSpacing.md),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'No Notes match the current filter',
+                        textAlign: TextAlign.center,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: tokens.textMuted,
+                        ),
+                      ),
+                      if (needle.isNotEmpty ||
+                          activeFolderId != null ||
+                          _workspaceNotePinnedOnly) ...[
+                        const SizedBox(height: AppSpacing.xs),
+                        UiButton(
+                          key: const ValueKey('workspace-notes-clear-filters'),
+                          variant: UiButtonVariant.ghost,
+                          size: UiButtonSize.xs,
+                          onPressed: () {
+                            _workspaceNoteSearchController.clear();
+                            setState(() {
+                              _workspaceNoteQuery = '';
+                              _workspaceNoteFolderFilterId = null;
+                              _workspaceNotePinnedOnly = false;
+                            });
+                          },
+                          child: const Text('Clear filters'),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              )
+            : ListView.builder(
+                itemCount: filteredEntries.length,
+                itemBuilder: (context, index) {
+                  final entry = filteredEntries[index];
+                  final note = entry.note;
+                  final tags = entry.metadata.tags.toList()..sort();
+                  final folder = note.folderId == null
+                      ? null
+                      : folderById[note.folderId!];
+                  final excerpt = buildNoteHoverPreviewExcerpt(
+                    note.markdownContent,
+                    maxChars: 84,
+                  );
+                  final isPinned = pinnedNoteIds.contains(note.id);
+                  final canRename =
+                      note.projectId != null || note.ownerUserId == accountId;
+                  final canDelete = note.ownerUserId == accountId;
+                  final menuItems = _workspaceNoteMenuItems(
+                    canMutateCanvas: canMutateCanvas,
+                    canRename: canRename,
+                    canDelete: canDelete,
+                  );
+
+                  return NoteHoverPreviewTrigger(
+                    note: note,
+                    child: AppInteractiveRow(
+                      key: ValueKey('workspace-note-${note.id}'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.md,
+                        vertical: AppSpacing.xs,
+                      ),
+                      onTap: () => unawaited(
+                        _openNoteFromWorkspaceDrawer(context, note),
+                      ),
+                      onSecondaryTapUp: (details) => unawaited(
+                        _showWorkspaceNoteContextMenu(
+                          context,
+                          note,
+                          details.globalPosition,
+                          items: menuItems,
+                        ),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Icon(
+                              LucideIcons.fileText,
+                              size: 16,
+                              color: tokens.textMuted,
                             ),
                           ),
-                          child: Row(
-                            children: [
-                              const Icon(LucideIcons.fileText, size: 18),
-                              const SizedBox(width: AppSpacing.sm),
-                              Expanded(
-                                child: Tooltip(
-                                  message: note.title,
-                                  child: Text(
-                                    note.title,
+                          const SizedBox(width: AppSpacing.sm),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Tooltip(
+                                        message: note.title,
+                                        child: Text(
+                                          note.title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                    ),
+                                    if (isPinned) ...[
+                                      const SizedBox(width: AppSpacing.xxs),
+                                      Icon(
+                                        LucideIcons.bookmark,
+                                        size: 12,
+                                        color: tokens.accent,
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                                if (folder != null || tags.isNotEmpty) ...[
+                                  const SizedBox(height: 2),
+                                  Wrap(
+                                    spacing: AppSpacing.xs,
+                                    runSpacing: 2,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [
+                                      if (folder != null)
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 5,
+                                            vertical: 1,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: tokens.panel,
+                                            borderRadius: BorderRadius.circular(
+                                              AppRadius.pill,
+                                            ),
+                                            border: Border.all(
+                                              color: tokens.panelBorder,
+                                              width: AppBorder.thin,
+                                            ),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                LucideIcons.folder,
+                                                size: 10,
+                                                color: tokens.textMuted,
+                                              ),
+                                              const SizedBox(width: 3),
+                                              Flexible(
+                                                child: Text(
+                                                  folder.name,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: Theme.of(context)
+                                                      .textTheme
+                                                      .labelSmall
+                                                      ?.copyWith(
+                                                        fontSize: AppTypography
+                                                            .compactMetadataSize,
+                                                        color: tokens.textMuted,
+                                                      ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      if (tags.isNotEmpty)
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 5,
+                                            vertical: 1,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: tokens.accentSoft,
+                                            borderRadius: BorderRadius.circular(
+                                              AppRadius.pill,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            tags.length == 1
+                                                ? '#${tags.first}'
+                                                : '#${tags.first} +${tags.length - 1}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .labelSmall
+                                                ?.copyWith(
+                                                  fontSize: AppTypography
+                                                      .compactMetadataSize,
+                                                  color: tokens.accent,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ],
+                                if (excerpt.isNotEmpty) ...[
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    excerpt,
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelSmall
+                                        ?.copyWith(
+                                          fontSize:
+                                              AppTypography.compactMetadataSize,
+                                          color: tokens.textMuted,
+                                        ),
                                   ),
-                                ),
-                              ),
-                            ],
+                                ],
+                              ],
+                            ),
                           ),
-                        );
-                      },
+                          const SizedBox(width: AppSpacing.xxs),
+                          UiIconButton(
+                            key: ValueKey('workspace-note-drop-${note.id}'),
+                            tooltip: 'Drop onto Canvas',
+                            icon: LucideIcons.layoutGrid,
+                            size: UiButtonSize.xs,
+                            iconSize: 14,
+                            onPressed: canMutateCanvas
+                                ? () => unawaited(
+                                    _dropNoteOntoCanvas(context, note),
+                                  )
+                                : null,
+                          ),
+                          UiMenuButton<String>(
+                            buttonKey: ValueKey(
+                              'workspace-note-actions-${note.id}',
+                            ),
+                            tooltip: 'Note actions',
+                            icon: LucideIcons.ellipsis,
+                            items: menuItems,
+                            onSelected: (action) => unawaited(
+                              _handleWorkspaceNoteAction(context, note, action),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-            ),
-          ],
-        ],
+                  );
+                },
+              ),
       ),
+    ];
+  }
+
+  List<UiMenuAction<String>> _workspaceNoteMenuItems({
+    required bool canMutateCanvas,
+    required bool canRename,
+    required bool canDelete,
+  }) => [
+    UiMenuAction(
+      value: 'drop_to_canvas',
+      label: 'Drop onto Canvas',
+      icon: LucideIcons.layoutGrid,
+      enabled: canMutateCanvas,
+    ),
+    const UiMenuAction(
+      value: 'open_in_notes',
+      label: 'Open in Notes',
+      icon: LucideIcons.bookOpen,
+    ),
+    const UiMenuAction(
+      value: 'copy_wikilink',
+      label: 'Copy [[Wikilink]]',
+      icon: LucideIcons.link2,
+    ),
+    UiMenuAction(
+      value: 'rename',
+      label: 'Rename',
+      icon: LucideIcons.pencil,
+      enabled: canRename,
+      separatorBefore: true,
+    ),
+    UiMenuAction(
+      value: 'delete',
+      label: 'Delete',
+      icon: LucideIcons.trash2,
+      destructive: true,
+      enabled: canDelete,
+      separatorBefore: true,
+    ),
+  ];
+
+  Future<void> _showWorkspaceNoteContextMenu(
+    BuildContext context,
+    WorkspaceNote note,
+    Offset position, {
+    required List<UiMenuAction<String>> items,
+  }) async {
+    final action = await showUiContextMenu<String>(
+      context: context,
+      position: position,
+      semanticsLabel: 'Note actions for ${note.title}',
+      items: items,
+    );
+    if (action == null || !mounted || !context.mounted) return;
+    await _handleWorkspaceNoteAction(context, note, action);
+  }
+
+  Future<void> _handleWorkspaceNoteAction(
+    BuildContext context,
+    WorkspaceNote note,
+    String action,
+  ) async {
+    switch (action) {
+      case 'drop_to_canvas':
+        await _dropNoteOntoCanvas(context, note);
+      case 'open_in_notes':
+        await _openNoteFromWorkspaceDrawer(context, note);
+      case 'copy_wikilink':
+        await _copyNoteWikilink(context, note);
+      case 'rename':
+        await _renameWorkspaceNote(context, note);
+      case 'delete':
+        await _confirmDeleteWorkspaceNote(context, note);
+    }
+  }
+
+  Future<void> _openNoteFromWorkspaceDrawer(
+    BuildContext context,
+    WorkspaceNote note,
+  ) async {
+    final accountId = ref.read(workspaceNotesProvider).accountId;
+    if (accountId == null) {
+      showUiToast(
+        context,
+        'Sign in to open Notes Vault.',
+        variant: UiToastVariant.warning,
+      );
+      return;
+    }
+    final loaded = await ref
+        .read(workspaceNotesProvider.notifier)
+        .openNote(note.id);
+    if (!mounted ||
+        !context.mounted ||
+        ref.read(workspaceNotesProvider).accountId != accountId) {
+      return;
+    }
+    if (loaded == null) {
+      showUiToast(
+        context,
+        'Could not open note.',
+        variant: UiToastVariant.error,
+      );
+      return;
+    }
+    if (loaded.projectId == null && loaded.ownerUserId != accountId) {
+      return;
+    }
+    await ref
+        .read(activeDocumentTabControllerProvider)
+        .select(OpenDocumentTab.note(loaded));
+    if (!mounted ||
+        !context.mounted ||
+        ref.read(workspaceNotesProvider).accountId != accountId) {
+      return;
+    }
+    GoRouter.maybeOf(context)?.push('/notes/${Uri.encodeComponent(loaded.id)}');
+  }
+
+  Future<void> _openLinkedNoteInVault(
+    BuildContext context,
+    String noteId,
+  ) async {
+    final accountId = ref.read(workspaceNotesProvider).accountId;
+    if (accountId == null) {
+      showUiToast(
+        context,
+        'Sign in to open Notes Vault.',
+        variant: UiToastVariant.warning,
+      );
+      return;
+    }
+    final loaded = await ref
+        .read(workspaceNotesProvider.notifier)
+        .openNote(noteId);
+    if (!mounted ||
+        !context.mounted ||
+        ref.read(workspaceNotesProvider).accountId != accountId) {
+      return;
+    }
+    if (loaded != null &&
+        (loaded.projectId != null || loaded.ownerUserId == accountId)) {
+      await ref
+          .read(activeDocumentTabControllerProvider)
+          .select(OpenDocumentTab.note(loaded));
+      if (!mounted ||
+          !context.mounted ||
+          ref.read(workspaceNotesProvider).accountId != accountId) {
+        return;
+      }
+    }
+    GoRouter.maybeOf(context)?.push('/notes/${Uri.encodeComponent(noteId)}');
+  }
+
+  Future<void> _dropNoteOntoCanvas(
+    BuildContext context,
+    WorkspaceNote note,
+  ) async {
+    if (!_canMutateCanvas || _stackiInspectBlocksMutation) {
+      showUiToast(
+        context,
+        'Canvas is read-only.',
+        variant: UiToastVariant.warning,
+      );
+      return;
+    }
+    var resolved = note;
+    if (!resolved.hasMarkdownContent) {
+      final hydrated = await ref
+          .read(workspaceNotesProvider.notifier)
+          .openNote(note.id);
+      if (!mounted || !context.mounted) return;
+      if (hydrated != null) resolved = hydrated;
+    }
+    if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
+    final canvasSize =
+        _canvasKey.currentContext?.size ?? MediaQuery.sizeOf(context);
+    final viewportCenter = ref
+        .read(viewportProvider.notifier)
+        .toWorld(Offset(canvasSize.width / 2, canvasSize.height / 2));
+    var docNode = NotesCanvasBridge.noteToDocumentCanvasNode(
+      note: resolved,
+      center: viewportCenter,
+    );
+    if (_navigationLoaded && _navigationState.activePageId != null) {
+      docNode = docNode.copyWith(pageId: _navigationState.activePageId);
+    }
+    ref.read(documentNodesProvider.notifier).addNode(docNode);
+    ref.read(selectionProvider.notifier).select(docNode.id);
+    showUiToast(
+      context,
+      'Added note to canvas',
+      variant: UiToastVariant.success,
+    );
+  }
+
+  Future<void> _copyNoteWikilink(
+    BuildContext context,
+    WorkspaceNote note,
+  ) async {
+    await Clipboard.setData(ClipboardData(text: '[[${note.title}]]'));
+    if (!mounted || !context.mounted) return;
+    showUiToast(
+      context,
+      'Copied [[${note.title}]]',
+      variant: UiToastVariant.info,
+      duration: const Duration(seconds: 2),
+    );
+  }
+
+  Future<void> _renameWorkspaceNote(
+    BuildContext context,
+    WorkspaceNote note,
+  ) async {
+    final accountId = ref.read(workspaceNotesProvider).accountId;
+    if (accountId == null ||
+        (note.projectId == null && note.ownerUserId != accountId)) {
+      return;
+    }
+    final nextTitle = await showWorkspaceNoteRenameDialog(
+      context,
+      initialTitle: note.title,
+    );
+    if (!mounted ||
+        !context.mounted ||
+        nextTitle == null ||
+        nextTitle.trim().isEmpty ||
+        nextTitle.trim() == note.title) {
+      return;
+    }
+    final outcome = await ref
+        .read(workspaceNotesProvider.notifier)
+        .renameNoteWithLinks(noteId: note.id, title: nextTitle.trim());
+    if (!mounted || !context.mounted) return;
+    if (outcome is WorkspaceNoteRenameSuccess) {
+      showUiToast(context, 'Note renamed', variant: UiToastVariant.success);
+    } else if (outcome is WorkspaceNoteRenameBlocked) {
+      showUiToast(
+        context,
+        'Rename blocked by ambiguous links.',
+        variant: UiToastVariant.error,
+      );
+    } else if (outcome is WorkspaceNoteRenameConflict) {
+      showUiToast(
+        context,
+        'Note changed elsewhere. Refresh and retry.',
+        variant: UiToastVariant.warning,
+      );
+    } else if (outcome is WorkspaceNoteRenameFailure ||
+        outcome is WorkspaceNoteRenameUnavailable) {
+      showUiToast(
+        context,
+        'Could not rename note.',
+        variant: UiToastVariant.error,
+      );
+    }
+  }
+
+  Future<void> _confirmDeleteWorkspaceNote(
+    BuildContext context,
+    WorkspaceNote note,
+  ) async {
+    final accountId = ref.read(workspaceNotesProvider).accountId;
+    if (accountId == null || note.ownerUserId != accountId) return;
+    final confirmed = await showUiConfirmationDialog(
+      context: context,
+      title: 'Move Note to Trash?',
+      message: 'You can restore "${note.title}" from Trash.',
+      confirmLabel: 'Move to Trash',
+      icon: LucideIcons.trash2,
+      destructive: true,
+    );
+    if (!mounted || !context.mounted || confirmed != true) return;
+    final deleted = await ref
+        .read(workspaceNotesProvider.notifier)
+        .deleteNote(note);
+    if (!mounted || !context.mounted) return;
+    if (deleted) {
+      await ref
+          .read(openNoteTabsProvider.notifier)
+          .closeDeletedNote(note.id, accountId);
+      if (!context.mounted) return;
+      showUiToast(
+        context,
+        'Moved "${note.title}" to Trash',
+        variant: UiToastVariant.info,
+      );
+    } else {
+      showUiToast(
+        context,
+        'Could not move note to Trash.',
+        variant: UiToastVariant.error,
+      );
+    }
+  }
+
+  Future<void> _sendSelectionToNote(
+    BuildContext context, {
+    CanvasNode? fallbackNode,
+  }) async {
+    if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
+    final notesState = ref.read(workspaceNotesProvider);
+    final accountId = notesState.accountId;
+    if (accountId == null) {
+      _panelController.setWorkspace(true);
+      showUiToast(
+        context,
+        'Sign in to save Notes.',
+        variant: UiToastVariant.warning,
+      );
+      return;
+    }
+
+    final allNodes = ref.read(documentNodesProvider);
+    final selectedIds = ref.read(selectionProvider);
+    final selectedNodes = selectedIds.isNotEmpty
+        ? allNodes
+              .where((node) => selectedIds.contains(node.id) && node.visible)
+              .toList(growable: false)
+        : (fallbackNode != null ? <CanvasNode>[fallbackNode] : <CanvasNode>[]);
+    if (selectedNodes.isEmpty) return;
+
+    final edges = ref.read(documentEdgesProvider);
+    final markdownBody = NotesCanvasBridge.selectionToMarkdown(
+      projectId: widget.projectId,
+      projectName: widget.projectName,
+      selectedNodes: selectedNodes,
+      edges: edges,
+    );
+
+    final existingNotes =
+        notesState.notes
+            .where(
+              (note) =>
+                  note.deletedAt == null &&
+                  (note.projectId != null || note.ownerUserId == accountId),
+            )
+            .toList()
+          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+
+    final safeProjectName = widget.projectName.trim().isEmpty
+        ? 'Canvas'
+        : widget.projectName.trim();
+    final choice = await showSendSelectionToNoteDialog(
+      context,
+      defaultTitle: '$safeProjectName Selection',
+      markdownPreview: markdownBody,
+      existingNotes: existingNotes,
+    );
+    if (!mounted ||
+        !context.mounted ||
+        choice == null ||
+        ref.read(workspaceNotesProvider).accountId != accountId) {
+      return;
+    }
+
+    final notifier = ref.read(workspaceNotesProvider.notifier);
+    WorkspaceNote? savedNote;
+    if (choice.mode == SendSelectionToNoteMode.createNew) {
+      final created = await notifier.createNote(title: choice.title);
+      if (!mounted ||
+          !context.mounted ||
+          ref.read(workspaceNotesProvider).accountId != accountId) {
+        return;
+      }
+      if (created == null) {
+        final latestState = ref.read(workspaceNotesProvider);
+        showUiToast(
+          context,
+          workspaceNotesFailureMessage(
+            latestState.error,
+            accountId: latestState.accountId,
+            cloudReady: ref.read(supabaseClientProvider) != null,
+          ),
+          variant: UiToastVariant.error,
+        );
+        return;
+      }
+      final saveOutcome = await notifier.saveNote(
+        created.copyWith(
+          markdownContent: markdownBody,
+          updatedAt: DateTime.now().toUtc(),
+        ),
+      );
+      if (!mounted ||
+          !context.mounted ||
+          ref.read(workspaceNotesProvider).accountId != accountId) {
+        return;
+      }
+      if (saveOutcome is! WorkspaceNoteSaveSuccess) {
+        showUiToast(
+          context,
+          'Created note, but could not save selection content.',
+          variant: UiToastVariant.error,
+        );
+        return;
+      }
+      savedNote = saveOutcome.note;
+    } else {
+      final target = choice.targetNote;
+      if (target == null) return;
+      final hydrated = target.hasMarkdownContent
+          ? target
+          : await notifier.openNote(target.id);
+      if (!mounted ||
+          !context.mounted ||
+          ref.read(workspaceNotesProvider).accountId != accountId) {
+        return;
+      }
+      if (!target.hasMarkdownContent && hydrated == null) {
+        showUiToast(
+          context,
+          'Could not load note content before appending.',
+          variant: UiToastVariant.error,
+        );
+        return;
+      }
+      final resolved = hydrated ?? target;
+      final existingBody = resolved.markdownContent.trimRight();
+      final combinedMarkdown = existingBody.isEmpty
+          ? markdownBody
+          : '$existingBody\n\n---\n\n$markdownBody';
+      final saveOutcome = await notifier.saveNote(
+        resolved.copyWith(
+          markdownContent: combinedMarkdown,
+          updatedAt: DateTime.now().toUtc(),
+        ),
+      );
+      if (!mounted ||
+          !context.mounted ||
+          ref.read(workspaceNotesProvider).accountId != accountId) {
+        return;
+      }
+      if (saveOutcome is WorkspaceNoteSaveSuccess) {
+        savedNote = saveOutcome.note;
+      } else {
+        showUiToast(
+          context,
+          'Could not append selection to note.',
+          variant: UiToastVariant.error,
+        );
+        return;
+      }
+    }
+
+    final targetNote = savedNote;
+    showUiToast(
+      context,
+      choice.mode == SendSelectionToNoteMode.createNew
+          ? 'Saved selection to "${targetNote.title}"'
+          : 'Appended selection to "${targetNote.title}"',
+      variant: UiToastVariant.success,
+      actionLabel: 'Open Note',
+      onAction: () {
+        if (!mounted || !context.mounted) return;
+        unawaited(_openLinkedNoteInVault(context, targetNote.id));
+      },
     );
   }
 
@@ -6891,6 +7900,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (_ownsPanelController) _panelController.dispose();
     _documentTitleController.dispose();
     _workspaceProjectSearchController.dispose();
+    _workspaceNoteSearchController.dispose();
     _canvasKeyboardFocusNode.dispose();
     _documentTitleFocusNode.dispose();
     _editController.dispose();
@@ -14256,6 +15266,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               scrollDirection: Axis.horizontal,
               child: CanvasMultiSelectionContextToolbar(
                 nodes: selectedNodes,
+                onSendToNote:
+                    (_canMutateCanvas && !_stackiInspectBlocksMutation)
+                    ? () => unawaited(_sendSelectionToNote(context))
+                    : null,
                 onGroup: selectedNodes.length >= 2
                     ? () {
                         final groupId = ref
@@ -14353,6 +15367,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
 
     final objectCenterX = (topLeft.dx + bottomRight.dx) / 2.0;
+    final linkedNoteId = node.payload is DocumentPayload
+        ? NotesCanvasBridge.extractLinkedNoteIdFromNode(node)
+        : null;
+    final canSendToNote = _canMutateCanvas && !_stackiInspectBlocksMutation;
 
     return [
       Positioned.fill(
@@ -14444,6 +15462,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   : null,
               onPresentFrame: node.payload is FramePayload
                   ? () => _startDeckPresentation(nodes, focusFrame: node)
+                  : null,
+              onOpenLinkedNote: linkedNoteId != null
+                  ? () =>
+                        unawaited(_openLinkedNoteInVault(context, linkedNoteId))
+                  : null,
+              onSendToNote: canSendToNote
+                  ? () => unawaited(_sendSelectionToNote(context))
                   : null,
             ),
           ),
@@ -15554,6 +16579,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         hasMermaidSource: mermaidSource != null,
         mermaidIsNative: mermaidIsNative,
         mermaidConversionInFlight: mermaidConversionInFlight,
+        canSendToNote: _canMutateCanvas && !_stackiInspectBlocksMutation,
       ),
     ).then((result) {
       if (!mounted || result == null) return;
@@ -15728,6 +16754,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         return;
       case CanvasNodeContextAction.openDocument:
         _openDocumentEditor(node);
+        return;
+      case CanvasNodeContextAction.openLinkedNote:
+        final linkedNoteId = NotesCanvasBridge.extractLinkedNoteIdFromNode(
+          node,
+        );
+        if (linkedNoteId != null) {
+          unawaited(_openLinkedNoteInVault(context, linkedNoteId));
+        }
+        return;
+      case CanvasNodeContextAction.sendToNote:
+        unawaited(_sendSelectionToNote(context, fallbackNode: node));
         return;
       case CanvasNodeContextAction.editCodeBlock:
         unawaited(_openCodeBlockEditorDialog(node));

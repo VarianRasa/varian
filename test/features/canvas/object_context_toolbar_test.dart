@@ -7,6 +7,8 @@ import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/presentation/widgets/object_context_toolbar.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/media/universal_media_classifier.dart';
+import 'package:varian/features/notes/domain/notes_canvas_bridge.dart';
+import 'package:varian/features/notes/domain/workspace_note.dart';
 
 import '../../test_app.dart';
 
@@ -19,11 +21,14 @@ void main() {
     VoidCallback? onUploadUniversalFile,
     ValueChanged<String>? onSubmitUniversalUrl,
     VoidCallback? onToggleMediaViewMode,
+    VoidCallback? onOpenLinkedNote,
+    VoidCallback? onSendToNote,
+    bool readOnly = false,
     double? maxWidth,
   }) {
     final toolbar = CanvasObjectContextToolbar(
       node: node,
-      readOnly: false,
+      readOnly: readOnly,
       canComment: true,
       onUpdateNode: onUpdate,
       onPrimaryEdit: onPrimaryEdit ?? () {},
@@ -35,6 +40,8 @@ void main() {
       onUploadUniversalFile: onUploadUniversalFile,
       onSubmitUniversalUrl: onSubmitUniversalUrl,
       onToggleMediaViewMode: onToggleMediaViewMode,
+      onOpenLinkedNote: onOpenLinkedNote,
+      onSendToNote: onSendToNote,
     );
     return ProviderScope(
       child: testApp(
@@ -910,6 +917,89 @@ void main() {
 
       expect(current.width, 1080);
       expect(current.height, 1920);
+    },
+  );
+
+  testWidgets(
+    'Document context bar exposes Open in Notes Vault for linked notes and Send Selection to Note',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 800);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final linkedNote = WorkspaceNote(
+        id: 'note-link-42',
+        ownerUserId: 'user-1',
+        title: 'Linked Spec',
+        markdownContent: '# Spec\nDetails',
+        createdAt: DateTime.utc(2026, 10, 11),
+        updatedAt: DateTime.utc(2026, 10, 11),
+      );
+      final linkedDoc = NotesCanvasBridge.noteToDocumentCanvasNode(
+        note: linkedNote,
+        center: const Offset(200, 200),
+      );
+      var openedLinkedNote = 0;
+      var sentToNote = 0;
+
+      await tester.pumpWidget(
+        wrapToolbar(
+          node: linkedDoc,
+          onUpdate: (_) {},
+          onOpenLinkedNote: () => openedLinkedNote++,
+          onSendToNote: () => sentToNote++,
+        ),
+      );
+      await tester.pump();
+
+      final openNoteFinder = find.byKey(
+        const ValueKey('context-bar-document-open-note'),
+      );
+      final sendToNoteFinder = find.byKey(
+        const ValueKey('canvas-send-selection-to-note'),
+      );
+      expect(openNoteFinder, findsOneWidget);
+      expect(sendToNoteFinder, findsOneWidget);
+
+      await tester.tap(openNoteFinder);
+      await tester.tap(sendToNoteFinder);
+      await tester.pump();
+      expect(openedLinkedNote, 1);
+      expect(sentToNote, 1);
+
+      // Unlinked document does not expose Open in Notes Vault.
+      final plainDoc = CanvasNode(
+        id: 'plain-doc-1',
+        type: NodeType.document,
+        x: 0,
+        y: 0,
+        width: 320,
+        height: 360,
+        payload: DocumentPayload(title: 'Plain Doc'),
+      );
+      await tester.pumpWidget(
+        wrapToolbar(
+          node: plainDoc,
+          onUpdate: (_) {},
+          onOpenLinkedNote: () => openedLinkedNote++,
+          onSendToNote: () => sentToNote++,
+        ),
+      );
+      await tester.pump();
+      expect(openNoteFinder, findsNothing);
+      expect(sendToNoteFinder, findsOneWidget);
+
+      // Read-only hides Send Selection to Note.
+      await tester.pumpWidget(
+        wrapToolbar(
+          node: plainDoc,
+          readOnly: true,
+          onUpdate: (_) {},
+          onSendToNote: () => sentToNote++,
+        ),
+      );
+      await tester.pump();
+      expect(sendToNoteFinder, findsNothing);
     },
   );
 }

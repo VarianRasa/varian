@@ -7,6 +7,38 @@ import 'package:varian/features/notes/domain/workspace_note.dart';
 import 'package:varian/features/notes/domain/workspace_note_folder.dart';
 
 class NotesExportService {
+  /// Exports [notes] as one or more valid `varian-notes` ZIP archives, each
+  /// containing at most [batchSize] notes (defaulting to
+  /// [NoteArchiveManifest.maxNotes] = 100).
+  List<Uint8List> exportZipBatches(
+    List<WorkspaceNote> notes,
+    List<WorkspaceNoteFolder> folders, {
+    int batchSize = NoteArchiveManifest.maxNotes,
+  }) {
+    if (notes.isEmpty) {
+      throw ArgumentError.value(notes.length, 'notes', 'Must not be empty.');
+    }
+    if (batchSize < 1 || batchSize > NoteArchiveManifest.maxNotes) {
+      throw ArgumentError.value(
+        batchSize,
+        'batchSize',
+        'Must be between 1 and ${NoteArchiveManifest.maxNotes}.',
+      );
+    }
+    final seenIds = <String>{};
+    for (final note in notes) {
+      if (!seenIds.add(note.id.toLowerCase())) {
+        throw ArgumentError.value(note.id, 'notes', 'Note IDs must be unique.');
+      }
+    }
+    final archives = <Uint8List>[];
+    for (var start = 0; start < notes.length; start += batchSize) {
+      final end = (start + batchSize).clamp(0, notes.length);
+      archives.add(exportZip(notes.sublist(start, end), folders));
+    }
+    return List.unmodifiable(archives);
+  }
+
   Uint8List exportZip(
     List<WorkspaceNote> notes,
     List<WorkspaceNoteFolder> folders,

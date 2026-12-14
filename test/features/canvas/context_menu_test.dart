@@ -20,6 +20,8 @@ import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/selection_provider.dart';
 import 'package:varian/features/canvas/state/viewport_provider.dart';
 import 'package:varian/features/media/map_location_preview.dart';
+import 'package:varian/features/notes/domain/notes_canvas_bridge.dart';
+import 'package:varian/features/notes/domain/workspace_note.dart';
 import '../../test_app.dart';
 
 void main() {
@@ -745,6 +747,110 @@ void main() {
             .read(documentNodesProvider)
             .firstWhere((n) => n.id == triangle.id);
         expect(updated.rotation, 0.0);
+      },
+    );
+
+    testWidgets(
+      'node context menu exposes Open in Notes Vault for linked documents and Send Selection to Note',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          testApp(const Scaffold(body: SizedBox.expand())),
+        );
+        await tester.pump();
+        final context = tester.element(find.byType(Scaffold));
+
+        final linkedNote = WorkspaceNote(
+          id: 'ctx-linked-note-1',
+          ownerUserId: 'user-1',
+          title: 'Linked Context Spec',
+          markdownContent: '# Spec',
+          createdAt: DateTime.utc(2026, 10, 11),
+          updatedAt: DateTime.utc(2026, 10, 11),
+        );
+        final docNode = NotesCanvasBridge.noteToDocumentCanvasNode(
+          note: linkedNote,
+          center: const Offset(300, 300),
+        );
+
+        final linkedFuture = showNodeContextMenu(
+          context: context,
+          position: const Offset(160, 160),
+          data: CanvasNodeContextMenuData(
+            node: docNode,
+            selectedCount: 1,
+            worldBounds: docNode.bounds,
+            canSendToNote: true,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Open in Notes Vault'), findsOneWidget);
+        expect(find.text('Send Selection to Note'), findsOneWidget);
+        await tester.tap(find.text('Open in Notes Vault'));
+        await tester.pumpAndSettle();
+        expect(
+          await linkedFuture,
+          const CanvasNodeContextResult(CanvasNodeContextAction.openLinkedNote),
+        );
+
+        final sendSingleFuture = showNodeContextMenu(
+          context: context,
+          position: const Offset(160, 160),
+          data: CanvasNodeContextMenuData(
+            node: docNode,
+            selectedCount: 1,
+            worldBounds: docNode.bounds,
+            canSendToNote: true,
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Send Selection to Note'));
+        await tester.pumpAndSettle();
+        expect(
+          await sendSingleFuture,
+          const CanvasNodeContextResult(CanvasNodeContextAction.sendToNote),
+        );
+
+        final multiFuture = showNodeContextMenu(
+          context: context,
+          position: const Offset(160, 160),
+          data: CanvasNodeContextMenuData(
+            node: docNode,
+            selectedCount: 2,
+            worldBounds: docNode.bounds,
+            canSendToNote: true,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Send Selection to Note'), findsOneWidget);
+        await tester.tap(find.text('Send Selection to Note'));
+        await tester.pumpAndSettle();
+        expect(
+          await multiFuture,
+          const CanvasNodeContextResult(CanvasNodeContextAction.sendToNote),
+        );
+
+        // Read-only or canSendToNote=false hides Send Selection to Note.
+        final readOnlyFuture = showNodeContextMenu(
+          context: context,
+          position: const Offset(160, 160),
+          data: CanvasNodeContextMenuData(
+            node: docNode,
+            selectedCount: 1,
+            worldBounds: docNode.bounds,
+            readOnly: true,
+            canSendToNote: false,
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Open in Notes Vault'), findsOneWidget);
+        expect(find.text('Send Selection to Note'), findsNothing);
+        Navigator.of(context).pop();
+        await tester.pumpAndSettle();
+        await readOnlyFuture;
       },
     );
   });

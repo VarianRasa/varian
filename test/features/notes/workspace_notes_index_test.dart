@@ -367,4 +367,185 @@ void main() {
     );
     expect(rename.markdownReplacements.keys, {'same-project'});
   });
+
+  test('unresolvedOutgoingLinksFor extracts unique unresolved link titles', () {
+    final existing = note('existing', 'Existing Note');
+    final source = note(
+      'source',
+      'Source',
+      markdown:
+          'See [[Existing Note]], [[Missing One]], [[missing one]], [[Missing Two#Heading|Alias]], and `[[Ignored Code]]`.',
+    );
+    final index = WorkspaceNotesIndex([existing, source]);
+
+    expect(index.outgoingLinksFor('source'), [existing]);
+    expect(index.unresolvedOutgoingLinksFor('source'), [
+      'Missing One',
+      'Missing Two',
+    ]);
+  });
+
+  test(
+    'extractWorkspaceOutlineHeadings excludes YAML comments and disambiguates duplicates',
+    () {
+      const markdown = '''---
+# comment in frontmatter
+title: Sample
+# another yaml comment
+---
+# Intro
+## Notes
+First body
+## Notes
+Second body
+```markdown
+# Fake Heading in Code
+```
+''';
+      final headings = extractWorkspaceOutlineHeadings(markdown);
+
+      expect(headings.map((h) => (h.level, h.title, h.slug)), [
+        (1, 'Intro', 'intro'),
+        (2, 'Notes', 'notes'),
+        (2, 'Notes', 'notes-1'),
+      ]);
+      expect(headings[1].line, lessThan(headings[2].line));
+      expect(
+        resolveWorkspaceNoteAnchor(markdown, headings[1].slug)?.line,
+        headings[1].line,
+      );
+      expect(
+        resolveWorkspaceNoteAnchor(markdown, headings[2].slug)?.line,
+        headings[2].line,
+      );
+    },
+  );
+
+  test(
+    'linked/unlinked mention details provide snippets, counts, and 1-click link conversion',
+    () {
+      const targetId = '123e4567-e89b-12d3-a456-426614174000';
+      final target = note(
+        targetId,
+        'Project Atlas',
+        markdown: '---\naliases: [Atlas]\n---\nCore note',
+      );
+      final linked = note(
+        'linked',
+        'Linked Source',
+        markdown:
+            'First [[Project Atlas]]<!--varian-note-id:$targetId--> and second [[Project Atlas]].',
+      );
+      final unlinked = note(
+        'unlinked',
+        'Unlinked Source',
+        markdown:
+            '---\nsummary: Project Atlas\n---\nWe discussed Project Atlas and Atlas today.\n`Project Atlas` stays code.',
+      );
+      final index = WorkspaceNotesIndex([target, linked, unlinked]);
+
+      final linkedDetails = index.linkedMentionDetailsFor(targetId);
+      expect(linkedDetails, hasLength(1));
+      expect(linkedDetails.single.matchCount, 2);
+      expect(
+        linkedDetails.single.snippets.first.text,
+        isNot(contains('varian-note-id')),
+      );
+
+      final unlinkedDetails = index.unlinkedMentionDetailsFor(targetId);
+      expect(unlinkedDetails, hasLength(1));
+      expect(unlinkedDetails.single.matchCount, 2);
+      expect(unlinkedDetails.single.snippets, hasLength(2));
+
+      final converted = index.linkUnlinkedMentions(
+        sourceId: 'unlinked',
+        targetId: targetId,
+      );
+      expect(
+        converted,
+        '---\nsummary: Project Atlas\n---\n'
+        'We discussed [[Project Atlas]]<!--varian-note-id:$targetId--> and [[Project Atlas|Atlas]]<!--varian-note-id:$targetId--> today.\n'
+        '`Project Atlas` stays code.',
+      );
+
+      final updatedIndex = WorkspaceNotesIndex([
+        target,
+        linked,
+        unlinked.copyWith(markdownContent: converted),
+      ]);
+      expect(updatedIndex.linkedBacklinksFor(targetId).map((n) => n.id), [
+        'linked',
+        'unlinked',
+      ]);
+      expect(updatedIndex.unlinkedMentionsFor(targetId), isEmpty);
+    },
+  );
+
+  test(
+    'searchWithMatches produces highlighted line snippets and match counts',
+    () {
+      final alpha = note(
+        'alpha',
+        'Alpha Plan',
+        markdown:
+            '---\ntags: [planning]\n---\nFirst roadmap item\nSecond roadmap milestone',
+      );
+      final beta = note('beta', 'Beta', markdown: 'Nothing here');
+      final index = WorkspaceNotesIndex([alpha, beta]);
+
+      final hits = index.searchWithMatches('roadmap');
+      expect(hits, hasLength(1));
+      expect(hits.single.note.id, 'alpha');
+      expect(hits.single.matchCount, 2);
+      expect(hits.single.snippets, hasLength(2));
+      expect(hits.single.snippets[0].lineNumber, 0);
+      expect(hits.single.snippets[1].lineNumber, 1);
+    },
+  );
+
+  test(
+    'graph supports multi-hop focus, virtual tags/unresolved nodes, and degrees',
+    () {
+      final a = note(
+        'a',
+        'Alpha',
+        markdown: '---\ntags: [design]\n---\n[[Beta]] [[Missing Ghost]]',
+      );
+      final b = note('b', 'Beta', markdown: '[[Gamma]] #design');
+      final c = note('c', 'Gamma', markdown: '[[Delta]]');
+      final d = note('d', 'Delta', markdown: 'Leaf');
+      final index = WorkspaceNotesIndex([a, b, c, d]);
+
+      final hop1 = index.graph(focusNoteId: 'a', depth: 1);
+      expect(hop1.nodes.map((n) => n.id), ['a', 'b']);
+
+      final hop2 = index.graph(focusNoteId: 'a', depth: 2);
+      expect(hop2.nodes.map((n) => n.id), ['a', 'b', 'c']);
+
+      final hop3 = index.graph(focusNoteId: 'a', depth: 3);
+      expect(hop3.nodes.map((n) => n.id), ['a', 'b', 'd', 'c']);
+
+      final enriched = index.graph(
+        includeTags: true,
+        includeUnresolved: true,
+        includeUnlinked: true,
+      );
+      final tagNode = enriched.graphNodes.singleWhere(
+        (n) => n.kind == WorkspaceNotesGraphNodeKind.tag,
+      );
+      expect(tagNode.tag, 'design');
+      expect(tagNode.label, '#design');
+      expect(tagNode.edgeCount, 2);
+
+      final ghostNode = enriched.graphNodes.singleWhere(
+        (n) => n.kind == WorkspaceNotesGraphNodeKind.unresolved,
+      );
+      expect(ghostNode.unresolvedTitle, 'Missing Ghost');
+      expect(ghostNode.edgeCount, 1);
+
+      final alphaNode = enriched.graphNodes.singleWhere((n) => n.id == 'a');
+      expect(alphaNode.edgeCount, 3); // a->b, a->#design, a->Missing Ghost
+      expect(enriched.nodeDegrees['b'], 3); // a->b, b->c, b->#design
+    },
+  );
 }

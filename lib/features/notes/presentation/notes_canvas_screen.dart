@@ -1,24 +1,66 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:math' as math;
 
-import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
+import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/auth/state/auth_provider.dart';
+import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
 import 'package:varian/features/notes/data/local_notes_canvas_repository.dart';
 import 'package:varian/features/notes/data/local_notes_vault_repository.dart';
 import 'package:varian/features/notes/data/notes_canvas_repository.dart';
+import 'package:varian/features/notes/domain/note_markdown_metadata.dart';
 import 'package:varian/features/notes/domain/notes_canvas_board.dart';
 import 'package:varian/features/notes/domain/notes_canvas_board_state.dart';
 import 'package:varian/features/notes/domain/notes_canvas_document.dart';
 import 'package:varian/features/notes/domain/notes_canvas_operation.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
+import 'package:varian/features/notes/domain/workspace_note_links.dart';
+import 'package:varian/features/notes/presentation/notes_markdown_syntax.dart';
 import 'package:varian/features/notes/state/notes_canvas_provider.dart';
 import 'package:varian/features/notes/state/notes_offline_provider.dart';
 import 'package:varian/features/notes/state/workspace_notes_provider.dart';
+
+const _canvasWidth = 2400.0;
+const _canvasHeight = 1600.0;
+const _gridSize = 20.0;
+const _minCardWidth = 140.0;
+const _minCardHeight = 100.0;
+
+const _canvasColorPresets = <({String code, String label, Color color})>[
+  (code: '1', label: 'Red', color: Color(0xFFEF4444)),
+  (code: '2', label: 'Orange', color: Color(0xFFF97316)),
+  (code: '3', label: 'Yellow', color: Color(0xFFEAB308)),
+  (code: '4', label: 'Green', color: Color(0xFF22C55E)),
+  (code: '5', label: 'Cyan', color: Color(0xFF06B6D4)),
+  (code: '6', label: 'Purple', color: Color(0xFFA855F7)),
+];
+
+Color? _resolveCanvasColor(String? code) {
+  if (code == null || code.isEmpty) return null;
+  for (final preset in _canvasColorPresets) {
+    if (preset.code == code) return preset.color;
+  }
+  if (code.startsWith('#')) {
+    final hex = code.substring(1);
+    if (hex.length == 6) {
+      final parsed = int.tryParse('FF$hex', radix: 16);
+      if (parsed != null) return Color(parsed);
+    } else if (hex.length == 8) {
+      final parsed = int.tryParse(hex, radix: 16);
+      if (parsed != null) return Color(parsed);
+    }
+  }
+  return null;
+}
 
 class NotesCanvasScreen extends ConsumerStatefulWidget {
   const NotesCanvasScreen({this.boardId, this.projectId, super.key});
@@ -39,15 +81,29 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
   Object? _error;
   bool _hasEncryptionKey = false;
   bool _loadingBoard = false;
+  int _loadGeneration = 0;
   bool _saving = false;
+  bool _snapToGrid = false;
+  bool _marqueeMode = false;
+  String? _connectFromCardId;
+  Offset? _lastTapCanvasPos;
+  Offset? _marqueeStart;
+  Offset? _marqueeCurrent;
   final Set<String> _selectedCardIds = {};
   final Map<String, Offset> _dragOffsets = {};
+  final Map<String, Offset> _resizeDeltas = {};
 
   @override
   void initState() {
     super.initState();
     if (widget.boardId != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _loadBoard());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _loadBoard();
+        unawaited(
+          ref.read(workspaceNotesProvider.notifier).hydrateAllNoteBodies(),
+        );
+      });
     }
   }
 
@@ -63,10 +119,20 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
       _hasEncryptionKey = false;
       _loadingBoard = false;
       _error = null;
+      _connectFromCardId = null;
+      _marqueeStart = null;
+      _marqueeCurrent = null;
       _selectedCardIds.clear();
       _dragOffsets.clear();
+      _resizeDeltas.clear();
       if (widget.boardId != null) {
-        WidgetsBinding.instance.addPostFrameCallback((_) => _loadBoard());
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          _loadBoard();
+          unawaited(
+            ref.read(workspaceNotesProvider.notifier).hydrateAllNoteBodies(),
+          );
+        });
       }
     }
   }
@@ -86,10 +152,14 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
     final projectId = widget.projectId;
     final accountId = _resolveAccountId();
     if (boardId == null || accountId == null) return;
+    if (_loadingBoard && _accountId == accountId) return;
+    final generation = ++_loadGeneration;
     final repository = ref.read(notesCanvasRepositoryProvider);
     final isLocalVault = repository is LocalNotesCanvasRepository;
     setState(() {
       _accountId = accountId;
+      _board = null;
+      _document = null;
       _canvasReplicaId = isLocalVault ? accountId : null;
       _hasEncryptionKey = isLocalVault;
       _loadingBoard = true;
@@ -100,7 +170,13 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
         boardId: boardId,
         expectedAccountId: accountId,
       );
-      if (!_isCurrentBoardRequest(accountId, boardId, projectId)) return;
+      if (generation != _loadGeneration ||
+          !_isCurrentBoardRequest(accountId, boardId, projectId)) {
+        if (mounted && generation == _loadGeneration) {
+          setState(() => _loadingBoard = false);
+        }
+        return;
+      }
       if (board.projectId != projectId) {
         throw const NotesCanvasUnavailableException();
       }
@@ -127,7 +203,13 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
           }
         }
       }
-      if (!_isCurrentBoardRequest(accountId, boardId, projectId)) return;
+      if (generation != _loadGeneration ||
+          !_isCurrentBoardRequest(accountId, boardId, projectId)) {
+        if (mounted && generation == _loadGeneration) {
+          setState(() => _loadingBoard = false);
+        }
+        return;
+      }
       setState(() {
         _board = board;
         _canvasReplicaId = replicaId;
@@ -143,7 +225,13 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
               accountId: accountId,
               boardId: board.id,
             );
-            if (!_isCurrentBoardRequest(accountId, boardId, projectId)) return;
+            if (generation != _loadGeneration ||
+                !_isCurrentBoardRequest(accountId, boardId, projectId)) {
+              if (mounted && generation == _loadGeneration) {
+                setState(() => _loadingBoard = false);
+              }
+              return;
+            }
             document = NotesCanvasDocument.fromSnapshot(synced.crdtSnapshot);
             setState(() => _board = synced);
           } catch (error) {
@@ -151,19 +239,35 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
               accountId: accountId,
               boardId: board.id,
             );
-            if (!_isCurrentBoardRequest(accountId, boardId, projectId)) return;
+            if (generation != _loadGeneration ||
+                !_isCurrentBoardRequest(accountId, boardId, projectId)) {
+              if (mounted && generation == _loadGeneration) {
+                setState(() => _loadingBoard = false);
+              }
+              return;
+            }
             if (cached != null) document = cached;
             setState(() => _error = error);
           }
         }
       }
-      if (!_isCurrentBoardRequest(accountId, boardId, projectId)) return;
+      if (generation != _loadGeneration ||
+          !_isCurrentBoardRequest(accountId, boardId, projectId)) {
+        if (mounted && generation == _loadGeneration) {
+          setState(() => _loadingBoard = false);
+        }
+        return;
+      }
       setState(() {
         _document = document;
         _loadingBoard = false;
       });
     } catch (error) {
-      if (!_isCurrentBoardRequest(accountId, boardId, projectId)) return;
+      if (generation != _loadGeneration) return;
+      if (!_isCurrentBoardRequest(accountId, boardId, projectId)) {
+        if (mounted) setState(() => _loadingBoard = false);
+        return;
+      }
       setState(() {
         _board = null;
         _document = null;
@@ -195,13 +299,34 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
     return replicaId;
   }
 
+  double _snap(double value) =>
+      _snapToGrid ? (value / _gridSize).round() * _gridSize : value;
+
+  Offset _nextCardOrigin(NotesCanvasBoardState state, {Offset? preferred}) {
+    if (preferred != null) {
+      return Offset(
+        _snap(preferred.dx.clamp(0.0, _canvasWidth - 200)),
+        _snap(preferred.dy.clamp(0.0, _canvasHeight - 140)),
+      );
+    }
+    final count = state.cards.where((c) => !c.tombstoned).length;
+    return Offset(
+      _snap(80.0 + (count % 5) * 340.0),
+      _snap(80.0 + (count ~/ 5) * 240.0),
+    );
+  }
+
   Future<void> _createBoard() async {
     final accountId = _resolveAccountId();
     if (accountId == null) return;
-    final title = await _requestText(
-      title: 'New Notes Canvas',
-      label: 'Board name',
-      initialValue: 'Untitled Canvas',
+    final title = await showUiDialog<String>(
+      context: context,
+      builder: (_) => const _BoardTitleDialog(
+        title: 'New Notes Canvas',
+        label: 'Board name',
+        initialValue: 'Untitled Canvas',
+        confirmLabel: 'Create',
+      ),
     );
     if (!mounted || title == null || title.trim().isEmpty) return;
     final boardId = const Uuid().v4();
@@ -211,7 +336,7 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
     );
     try {
       await ref
-          .read(notesCanvasRepositoryProvider)
+          .read(notesCanvasNotifierProvider.notifier)
           .createBoard(
             boardId: boardId,
             title: title.trim(),
@@ -220,7 +345,6 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
             expectedAccountId: accountId,
           );
       if (!_isCurrent(accountId)) return;
-      ref.invalidate(notesCanvasBoardsProvider((accountId, widget.projectId)));
       _goToBoard(boardId);
     } catch (error) {
       if (!mounted) return;
@@ -228,86 +352,123 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
     }
   }
 
-  Future<String?> _requestText({
-    required String title,
-    required String label,
-    required String initialValue,
-  }) async {
-    final controller = TextEditingController(text: initialValue);
+  Future<void> _renameBoard(NotesCanvasBoard board, String accountId) async {
+    final title = await showUiDialog<String>(
+      context: context,
+      builder: (_) => _BoardTitleDialog(
+        title: 'Rename board',
+        label: 'Board name',
+        initialValue: board.title,
+        confirmLabel: 'Rename',
+      ),
+    );
+    if (!mounted || title == null || title.trim().isEmpty) return;
+    if (!_isCurrent(accountId)) return;
     try {
-      return await showUiDialog<String>(
-        context: context,
-        builder: (dialogContext) => UiDialog(
-          constraints: const BoxConstraints(maxWidth: 520),
-          builder: (context, style) => Padding(
-            padding: const EdgeInsets.all(AppSpacing.lg),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(title, style: style.titleTextStyle),
-                const SizedBox(height: AppSpacing.md),
-                UiTextField(
-                  controller: controller,
-                  label: label,
-                  autofocus: true,
-                  maxLength: 120,
-                  onSubmitted: (_) =>
-                      Navigator.of(dialogContext).pop(controller.text),
-                ),
-                const SizedBox(height: AppSpacing.lg),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    UiButton(
-                      onPressed: () => Navigator.of(dialogContext).pop(),
-                      variant: UiButtonVariant.secondary,
-                      child: const Text('Cancel'),
-                    ),
-                    const SizedBox(width: AppSpacing.sm),
-                    UiButton(
-                      onPressed: () =>
-                          Navigator.of(dialogContext).pop(controller.text),
-                      child: const Text('Save'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    } finally {
-      controller.dispose();
+      final updated = await ref
+          .read(notesCanvasNotifierProvider.notifier)
+          .renameBoard(
+            boardId: board.id,
+            title: title.trim(),
+            projectId: widget.projectId,
+            expectedAccountId: accountId,
+          );
+      if (!mounted) return;
+      if (_board?.id == board.id) {
+        setState(() => _board = updated);
+      }
+    } catch (error) {
+      if (!mounted) return;
+      _showMessage(_failureMessage(error));
     }
   }
 
-  Future<void> _addTextCard() async {
+  Future<void> _deleteBoard(NotesCanvasBoard board, String accountId) async {
+    final confirmed = await showUiDialog<bool>(
+      context: context,
+      builder: (dialogContext) => UiDialog(
+        constraints: const BoxConstraints(maxWidth: 460),
+        builder: (context, style) => Padding(
+          padding: const EdgeInsets.all(AppSpacing.lg),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Delete board?', style: style.titleTextStyle),
+              const SizedBox(height: AppSpacing.sm),
+              Text(
+                'Delete "${board.title}" permanently? Linked notes will remain untouched.',
+                style: style.bodyTextStyle,
+              ),
+              const SizedBox(height: AppSpacing.lg),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  UiButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(false),
+                    variant: UiButtonVariant.secondary,
+                    child: const Text('Cancel'),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  UiButton(
+                    key: const ValueKey('notes-canvas-confirm-delete-board'),
+                    onPressed: () => Navigator.of(dialogContext).pop(true),
+                    variant: UiButtonVariant.destructive,
+                    child: const Text('Delete board'),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (confirmed != true || !mounted || !_isCurrent(accountId)) return;
+    try {
+      await ref
+          .read(notesCanvasNotifierProvider.notifier)
+          .deleteBoard(
+            boardId: board.id,
+            projectId: widget.projectId,
+            expectedAccountId: accountId,
+          );
+      if (!mounted) return;
+      if (widget.boardId == board.id) {
+        context.go(notesCanvasRoute(projectId: widget.projectId));
+      }
+    } catch (error) {
+      if (!mounted) return;
+      _showMessage(_failureMessage(error));
+    }
+  }
+
+  Future<void> _addTextCard({Offset? origin}) async {
     final document = _document;
     final accountId = _accountId;
     if (document == null || accountId == null) return;
-    final markdown = await _requestText(
-      title: 'Add text card',
-      label: 'Markdown',
-      initialValue: '',
+    final markdown = await showUiDialog<String>(
+      context: context,
+      builder: (_) =>
+          const _MarkdownCardDialog(title: 'Add text card', initialValue: ''),
     );
     if (!mounted || markdown == null || !_isCurrent(accountId)) return;
-    await _commitEdits(
-      (current) => current.createTextCard(
+    await _commitEdits((current) {
+      final pos = _nextCardOrigin(current.boardState, preferred: origin);
+      return current.createTextCard(
         replicaId: _replicaFor(accountId),
         card: NotesCanvasTextCard(
           id: const Uuid().v4(),
           markdown: markdown,
-          x: 80 + (current.boardState.cards.length % 5) * 340,
-          y: 80 + (current.boardState.cards.length ~/ 5) * 240,
+          x: pos.dx,
+          y: pos.dy,
           width: 300,
           height: 180,
         ),
-      ),
-    );
+      );
+    });
   }
 
-  Future<void> _addNoteCard() async {
+  Future<void> _addNoteCard({Offset? origin}) async {
     final document = _document;
     final accountId = _accountId;
     if (document == null || accountId == null) return;
@@ -347,24 +508,9 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
                       child: Row(
                         children: [
                           Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  item.title,
-                                  style: TextStyle(
-                                    color: context.appTokens.text,
-                                  ),
-                                ),
-                                Text(
-                                  item.id,
-                                  style: Theme.of(context).textTheme.bodySmall
-                                      ?.copyWith(
-                                        color: context.appTokens.textMuted,
-                                      ),
-                                ),
-                              ],
+                            child: Text(
+                              item.title,
+                              style: TextStyle(color: context.appTokens.text),
                             ),
                           ),
                           Icon(
@@ -393,19 +539,178 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
       ),
     );
     if (!mounted || note == null || !_isCurrent(accountId)) return;
-    await _commitEdit(
-      (current) => current.createCard(
+    await _commitEdit((current) {
+      final pos = _nextCardOrigin(current.boardState, preferred: origin);
+      return current.createCard(
         replicaId: _replicaFor(accountId),
         card: NotesCanvasNoteCard(
           id: const Uuid().v4(),
           noteId: note.id,
-          x: 80 + (current.boardState.cards.length % 5) * 340,
-          y: 80 + (current.boardState.cards.length ~/ 5) * 240,
+          x: pos.dx,
+          y: pos.dy,
           width: 300,
-          height: 180,
+          height: 200,
+        ),
+      );
+    });
+  }
+
+  Future<void> _addGroupCard({Offset? origin}) async {
+    final document = _document;
+    final accountId = _accountId;
+    if (document == null || accountId == null) return;
+    final label = await showUiDialog<String>(
+      context: context,
+      builder: (_) => const _GroupCardDialog(
+        title: 'Add group frame',
+        initialValue: 'Group',
+      ),
+    );
+    if (!mounted || label == null || !_isCurrent(accountId)) return;
+    final groupId = const Uuid().v4();
+    await _commitEdits((current) {
+      final replicaId = _replicaFor(accountId);
+      final pos = _nextCardOrigin(current.boardState, preferred: origin);
+      return [
+        current.createCard(
+          replicaId: replicaId,
+          card: NotesCanvasGroupCard(
+            id: groupId,
+            label: label.trim().isEmpty ? 'Group' : label.trim(),
+            x: pos.dx,
+            y: pos.dy,
+            width: 480,
+            height: 340,
+            color: '5',
+          ),
+        ),
+        current.reorderCard(
+          replicaId: replicaId,
+          cardId: groupId,
+          front: false,
+        ),
+      ];
+    });
+  }
+
+  Future<void> _addLinkCard({Offset? origin}) async {
+    final document = _document;
+    final accountId = _accountId;
+    if (document == null || accountId == null) return;
+    final result = await showUiDialog<({String url, String? label})>(
+      context: context,
+      builder: (_) => const _LinkCardDialog(title: 'Add link card'),
+    );
+    if (!mounted || result == null || !_isCurrent(accountId)) return;
+    await _commitEdit((current) {
+      final pos = _nextCardOrigin(current.boardState, preferred: origin);
+      return current.createCard(
+        replicaId: _replicaFor(accountId),
+        card: NotesCanvasLinkCard(
+          id: const Uuid().v4(),
+          url: result.url,
+          label: result.label,
+          x: pos.dx,
+          y: pos.dy,
+          width: 300,
+          height: 170,
+        ),
+      );
+    });
+  }
+
+  Future<void> _addFileCard({Offset? origin}) async {
+    final document = _document;
+    final accountId = _accountId;
+    if (document == null || accountId == null) return;
+    final result =
+        await showUiDialog<
+          ({String fileName, String? mimeType, String? assetUrl})
+        >(
+          context: context,
+          builder: (_) => const _FileCardDialog(title: 'Add file / asset card'),
+        );
+    if (!mounted || result == null || !_isCurrent(accountId)) return;
+    await _commitEdit((current) {
+      final pos = _nextCardOrigin(current.boardState, preferred: origin);
+      return current.createCard(
+        replicaId: _replicaFor(accountId),
+        card: NotesCanvasFileCard(
+          id: const Uuid().v4(),
+          fileName: result.fileName,
+          mimeType: result.mimeType,
+          assetUrl: result.assetUrl,
+          x: pos.dx,
+          y: pos.dy,
+          width: 280,
+          height: 170,
+        ),
+      );
+    });
+  }
+
+  Future<void> _showQuickCreateAt(Offset canvasPos) async {
+    if (_saving || !_hasEncryptionKey || _canvasReplicaId == null) return;
+    final choice = await showUiDialog<String>(
+      context: context,
+      builder: (dialogContext) => UiDialog(
+        constraints: const BoxConstraints(maxWidth: 320),
+        builder: (context, style) => Padding(
+          padding: const EdgeInsets.all(AppSpacing.md),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text('Add card here', style: style.titleTextStyle),
+              const SizedBox(height: AppSpacing.sm),
+              UiButton(
+                variant: UiButtonVariant.ghost,
+                prefix: const Icon(shadcn.LucideIcons.type, size: 16),
+                onPressed: () => Navigator.of(dialogContext).pop('text'),
+                child: const Text('Text card'),
+              ),
+              UiButton(
+                variant: UiButtonVariant.ghost,
+                prefix: const Icon(shadcn.LucideIcons.fileText, size: 16),
+                onPressed: () => Navigator.of(dialogContext).pop('note'),
+                child: const Text('Note card'),
+              ),
+              UiButton(
+                variant: UiButtonVariant.ghost,
+                prefix: const Icon(shadcn.LucideIcons.squareDashed, size: 16),
+                onPressed: () => Navigator.of(dialogContext).pop('group'),
+                child: const Text('Group frame'),
+              ),
+              UiButton(
+                variant: UiButtonVariant.ghost,
+                prefix: const Icon(shadcn.LucideIcons.globe, size: 16),
+                onPressed: () => Navigator.of(dialogContext).pop('link'),
+                child: const Text('Link card'),
+              ),
+              UiButton(
+                variant: UiButtonVariant.ghost,
+                prefix: const Icon(shadcn.LucideIcons.paperclip, size: 16),
+                onPressed: () => Navigator.of(dialogContext).pop('file'),
+                child: const Text('File / asset card'),
+              ),
+            ],
+          ),
         ),
       ),
     );
+    if (!mounted || choice == null) return;
+    switch (choice) {
+      case 'text':
+        await _addTextCard(origin: canvasPos);
+      case 'note':
+        await _addNoteCard(origin: canvasPos);
+      case 'group':
+        await _addGroupCard(origin: canvasPos);
+      case 'link':
+        await _addLinkCard(origin: canvasPos);
+      case 'file':
+        await _addFileCard(origin: canvasPos);
+    }
   }
 
   bool _isInScope(WorkspaceNote note, String accountId) =>
@@ -414,28 +719,43 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
           ? note.projectId == null && note.ownerUserId == accountId
           : note.projectId == widget.projectId);
 
+  Future<void> _editCard(NotesCanvasCard card) async {
+    switch (card) {
+      case NotesCanvasTextCard():
+        await _editTextCard(card);
+      case NotesCanvasGroupCard():
+        await _editGroupCard(card);
+      case NotesCanvasLinkCard():
+        await _editLinkCard(card);
+      case NotesCanvasFileCard():
+        await _editFileCard(card);
+      case NotesCanvasNoteCard():
+        break;
+    }
+  }
+
   Future<void> _editTextCard(NotesCanvasTextCard card) async {
     final document = _document;
     final accountId = _accountId;
     if (document == null || accountId == null) return;
-    final markdown = await _requestText(
-      title: 'Edit text card',
-      label: 'Markdown',
-      initialValue: card.markdown,
+    final markdown = await showUiDialog<String>(
+      context: context,
+      builder: (_) => _MarkdownCardDialog(
+        title: 'Edit text card',
+        initialValue: card.markdown,
+      ),
     );
     if (!mounted || markdown == null || !_isCurrent(accountId)) return;
-    await _commitEdits(
-      (current) => [
+    await _commitEdits((current) {
+      final latest = current.boardState.cards
+          .whereType<NotesCanvasTextCard>()
+          .firstWhere((item) => item.id == card.id);
+      return [
         ...current.deleteText(
           replicaId: _replicaFor(accountId),
           cardId: card.id,
           start: 0,
-          end: current.boardState.cards
-              .whereType<NotesCanvasTextCard>()
-              .firstWhere((item) => item.id == card.id)
-              .markdown
-              .characters
-              .length,
+          end: latest.markdown.characters.length,
         ),
         ...current.insertText(
           replicaId: _replicaFor(accountId),
@@ -443,29 +763,174 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
           offset: 0,
           text: markdown,
         ),
-      ],
-    );
+      ];
+    });
   }
 
-  Future<void> _moveCard(String cardId, Offset delta) async {
+  Future<void> _editGroupCard(NotesCanvasGroupCard card) async {
     final accountId = _accountId;
-    if (accountId == null || delta == Offset.zero) return;
+    if (accountId == null) return;
+    final label = await showUiDialog<String>(
+      context: context,
+      builder: (_) =>
+          _GroupCardDialog(title: 'Edit group label', initialValue: card.label),
+    );
+    if (!mounted || label == null || !_isCurrent(accountId)) return;
     await _commitEdit(
-      (document) => document.moveCard(
+      (current) => current.updateCard(
         replicaId: _replicaFor(accountId),
-        cardId: cardId,
-        dx: delta.dx,
-        dy: delta.dy,
+        cardId: card.id,
+        label: label.trim(),
       ),
     );
   }
 
-  Future<void> _deleteCard(String cardId) async {
-    final card = _document?.boardState.cards
-        .where((item) => item.id == cardId)
-        .firstOrNull;
+  Future<void> _editLinkCard(NotesCanvasLinkCard card) async {
     final accountId = _accountId;
-    if (card == null || accountId == null) return;
+    if (accountId == null) return;
+    final result = await showUiDialog<({String url, String? label})>(
+      context: context,
+      builder: (_) => _LinkCardDialog(
+        title: 'Edit link card',
+        initialUrl: card.url,
+        initialLabel: card.label,
+      ),
+    );
+    if (!mounted || result == null || !_isCurrent(accountId)) return;
+    await _commitEdit(
+      (current) => current.updateCard(
+        replicaId: _replicaFor(accountId),
+        cardId: card.id,
+        url: result.url,
+        label: result.label,
+        clearLabel: result.label == null,
+      ),
+    );
+  }
+
+  Future<void> _editFileCard(NotesCanvasFileCard card) async {
+    final accountId = _accountId;
+    if (accountId == null) return;
+    final result =
+        await showUiDialog<
+          ({String fileName, String? mimeType, String? assetUrl})
+        >(
+          context: context,
+          builder: (_) => _FileCardDialog(
+            title: 'Edit file card',
+            initialFileName: card.fileName,
+            initialMimeType: card.mimeType,
+            initialAssetUrl: card.assetUrl,
+          ),
+        );
+    if (!mounted || result == null || !_isCurrent(accountId)) return;
+    await _commitEdit(
+      (current) => current.updateCard(
+        replicaId: _replicaFor(accountId),
+        cardId: card.id,
+        fileName: result.fileName,
+        mimeType: result.mimeType,
+        clearMimeType: result.mimeType == null,
+        assetUrl: result.assetUrl,
+        clearAssetUrl: result.assetUrl == null,
+      ),
+    );
+  }
+
+  Future<void> _moveCards(Set<String> cardIds, Offset rawDelta) async {
+    final accountId = _accountId;
+    final document = _document;
+    if (accountId == null || document == null || rawDelta == Offset.zero) {
+      return;
+    }
+    await _commitEdits((current) {
+      final replicaId = _replicaFor(accountId);
+      final byId = {for (final c in current.visibleCards) c.id: c};
+      final ops = <NotesCanvasOperation>[];
+      for (final cardId in cardIds) {
+        final card = byId[cardId];
+        if (card == null) continue;
+        final targetX = _snap(card.x + rawDelta.dx);
+        final targetY = _snap(card.y + rawDelta.dy);
+        final dx = targetX - card.x;
+        final dy = targetY - card.y;
+        if (dx == 0 && dy == 0) continue;
+        ops.add(
+          current.moveCard(
+            replicaId: replicaId,
+            cardId: cardId,
+            dx: dx,
+            dy: dy,
+          ),
+        );
+      }
+      return ops;
+    });
+  }
+
+  Future<void> _resizeCard(NotesCanvasCard card, Offset delta) async {
+    final accountId = _accountId;
+    if (accountId == null || delta == Offset.zero) return;
+    final nextWidth = _snap(
+      (card.width + delta.dx).clamp(
+        _minCardWidth,
+        NotesCanvasCard.maxDimension,
+      ),
+    ).clamp(_minCardWidth, NotesCanvasCard.maxDimension);
+    final nextHeight = _snap(
+      (card.height + delta.dy).clamp(
+        _minCardHeight,
+        NotesCanvasCard.maxDimension,
+      ),
+    ).clamp(_minCardHeight, NotesCanvasCard.maxDimension);
+    if (nextWidth == card.width && nextHeight == card.height) return;
+    await _commitEdit(
+      (current) => current.resizeCard(
+        replicaId: _replicaFor(accountId),
+        cardId: card.id,
+        width: nextWidth,
+        height: nextHeight,
+      ),
+    );
+  }
+
+  Future<void> _setCardsColor(Set<String> cardIds, String? colorCode) async {
+    final accountId = _accountId;
+    if (accountId == null || cardIds.isEmpty) return;
+    await _commitEdits((current) {
+      final replicaId = _replicaFor(accountId);
+      return [
+        for (final cardId in cardIds)
+          current.updateCard(
+            replicaId: replicaId,
+            cardId: cardId,
+            color: colorCode,
+            clearColor: colorCode == null,
+          ),
+      ];
+    });
+  }
+
+  Future<void> _reorderCard(String cardId, {required bool front}) async {
+    final accountId = _accountId;
+    if (accountId == null) return;
+    await _commitEdit(
+      (current) => current.reorderCard(
+        replicaId: _replicaFor(accountId),
+        cardId: cardId,
+        front: front,
+      ),
+    );
+  }
+
+  Future<void> _deleteCards(Set<String> cardIds) async {
+    final document = _document;
+    final accountId = _accountId;
+    if (document == null || accountId == null || cardIds.isEmpty) return;
+    final targets = document.visibleCards
+        .where((c) => cardIds.contains(c.id))
+        .toList(growable: false);
+    if (targets.isEmpty) return;
     final confirmed = await showUiDialog<bool>(
       context: context,
       builder: (dialogContext) => UiDialog(
@@ -476,10 +941,15 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('Remove card?', style: style.titleTextStyle),
+              Text(
+                targets.length == 1
+                    ? 'Remove card?'
+                    : 'Remove ${targets.length} cards?',
+                style: style.titleTextStyle,
+              ),
               const SizedBox(height: AppSpacing.sm),
               Text(
-                'This removes the card from this board. The linked note remains unchanged.',
+                'This removes the selected card(s) from this board. Linked notes remain unchanged.',
                 style: style.bodyTextStyle,
               ),
               const SizedBox(height: AppSpacing.lg),
@@ -495,7 +965,7 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
                   UiButton(
                     onPressed: () => Navigator.of(dialogContext).pop(true),
                     variant: UiButtonVariant.destructive,
-                    child: const Text('Remove card'),
+                    child: const Text('Remove'),
                   ),
                 ],
               ),
@@ -505,36 +975,76 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
       ),
     );
     if (confirmed != true || !mounted || !_isCurrent(accountId)) return;
-    _lastDeletedCard = card;
-    await _commitEdit(
-      (document) => document.tombstoneCard(
-        replicaId: _replicaFor(accountId),
-        cardId: cardId,
-      ),
-    );
-    if (mounted) setState(() => _selectedCardIds.remove(cardId));
+    _lastDeletedCard = targets.last;
+    await _commitEdits((doc) {
+      final replicaId = _replicaFor(accountId);
+      return [
+        for (final target in targets)
+          doc.tombstoneCard(replicaId: replicaId, cardId: target.id),
+      ];
+    });
+    if (mounted) {
+      setState(() {
+        _selectedCardIds.removeAll(cardIds);
+        if (cardIds.contains(_connectFromCardId)) _connectFromCardId = null;
+      });
+    }
   }
 
   Future<void> _restoreLastCard() async {
     final card = _lastDeletedCard;
     final accountId = _accountId;
     if (card == null || accountId == null) return;
+    final newId = const Uuid().v4();
     final restored = switch (card) {
       NotesCanvasNoteCard() => NotesCanvasNoteCard(
-        id: const Uuid().v4(),
+        id: newId,
         noteId: card.noteId,
         x: card.x,
         y: card.y,
         width: card.width,
         height: card.height,
+        color: card.color,
       ),
       NotesCanvasTextCard() => NotesCanvasTextCard(
-        id: const Uuid().v4(),
+        id: newId,
         markdown: '',
         x: card.x,
         y: card.y,
         width: card.width,
         height: card.height,
+        color: card.color,
+      ),
+      NotesCanvasGroupCard() => NotesCanvasGroupCard(
+        id: newId,
+        label: card.label,
+        x: card.x,
+        y: card.y,
+        width: card.width,
+        height: card.height,
+        color: card.color,
+      ),
+      NotesCanvasLinkCard() => NotesCanvasLinkCard(
+        id: newId,
+        url: card.url,
+        label: card.label,
+        x: card.x,
+        y: card.y,
+        width: card.width,
+        height: card.height,
+        color: card.color,
+      ),
+      NotesCanvasFileCard() => NotesCanvasFileCard(
+        id: newId,
+        fileName: card.fileName,
+        mimeType: card.mimeType,
+        attachmentId: card.attachmentId,
+        assetUrl: card.assetUrl,
+        x: card.x,
+        y: card.y,
+        width: card.width,
+        height: card.height,
+        color: card.color,
       ),
     };
     await _commitEdits((document) {
@@ -560,18 +1070,68 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
   Future<void> _connectSelectedCards() async {
     final accountId = _accountId;
     if (accountId == null || _selectedCardIds.length != 2) return;
-    final endpoints = _selectedCardIds.toList()..sort();
+    final endpoints = _selectedCardIds.toList();
+    await _createEdge(endpoints.first, endpoints.last);
+    if (mounted) setState(_selectedCardIds.clear);
+  }
+
+  Future<void> _createEdge(String fromId, String toId) async {
+    final accountId = _accountId;
+    if (accountId == null || fromId == toId) return;
     await _commitEdit(
       (document) => document.createEdge(
         replicaId: _replicaFor(accountId),
         edge: NotesCanvasEdge(
           id: const Uuid().v4(),
-          fromCardId: endpoints.first,
-          toCardId: endpoints.last,
+          fromCardId: fromId,
+          toCardId: toId,
+          fromEnd: NotesCanvasEdgeEnd.none,
+          toEnd: NotesCanvasEdgeEnd.arrow,
         ),
       ),
     );
-    if (mounted) setState(_selectedCardIds.clear);
+  }
+
+  Future<void> _editEdge(NotesCanvasEdge edge) async {
+    final accountId = _accountId;
+    if (accountId == null || !_hasEncryptionKey || _canvasReplicaId == null) {
+      return;
+    }
+    final result =
+        await showUiDialog<
+          ({
+            bool delete,
+            String? label,
+            String? color,
+            NotesCanvasEdgeEnd fromEnd,
+            NotesCanvasEdgeEnd toEnd,
+          })
+        >(
+          context: context,
+          builder: (_) => _EdgeEditorDialog(edge: edge),
+        );
+    if (!mounted || result == null || !_isCurrent(accountId)) return;
+    if (result.delete) {
+      await _commitEdit(
+        (document) => document.tombstoneEdge(
+          replicaId: _replicaFor(accountId),
+          edgeId: edge.id,
+        ),
+      );
+      return;
+    }
+    await _commitEdit(
+      (document) => document.updateEdge(
+        replicaId: _replicaFor(accountId),
+        edgeId: edge.id,
+        label: result.label,
+        clearLabel: result.label == null,
+        color: result.color,
+        clearColor: result.color == null,
+        fromEnd: result.fromEnd,
+        toEnd: result.toEnd,
+      ),
+    );
   }
 
   Future<void> _commitEdit(
@@ -604,14 +1164,11 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
       });
       final repository = ref.read(notesCanvasRepositoryProvider);
       if (repository is LocalNotesCanvasRepository) {
-        var nextSequence = board.snapshotServerSequence;
-        for (final operation in operations) {
-          nextSequence = await repository.appendOperation(
-            boardId: board.id,
-            operation: operation,
-            expectedAccountId: accountId,
-          );
-        }
+        final nextSequence = await repository.appendOperations(
+          boardId: board.id,
+          operations: operations,
+          expectedAccountId: accountId,
+        );
         final saved = await repository.materializeSnapshot(
           boardId: board.id,
           expectedRevision: board.revision + operations.length,
@@ -678,6 +1235,18 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
           : {'projectId': widget.projectId},
     );
     context.go(uri.toString());
+  }
+
+  Future<void> _openNoteInWorkspace(WorkspaceNote note) async {
+    await ref
+        .read(activeDocumentTabControllerProvider)
+        .select(OpenDocumentTab.note(note));
+    if (!mounted) return;
+    final target = '/notes/${Uri.encodeComponent(note.id)}';
+    final router = GoRouter.maybeOf(context);
+    if (router != null) {
+      router.push(target);
+    }
   }
 
   String _failureMessage(Object error) {
@@ -770,9 +1339,11 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
                   ),
                 ),
               )
-            : ListView.builder(
+            : ListView.separated(
                 padding: const EdgeInsets.all(AppSpacing.xl),
                 itemCount: items.length,
+                separatorBuilder: (_, _) =>
+                    const SizedBox(height: AppSpacing.sm),
                 itemBuilder: (context, index) {
                   final board = items[index];
                   return UiSurface(
@@ -803,7 +1374,7 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
                                   ),
                                 ),
                                 Text(
-                                  '${board.state.cards.length} cards · revision ${board.revision}',
+                                  '${board.state.cards.where((c) => !c.tombstoned).length} cards · revision ${board.revision}',
                                   style: Theme.of(context).textTheme.bodySmall
                                       ?.copyWith(
                                         color: context.appTokens.textMuted,
@@ -811,6 +1382,24 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
                                 ),
                               ],
                             ),
+                          ),
+                          UiIconButton(
+                            key: ValueKey(
+                              'notes-canvas-rename-board-${board.id}',
+                            ),
+                            tooltip: 'Rename board',
+                            icon: shadcn.LucideIcons.pencil,
+                            iconSize: 16,
+                            onPressed: () => _renameBoard(board, accountId),
+                          ),
+                          UiIconButton(
+                            key: ValueKey(
+                              'notes-canvas-delete-board-${board.id}',
+                            ),
+                            tooltip: 'Delete board',
+                            icon: shadcn.LucideIcons.trash2,
+                            iconSize: 16,
+                            onPressed: () => _deleteBoard(board, accountId),
                           ),
                           Icon(
                             shadcn.LucideIcons.chevronRight,
@@ -829,8 +1418,10 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
 
   Widget _buildBoardEditor(String accountId) {
     if (_accountId != accountId || _document == null) {
-      if (!_loadingBoard && _accountId != accountId) {
-        WidgetsBinding.instance.addPostFrameCallback((_) => _loadBoard());
+      if (_accountId != accountId) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _loadBoard();
+        });
       }
       if (_error != null && !_loadingBoard) {
         return UiPageScaffold(
@@ -855,6 +1446,81 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
         .toList(growable: false);
     final hasKey = _hasEncryptionKey && _canvasReplicaId != null;
     final selected = _selectedCardIds;
+    final visibleCards = document.visibleCards;
+    final visibleById = {for (final card in visibleCards) card.id: card};
+    final effectiveById = <String, NotesCanvasCard>{};
+    for (final card in visibleCards) {
+      final drag = _dragOffsets[card.id] ?? Offset.zero;
+      final resize = _resizeDeltas[card.id] ?? Offset.zero;
+      final w = (card.width + resize.dx).clamp(
+        _minCardWidth,
+        NotesCanvasCard.maxDimension,
+      );
+      final h = (card.height + resize.dy).clamp(
+        _minCardHeight,
+        NotesCanvasCard.maxDimension,
+      );
+      effectiveById[card.id] = switch (card) {
+        NotesCanvasNoteCard() => NotesCanvasNoteCard(
+          id: card.id,
+          noteId: card.noteId,
+          x: card.x + drag.dx,
+          y: card.y + drag.dy,
+          width: w,
+          height: h,
+          color: card.color,
+        ),
+        NotesCanvasTextCard() => NotesCanvasTextCard(
+          id: card.id,
+          markdown: card.markdown,
+          x: card.x + drag.dx,
+          y: card.y + drag.dy,
+          width: w,
+          height: h,
+          color: card.color,
+        ),
+        NotesCanvasGroupCard() => NotesCanvasGroupCard(
+          id: card.id,
+          label: card.label,
+          x: card.x + drag.dx,
+          y: card.y + drag.dy,
+          width: w,
+          height: h,
+          color: card.color,
+        ),
+        NotesCanvasLinkCard() => NotesCanvasLinkCard(
+          id: card.id,
+          url: card.url,
+          label: card.label,
+          x: card.x + drag.dx,
+          y: card.y + drag.dy,
+          width: w,
+          height: h,
+          color: card.color,
+        ),
+        NotesCanvasFileCard() => NotesCanvasFileCard(
+          id: card.id,
+          fileName: card.fileName,
+          mimeType: card.mimeType,
+          attachmentId: card.attachmentId,
+          assetUrl: card.assetUrl,
+          x: card.x + drag.dx,
+          y: card.y + drag.dy,
+          width: w,
+          height: h,
+          color: card.color,
+        ),
+      };
+    }
+
+    final visibleEdges = document.boardState.edges
+        .where(
+          (edge) =>
+              !edge.tombstoned &&
+              effectiveById.containsKey(edge.fromCardId) &&
+              effectiveById.containsKey(edge.toCardId),
+        )
+        .toList(growable: false);
 
     return UiPageScaffold(
       title: Text(board?.title ?? 'Notes Canvas'),
@@ -871,17 +1537,49 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
         icon: shadcn.LucideIcons.chevronLeft,
       ),
       actions: [
+        if (board != null)
+          UiIconButton(
+            key: const ValueKey('notes-canvas-rename-board'),
+            tooltip: 'Rename board',
+            onPressed: _saving ? null : () => _renameBoard(board, accountId),
+            icon: shadcn.LucideIcons.pencil,
+          ),
+        if (board != null)
+          UiIconButton(
+            key: const ValueKey('notes-canvas-delete-board'),
+            tooltip: 'Delete board',
+            onPressed: _saving ? null : () => _deleteBoard(board, accountId),
+            icon: shadcn.LucideIcons.trash2,
+          ),
         UiIconButton(
           key: const ValueKey('notes-canvas-add-note'),
           tooltip: 'Add note card',
-          onPressed: _saving || !hasKey ? null : _addNoteCard,
-          icon: shadcn.LucideIcons.copy,
+          onPressed: _saving || !hasKey ? null : () => _addNoteCard(),
+          icon: shadcn.LucideIcons.fileText,
         ),
         UiIconButton(
           key: const ValueKey('notes-canvas-add-text'),
           tooltip: 'Add text card',
-          onPressed: _saving || !hasKey ? null : _addTextCard,
+          onPressed: _saving || !hasKey ? null : () => _addTextCard(),
           icon: shadcn.LucideIcons.type,
+        ),
+        UiIconButton(
+          key: const ValueKey('notes-canvas-add-group'),
+          tooltip: 'Add group frame',
+          onPressed: _saving || !hasKey ? null : () => _addGroupCard(),
+          icon: shadcn.LucideIcons.squareDashed,
+        ),
+        UiIconButton(
+          key: const ValueKey('notes-canvas-add-link'),
+          tooltip: 'Add link card',
+          onPressed: _saving || !hasKey ? null : () => _addLinkCard(),
+          icon: shadcn.LucideIcons.globe,
+        ),
+        UiIconButton(
+          key: const ValueKey('notes-canvas-add-file'),
+          tooltip: 'Add file card',
+          onPressed: _saving || !hasKey ? null : () => _addFileCard(),
+          icon: shadcn.LucideIcons.paperclip,
         ),
         UiIconButton(
           key: const ValueKey('notes-canvas-connect-cards'),
@@ -892,6 +1590,20 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
           icon: shadcn.LucideIcons.gitBranch,
         ),
         UiIconButton(
+          key: const ValueKey('notes-canvas-grid-snap'),
+          tooltip: 'Snap to grid',
+          selected: _snapToGrid,
+          onPressed: () => setState(() => _snapToGrid = !_snapToGrid),
+          icon: shadcn.LucideIcons.grid3x3,
+        ),
+        UiIconButton(
+          key: const ValueKey('notes-canvas-marquee-mode'),
+          tooltip: 'Marquee select',
+          selected: _marqueeMode,
+          onPressed: () => setState(() => _marqueeMode = !_marqueeMode),
+          icon: shadcn.LucideIcons.scan,
+        ),
+        UiIconButton(
           key: const ValueKey('notes-canvas-undo-delete'),
           tooltip: 'Restore last removed card as a new card',
           onPressed: _saving || !hasKey || _lastDeletedCard == null
@@ -900,6 +1612,7 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
           icon: shadcn.LucideIcons.undo,
         ),
       ],
+      childPad: false,
       child: Column(
         children: [
           if (!hasKey)
@@ -944,42 +1657,181 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
                 Positioned.fill(
                   child: InteractiveViewer(
                     constrained: false,
+                    panEnabled: !_marqueeMode,
                     minScale: 0.35,
                     maxScale: 2.5,
                     boundaryMargin: const EdgeInsets.all(200),
                     child: SizedBox(
-                      width: 2400,
-                      height: 1600,
-                      child: CustomPaint(
-                        painter: _NotesCanvasEdgesPainter(
-                          cards: document.boardState.cards,
-                          edges: document.boardState.edges,
-                          color: Theme.of(context).colorScheme.outlineVariant,
-                        ),
-                        child: Stack(
-                          children: [
-                            for (final card in document.visibleCards)
-                              Positioned(
-                                left: card.x + (_dragOffsets[card.id]?.dx ?? 0),
-                                top: card.y + (_dragOffsets[card.id]?.dy ?? 0),
-                                width: card.width,
-                                height: card.height,
-                                child: _buildCard(
-                                  card,
-                                  scopedNotes,
-                                  selected.contains(card.id),
-                                  hasKey,
+                      width: _canvasWidth,
+                      height: _canvasHeight,
+                      child: Stack(
+                        children: [
+                          Positioned.fill(
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.opaque,
+                              onTapUp: (details) {
+                                final tappedEdge = _hitTestEdge(
+                                  details.localPosition,
+                                  visibleEdges,
+                                  effectiveById,
+                                );
+                                if (tappedEdge != null) {
+                                  unawaited(_editEdge(tappedEdge));
+                                  return;
+                                }
+                                if (_selectedCardIds.isNotEmpty ||
+                                    _connectFromCardId != null) {
+                                  setState(() {
+                                    _selectedCardIds.clear();
+                                    _connectFromCardId = null;
+                                  });
+                                }
+                              },
+                              onDoubleTapDown: (details) =>
+                                  _lastTapCanvasPos = details.localPosition,
+                              onDoubleTap: () {
+                                final pos = _lastTapCanvasPos;
+                                if (pos != null) {
+                                  unawaited(_showQuickCreateAt(pos));
+                                }
+                              },
+                              onSecondaryTapDown: (details) => unawaited(
+                                _showQuickCreateAt(details.localPosition),
+                              ),
+                              onPanStart: _marqueeMode
+                                  ? (details) => setState(() {
+                                      _marqueeStart = details.localPosition;
+                                      _marqueeCurrent = details.localPosition;
+                                    })
+                                  : null,
+                              onPanUpdate: _marqueeMode
+                                  ? (details) => setState(() {
+                                      _marqueeCurrent = details.localPosition;
+                                    })
+                                  : null,
+                              onPanEnd: _marqueeMode
+                                  ? (_) {
+                                      final start = _marqueeStart;
+                                      final end = _marqueeCurrent;
+                                      setState(() {
+                                        _marqueeStart = null;
+                                        _marqueeCurrent = null;
+                                        if (start != null && end != null) {
+                                          final rect = Rect.fromPoints(
+                                            start,
+                                            end,
+                                          );
+                                          _selectedCardIds.clear();
+                                          for (final card in visibleCards) {
+                                            final cardRect = Rect.fromLTWH(
+                                              card.x,
+                                              card.y,
+                                              card.width,
+                                              card.height,
+                                            );
+                                            if (rect.overlaps(cardRect)) {
+                                              _selectedCardIds.add(card.id);
+                                            }
+                                          }
+                                        }
+                                      });
+                                    }
+                                  : null,
+                              child: CustomPaint(
+                                painter: _NotesCanvasBackgroundAndEdgesPainter(
+                                  cards: effectiveById,
+                                  edges: visibleEdges,
+                                  snapToGrid: _snapToGrid,
+                                  gridSize: _gridSize,
+                                  defaultEdgeColor: Theme.of(
+                                    context,
+                                  ).colorScheme.outlineVariant,
+                                  dotColor: context.appTokens.panelBorder
+                                      .withValues(alpha: 0.45),
+                                  marqueeRect:
+                                      _marqueeStart != null &&
+                                          _marqueeCurrent != null
+                                      ? Rect.fromPoints(
+                                          _marqueeStart!,
+                                          _marqueeCurrent!,
+                                        )
+                                      : null,
+                                  marqueeColor: context.appTokens.accent,
                                 ),
                               ),
-                          ],
-                        ),
+                            ),
+                          ),
+                          for (final card in visibleCards)
+                            _buildPositionedCard(
+                              card: effectiveById[card.id]!,
+                              rawCard: visibleById[card.id]!,
+                              notes: scopedNotes,
+                              selected: selected.contains(card.id),
+                              hasKey: hasKey,
+                            ),
+                          for (final edge in visibleEdges)
+                            _buildEdgeHandle(
+                              context,
+                              edge,
+                              effectiveById[edge.fromCardId]!,
+                              effectiveById[edge.toCardId]!,
+                              hasKey,
+                            ),
+                        ],
                       ),
                     ),
                   ),
                 ),
+                if (_connectFromCardId != null)
+                  Positioned(
+                    top: 12,
+                    left: 0,
+                    right: 0,
+                    child: Center(
+                      child: UiSurface(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.md,
+                          vertical: AppSpacing.xs,
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              shadcn.LucideIcons.gitBranch,
+                              size: 14,
+                              color: context.appTokens.accent,
+                            ),
+                            const SizedBox(width: AppSpacing.xs),
+                            const Text('Click target card to connect arrow'),
+                            const SizedBox(width: AppSpacing.xs),
+                            UiButton(
+                              size: UiButtonSize.sm,
+                              variant: UiButtonVariant.ghost,
+                              onPressed: () =>
+                                  setState(() => _connectFromCardId = null),
+                              child: const Text('Cancel'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  )
+                else if (selected.isNotEmpty && hasKey)
+                  Positioned(
+                    top: 12,
+                    left: 12,
+                    right: 12,
+                    child: Center(
+                      child: _buildFloatingSelectionBar(
+                        context,
+                        selected,
+                        visibleById,
+                      ),
+                    ),
+                  ),
                 if (_saving)
                   const Positioned(
-                    top: 12,
+                    bottom: 12,
                     right: 12,
                     child: UiSurface(
                       padding: EdgeInsets.symmetric(
@@ -1004,77 +1856,366 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
     );
   }
 
+  Widget _buildFloatingSelectionBar(
+    BuildContext context,
+    Set<String> selectedIds,
+    Map<String, NotesCanvasCard> cardsById,
+  ) {
+    final tokens = context.appTokens;
+    final singleCard = selectedIds.length == 1
+        ? cardsById[selectedIds.single]
+        : null;
+    final activeColor = singleCard?.color;
+    return UiSurface(
+      key: const ValueKey('canvas-floating-bar'),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.sm,
+        vertical: AppSpacing.xs,
+      ),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _ColorSwatchButton(
+              key: const ValueKey('canvas-color-none'),
+              tooltip: 'Default color',
+              color: tokens.panelElevated,
+              selected: activeColor == null,
+              isNone: true,
+              onPressed: () => _setCardsColor(Set.of(selectedIds), null),
+            ),
+            for (final preset in _canvasColorPresets) ...[
+              const SizedBox(width: 4),
+              _ColorSwatchButton(
+                key: ValueKey('canvas-color-${preset.code}'),
+                tooltip: preset.label,
+                color: preset.color,
+                selected: activeColor == preset.code,
+                onPressed: () =>
+                    _setCardsColor(Set.of(selectedIds), preset.code),
+              ),
+            ],
+            if (singleCard != null) ...[
+              const SizedBox(width: AppSpacing.xs),
+              if (singleCard is! NotesCanvasNoteCard)
+                UiIconButton(
+                  key: const ValueKey('canvas-floating-edit'),
+                  tooltip: 'Edit card',
+                  icon: shadcn.LucideIcons.pencil,
+                  size: UiButtonSize.sm,
+                  onPressed: () => _editCard(singleCard),
+                ),
+              UiIconButton(
+                key: const ValueKey('canvas-floating-connect'),
+                tooltip: 'Connect arrow to card',
+                icon: shadcn.LucideIcons.arrowRight,
+                size: UiButtonSize.sm,
+                onPressed: () =>
+                    setState(() => _connectFromCardId = singleCard.id),
+              ),
+              UiIconButton(
+                key: const ValueKey('canvas-floating-front'),
+                tooltip: 'Bring to front',
+                icon: shadcn.LucideIcons.bringToFront,
+                size: UiButtonSize.sm,
+                onPressed: () => _reorderCard(singleCard.id, front: true),
+              ),
+              UiIconButton(
+                key: const ValueKey('canvas-floating-back'),
+                tooltip: 'Send to back',
+                icon: shadcn.LucideIcons.sendToBack,
+                size: UiButtonSize.sm,
+                onPressed: () => _reorderCard(singleCard.id, front: false),
+              ),
+            ],
+            if (selectedIds.length == 2) ...[
+              const SizedBox(width: AppSpacing.xs),
+              UiIconButton(
+                key: const ValueKey('canvas-floating-connect-pair'),
+                tooltip: 'Connect selected cards',
+                icon: shadcn.LucideIcons.gitBranch,
+                size: UiButtonSize.sm,
+                onPressed: _connectSelectedCards,
+              ),
+            ],
+            const SizedBox(width: AppSpacing.xs),
+            UiIconButton(
+              key: const ValueKey('canvas-floating-delete'),
+              tooltip: 'Remove selected',
+              icon: shadcn.LucideIcons.trash2,
+              size: UiButtonSize.sm,
+              onPressed: () => _deleteCards(Set.of(selectedIds)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPositionedCard({
+    required NotesCanvasCard card,
+    required NotesCanvasCard rawCard,
+    required List<WorkspaceNote> notes,
+    required bool selected,
+    required bool hasKey,
+  }) {
+    return Positioned(
+      left: card.x,
+      top: card.y,
+      width: card.width,
+      height: card.height,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          Positioned.fill(
+            child: _buildCard(card, rawCard, notes, selected, hasKey),
+          ),
+          if (selected && hasKey)
+            Positioned(
+              right: 2,
+              bottom: 2,
+              child: Tooltip(
+                message: 'Resize card',
+                child: GestureDetector(
+                  key: ValueKey('canvas-resize-handle-${card.id}'),
+                  behavior: HitTestBehavior.opaque,
+                  onPanUpdate: (details) => setState(() {
+                    final prev = _resizeDeltas[card.id] ?? Offset.zero;
+                    _resizeDeltas[card.id] = prev + details.delta;
+                  }),
+                  onPanEnd: (_) {
+                    final delta = _resizeDeltas.remove(card.id) ?? Offset.zero;
+                    setState(() {});
+                    unawaited(_resizeCard(rawCard, delta));
+                  },
+                  child: Container(
+                    width: 22,
+                    height: 22,
+                    alignment: Alignment.bottomRight,
+                    decoration: BoxDecoration(
+                      color: context.appTokens.panelElevated,
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(
+                        color: context.appTokens.accent,
+                        width: AppBorder.thin,
+                      ),
+                    ),
+                    child: Icon(
+                      shadcn.LucideIcons.arrowDownRight,
+                      size: 14,
+                      color: context.appTokens.accent,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildCard(
     NotesCanvasCard card,
+    NotesCanvasCard rawCard,
     List<WorkspaceNote> notes,
     bool selected,
     bool hasKey,
   ) {
-    final content = switch (card) {
-      NotesCanvasNoteCard() => _buildNoteCard(card, notes),
-      NotesCanvasTextCard() => _buildTextCard(card),
-    };
-    return UiSurface(
-      color: selected ? Theme.of(context).colorScheme.secondaryContainer : null,
-      padding: EdgeInsets.zero,
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(context.appTokens.panelRadius),
-        clipBehavior: Clip.antiAlias,
+    final tokens = context.appTokens;
+    final accentColor = _resolveCanvasColor(card.color);
+
+    void handleDragUpdate(DragUpdateDetails details) {
+      final moveIds = _selectedCardIds.contains(card.id)
+          ? _selectedCardIds
+          : {card.id};
+      setState(() {
+        for (final id in moveIds) {
+          final prev = _dragOffsets[id] ?? Offset.zero;
+          _dragOffsets[id] = prev + details.delta;
+        }
+      });
+    }
+
+    void handleDragEnd(DragEndDetails _) {
+      final moveIds = _selectedCardIds.contains(card.id)
+          ? Set<String>.of(_selectedCardIds)
+          : {card.id};
+      final delta = _dragOffsets[card.id] ?? Offset.zero;
+      for (final id in moveIds) {
+        _dragOffsets.remove(id);
+      }
+      setState(() {});
+      unawaited(_moveCards(moveIds, delta));
+    }
+
+    if (card is NotesCanvasGroupCard) {
+      final borderColor = selected
+          ? tokens.accent
+          : (accentColor ?? tokens.panelBorder);
+      final fillColor = (accentColor ?? tokens.panel).withValues(alpha: 0.08);
+      return Container(
+        key: ValueKey('canvas-card-${card.id}'),
+        decoration: BoxDecoration(
+          color: fillColor,
+          borderRadius: BorderRadius.circular(tokens.panelRadius),
+          border: Border.all(
+            color: borderColor,
+            width: selected ? AppBorder.focus : 1.5,
+          ),
+        ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             GestureDetector(
               behavior: HitTestBehavior.opaque,
-              onTap: () => _toggleSelection(card.id),
-              onPanUpdate: hasKey
-                  ? (details) => setState(() {
-                      final previous = _dragOffsets[card.id] ?? Offset.zero;
-                      _dragOffsets[card.id] = previous + details.delta;
-                    })
-                  : null,
-              onPanEnd: hasKey
-                  ? (_) {
-                      final delta = _dragOffsets.remove(card.id) ?? Offset.zero;
-                      setState(() {});
-                      unawaited(_moveCard(card.id, delta));
-                    }
-                  : null,
-              child: Padding(
+              onTap: () => _handleCardTap(card.id),
+              onDoubleTap: hasKey ? () => _editGroupCard(card) : null,
+              onPanUpdate: hasKey ? handleDragUpdate : null,
+              onPanEnd: hasKey ? handleDragEnd : null,
+              child: Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: AppSpacing.md,
-                  vertical: AppSpacing.sm,
+                  vertical: AppSpacing.xs,
+                ),
+                decoration: BoxDecoration(
+                  color: (accentColor ?? tokens.panelElevated).withValues(
+                    alpha: 0.22,
+                  ),
+                  borderRadius: BorderRadius.vertical(
+                    top: Radius.circular(tokens.panelRadius - 1),
+                  ),
                 ),
                 child: Row(
                   children: [
                     Icon(
-                      card is NotesCanvasNoteCard
-                          ? shadcn.LucideIcons.fileText
-                          : shadcn.LucideIcons.fileText,
-                      size: 18,
+                      shadcn.LucideIcons.squareDashed,
+                      size: 16,
+                      color: accentColor ?? tokens.textMuted,
                     ),
-                    const SizedBox(width: AppSpacing.md),
+                    const SizedBox(width: AppSpacing.xs),
                     Expanded(
                       child: Text(
-                        card is NotesCanvasNoteCard ? 'Note' : 'Text',
-                        style: Theme.of(context).textTheme.labelLarge,
+                        card.label.isEmpty ? 'Group' : card.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                          fontWeight: FontWeight.w600,
+                        ),
                       ),
                     ),
+                    if (hasKey)
+                      UiIconButton(
+                        tooltip: 'Edit group',
+                        onPressed: () => _editGroupCard(card),
+                        icon: shadcn.LucideIcons.pencil,
+                        iconSize: 16,
+                      ),
                     UiIconButton(
                       tooltip: 'Remove card',
-                      onPressed: hasKey ? () => _deleteCard(card.id) : null,
+                      onPressed: hasKey ? () => _deleteCards({card.id}) : null,
                       icon: shadcn.LucideIcons.x,
-                      iconSize: 18,
+                      iconSize: 16,
                     ),
                   ],
                 ),
               ),
             ),
-            Container(
-              height: AppBorder.thin,
-              color: context.appTokens.panelBorder,
-            ),
-            Expanded(child: content),
+            const Expanded(child: SizedBox.shrink()),
           ],
+        ),
+      );
+    }
+
+    final (icon, typeLabel) = switch (card) {
+      NotesCanvasNoteCard() => (shadcn.LucideIcons.fileText, 'Note'),
+      NotesCanvasTextCard() => (shadcn.LucideIcons.type, 'Text'),
+      NotesCanvasLinkCard() => (shadcn.LucideIcons.globe, 'Link'),
+      NotesCanvasFileCard() => (shadcn.LucideIcons.paperclip, 'File'),
+      NotesCanvasGroupCard() => (shadcn.LucideIcons.squareDashed, 'Group'),
+    };
+
+    final content = switch (card) {
+      NotesCanvasNoteCard() => _buildNoteCard(card, notes),
+      NotesCanvasTextCard() => _buildTextCard(card, hasKey),
+      NotesCanvasLinkCard() => _buildLinkCard(card, hasKey),
+      NotesCanvasFileCard() => _buildFileCard(card, hasKey),
+      NotesCanvasGroupCard() => const SizedBox.shrink(),
+    };
+
+    final surfaceBg = selected
+        ? Theme.of(context).colorScheme.secondaryContainer
+        : accentColor?.withValues(alpha: 0.1);
+
+    return DecoratedBox(
+      key: ValueKey('canvas-card-${card.id}'),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(tokens.panelRadius),
+        border: Border.all(
+          color: selected ? tokens.accent : (accentColor ?? tokens.panelBorder),
+          width: selected || accentColor != null
+              ? AppBorder.focus
+              : AppBorder.thin,
+        ),
+      ),
+      child: UiSurface(
+        color: surfaceBg,
+        padding: EdgeInsets.zero,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(tokens.panelRadius),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => _handleCardTap(card.id),
+                onPanUpdate: hasKey ? handleDragUpdate : null,
+                onPanEnd: hasKey ? handleDragEnd : null,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md,
+                    vertical: AppSpacing.sm,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(icon, size: 18, color: accentColor ?? tokens.text),
+                      const SizedBox(width: AppSpacing.md),
+                      Expanded(
+                        child: Text(
+                          typeLabel,
+                          style: Theme.of(context).textTheme.labelLarge,
+                        ),
+                      ),
+                      if (hasKey &&
+                          (card is NotesCanvasLinkCard ||
+                              card is NotesCanvasFileCard))
+                        UiIconButton(
+                          tooltip: 'Edit card',
+                          onPressed: () => _editCard(card),
+                          icon: shadcn.LucideIcons.pencil,
+                          iconSize: 16,
+                        ),
+                      UiIconButton(
+                        tooltip: 'Remove card',
+                        onPressed: hasKey
+                            ? () => _deleteCards({card.id})
+                            : null,
+                        icon: shadcn.LucideIcons.x,
+                        iconSize: 18,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Container(
+                height: AppBorder.thin,
+                color:
+                    accentColor?.withValues(alpha: 0.4) ?? tokens.panelBorder,
+              ),
+              Expanded(child: content),
+            ],
+          ),
         ),
       ),
     );
@@ -1082,43 +2223,52 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
 
   Widget _buildNoteCard(NotesCanvasNoteCard card, List<WorkspaceNote> notes) {
     final note = notes.where((item) => item.id == card.noteId).firstOrNull;
+    final excerpt = note == null ? '' : _noteExcerpt(note.markdownContent);
     return Padding(
       padding: const EdgeInsets.all(AppSpacing.md),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          Tooltip(
+            message: note?.title ?? 'Unavailable note',
+            child: Text(
+              note?.title ?? 'Unavailable note',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.xs),
           Expanded(
-            child: Align(
-              alignment: Alignment.topLeft,
-              child: Tooltip(
-                message: note?.title ?? 'Unavailable note',
-                child: Text(
-                  note?.title ?? 'Unavailable note',
-                  maxLines: 4,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
+            child: ClipRect(
+              child: SingleChildScrollView(
+                child: excerpt.isEmpty
+                    ? Text(
+                        note == null
+                            ? 'This note is unavailable in the current scope.'
+                            : 'Empty note',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: context.appTokens.textMuted,
+                        ),
+                      )
+                    : MarkdownBody(
+                        data: excerpt,
+                        shrinkWrap: true,
+                        styleSheet: buildNotesMarkdownStyleSheet(context),
+                      ),
               ),
             ),
           ),
-          Tooltip(
-            message: note?.id ?? card.noteId,
-            child: Text(
-              note?.id ?? card.noteId,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ),
+          const SizedBox(height: AppSpacing.xs),
           Align(
             alignment: Alignment.centerRight,
             child: UiButton(
-              onPressed: note == null
-                  ? null
-                  : () => context.go('/notes/${Uri.encodeComponent(note.id)}'),
-              prefix: const Icon(shadcn.LucideIcons.externalLink, size: 16),
+              key: ValueKey('canvas-open-note-${card.id}'),
+              onPressed: note == null ? null : () => _openNoteInWorkspace(note),
+              prefix: const Icon(shadcn.LucideIcons.externalLink, size: 15),
               variant: UiButtonVariant.ghost,
-              child: const Text('Open note'),
+              size: UiButtonSize.sm,
+              child: const Text('Open in Notes'),
             ),
           ),
         ],
@@ -1126,25 +2276,54 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
     );
   }
 
-  Widget _buildTextCard(NotesCanvasTextCard card) => Padding(
+  String _noteExcerpt(String rawMarkdown) {
+    final body = parseNoteMarkdownMetadata(rawMarkdown).body;
+    final cleaned = stripWorkspaceNoteIdMarkers(body).trim();
+    if (cleaned.isEmpty) return '';
+    if (cleaned.length <= 260) return cleaned;
+    return '${cleaned.substring(0, 260).trimRight()}…';
+  }
+
+  Widget _buildTextCard(NotesCanvasTextCard card, bool hasKey) => Padding(
     padding: const EdgeInsets.all(AppSpacing.md),
     child: Stack(
       children: [
         Positioned.fill(
-          right: 30,
-          child: SingleChildScrollView(
-            child: SelectableText(
-              card.markdown.isEmpty ? 'Empty text card' : card.markdown,
+          right: 32,
+          child: GestureDetector(
+            onDoubleTap: hasKey ? () => _editTextCard(card) : null,
+            child: SingleChildScrollView(
+              child: card.markdown.trim().isEmpty
+                  ? Text(
+                      'Empty text card (double-click to edit)',
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: context.appTokens.textMuted,
+                      ),
+                    )
+                  : MarkdownBody(
+                      data: card.markdown,
+                      selectable: true,
+                      shrinkWrap: true,
+                      styleSheet: buildNotesMarkdownStyleSheet(context),
+                      blockSyntaxes: const [
+                        NotesBlockMathSyntax(),
+                        NotesCalloutBlockSyntax(),
+                      ],
+                      inlineSyntaxes: [
+                        NotesInlineMathSyntax(),
+                        NotesTaskCheckboxSyntax(),
+                      ],
+                      builders: buildNotesMarkdownElementBuilders(),
+                    ),
             ),
           ),
         ),
         Align(
           alignment: Alignment.topRight,
           child: UiIconButton(
+            key: ValueKey('canvas-edit-text-${card.id}'),
             tooltip: 'Edit Markdown',
-            onPressed: !_hasEncryptionKey || _canvasReplicaId == null
-                ? null
-                : () => _editTextCard(card),
+            onPressed: !hasKey ? null : () => _editTextCard(card),
             icon: shadcn.LucideIcons.pencil,
             iconSize: 18,
           ),
@@ -1153,13 +2332,947 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
     ),
   );
 
-  void _toggleSelection(String cardId) {
+  Widget _buildLinkCard(NotesCanvasLinkCard card, bool hasKey) {
+    final parsed = Uri.tryParse(card.url);
+    final displayTitle = (card.label != null && card.label!.trim().isNotEmpty)
+        ? card.label!.trim()
+        : (parsed?.host.isNotEmpty == true ? parsed!.host : card.url);
+    return Padding(
+      padding: const EdgeInsets.all(AppSpacing.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    displayTitle,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  const SizedBox(height: AppSpacing.xs),
+                  Text(
+                    card.url,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: AppTypography.bodySmall(
+                      context,
+                      color: context.appTokens.textMuted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Align(
+            alignment: Alignment.centerRight,
+            child: UiButton(
+              size: UiButtonSize.sm,
+              variant: UiButtonVariant.ghost,
+              prefix: const Icon(shadcn.LucideIcons.externalLink, size: 15),
+              onPressed: parsed == null
+                  ? null
+                  : () =>
+                        launchUrl(parsed, mode: LaunchMode.externalApplication),
+              child: const Text('Open link'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFileCard(NotesCanvasFileCard card, bool hasKey) {
+    final isImage =
+        (card.mimeType?.startsWith('image/') ?? false) ||
+        RegExp(
+          r'\.(png|jpe?g|webp|gif)$',
+          caseSensitive: false,
+        ).hasMatch(card.fileName);
+    final assetUri = card.assetUrl != null
+        ? Uri.tryParse(card.assetUrl!)
+        : null;
+    final isRemoteImage =
+        isImage &&
+        assetUri != null &&
+        (assetUri.scheme == 'http' || assetUri.scheme == 'https');
+
+    return Padding(
+      padding: const EdgeInsets.all(AppSpacing.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                isImage ? shadcn.LucideIcons.image : shadcn.LucideIcons.file,
+                size: 16,
+                color: context.appTokens.accent,
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              Expanded(
+                child: Text(
+                  card.fileName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Expanded(
+            child: isRemoteImage
+                ? ClipRRect(
+                    borderRadius: BorderRadius.circular(
+                      context.appTokens.controlRadius,
+                    ),
+                    child: Image.network(
+                      card.assetUrl!,
+                      fit: BoxFit.cover,
+                      width: double.infinity,
+                      errorBuilder: (_, _, _) =>
+                          _fileMetadataSummary(context, card),
+                    ),
+                  )
+                : SingleChildScrollView(
+                    child: _fileMetadataSummary(context, card),
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _fileMetadataSummary(BuildContext context, NotesCanvasFileCard card) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        if (card.mimeType != null && card.mimeType!.isNotEmpty)
+          UiBadge(card.mimeType!, variant: UiBadgeVariant.secondary),
+        if (card.assetUrl != null && card.assetUrl!.isNotEmpty) ...[
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            card.assetUrl!,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: AppTypography.bodySmall(
+              context,
+              color: context.appTokens.textMuted,
+            ),
+          ),
+        ] else if (card.attachmentId != null &&
+            card.attachmentId!.isNotEmpty) ...[
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            'Attachment: ${card.attachmentId!}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppTypography.bodySmall(
+              context,
+              color: context.appTokens.textMuted,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildEdgeHandle(
+    BuildContext context,
+    NotesCanvasEdge edge,
+    NotesCanvasCard from,
+    NotesCanvasCard to,
+    bool hasKey,
+  ) {
+    final geometry = _computeEdgeGeometry(from, to);
+    final mid = geometry.midpoint;
+    final hasLabel = edge.label != null && edge.label!.trim().isNotEmpty;
+    final accent =
+        _resolveCanvasColor(edge.color) ?? context.appTokens.panelBorder;
+    return Positioned(
+      left: mid.dx - (hasLabel ? 70 : 12),
+      top: mid.dy - 14,
+      width: hasLabel ? 140 : 24,
+      height: 28,
+      child: Center(
+        child: Tooltip(
+          message: hasLabel ? edge.label! : 'Edit connection',
+          child: InkWell(
+            key: ValueKey('canvas-edge-${edge.id}'),
+            borderRadius: BorderRadius.circular(12),
+            onTap: hasKey ? () => _editEdge(edge) : null,
+            child: hasLabel
+                ? Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                      vertical: 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: context.appTokens.panelElevated,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(color: accent, width: AppBorder.thin),
+                    ),
+                    child: Text(
+                      edge.label!.trim(),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelSmall,
+                    ),
+                  )
+                : Container(
+                    width: 14,
+                    height: 14,
+                    decoration: BoxDecoration(
+                      color: context.appTokens.panelElevated,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: accent, width: AppBorder.thin),
+                    ),
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  NotesCanvasEdge? _hitTestEdge(
+    Offset point,
+    List<NotesCanvasEdge> edges,
+    Map<String, NotesCanvasCard> cardsById,
+  ) {
+    for (final edge in edges) {
+      final from = cardsById[edge.fromCardId];
+      final to = cardsById[edge.toCardId];
+      if (from == null || to == null) continue;
+      final g = _computeEdgeGeometry(from, to);
+      for (var t = 0.0; t <= 1.0; t += 0.1) {
+        final omt = 1 - t;
+        final curvePoint =
+            g.start * (omt * omt) + g.control * (2 * omt * t) + g.end * (t * t);
+        if ((curvePoint - point).distance <= 14.0) {
+          return edge;
+        }
+      }
+    }
+    return null;
+  }
+
+  void _handleCardTap(String cardId) {
+    final connectSource = _connectFromCardId;
+    if (connectSource != null) {
+      if (connectSource != cardId) {
+        unawaited(_createEdge(connectSource, cardId));
+      }
+      setState(() => _connectFromCardId = null);
+      return;
+    }
+    final shift = HardwareKeyboard.instance.isShiftPressed;
     setState(() {
-      if (!_selectedCardIds.add(cardId)) _selectedCardIds.remove(cardId);
-      if (_selectedCardIds.length > 2) {
+      if (!_selectedCardIds.add(cardId)) {
+        _selectedCardIds.remove(cardId);
+      } else if (!shift && _selectedCardIds.length > 2) {
         _selectedCardIds.remove(_selectedCardIds.first);
       }
     });
+  }
+}
+
+class _ColorSwatchButton extends StatelessWidget {
+  const _ColorSwatchButton({
+    required this.tooltip,
+    required this.color,
+    required this.selected,
+    required this.onPressed,
+    this.isNone = false,
+    super.key,
+  });
+
+  final String tooltip;
+  final Color color;
+  final bool selected;
+  final bool isNone;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return Tooltip(
+      message: tooltip,
+      child: InkWell(
+        onTap: onPressed,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          width: 22,
+          height: 22,
+          decoration: BoxDecoration(
+            color: color,
+            shape: BoxShape.circle,
+            border: Border.all(
+              color: selected ? tokens.accent : tokens.panelBorder,
+              width: selected ? 2.2 : 1.0,
+            ),
+          ),
+          alignment: Alignment.center,
+          child: isNone
+              ? Icon(shadcn.LucideIcons.ban, size: 12, color: tokens.textMuted)
+              : null,
+        ),
+      ),
+    );
+  }
+}
+
+class _BoardTitleDialog extends StatefulWidget {
+  const _BoardTitleDialog({
+    required this.title,
+    required this.label,
+    required this.initialValue,
+    required this.confirmLabel,
+  });
+
+  final String title;
+  final String label;
+  final String initialValue;
+  final String confirmLabel;
+
+  @override
+  State<_BoardTitleDialog> createState() => _BoardTitleDialogState();
+}
+
+class _BoardTitleDialogState extends State<_BoardTitleDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialValue,
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return UiDialog(
+      constraints: const BoxConstraints(maxWidth: 480),
+      builder: (context, style) => Padding(
+        padding: const EdgeInsets.all(AppSpacing.lg),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(widget.title, style: style.titleTextStyle),
+            const SizedBox(height: AppSpacing.md),
+            UiTextField(
+              key: const ValueKey('notes-canvas-board-title-field'),
+              controller: _controller,
+              label: widget.label,
+              autofocus: true,
+              maxLength: 120,
+              onSubmitted: (_) => Navigator.of(context).pop(_controller.text),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                UiButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  variant: UiButtonVariant.secondary,
+                  child: const Text('Cancel'),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                UiButton(
+                  onPressed: () => Navigator.of(context).pop(_controller.text),
+                  child: Text(widget.confirmLabel),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MarkdownCardDialog extends StatefulWidget {
+  const _MarkdownCardDialog({required this.title, required this.initialValue});
+
+  final String title;
+  final String initialValue;
+
+  @override
+  State<_MarkdownCardDialog> createState() => _MarkdownCardDialogState();
+}
+
+class _MarkdownCardDialogState extends State<_MarkdownCardDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialValue,
+  );
+  int _byteCount = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _byteCount = utf8.encode(_controller.text).length;
+    _controller.addListener(_updateByteCount);
+  }
+
+  void _updateByteCount() {
+    final next = utf8.encode(_controller.text).length;
+    if (next != _byteCount) {
+      setState(() => _byteCount = next);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller
+      ..removeListener(_updateByteCount)
+      ..dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final overLimit = _byteCount > NotesCanvasTextCard.maxMarkdownBytes;
+    return UiDialog(
+      constraints: const BoxConstraints(maxWidth: 620),
+      builder: (context, style) => Padding(
+        padding: const EdgeInsets.all(AppSpacing.lg),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(widget.title, style: style.titleTextStyle),
+            const SizedBox(height: AppSpacing.md),
+            UiTextField(
+              key: const ValueKey('notes-canvas-markdown-field'),
+              controller: _controller,
+              label: 'Markdown',
+              hint: '# Heading\n\nWrite multiline Markdown…',
+              autofocus: true,
+              minLines: 8,
+              maxLines: 16,
+              keyboardType: TextInputType.multiline,
+              textInputAction: TextInputAction.newline,
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            Text(
+              '$_byteCount / ${NotesCanvasTextCard.maxMarkdownBytes} bytes',
+              style: AppTypography.bodySmall(
+                context,
+                color: overLimit
+                    ? context.appTokens.danger
+                    : context.appTokens.textMuted,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                UiButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  variant: UiButtonVariant.secondary,
+                  child: const Text('Cancel'),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                UiButton(
+                  key: const ValueKey('notes-canvas-markdown-save'),
+                  onPressed: overLimit
+                      ? null
+                      : () => Navigator.of(context).pop(_controller.text),
+                  child: const Text('Save'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _GroupCardDialog extends StatefulWidget {
+  const _GroupCardDialog({required this.title, required this.initialValue});
+
+  final String title;
+  final String initialValue;
+
+  @override
+  State<_GroupCardDialog> createState() => _GroupCardDialogState();
+}
+
+class _GroupCardDialogState extends State<_GroupCardDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialValue,
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return UiDialog(
+      constraints: const BoxConstraints(maxWidth: 460),
+      builder: (context, style) => Padding(
+        padding: const EdgeInsets.all(AppSpacing.lg),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(widget.title, style: style.titleTextStyle),
+            const SizedBox(height: AppSpacing.md),
+            UiTextField(
+              key: const ValueKey('notes-canvas-group-label-field'),
+              controller: _controller,
+              label: 'Group label',
+              autofocus: true,
+              maxLength: 200,
+              onSubmitted: (_) => Navigator.of(context).pop(_controller.text),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                UiButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  variant: UiButtonVariant.secondary,
+                  child: const Text('Cancel'),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                UiButton(
+                  onPressed: () => Navigator.of(context).pop(_controller.text),
+                  child: const Text('Save'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _LinkCardDialog extends StatefulWidget {
+  const _LinkCardDialog({
+    required this.title,
+    this.initialUrl = '',
+    this.initialLabel,
+  });
+
+  final String title;
+  final String initialUrl;
+  final String? initialLabel;
+
+  @override
+  State<_LinkCardDialog> createState() => _LinkCardDialogState();
+}
+
+class _LinkCardDialogState extends State<_LinkCardDialog> {
+  late final TextEditingController _urlController = TextEditingController(
+    text: widget.initialUrl,
+  );
+  late final TextEditingController _labelController = TextEditingController(
+    text: widget.initialLabel ?? '',
+  );
+  String? _error;
+
+  @override
+  void dispose() {
+    _urlController.dispose();
+    _labelController.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final url = _urlController.text.trim();
+    final uri = Uri.tryParse(url);
+    if (url.isEmpty ||
+        uri == null ||
+        (uri.scheme != 'http' && uri.scheme != 'https') ||
+        uri.host.isEmpty) {
+      setState(() => _error = 'Enter a valid http:// or https:// URL.');
+      return;
+    }
+    final label = _labelController.text.trim();
+    Navigator.of(context).pop((url: url, label: label.isEmpty ? null : label));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return UiDialog(
+      constraints: const BoxConstraints(maxWidth: 480),
+      builder: (context, style) => Padding(
+        padding: const EdgeInsets.all(AppSpacing.lg),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(widget.title, style: style.titleTextStyle),
+            const SizedBox(height: AppSpacing.md),
+            UiTextField(
+              key: const ValueKey('notes-canvas-link-url-field'),
+              controller: _urlController,
+              label: 'URL',
+              hint: 'https://example.com',
+              autofocus: true,
+              maxLength: NotesCanvasLinkCard.maxUrlLength,
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            UiTextField(
+              key: const ValueKey('notes-canvas-link-label-field'),
+              controller: _labelController,
+              label: 'Label (optional)',
+              maxLength: NotesCanvasLinkCard.maxLabelLength,
+              onSubmitted: (_) => _submit(),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                _error!,
+                style: AppTypography.bodySmall(
+                  context,
+                  color: context.appTokens.danger,
+                ),
+              ),
+            ],
+            const SizedBox(height: AppSpacing.lg),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                UiButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  variant: UiButtonVariant.secondary,
+                  child: const Text('Cancel'),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                UiButton(onPressed: _submit, child: const Text('Save')),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _FileCardDialog extends StatefulWidget {
+  const _FileCardDialog({
+    required this.title,
+    this.initialFileName = '',
+    this.initialMimeType,
+    this.initialAssetUrl,
+  });
+
+  final String title;
+  final String initialFileName;
+  final String? initialMimeType;
+  final String? initialAssetUrl;
+
+  @override
+  State<_FileCardDialog> createState() => _FileCardDialogState();
+}
+
+class _FileCardDialogState extends State<_FileCardDialog> {
+  late final TextEditingController _nameController = TextEditingController(
+    text: widget.initialFileName,
+  );
+  late final TextEditingController _mimeController = TextEditingController(
+    text: widget.initialMimeType ?? '',
+  );
+  late final TextEditingController _urlController = TextEditingController(
+    text: widget.initialAssetUrl ?? '',
+  );
+  String? _error;
+
+  @override
+  void dispose() {
+    _nameController.dispose();
+    _mimeController.dispose();
+    _urlController.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    final name = _nameController.text.trim();
+    if (name.isEmpty) {
+      setState(() => _error = 'Enter a file name.');
+      return;
+    }
+    final mime = _mimeController.text.trim();
+    final url = _urlController.text.trim();
+    if (url.isNotEmpty) {
+      final uri = Uri.tryParse(url);
+      if (uri == null ||
+          (uri.hasScheme &&
+              uri.scheme != 'http' &&
+              uri.scheme != 'https' &&
+              uri.scheme != 'asset' &&
+              uri.scheme != 'varian-attachment')) {
+        setState(
+          () => _error = 'Asset URL must use http(s), asset, or relative path.',
+        );
+        return;
+      }
+    }
+    Navigator.of(context).pop((
+      fileName: name,
+      mimeType: mime.isEmpty ? null : mime,
+      assetUrl: url.isEmpty ? null : url,
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return UiDialog(
+      constraints: const BoxConstraints(maxWidth: 480),
+      builder: (context, style) => Padding(
+        padding: const EdgeInsets.all(AppSpacing.lg),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(widget.title, style: style.titleTextStyle),
+            const SizedBox(height: AppSpacing.md),
+            UiTextField(
+              key: const ValueKey('notes-canvas-file-name-field'),
+              controller: _nameController,
+              label: 'File name',
+              hint: 'architecture-diagram.png',
+              autofocus: true,
+              maxLength: NotesCanvasFileCard.maxFileNameLength,
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            UiTextField(
+              key: const ValueKey('notes-canvas-file-mime-field'),
+              controller: _mimeController,
+              label: 'MIME type (optional)',
+              hint: 'image/png',
+              maxLength: NotesCanvasFileCard.maxMimeTypeLength,
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            UiTextField(
+              key: const ValueKey('notes-canvas-file-url-field'),
+              controller: _urlController,
+              label: 'Asset URL (optional)',
+              hint: 'https://example.com/asset.png',
+              maxLength: NotesCanvasFileCard.maxAssetUrlLength,
+              onSubmitted: (_) => _submit(),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                _error!,
+                style: AppTypography.bodySmall(
+                  context,
+                  color: context.appTokens.danger,
+                ),
+              ),
+            ],
+            const SizedBox(height: AppSpacing.lg),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                UiButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  variant: UiButtonVariant.secondary,
+                  child: const Text('Cancel'),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                UiButton(onPressed: _submit, child: const Text('Save')),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _EdgeEditorDialog extends StatefulWidget {
+  const _EdgeEditorDialog({required this.edge});
+
+  final NotesCanvasEdge edge;
+
+  @override
+  State<_EdgeEditorDialog> createState() => _EdgeEditorDialogState();
+}
+
+class _EdgeEditorDialogState extends State<_EdgeEditorDialog> {
+  late final TextEditingController _labelController = TextEditingController(
+    text: widget.edge.label ?? '',
+  );
+  late String? _color = widget.edge.color;
+  late NotesCanvasEdgeEnd _fromEnd = widget.edge.fromEnd;
+  late NotesCanvasEdgeEnd _toEnd = widget.edge.toEnd;
+
+  @override
+  void dispose() {
+    _labelController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return UiDialog(
+      constraints: const BoxConstraints(maxWidth: 460),
+      builder: (context, style) => Padding(
+        padding: const EdgeInsets.all(AppSpacing.lg),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Edit connection', style: style.titleTextStyle),
+            const SizedBox(height: AppSpacing.md),
+            UiTextField(
+              key: const ValueKey('notes-canvas-edge-label-field'),
+              controller: _labelController,
+              label: 'Label (optional)',
+              hint: 'supports / depends on',
+              autofocus: true,
+              maxLength: 200,
+            ),
+            const SizedBox(height: AppSpacing.md),
+            Text(
+              'Arrow direction',
+              style: Theme.of(context).textTheme.labelMedium,
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            Wrap(
+              spacing: AppSpacing.xs,
+              runSpacing: AppSpacing.xs,
+              children: [
+                UiButton(
+                  key: const ValueKey('edge-dir-forward'),
+                  size: UiButtonSize.sm,
+                  variant:
+                      _fromEnd == NotesCanvasEdgeEnd.none &&
+                          _toEnd == NotesCanvasEdgeEnd.arrow
+                      ? UiButtonVariant.secondary
+                      : UiButtonVariant.outline,
+                  onPressed: () => setState(() {
+                    _fromEnd = NotesCanvasEdgeEnd.none;
+                    _toEnd = NotesCanvasEdgeEnd.arrow;
+                  }),
+                  child: const Text('Forward →'),
+                ),
+                UiButton(
+                  key: const ValueKey('edge-dir-backward'),
+                  size: UiButtonSize.sm,
+                  variant:
+                      _fromEnd == NotesCanvasEdgeEnd.arrow &&
+                          _toEnd == NotesCanvasEdgeEnd.none
+                      ? UiButtonVariant.secondary
+                      : UiButtonVariant.outline,
+                  onPressed: () => setState(() {
+                    _fromEnd = NotesCanvasEdgeEnd.arrow;
+                    _toEnd = NotesCanvasEdgeEnd.none;
+                  }),
+                  child: const Text('← Backward'),
+                ),
+                UiButton(
+                  key: const ValueKey('edge-dir-both'),
+                  size: UiButtonSize.sm,
+                  variant:
+                      _fromEnd == NotesCanvasEdgeEnd.arrow &&
+                          _toEnd == NotesCanvasEdgeEnd.arrow
+                      ? UiButtonVariant.secondary
+                      : UiButtonVariant.outline,
+                  onPressed: () => setState(() {
+                    _fromEnd = NotesCanvasEdgeEnd.arrow;
+                    _toEnd = NotesCanvasEdgeEnd.arrow;
+                  }),
+                  child: const Text('↔ Both'),
+                ),
+                UiButton(
+                  key: const ValueKey('edge-dir-none'),
+                  size: UiButtonSize.sm,
+                  variant:
+                      _fromEnd == NotesCanvasEdgeEnd.none &&
+                          _toEnd == NotesCanvasEdgeEnd.none
+                      ? UiButtonVariant.secondary
+                      : UiButtonVariant.outline,
+                  onPressed: () => setState(() {
+                    _fromEnd = NotesCanvasEdgeEnd.none;
+                    _toEnd = NotesCanvasEdgeEnd.none;
+                  }),
+                  child: const Text('— Line'),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.md),
+            Text('Color', style: Theme.of(context).textTheme.labelMedium),
+            const SizedBox(height: AppSpacing.xs),
+            Wrap(
+              spacing: 6,
+              children: [
+                _ColorSwatchButton(
+                  tooltip: 'Default',
+                  color: tokens.panelElevated,
+                  selected: _color == null,
+                  isNone: true,
+                  onPressed: () => setState(() => _color = null),
+                ),
+                for (final preset in _canvasColorPresets)
+                  _ColorSwatchButton(
+                    tooltip: preset.label,
+                    color: preset.color,
+                    selected: _color == preset.code,
+                    onPressed: () => setState(() => _color = preset.code),
+                  ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.lg),
+            Row(
+              children: [
+                UiButton(
+                  key: const ValueKey('notes-canvas-delete-edge'),
+                  variant: UiButtonVariant.destructive,
+                  onPressed: () => Navigator.of(context).pop((
+                    delete: true,
+                    label: null,
+                    color: null,
+                    fromEnd: _fromEnd,
+                    toEnd: _toEnd,
+                  )),
+                  child: const Text('Delete'),
+                ),
+                const Spacer(),
+                UiButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  variant: UiButtonVariant.secondary,
+                  child: const Text('Cancel'),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                UiButton(
+                  key: const ValueKey('notes-canvas-save-edge'),
+                  onPressed: () {
+                    final label = _labelController.text.trim();
+                    Navigator.of(context).pop((
+                      delete: false,
+                      label: label.isEmpty ? null : label,
+                      color: _color,
+                      fromEnd: _fromEnd,
+                      toEnd: _toEnd,
+                    ));
+                  },
+                  child: const Text('Save'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
   }
 }
 
@@ -1198,41 +3311,148 @@ class _CanvasErrorState extends StatelessWidget {
   );
 }
 
-class _NotesCanvasEdgesPainter extends CustomPainter {
-  const _NotesCanvasEdgesPainter({
+({Offset start, Offset control, Offset end, Offset midpoint})
+_computeEdgeGeometry(NotesCanvasCard from, NotesCanvasCard to) {
+  final fromCenter = Offset(from.x + from.width / 2, from.y + from.height / 2);
+  final toCenter = Offset(to.x + to.width / 2, to.y + to.height / 2);
+  final start = _intersectRectBorder(from, fromCenter, toCenter);
+  final end = _intersectRectBorder(to, toCenter, fromCenter);
+  final delta = end - start;
+  final len = delta.distance;
+  final midLine = Offset((start.dx + end.dx) / 2, (start.dy + end.dy) / 2);
+  final normal = len < 1
+      ? Offset.zero
+      : Offset(-delta.dy / len, delta.dx / len);
+  final bend = math.min(28.0, len * 0.1);
+  final control = midLine + normal * bend;
+  final midpoint = start * 0.25 + control * 0.5 + end * 0.25;
+  return (start: start, control: control, end: end, midpoint: midpoint);
+}
+
+Offset _intersectRectBorder(
+  NotesCanvasCard card,
+  Offset center,
+  Offset target,
+) {
+  final dx = target.dx - center.dx;
+  final dy = target.dy - center.dy;
+  if (dx.abs() < 0.001 && dy.abs() < 0.001) return center;
+  final hw = card.width / 2;
+  final hh = card.height / 2;
+  final sx = dx.abs() < 0.001 ? double.infinity : hw / dx.abs();
+  final sy = dy.abs() < 0.001 ? double.infinity : hh / dy.abs();
+  final scale = math.min(sx, sy);
+  return Offset(center.dx + dx * scale, center.dy + dy * scale);
+}
+
+class _NotesCanvasBackgroundAndEdgesPainter extends CustomPainter {
+  const _NotesCanvasBackgroundAndEdgesPainter({
     required this.cards,
     required this.edges,
-    required this.color,
+    required this.snapToGrid,
+    required this.gridSize,
+    required this.defaultEdgeColor,
+    required this.dotColor,
+    required this.marqueeRect,
+    required this.marqueeColor,
   });
 
-  final List<NotesCanvasCard> cards;
+  final Map<String, NotesCanvasCard> cards;
   final List<NotesCanvasEdge> edges;
-  final Color color;
+  final bool snapToGrid;
+  final double gridSize;
+  final Color defaultEdgeColor;
+  final Color dotColor;
+  final Rect? marqueeRect;
+  final Color marqueeColor;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final byId = {for (final card in cards) card.id: card};
-    final paint = Paint()
-      ..color = color
-      ..strokeWidth = 2
-      ..style = PaintingStyle.stroke;
-    for (final edge in edges.where((item) => !item.tombstoned)) {
-      final from = byId[edge.fromCardId];
-      final to = byId[edge.toCardId];
+    if (snapToGrid) {
+      final dotPaint = Paint()
+        ..color = dotColor
+        ..style = PaintingStyle.fill;
+      for (double x = gridSize; x < size.width; x += gridSize * 2) {
+        for (double y = gridSize; y < size.height; y += gridSize * 2) {
+          canvas.drawCircle(Offset(x, y), 1.2, dotPaint);
+        }
+      }
+    }
+
+    for (final edge in edges) {
+      final from = cards[edge.fromCardId];
+      final to = cards[edge.toCardId];
       if (from == null || to == null || from.tombstoned || to.tombstoned) {
         continue;
       }
-      canvas.drawLine(
-        Offset(from.x + from.width / 2, from.y + from.height / 2),
-        Offset(to.x + to.width / 2, to.y + to.height / 2),
-        paint,
-      );
+      final g = _computeEdgeGeometry(from, to);
+      final edgeColor = _resolveCanvasColor(edge.color) ?? defaultEdgeColor;
+      final paint = Paint()
+        ..color = edgeColor
+        ..strokeWidth = 2.0
+        ..style = PaintingStyle.stroke;
+
+      final path = Path()
+        ..moveTo(g.start.dx, g.start.dy)
+        ..quadraticBezierTo(g.control.dx, g.control.dy, g.end.dx, g.end.dy);
+      canvas.drawPath(path, paint);
+
+      if (edge.hasToArrow) {
+        _drawArrowhead(canvas, g.control, g.end, edgeColor);
+      }
+      if (edge.hasFromArrow) {
+        _drawArrowhead(canvas, g.control, g.start, edgeColor);
+      }
+    }
+
+    if (marqueeRect != null) {
+      final fillPaint = Paint()
+        ..color = marqueeColor.withValues(alpha: 0.12)
+        ..style = PaintingStyle.fill;
+      final strokePaint = Paint()
+        ..color = marqueeColor
+        ..strokeWidth = 1.5
+        ..style = PaintingStyle.stroke;
+      canvas.drawRect(marqueeRect!, fillPaint);
+      canvas.drawRect(marqueeRect!, strokePaint);
     }
   }
 
+  void _drawArrowhead(
+    Canvas canvas,
+    Offset tangentFrom,
+    Offset tip,
+    Color color,
+  ) {
+    final delta = tip - tangentFrom;
+    final len = delta.distance;
+    if (len < 1.0) return;
+    final angle = math.atan2(delta.dy, delta.dx);
+    const arrowLen = 10.0;
+    const spread = 0.45;
+    final p1 = Offset(
+      tip.dx - arrowLen * math.cos(angle - spread),
+      tip.dy - arrowLen * math.sin(angle - spread),
+    );
+    final p2 = Offset(
+      tip.dx - arrowLen * math.cos(angle + spread),
+      tip.dy - arrowLen * math.sin(angle + spread),
+    );
+    final path = Path()
+      ..moveTo(tip.dx, tip.dy)
+      ..lineTo(p1.dx, p1.dy)
+      ..lineTo(p2.dx, p2.dy)
+      ..close();
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = color
+        ..style = PaintingStyle.fill,
+    );
+  }
+
   @override
-  bool shouldRepaint(covariant _NotesCanvasEdgesPainter oldDelegate) =>
-      !identical(cards, oldDelegate.cards) ||
-      !identical(edges, oldDelegate.edges) ||
-      color != oldDelegate.color;
+  bool shouldRepaint(
+    covariant _NotesCanvasBackgroundAndEdgesPainter oldDelegate,
+  ) => true;
 }
