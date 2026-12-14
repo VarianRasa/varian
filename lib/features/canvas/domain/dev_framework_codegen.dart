@@ -1749,7 +1749,9 @@ struct ${componentName}View: View {
         result.add(ix.copyWith(url: safeUrl));
       } else if (ix.action == PrototypeAction.navigate) {
         final target = ix.targetFrameId?.trim() ?? '';
-        final compact = target.replaceAll(RegExp(r'\s+'), '').toLowerCase();
+        final compact = target
+            .replaceAll(RegExp(r'[\x00-\x20\x7F]+'), '')
+            .toLowerCase();
         if (compact.startsWith('javascript:') ||
             compact.startsWith('vbscript:') ||
             compact.startsWith('data:')) {
@@ -1817,7 +1819,6 @@ struct ${componentName}View: View {
 }
 
 .atelier-ix-open {
-  display: block !important;
   opacity: 1;
 }
 
@@ -2077,6 +2078,7 @@ $safeJson
     if (typeof raw !== 'string') return false;
     var s = raw.trim();
     if (!s) return false;
+    if (s.startsWith('//')) return false;
     if (s.charAt(0) === '#' || (s.charAt(0) === '/' && s.charAt(1) !== '/')) {
       return true;
     }
@@ -2106,8 +2108,31 @@ $safeJson
     return null;
   }
 
+  function clearTransition(target) {
+    if (!target || !target.classList) return;
+    target.classList.remove('atelier-ix-active');
+    for (var tx in ALLOWED_TX) {
+      if (Object.prototype.hasOwnProperty.call(ALLOWED_TX, tx)) {
+        target.classList.remove('atelier-tx-' + tx);
+      }
+    }
+  }
+
+  function bindAnimationEndCleanup(target) {
+    if (!target || target.getAttribute('data-atelier-ix-anim') === '1') return;
+    target.setAttribute('data-atelier-ix-anim', '1');
+    target.addEventListener('animationend', function (ev) {
+      if (ev.target !== target) return;
+      clearTransition(target);
+    });
+  }
+
   function applyTransition(el, ix) {
     if (!el) return;
+    if (el.classList.contains('atelier-ix-active')) {
+      clearTransition(el);
+      void el.offsetWidth;
+    }
     el.classList.add('atelier-ix-active');
     if (ix && ix.transition && ALLOWED_TX[ix.transition]) {
       var dur = Math.max(0, Math.min(10000, Number(ix.durationMs) || 300));
@@ -2116,8 +2141,34 @@ $safeJson
     }
   }
 
-  function executeInteraction(el, ix) {
-    applyTransition(el, ix);
+  function revealOverlay(overlay) {
+    overlay.removeAttribute('hidden');
+    overlay.classList.remove('atelier-ix-hidden');
+    overlay.classList.add('atelier-ix-open');
+    if (
+      window.getComputedStyle &&
+      window.getComputedStyle(overlay).display === 'none'
+    ) {
+      overlay.style.display = 'block';
+    }
+  }
+
+  function hideOverlay(overlay) {
+    overlay.setAttribute('hidden', '');
+    overlay.classList.remove('atelier-ix-open');
+    overlay.classList.add('atelier-ix-hidden');
+    overlay.style.display = '';
+    clearTransition(overlay);
+  }
+
+  function executeInteraction(el, ix, hasTrack) {
+    var trackHandlesTrigger =
+      !!hasTrack &&
+      ix &&
+      (ix.trigger === 'hover' || ix.trigger === 'press');
+    if (!trackHandlesTrigger) {
+      applyTransition(el, ix);
+    }
     if (!ix || typeof ix.action !== 'string') return;
     if (ix.action === 'openUrl') {
       if (isSafeUrl(ix.url)) {
@@ -2135,27 +2186,32 @@ $safeJson
       var overlay = resolveTarget(ix.targetSelector, ix.targetNodeId);
       if (!overlay) return;
       if (overlay.tagName === 'DIALOG') {
-        if (overlay.open && typeof overlay.close === 'function') {
-          overlay.close();
-        } else if (typeof overlay.showModal === 'function') {
-          overlay.showModal();
-          applyTransition(overlay, ix);
+        if (overlay.open || overlay.hasAttribute('open')) {
+          if (typeof overlay.close === 'function') {
+            overlay.close();
+          } else {
+            overlay.removeAttribute('open');
+          }
+          hideOverlay(overlay);
         } else {
-          overlay.setAttribute('open', '');
+          revealOverlay(overlay);
+          if (typeof overlay.showModal === 'function') {
+            overlay.showModal();
+          } else {
+            overlay.setAttribute('open', '');
+          }
+          bindAnimationEndCleanup(overlay);
           applyTransition(overlay, ix);
         }
       } else if (
         overlay.hasAttribute('hidden') ||
         overlay.classList.contains('atelier-ix-hidden')
       ) {
-        overlay.removeAttribute('hidden');
-        overlay.classList.remove('atelier-ix-hidden');
-        overlay.classList.add('atelier-ix-open');
+        revealOverlay(overlay);
+        bindAnimationEndCleanup(overlay);
         applyTransition(overlay, ix);
       } else {
-        overlay.setAttribute('hidden', '');
-        overlay.classList.remove('atelier-ix-open');
-        overlay.classList.add('atelier-ix-hidden');
+        hideOverlay(overlay);
       }
     } else if (ix.action === 'setState') {
       if (typeof ix.stateId === 'string' && ix.stateId) {
@@ -2174,6 +2230,7 @@ $safeJson
       var id = el.getAttribute('data-atelier-ix-id');
       var entry = id && nodesMap[id];
       if (!entry || !Array.isArray(entry.interactions)) return;
+      var hasTrack = !!entry.hasTrack;
       var byTrigger = {};
       for (var j = 0; j < entry.interactions.length; j++) {
         var ix = entry.interactions[j];
@@ -2183,9 +2240,10 @@ $safeJson
       }
 
       if (byTrigger.tap) {
+        bindAnimationEndCleanup(el);
         el.addEventListener('click', function () {
           for (var k = 0; k < byTrigger.tap.length; k++) {
-            executeInteraction(el, byTrigger.tap[k]);
+            executeInteraction(el, byTrigger.tap[k], hasTrack);
           }
         });
       }
@@ -2193,48 +2251,64 @@ $safeJson
         el.addEventListener('mouseenter', function () {
           el.classList.add('atelier-ix-hover');
           for (var k = 0; k < byTrigger.hover.length; k++) {
-            executeInteraction(el, byTrigger.hover[k]);
+            executeInteraction(el, byTrigger.hover[k], hasTrack);
           }
         });
         el.addEventListener('mouseleave', function () {
           el.classList.remove('atelier-ix-hover');
+          clearTransition(el);
         });
       }
       if (byTrigger.press) {
+        var isPressed = false;
         el.addEventListener('pointerdown', function () {
+          isPressed = true;
           el.classList.add('atelier-ix-press');
           for (var k = 0; k < byTrigger.press.length; k++) {
-            executeInteraction(el, byTrigger.press[k]);
+            executeInteraction(el, byTrigger.press[k], hasTrack);
           }
         });
         var clearPress = function () {
+          if (!isPressed) return;
+          isPressed = false;
           el.classList.remove('atelier-ix-press');
+          clearTransition(el);
         };
         el.addEventListener('pointerup', clearPress);
         el.addEventListener('pointercancel', clearPress);
+        window.addEventListener('pointerup', clearPress);
+        window.addEventListener('pointercancel', clearPress);
       }
       if (byTrigger.drag) {
+        bindAnimationEndCleanup(el);
         var dragStart = null;
         el.addEventListener('pointerdown', function (ev) {
           dragStart = { x: ev.clientX, y: ev.clientY };
         });
-        el.addEventListener('pointerup', function (ev) {
+        var handleDragEnd = function (ev) {
           if (!dragStart) return;
           var dx = ev.clientX - dragStart.x;
           var dy = ev.clientY - dragStart.y;
           dragStart = null;
           if (dx * dx + dy * dy >= 64) {
             for (var k = 0; k < byTrigger.drag.length; k++) {
-              executeInteraction(el, byTrigger.drag[k]);
+              executeInteraction(el, byTrigger.drag[k], hasTrack);
             }
           }
-        });
+        };
+        var cancelDrag = function () {
+          dragStart = null;
+        };
+        el.addEventListener('pointerup', handleDragEnd);
+        el.addEventListener('pointercancel', cancelDrag);
+        window.addEventListener('pointerup', handleDragEnd);
+        window.addEventListener('pointercancel', cancelDrag);
       }
       if (byTrigger.pageLoad) {
-        pageLoadQueue.push({ el: el, list: byTrigger.pageLoad });
+        pageLoadQueue.push({ el: el, list: byTrigger.pageLoad, hasTrack: hasTrack });
       }
       if (byTrigger.scrollIntoView) {
-        scrollQueue.push({ el: el, list: byTrigger.scrollIntoView });
+        scrollQueue.push({ el: el, list: byTrigger.scrollIntoView, hasTrack: hasTrack });
       }
     })(elements[i]);
   }
@@ -2243,7 +2317,7 @@ $safeJson
     for (var i = 0; i < pageLoadQueue.length; i++) {
       var item = pageLoadQueue[i];
       for (var j = 0; j < item.list.length; j++) {
-        executeInteraction(item.el, item.list[j]);
+        executeInteraction(item.el, item.list[j], item.hasTrack);
       }
     }
   }
@@ -2268,8 +2342,9 @@ $safeJson
             for (var j = 0; j < scrollLookup.length; j++) {
               if (scrollLookup[j].el === target) {
                 var list = scrollLookup[j].list;
+                var hasTrack = scrollLookup[j].hasTrack;
                 for (var k = 0; k < list.length; k++) {
-                  executeInteraction(target, list[k]);
+                  executeInteraction(target, list[k], hasTrack);
                 }
                 break;
               }
@@ -2285,7 +2360,11 @@ $safeJson
     } else {
       for (var f = 0; f < scrollQueue.length; f++) {
         for (var k = 0; k < scrollQueue[f].list.length; k++) {
-          executeInteraction(scrollQueue[f].el, scrollQueue[f].list[k]);
+          executeInteraction(
+            scrollQueue[f].el,
+            scrollQueue[f].list[k],
+            scrollQueue[f].hasTrack
+          );
         }
       }
     }
@@ -2363,6 +2442,9 @@ $safeJson
     final trimmed = raw.replaceAll(RegExp(r'[\x00-\x1F\x7F]'), '').trim();
     if (trimmed.isEmpty || trimmed.length > 2048) return null;
     final compact = trimmed.replaceAll(RegExp(r'\s+'), '').toLowerCase();
+    if (trimmed.startsWith('//') || compact.startsWith('//')) {
+      return null;
+    }
     if (compact.startsWith('javascript:') ||
         compact.startsWith('vbscript:') ||
         compact.startsWith('data:text/html')) {

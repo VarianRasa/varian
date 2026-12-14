@@ -415,4 +415,282 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  test(
+    'generateAtelierPageHtmlCss rejects unsafe navigate targets and protocol-relative //host URLs',
+    () {
+      final navProbe = _boxNode(
+        id: 'nav-probe',
+        interactions: const [
+          PrototypeInteraction(
+            id: 'nav-js',
+            trigger: PrototypeTrigger.tap,
+            action: PrototypeAction.navigate,
+            targetFrameId: 'JavaScript:alert(1)',
+          ),
+          PrototypeInteraction(
+            id: 'nav-vbs',
+            trigger: PrototypeTrigger.tap,
+            action: PrototypeAction.navigate,
+            targetFrameId: '  vb script:msgbox(1)',
+          ),
+          PrototypeInteraction(
+            id: 'nav-data',
+            trigger: PrototypeTrigger.tap,
+            action: PrototypeAction.navigate,
+            targetFrameId: 'data:text/html,<script>alert(1)</script>',
+          ),
+          PrototypeInteraction(
+            id: 'nav-valid',
+            trigger: PrototypeTrigger.tap,
+            action: PrototypeAction.navigate,
+            targetFrameId: 'section-2',
+          ),
+          PrototypeInteraction(
+            id: 'url-proto-rel',
+            trigger: PrototypeTrigger.tap,
+            action: PrototypeAction.openUrl,
+            url: '//evil.com/phish',
+          ),
+          PrototypeInteraction(
+            id: 'url-proto-rel-ws',
+            trigger: PrototypeTrigger.tap,
+            action: PrototypeAction.openUrl,
+            url: '/ /evil.com/phish',
+          ),
+          PrototypeInteraction(
+            id: 'url-safe-rel',
+            trigger: PrototypeTrigger.tap,
+            action: PrototypeAction.openUrl,
+            url: '/docs/getting-started',
+          ),
+        ],
+      );
+      final linkWithProtoRel = _boxNode(
+        id: 'proto-link',
+        style: const StackiStyle(
+          settingsAttributes: StackiSettingsAttributes(
+            tag: 'a',
+            linkDestination: '//evil.com/steal',
+          ),
+        ),
+      );
+      final targetSection = _boxNode(id: 'section-2');
+
+      final html = DevFrameworkCodegen.generateAtelierPageHtmlCss(
+        nodes: [navProbe, linkWithProtoRel, targetSection],
+      );
+
+      expect(html, isNot(contains('JavaScript:')));
+      expect(html, isNot(contains('vb script:')));
+      expect(html, isNot(contains('data:text/html')));
+      expect(html, isNot(contains('//evil.com')));
+      expect(html, isNot(contains('href="//evil.com')));
+      expect(html, contains("if (s.startsWith('//')) return false;"));
+
+      final dataMatch = RegExp(
+        r'<script type="application/json" id="atelier-ix-data">\s*([\s\S]*?)\s*</script>',
+      ).firstMatch(html);
+      expect(dataMatch, isNotNull);
+      final decoded = jsonDecode(dataMatch!.group(1)!) as Map<String, dynamic>;
+      final nodesMap = decoded['nodes'] as Map<String, dynamic>;
+      final ixList =
+          (nodesMap['el-nav-probe'] as Map<String, dynamic>)['interactions']
+              as List<dynamic>;
+      expect(ixList, hasLength(2));
+      expect(ixList[0]['id'], 'nav-valid');
+      expect(ixList[0]['targetSelector'], '.el-section-2');
+      expect(ixList[1]['id'], 'url-safe-rel');
+      expect(ixList[1]['url'], '/docs/getting-started');
+    },
+  );
+
+  test(
+    'generateAtelierPageHtmlCss exports press and drag triggers with NodeMotionTrack rules and guards hover/press clashes',
+    () {
+      final pressCard = _boxNode(
+        id: 'press-card',
+        interactions: const [
+          PrototypeInteraction(
+            id: 'on-press',
+            trigger: PrototypeTrigger.press,
+            action: PrototypeAction.setState,
+            stateId: 'pressed',
+            transition: PrototypeTransition.dissolve,
+          ),
+          PrototypeInteraction(
+            id: 'on-hover',
+            trigger: PrototypeTrigger.hover,
+            action: PrototypeAction.setState,
+            stateId: 'hovered',
+            transition: PrototypeTransition.push,
+          ),
+        ],
+      );
+      final dragCard = _boxNode(
+        id: 'drag-card',
+        interactions: const [
+          PrototypeInteraction(
+            id: 'on-drag',
+            trigger: PrototypeTrigger.drag,
+            action: PrototypeAction.setState,
+            stateId: 'dragged',
+            transition: PrototypeTransition.slideLeft,
+          ),
+        ],
+      );
+
+      final pressTrack = MotionTimelineEngine.buildPresetTrack(
+        'press-card',
+        MotionPreset.pulseScale,
+      );
+      final dragTrack = MotionTimelineEngine.buildPresetTrack(
+        'drag-card',
+        MotionPreset.driftHorizontal,
+      );
+
+      final html = DevFrameworkCodegen.generateAtelierPageHtmlCss(
+        nodes: [pressCard, dragCard],
+        motionTracks: {'press-card': pressTrack, 'drag-card': dragTrack},
+      );
+
+      expect(
+        html,
+        contains(
+          '[data-atelier-ix-id="el-press-card"]:hover,\n'
+          '[data-atelier-ix-id="el-press-card"].atelier-ix-hover',
+        ),
+      );
+      expect(
+        html,
+        contains(
+          '[data-atelier-ix-id="el-press-card"]:active,\n'
+          '[data-atelier-ix-id="el-press-card"].atelier-ix-press',
+        ),
+      );
+      expect(
+        html,
+        isNot(
+          contains('[data-atelier-ix-id="el-press-card"].atelier-ix-active'),
+        ),
+      );
+      expect(
+        html,
+        contains('[data-atelier-ix-id="el-drag-card"].atelier-ix-active'),
+      );
+      expect(
+        html,
+        contains("ix.trigger === 'hover' || ix.trigger === 'press'"),
+      );
+      expect(
+        html,
+        contains("window.addEventListener('pointerup', handleDragEnd)"),
+      );
+      expect(
+        html,
+        contains("window.addEventListener('pointercancel', cancelDrag)"),
+      );
+      expect(
+        html,
+        contains("window.addEventListener('pointerup', clearPress)"),
+      );
+      expect(
+        html,
+        contains("window.addEventListener('pointercancel', clearPress)"),
+      );
+    },
+  );
+
+  test(
+    'runtime JS handles dialog hidden attribute toggle, preserves overlay layout, and cleans up transition classes',
+    () {
+      final trigger = _boxNode(
+        id: 'open-dialog-btn',
+        interactions: const [
+          PrototypeInteraction(
+            id: 'open-dlg',
+            trigger: PrototypeTrigger.tap,
+            action: PrototypeAction.overlay,
+            targetNodeId: 'confirm-dialog',
+            transition: PrototypeTransition.dissolve,
+          ),
+        ],
+      );
+      final dialogNode = _boxNode(
+        id: 'confirm-dialog',
+        visible: false,
+        style: const StackiStyle(
+          settingsAttributes: StackiSettingsAttributes(
+            tag: 'dialog',
+            htmlId: 'confirm-dlg',
+            keepInHtml: true,
+          ),
+        ),
+      );
+
+      final html = DevFrameworkCodegen.generateAtelierPageHtmlCss(
+        nodes: [trigger, dialogNode],
+      );
+
+      expect(html, contains('<dialog id="confirm-dlg"'));
+      expect(html, isNot(contains('hidden data-atelier-ix-id')));
+      expect(html, contains('hidden>'));
+      expect(
+        html,
+        isNot(contains('.atelier-ix-open {\n  display: block !important;')),
+      );
+      expect(html, contains('.atelier-ix-open {\n  opacity: 1;\n}'));
+      expect(html, contains("overlay.removeAttribute('hidden');"));
+      expect(html, contains("overlay.setAttribute('hidden', '');"));
+      expect(html, contains('function clearTransition(target)'));
+      expect(html, contains('bindAnimationEndCleanup'));
+      expect(html, contains("addEventListener('animationend'"));
+      expect(
+        html,
+        contains(
+          "el.classList.remove('atelier-ix-hover');\n          clearTransition(el);",
+        ),
+      );
+      expect(
+        html,
+        contains(
+          "el.classList.remove('atelier-ix-press');\n          clearTransition(el);",
+        ),
+      );
+    },
+  );
+
+  test(
+    'generateAtelierPageHtmlCss emits zero motion/interaction bloat for disabled interactions or <2-keyframe tracks',
+    () {
+      final disabledNode = _boxNode(
+        id: 'disabled-only',
+        interactions: const [
+          PrototypeInteraction(
+            id: 'disabled-ix',
+            trigger: PrototypeTrigger.tap,
+            action: PrototypeAction.setState,
+            stateId: 'active',
+            enabled: false,
+          ),
+        ],
+      );
+      const singleKfTrack = NodeMotionTrack(
+        nodeId: 'disabled-only',
+        keyframes: [MotionKeyframe(timeSeconds: 0.0, dx: 12.0)],
+      );
+
+      final html = DevFrameworkCodegen.generateAtelierPageHtmlCss(
+        nodes: [disabledNode],
+        motionTracks: {'disabled-only': singleKfTrack},
+      );
+
+      expect(html, isNot(contains('atelier-ix-data')));
+      expect(html, isNot(contains('data-atelier-ix-id')));
+      expect(html, isNot(contains('atelier-motion-')));
+      expect(html, isNot(contains('@keyframes atelier-kf-')));
+      expect(html, isNot(contains('.atelier-ix-hidden')));
+      expect(html, isNot(contains('<script')));
+    },
+  );
 }
