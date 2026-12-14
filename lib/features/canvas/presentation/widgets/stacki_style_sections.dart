@@ -819,27 +819,38 @@ class _PictogramButton<T extends Enum> extends StatelessWidget {
       label: tooltip,
       child: Tooltip(
         message: tooltip,
-        child: InkWell(
-          onTap: enabled ? onTap : null,
-          borderRadius: BorderRadius.circular(AppRadius.control - 2),
-          child: Container(
-            width: expand ? null : 28,
-            height: 28,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: selected ? tokens.panelElevated : Colors.transparent,
-              borderRadius: BorderRadius.circular(AppRadius.control - 2),
-              border: selected
-                  ? Border.all(
-                      color: tokens.accent.withValues(alpha: 0.5),
-                      width: AppBorder.thin,
-                    )
-                  : null,
-            ),
-            child: Icon(
-              icon,
-              size: AppIconSize.compact,
-              color: enabled ? color : color.withValues(alpha: 0.45),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: enabled ? onTap : null,
+            mouseCursor: enabled
+                ? SystemMouseCursors.click
+                : SystemMouseCursors.basic,
+            hoverColor: tokens.accent.withValues(alpha: 0.08),
+            splashColor: tokens.accent.withValues(alpha: 0.16),
+            borderRadius: BorderRadius.circular(AppRadius.control - 2),
+            child: Ink(
+              width: expand ? null : 28,
+              height: 28,
+              decoration: BoxDecoration(
+                color: selected
+                    ? tokens.accent.withValues(alpha: 0.14)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(AppRadius.control - 2),
+                border: selected
+                    ? Border.all(
+                        color: tokens.accent.withValues(alpha: 0.7),
+                        width: AppBorder.thin,
+                      )
+                    : null,
+              ),
+              child: Center(
+                child: Icon(
+                  icon,
+                  size: AppIconSize.compact,
+                  color: enabled ? color : color.withValues(alpha: 0.45),
+                ),
+              ),
             ),
           ),
         ),

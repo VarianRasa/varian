@@ -868,8 +868,8 @@ void main() {
     await tester.pumpAndSettle();
 
     // Review-before-write: tap "Add" only stages a pending plan; the
-    // store still reads null and the structured fields stay hidden
-    // until Apply commits the CSS text.
+    // store still reads null while the panel immediately previews the
+    // staged transition fields before Apply commits.
     expect(
       container
           .read(documentNodesProvider)
@@ -882,7 +882,7 @@ void main() {
     );
     expect(
       find.byKey(const ValueKey('stacki-transition-duration')),
-      findsNothing,
+      findsOneWidget,
     );
     expect(find.byKey(const ValueKey('stacki2-review-panel')), findsOneWidget);
 
@@ -2234,6 +2234,73 @@ void main() {
 
       final stored = container.read(documentNodesProvider).single;
       expect(stored.payload.effectiveStackiStyle.borderRadiusTopLeft, 12);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Pictogram buttons immediately highlight the clicked option before Apply and revert cleanly',
+    (tester) async {
+      final node = _frameNode();
+      final container = _container(node);
+      await tester.pumpWidget(_app(container, node));
+      await tester.pumpAndSettle();
+
+      bool isSelectedByTooltip(String tooltip) {
+        final tooltipFinder = find.byTooltip(tooltip);
+        expect(tooltipFinder, findsOneWidget);
+        final semantics = tester.widget<Semantics>(
+          find
+              .ancestor(of: tooltipFinder, matching: find.byType(Semantics))
+              .first,
+        );
+        return semantics.properties.selected == true;
+      }
+
+      // Scroll to Flex/Grid Child Sizing pictogram row.
+      final growFinder = find.byTooltip('Grow if possible');
+      await tester.scrollUntilVisible(
+        growFinder,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+
+      expect(isSelectedByTooltip('Shrink if needed'), isTrue);
+      expect(isSelectedByTooltip('Grow if possible'), isFalse);
+
+      // Tap "Grow if possible": active highlight moves immediately before Apply.
+      await tester.tap(growFinder);
+      await tester.pumpAndSettle();
+      expect(isSelectedByTooltip('Shrink if needed'), isFalse);
+      expect(isSelectedByTooltip('Grow if possible'), isTrue);
+      expect(
+        find.byKey(const ValueKey('stacki2-review-apply')),
+        findsOneWidget,
+      );
+
+      // Tap back to original committed option: pending plan clears cleanly.
+      await tester.tap(find.byTooltip('Shrink if needed'));
+      await tester.pumpAndSettle();
+      expect(isSelectedByTooltip('Shrink if needed'), isTrue);
+      expect(isSelectedByTooltip('Grow if possible'), isFalse);
+      expect(find.byKey(const ValueKey('stacki2-review-apply')), findsNothing);
+
+      // Tap "Don't shrink or grow", then Apply and verify committed store.
+      await tester.tap(find.byTooltip("Don't shrink or grow"));
+      await tester.pumpAndSettle();
+      expect(isSelectedByTooltip("Don't shrink or grow"), isTrue);
+      final apply = find.byKey(const ValueKey('stacki2-review-apply'));
+      await tester.ensureVisible(apply);
+      await tester.pumpAndSettle();
+      await tester.tap(apply);
+      await tester.pumpAndSettle();
+
+      final stored = container.read(documentNodesProvider).single;
+      expect(
+        stored.payload.effectiveStackiStyle.flexChildSizing,
+        StackiFlexSizingMode.dontShrinkOrGrow,
+      );
       expect(tester.takeException(), isNull);
     },
   );

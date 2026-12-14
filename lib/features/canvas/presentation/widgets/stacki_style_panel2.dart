@@ -242,6 +242,22 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
   }
 
   void _requestStyleChange(String nodeId, StackiStyle next) {
+    final nodes = ref.read(documentNodesProvider);
+    final source = nodes.where((n) => n.id == nodeId).firstOrNull;
+    final committed = source?.payload.effectiveStackiStyle;
+    if (source != null &&
+        committed != null &&
+        !source.locked &&
+        !widget.readOnly &&
+        _pendingPlan != null &&
+        next == committed) {
+      _publishPreview(nodeId, null);
+      setState(() {
+        _pendingPlan = null;
+        _rejection = null;
+      });
+      return;
+    }
     _requestCombinedChange(
       nodeId,
       next,
@@ -433,10 +449,12 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
       );
     }
 
-    final style = node.payload.effectiveStackiStyle;
+    final pendingPlan = _pendingPlan;
+    final style =
+        (pendingPlan != null ? _previewStyleOf(pendingPlan, node.id) : null) ??
+        node.payload.effectiveStackiStyle;
     final update = _styleUpdater(node);
     final combined = _combinedUpdater(node);
-    final pendingPlan = _pendingPlan;
     final activeTab = _tab.clamp(0, 2);
 
     Widget? baseConnectFor(String fieldKey) {
@@ -1299,37 +1317,49 @@ class _VisibilitySegment extends StatelessWidget {
       selected: selected,
       enabled: enabled,
       label: label,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(AppRadius.control - 2),
-        child: Container(
-          constraints: const BoxConstraints(
-            minHeight: AppControlSize.extraSmall,
-          ),
-          alignment: Alignment.center,
-          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
-          decoration: BoxDecoration(
-            color: selected ? tokens.panelElevated : Colors.transparent,
-            borderRadius: BorderRadius.circular(AppRadius.control - 2),
-            border: selected
-                ? Border.all(
-                    color: tokens.accent.withValues(alpha: 0.5),
-                    width: AppBorder.thin,
-                  )
-                : null,
-          ),
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              color: !enabled
-                  ? tokens.textMuted.withValues(alpha: 0.55)
-                  : selected
-                  ? tokens.text
-                  : tokens.textMuted,
-              fontSize: AppTypography.labelSize,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: onTap,
+          mouseCursor: enabled
+              ? SystemMouseCursors.click
+              : SystemMouseCursors.basic,
+          hoverColor: tokens.accent.withValues(alpha: 0.08),
+          splashColor: tokens.accent.withValues(alpha: 0.16),
+          borderRadius: BorderRadius.circular(AppRadius.control - 2),
+          child: Ink(
+            decoration: BoxDecoration(
+              color: selected
+                  ? tokens.accent.withValues(alpha: 0.14)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(AppRadius.control - 2),
+              border: selected
+                  ? Border.all(
+                      color: tokens.accent.withValues(alpha: 0.7),
+                      width: AppBorder.thin,
+                    )
+                  : null,
+            ),
+            child: Container(
+              constraints: const BoxConstraints(
+                minHeight: AppControlSize.extraSmall,
+              ),
+              alignment: Alignment.center,
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: !enabled
+                      ? tokens.textMuted.withValues(alpha: 0.55)
+                      : selected
+                      ? tokens.accent
+                      : tokens.textMuted,
+                  fontSize: AppTypography.labelSize,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                ),
+              ),
             ),
           ),
         ),
