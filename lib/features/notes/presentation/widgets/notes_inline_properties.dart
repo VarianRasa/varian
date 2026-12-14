@@ -352,21 +352,22 @@ class _InlinePropertyRowState extends State<_InlinePropertyRow> {
 
   Future<void> _pickDate() async {
     final current = _parseDate(widget.value);
+    final currentLocal = current?.toLocal();
     final picked = await showDatePicker(
       context: context,
-      initialDate: (current ?? DateTime.now()).toLocal(),
+      initialDate: currentLocal ?? DateTime.now(),
       firstDate: DateTime(1900),
       lastDate: DateTime(2100),
     );
     if (picked == null || !mounted) return;
-    final next = DateTime.utc(
+    final next = DateTime(
       picked.year,
       picked.month,
       picked.day,
-      current?.toUtc().hour ?? 0,
-      current?.toUtc().minute ?? 0,
-      current?.toUtc().second ?? 0,
-    );
+      currentLocal?.hour ?? 0,
+      currentLocal?.minute ?? 0,
+      currentLocal?.second ?? 0,
+    ).toUtc();
     widget.onUpdateValue(NotePropertyType.dateTime, next);
   }
 

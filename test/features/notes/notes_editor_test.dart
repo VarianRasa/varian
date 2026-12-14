@@ -339,6 +339,7 @@ Future<void> _openEditor(
   WidgetTester tester,
   _FakeWorkspaceNotesNotifier notes, {
   String noteId = 'note-1',
+  String? anchorFragment,
   ExportFileSaver? exportFileSaver,
   bool wrapInScaffold = false,
   WorkspaceNoteRepository? repository,
@@ -370,6 +371,7 @@ Future<void> _openEditor(
             ? Scaffold(
                 body: NotesEditor(
                   noteId: noteId,
+                  anchorFragment: anchorFragment,
                   exportFileSaver: exportFileSaver,
                   attachmentPicker: attachmentPicker,
                   externalLinkLauncher: externalLinkLauncher,
@@ -377,6 +379,7 @@ Future<void> _openEditor(
               )
             : NotesEditor(
                 noteId: noteId,
+                anchorFragment: anchorFragment,
                 exportFileSaver: exportFileSaver,
                 attachmentPicker: attachmentPicker,
                 externalLinkLauncher: externalLinkLauncher,
@@ -2445,7 +2448,22 @@ $x$
       ),
     );
 
-    final preview = tester.widget<Markdown>(
+    var preview = tester.widget<Markdown>(
+      find.byKey(const ValueKey('note-markdown-preview')),
+    );
+    expect(preview.data, 'Visible body text');
+    expect(preview.data, isNot(contains('status: draft')));
+
+    // Switch to Split view mode and verify YAML frontmatter stays stripped.
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(NotesEditor)),
+    );
+    container
+        .read(obsidianWorkspaceProvider.notifier)
+        .setViewMode(ObsidianViewMode.split);
+    await tester.pumpAndSettle();
+
+    preview = tester.widget<Markdown>(
       find.byKey(const ValueKey('note-markdown-preview')),
     );
     expect(preview.data, 'Visible body text');
@@ -2781,4 +2799,149 @@ $x$
       '| Column 1 | Column 2 |\n| --- | --- |\n|   |   |\n|   |   |\n',
     );
   });
+
+  testWidgets(
+    'ArrowDown/ArrowUp cycles autocomplete selection and title focus ignores autocomplete shortcuts',
+    (tester) async {
+      final notes = _FakeWorkspaceNotesNotifier('account-a');
+      await _openEditor(
+        tester,
+        notes,
+        initialViewMode: ObsidianViewMode.editing,
+      );
+      final targetA = _note(id: 'note-alpha', title: 'Page Alpha');
+      final targetB = _note(id: 'note-beta', title: 'Page Beta');
+      final source = _note(title: 'Current');
+      await _completeOpen(tester, notes, source);
+      notes.state = notes.state.copyWith(notes: [source, targetA, targetB]);
+
+      final editor = find.byKey(const ValueKey('note-markdown-editor'));
+      await tester.tap(editor);
+      await tester.enterText(editor, '/');
+      await tester.pump();
+      expect(find.byKey(const ValueKey('slash-insert-menu')), findsOneWidget);
+
+      // Focus the title field while '/' autocomplete query is still active:
+      // ArrowDown and Enter inside title must NOT activate slash insertion.
+      await tester.tap(find.byKey(const ValueKey('note-title-field')));
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      final field = tester.widget<TextField>(editor);
+      expect(field.controller!.text, '/');
+
+      // Refocus markdown editor (away from the top-left floating menu overlay),
+      // cycle Down -> Down -> Up (index 1: heading2).
+      await tester.tapAt(tester.getTopRight(editor) + const Offset(-40, 20));
+      await tester.pump();
+      expect(field.focusNode!.hasFocus, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(field.controller!.text, '## ');
+
+      // Wikilink ArrowDown picks second matching note (Page Beta).
+      await tester.enterText(editor, '[[Page');
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('wiki-suggestion-menu')),
+        findsOneWidget,
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(
+        field.controller!.text,
+        '[[Page Beta]]<!--varian-note-id:note-beta-->',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'initial mount in Live Preview with anchorFragment activates matching heading block',
+    (tester) async {
+      final notes = _FakeWorkspaceNotesNotifier('account-a');
+      await _openEditor(
+        tester,
+        notes,
+        anchorFragment: 'target-section',
+        initialViewMode: ObsidianViewMode.livePreview,
+      );
+      await _completeOpen(
+        tester,
+        notes,
+        _note(
+          markdown:
+              '# Intro\n\nOpening paragraph\n\n## Target Section\n\nMatched body',
+        ),
+      );
+
+      final editor = find.byKey(const ValueKey('note-markdown-editor'));
+      expect(editor, findsOneWidget);
+      final activeBlockField = tester.widget<TextField>(editor);
+      expect(activeBlockField.controller!.text, '## Target Section');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'inline Properties supports inline key rename and visual date picker',
+    (tester) async {
+      final notes = _FakeWorkspaceNotesNotifier('account-a');
+      await _openEditor(
+        tester,
+        notes,
+        initialViewMode: ObsidianViewMode.editing,
+      );
+      await _completeOpen(
+        tester,
+        notes,
+        _note(markdown: '---\nstatus: open\ndue: 2026-10-11\n---\nBody'),
+      );
+
+      // Rename key inline: status -> stage.
+      await tester.tap(
+        find.byKey(const ValueKey('inline-property-key-status')),
+      );
+      await tester.pump();
+      final keyInput = find.byKey(
+        const ValueKey('inline-property-key-input-status'),
+      );
+      await tester.enterText(keyInput, 'stage');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('inline-property-stage')),
+        findsOneWidget,
+      );
+      final field = tester.widget<TextField>(
+        find.byKey(const ValueKey('note-markdown-editor')),
+      );
+      var yaml = parseNoteMarkdownMetadata(field.controller!.text).yaml as Map;
+      expect(yaml.containsKey('status'), isFalse);
+      expect(yaml['stage'], 'open');
+
+      // Visual showDatePicker on inline date field: pick 15 -> OK.
+      await tester.tap(find.byKey(const ValueKey('inline-property-date-due')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('15'));
+      await tester.pump();
+      await tester.tap(find.text('OK'));
+      await tester.pumpAndSettle();
+
+      yaml = parseNoteMarkdownMetadata(field.controller!.text).yaml as Map;
+      final pickedDate = yaml['due'] as DateTime;
+      expect(pickedDate.toLocal().year, 2026);
+      expect(pickedDate.toLocal().month, 10);
+      expect(pickedDate.toLocal().day, 15);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

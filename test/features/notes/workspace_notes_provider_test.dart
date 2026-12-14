@@ -1253,6 +1253,60 @@ void main() {
     },
   );
 
+  test(
+    'concurrent hydrateAllNoteBodies aborts cleanly if account changes while waiting',
+    () async {
+      final firstBatchCompleter = Completer<List<WorkspaceNote>>();
+      final client = SupabaseClient(
+        'https://example.supabase.co',
+        'test-publishable-key',
+        httpClient: MockClient((request) async => _response([], request)),
+      );
+      addTearDown(client.dispose);
+      await _authenticate(client, 'owner-a');
+      final repo = _FakeBodyAndTrashRepository(
+        client,
+        summaryNotes: [
+          WorkspaceNote(
+            id: 'n1',
+            ownerUserId: 'owner-a',
+            title: 'Summary 1',
+            markdownContent: '',
+            createdAt: DateTime.utc(2026),
+            updatedAt: DateTime.utc(2026),
+          ),
+          WorkspaceNote(
+            id: 'n2',
+            ownerUserId: 'owner-a',
+            title: 'Summary 2',
+            markdownContent: '',
+            createdAt: DateTime.utc(2026),
+            updatedAt: DateTime.utc(2026),
+          ),
+        ],
+        listBodiesCompleter: firstBatchCompleter,
+      );
+      final notifier = WorkspaceNotesNotifier(client, repo);
+      addTearDown(notifier.dispose);
+      await notifier.load();
+
+      final firstCall = notifier.hydrateAllNoteBodies(noteIds: ['n1']);
+      await Future<void>.delayed(Duration.zero);
+      final secondCall = notifier.hydrateAllNoteBodies(noteIds: ['n2']);
+
+      // Account switches while second caller is awaiting the first hydration.
+      await _authenticate(client, 'owner-b');
+      notifier.refreshAccount();
+      firstBatchCompleter.complete([]);
+      await Future.wait([firstCall, secondCall]);
+
+      expect(repo.requestedBodyIdBatches, [
+        ['n1'],
+      ]);
+      expect(repo.requestedBodyAccountIds, ['owner-a']);
+    },
+  );
+
   test('permanentlyDeleteNote and emptyTrash honor owner/scope rules', () async {
     final client = SupabaseClient(
       'https://example.supabase.co',
@@ -1320,13 +1374,16 @@ class _FakeBodyAndTrashRepository extends WorkspaceNoteRepository {
     super.client, {
     this.summaryNotes = const [],
     this.hydratedBodies = const [],
+    this.listBodiesCompleter,
     List<WorkspaceNote> trashNotes = const [],
   }) : _trashNotes = List<WorkspaceNote>.from(trashNotes);
 
   final List<WorkspaceNote> summaryNotes;
   final List<WorkspaceNote> hydratedBodies;
+  final Completer<List<WorkspaceNote>>? listBodiesCompleter;
   final List<WorkspaceNote> _trashNotes;
   final List<List<String>> requestedBodyIdBatches = [];
+  final List<String?> requestedBodyAccountIds = [];
   final List<String> deletedPermanentIds = [];
   final List<String> emptiedTrashAccounts = [];
 
@@ -1349,6 +1406,10 @@ class _FakeBodyAndTrashRepository extends WorkspaceNoteRepository {
     String? expectedAccountId,
   }) async {
     requestedBodyIdBatches.add(noteIds);
+    requestedBodyAccountIds.add(expectedAccountId);
+    if (listBodiesCompleter != null && !listBodiesCompleter!.isCompleted) {
+      return listBodiesCompleter!.future;
+    }
     return hydratedBodies
         .where((note) => noteIds.contains(note.id))
         .toList(growable: false);

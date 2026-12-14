@@ -275,6 +275,18 @@ class WorkspaceNoteRepository {
       );
     }
     await _requireProjectEdit(note.projectId, accountId);
+    await _deleteTrashRowPermanently(
+      note,
+      accountId: accountId,
+      throwIfMissing: true,
+    );
+  }
+
+  Future<bool> _deleteTrashRowPermanently(
+    WorkspaceNote note, {
+    required String accountId,
+    required bool throwIfMissing,
+  }) async {
     var query = _client
         .from('workspace_notes')
         .delete()
@@ -287,7 +299,13 @@ class WorkspaceNoteRepository {
     }
     final row = await query.select('id').maybeSingle();
     _requireAccount(accountId);
-    if (row == null) throw StateError('The note is unavailable or changed.');
+    if (row == null) {
+      if (throwIfMissing) {
+        throw StateError('The note is unavailable or changed.');
+      }
+      return false;
+    }
+    return true;
   }
 
   Future<int> emptyTrash({required String expectedAccountId}) async {
@@ -313,8 +331,13 @@ class WorkspaceNoteRepository {
         }
         if (!allowed) continue;
       }
-      await deletePermanently(note, expectedAccountId: accountId);
-      deletedCount++;
+      if (await _deleteTrashRowPermanently(
+        note,
+        accountId: accountId,
+        throwIfMissing: false,
+      )) {
+        deletedCount++;
+      }
     }
     return deletedCount;
   }

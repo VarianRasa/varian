@@ -226,4 +226,20 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'initial projectId preserves human-readable scope label from editable scopes',
+    (tester) async {
+      final repository = _FakeTemplateRepository(_templateTestClient)
+        ..projectScopes = const [
+          WorkspaceNoteProjectScope(id: 'proj-alpha', name: 'Alpha Project'),
+        ];
+      await tester.pumpWidget(_screen(repository, projectId: 'proj-alpha'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Shared project (Alpha Project)'), findsOneWidget);
+      expect(find.text('Shared project (proj-alpha)'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

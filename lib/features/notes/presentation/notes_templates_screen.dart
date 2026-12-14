@@ -239,7 +239,7 @@ class _NotesTemplatesScreenState extends ConsumerState<NotesTemplatesScreen> {
       }
     }
     if (widget.projectId != null && widget.projectId!.isNotEmpty) {
-      projectLabels[widget.projectId!] = widget.projectId!;
+      projectLabels.putIfAbsent(widget.projectId!, () => widget.projectId!);
     }
     if (_projectId != null && _projectId!.isNotEmpty) {
       projectLabels.putIfAbsent(_projectId!, () => _projectId!);

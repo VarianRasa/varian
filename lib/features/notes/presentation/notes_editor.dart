@@ -3583,7 +3583,9 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
             _FindMarkdownIntent(replace: true),
         SingleActivator(LogicalKeyboardKey.keyH, meta: true):
             _FindMarkdownIntent(replace: true),
-        if (!isReading && _isAnyAutocompleteOpen) ...{
+        if (!isReading &&
+            _isAnyAutocompleteOpen &&
+            _markdownFocusNode.hasFocus) ...{
           const SingleActivator(LogicalKeyboardKey.arrowUp):
               const _SlashNavigateIntent(-1),
           const SingleActivator(LogicalKeyboardKey.arrowDown):
@@ -3652,19 +3654,15 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
               return null;
             },
           ),
-          _SlashNavigateIntent: CallbackAction<_SlashNavigateIntent>(
-            onInvoke: (intent) {
-              if (!_isAnyAutocompleteOpen) return null;
-              _navigateAutocomplete(intent.delta);
-              return null;
-            },
+          _SlashNavigateIntent: _GuardedAction<_SlashNavigateIntent>(
+            enabled: () =>
+                _isAnyAutocompleteOpen && _markdownFocusNode.hasFocus,
+            onInvokeCallback: (intent) => _navigateAutocomplete(intent.delta),
           ),
-          _SlashActivateIntent: CallbackAction<_SlashActivateIntent>(
-            onInvoke: (_) {
-              if (!_isAnyAutocompleteOpen) return null;
-              _activateAutocomplete();
-              return null;
-            },
+          _SlashActivateIntent: _GuardedAction<_SlashActivateIntent>(
+            enabled: () =>
+                _isAnyAutocompleteOpen && _markdownFocusNode.hasFocus,
+            onInvokeCallback: (_) => _activateAutocomplete(),
           ),
           _DismissSlashIntent: CallbackAction<_DismissSlashIntent>(
             onInvoke: (_) {
@@ -4673,5 +4671,22 @@ class _TableSizePickerDialogState extends State<_TableSizePickerDialog> {
         ),
       ),
     );
+  }
+}
+
+class _GuardedAction<T extends Intent> extends Action<T> {
+  _GuardedAction({required this.enabled, required this.onInvokeCallback});
+
+  final bool Function() enabled;
+  final void Function(T intent) onInvokeCallback;
+
+  @override
+  bool isEnabled(T intent) => enabled();
+
+  @override
+  Object? invoke(T intent) {
+    if (!enabled()) return null;
+    onInvokeCallback(intent);
+    return null;
   }
 }

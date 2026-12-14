@@ -375,6 +375,13 @@ class ObsidianLivePreviewEditorState extends State<ObsidianLivePreviewEditor> {
     if (widget.focusNode.hasFocus || _blocks.every((b) => b.isBlank)) {
       _syncActiveBlockFromCaret(requestFocus: false);
     }
+    if (widget.requestedScrollOffset != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && widget.requestedScrollOffset != null) {
+          _revealOffset(widget.requestedScrollOffset!);
+        }
+      });
+    }
   }
 
   @override

@@ -1343,16 +1343,27 @@ class WorkspaceNotesNotifier extends StateNotifier<WorkspaceNotesState> {
   /// Hydrates full note bodies for summary notes in cloud mode so Vault
   /// Search, Graph, and Export have full tags, links, and body text.
   Future<void> hydrateAllNoteBodies({Iterable<String>? noteIds}) async {
-    final repository = _repository;
-    final accountId = state.accountId;
+    var repository = _repository;
+    final initialAccountId = state.accountId;
     if (_localOnly ||
         repository == null ||
-        accountId == null ||
-        !_isAuthenticated(accountId)) {
+        initialAccountId == null ||
+        !_isAuthenticated(initialAccountId)) {
       return;
     }
+    final initialGeneration = _generation;
     if (_hydrationInFlight != null) {
       await _hydrationInFlight;
+      if (!_isCurrent(initialAccountId, initialGeneration)) return;
+      repository = _repository;
+      final currentAccountId = state.accountId;
+      if (_localOnly ||
+          repository == null ||
+          currentAccountId == null ||
+          currentAccountId != initialAccountId ||
+          !_isAuthenticated(currentAccountId)) {
+        return;
+      }
     }
     final targetSet = noteIds?.toSet();
     final missingIds = [
@@ -1365,9 +1376,10 @@ class WorkspaceNotesNotifier extends StateNotifier<WorkspaceNotesState> {
     ];
     if (missingIds.isEmpty) return;
     final generation = _generation;
+    final accountId = initialAccountId;
     final future = () async {
       try {
-        final hydrated = await repository.listBodiesByIds(
+        final hydrated = await repository!.listBodiesByIds(
           missingIds,
           expectedAccountId: accountId,
         );
