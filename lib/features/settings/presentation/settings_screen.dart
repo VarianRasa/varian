@@ -1584,6 +1584,26 @@ class _NotesSettingsPanel extends ConsumerWidget {
           _NotesSettingsSectionHeading(title: copy.settingsNotesQuickLinks),
           const SizedBox(height: AppSpacing.md),
           _SettingsOverviewLink(
+            id: 'notes-vault',
+            icon: shadcn.LucideIcons.notebookPen,
+            title: copy.settingsNotesVault,
+            description: copy.settingsNotesVaultDescription,
+            onTap: () => context.go('/notes'),
+          ),
+          const AppDivider(
+            padding: EdgeInsets.symmetric(vertical: AppSpacing.xs),
+          ),
+          _SettingsOverviewLink(
+            id: 'notes-canvas',
+            icon: shadcn.LucideIcons.layoutGrid,
+            title: copy.settingsNotesCanvas,
+            description: copy.settingsNotesCanvasDescription,
+            onTap: () => context.go('/notes/canvas'),
+          ),
+          const AppDivider(
+            padding: EdgeInsets.symmetric(vertical: AppSpacing.xs),
+          ),
+          _SettingsOverviewLink(
             id: 'templates',
             icon: shadcn.LucideIcons.layoutTemplate,
             title: copy.settingsNotesTemplates,

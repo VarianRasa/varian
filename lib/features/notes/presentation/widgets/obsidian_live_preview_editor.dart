@@ -678,11 +678,24 @@ class ObsidianLivePreviewEditorState extends State<ObsidianLivePreviewEditor> {
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
     final styleSheet = buildNotesMarkdownStyleSheet(context);
+    WorkspaceNote? resolveNoteById(String noteId) {
+      final source = widget.sourceNote;
+      for (final candidate in widget.notes) {
+        if (candidate.deletedAt != null || candidate.id != noteId) continue;
+        if (source != null && !notesShareLinkScope(source, candidate)) {
+          continue;
+        }
+        return candidate;
+      }
+      return null;
+    }
+
     final builders = {
       ...buildNotesMarkdownElementBuilders(
         onTapLink: (href) => widget.onTapLink(href),
         imageBuilder: widget.imageBuilder,
         styleSheet: styleSheet,
+        resolveNoteById: resolveNoteById,
       ),
       'notes-live-tag': _LiveTagBuilder(),
     };
@@ -771,6 +784,7 @@ class ObsidianLivePreviewEditorState extends State<ObsidianLivePreviewEditor> {
                     inlineSyntaxes: [
                       NotesInlineMathSyntax(),
                       NotesTaskCheckboxSyntax(),
+                      NotesCanvasWikiLinkSyntax(),
                       _LiveTagSyntax(),
                     ],
                     builders: builders,

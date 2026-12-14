@@ -10,6 +10,9 @@ import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/mermaid/presentation/mermaid_node_preview.dart';
+import 'package:varian/features/notes/domain/notes_canvas_bridge.dart';
+import 'package:varian/features/notes/domain/workspace_note.dart';
+import 'package:varian/features/notes/presentation/widgets/note_hover_preview.dart';
 
 const _maxInlineMathBytes = 4096;
 const _maxBlockMathBytes = 16 * 1024;
@@ -21,6 +24,27 @@ final _rawCalloutHeaderPattern = RegExp(
   r'^ {0,3}>[ \t]*\[!([A-Za-z][A-Za-z0-9_-]*)\]([+-])?(?:[ \t]+(.*))?[ \t]*$',
 );
 final _blockquoteContinuationPattern = RegExp(r'^ {0,3}> ?(.*)$');
+
+/// Parses `[[canvas://<projectId>]]` and `[[canvas://<projectId>|label]]`
+/// shorthand links into standard `varian-canvas://<projectId>` anchors.
+class NotesCanvasWikiLinkSyntax extends md.InlineSyntax {
+  NotesCanvasWikiLinkSyntax()
+    : super(
+        r'\[\[[cC][aA][nN][vV][aA][sS]://([^\]\n|]+)(?:\|([^\]\n]*))?\]\]',
+        startCharacter: 0x5B,
+      );
+
+  @override
+  bool onMatch(md.InlineParser parser, Match match) {
+    final parsed = NotesCanvasBridge.parseCanvasLink(match[0]!);
+    if (parsed == null) return false;
+    final label = parsed.label ?? parsed.projectId;
+    final anchor = md.Element('a', [md.Text('Canvas: $label')])
+      ..attributes['href'] = NotesCanvasBridge.buildCanvasUri(parsed.projectId);
+    parser.addNode(anchor);
+    return true;
+  }
+}
 
 class NotesInlineMathSyntax extends md.InlineSyntax {
   NotesInlineMathSyntax()
@@ -336,6 +360,7 @@ class NotesCalloutElementBuilder extends MarkdownElementBuilder {
                     inlineSyntaxes: [
                       NotesInlineMathSyntax(),
                       NotesTaskCheckboxSyntax(),
+                      NotesCanvasWikiLinkSyntax(),
                     ],
                     builders: {
                       'notes-inline-math': NotesMathElementBuilder.inline(),
@@ -676,11 +701,123 @@ MarkdownStyleSheet buildNotesMarkdownStyleSheet(BuildContext context) {
   );
 }
 
+class NotesLinkElementBuilder extends MarkdownElementBuilder {
+  NotesLinkElementBuilder({this.onTapLink, this.resolveNoteById});
+
+  final void Function(String href)? onTapLink;
+  final WorkspaceNote? Function(String noteId)? resolveNoteById;
+
+  @override
+  bool isBlockElement() => false;
+
+  @override
+  Widget? visitElementAfterWithContext(
+    BuildContext context,
+    md.Element element,
+    TextStyle? preferredStyle,
+    TextStyle? parentStyle,
+  ) {
+    final href = element.attributes['href'];
+    if (href == null || href.isEmpty) return null;
+
+    final tokens = context.appTokens;
+    final noteId = NotesCanvasBridge.parseNoteIdFromUri(href);
+    if (noteId != null && resolveNoteById != null) {
+      final target = resolveNoteById!(noteId);
+      if (target == null) return null;
+      final label = element.textContent.trim().isEmpty
+          ? target.title
+          : element.textContent;
+      return NoteHoverPreviewTrigger(
+        note: target,
+        child: InkWell(
+          key: ValueKey('wikilink-preview-chip-${target.id}'),
+          onTap: onTapLink == null ? null : () => onTapLink!(href),
+          borderRadius: BorderRadius.circular(AppRadius.control),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+            decoration: BoxDecoration(
+              color: tokens.accentSoft,
+              borderRadius: BorderRadius.circular(AppRadius.control),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  shadcn.LucideIcons.fileText,
+                  size: 12,
+                  color: tokens.accent,
+                ),
+                const SizedBox(width: 4),
+                Text(
+                  label,
+                  style: (parentStyle ?? preferredStyle ?? const TextStyle())
+                      .copyWith(
+                        color: tokens.accent,
+                        decoration: TextDecoration.underline,
+                        decorationColor: tokens.accent,
+                      ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    final canvasProjectId = NotesCanvasBridge.parseCanvasProjectId(href);
+    if (canvasProjectId != null && resolveNoteById != null) {
+      final label = element.textContent.trim().isEmpty
+          ? 'Canvas: $canvasProjectId'
+          : element.textContent;
+      return InkWell(
+        key: ValueKey('canvas-link-preview-chip-$canvasProjectId'),
+        onTap: onTapLink == null ? null : () => onTapLink!(href),
+        borderRadius: BorderRadius.circular(AppRadius.control),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+          decoration: BoxDecoration(
+            color: tokens.accentSoft,
+            borderRadius: BorderRadius.circular(AppRadius.control),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                shadcn.LucideIcons.layoutGrid,
+                size: 12,
+                color: tokens.accent,
+              ),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: (parentStyle ?? preferredStyle ?? const TextStyle())
+                    .copyWith(
+                      color: tokens.accent,
+                      fontWeight: FontWeight.w500,
+                    ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return null;
+  }
+}
+
 Map<String, MarkdownElementBuilder> buildNotesMarkdownElementBuilders({
   void Function(String href)? onTapLink,
   MarkdownImageBuilder? imageBuilder,
   MarkdownStyleSheet? styleSheet,
+  WorkspaceNote? Function(String noteId)? resolveNoteById,
 }) => <String, MarkdownElementBuilder>{
+  if (resolveNoteById != null)
+    'a': NotesLinkElementBuilder(
+      onTapLink: onTapLink,
+      resolveNoteById: resolveNoteById,
+    ),
   'notes-inline-math': NotesMathElementBuilder.inline(),
   'notes-block-math': NotesMathElementBuilder.block(),
   'notes-callout': NotesCalloutElementBuilder(

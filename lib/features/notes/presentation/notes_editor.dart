@@ -9,9 +9,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
+import 'package:varian/data/local/local_storage_service.dart';
+import 'package:varian/features/canvas/state/autosave_controller.dart';
 import 'package:varian/features/export/data/export_file_saver.dart';
+import 'package:varian/features/home/state/home_provider.dart';
 import 'package:varian/features/assets/data/asset_service.dart'
     show readPlatformFileBytes;
 import 'package:varian/domain/models/node_payload.dart';
@@ -19,6 +23,7 @@ import 'package:varian/features/canvas/presentation/widgets/pdf_viewer_dialog.da
 import 'package:varian/features/notes/data/workspace_note_repository.dart';
 import 'package:varian/features/notes/domain/note_markdown_metadata.dart';
 import 'package:varian/features/notes/domain/note_markdown_properties.dart';
+import 'package:varian/features/notes/domain/notes_canvas_bridge.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
 import 'package:varian/features/notes/domain/workspace_note_attachments.dart';
 import 'package:varian/features/notes/domain/workspace_note_callouts.dart';
@@ -106,6 +111,7 @@ class NotesEditor extends ConsumerStatefulWidget {
     this.externalLinkLauncher,
     this.embeddedInWorkspace = false,
     this.onLiveDocumentChanged,
+    this.onOpenCanvasProject,
     super.key,
   });
 
@@ -118,6 +124,7 @@ class NotesEditor extends ConsumerStatefulWidget {
   final bool embeddedInWorkspace;
   final void Function(String noteId, String markdown, bool isDirty)?
   onLiveDocumentChanged;
+  final ValueChanged<String>? onOpenCanvasProject;
 
   @override
   ConsumerState<NotesEditor> createState() => NotesEditorState();
@@ -967,6 +974,18 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
       _markdownFocusNode.requestFocus();
       return;
     }
+    if (command == NoteSlashCommand.canvasLink) {
+      final value = _markdownController.value;
+      final start = query.start.clamp(0, value.text.length);
+      final end = query.end.clamp(start, value.text.length);
+      _markdownController.value = TextEditingValue(
+        text: value.text.replaceRange(start, end, ''),
+        selection: TextSelection.collapsed(offset: start),
+      );
+      _slashQuery = null;
+      unawaited(_openCanvasProjectPicker(insertionOffset: start));
+      return;
+    }
     final result = applySlashCommand(_markdownController.text, query, command);
     _markdownController.value = TextEditingValue(
       text: result.text,
@@ -1625,6 +1644,17 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
       _togglePreviewTask(href);
       return;
     }
+    final canvasProjectId = NotesCanvasBridge.parseCanvasProjectId(href);
+    if (canvasProjectId != null) {
+      if (widget.onOpenCanvasProject != null) {
+        widget.onOpenCanvasProject!(canvasProjectId);
+      } else {
+        GoRouter.maybeOf(
+          context,
+        )?.push('/project/${Uri.encodeComponent(canvasProjectId)}');
+      }
+      return;
+    }
     final uri = Uri.tryParse(href);
     if (uri != null &&
         (uri.scheme == 'http' || uri.scheme == 'https') &&
@@ -1757,6 +1787,53 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
       }
     }
     return KeyEventResult.ignored;
+  }
+
+  Future<void> _openCanvasProjectPicker({required int insertionOffset}) async {
+    var projectsState = ref.read(homeProjectsProvider);
+    if (projectsState.isLoading) {
+      try {
+        await ref.read(homeProjectsProvider.notifier).loadProjects();
+      } catch (_) {}
+      if (!mounted) return;
+      projectsState = ref.read(homeProjectsProvider);
+    }
+    final projects = projectsState.valueOrNull;
+    final List<LocalProjectMetadata> resolvedProjects;
+    if (projects != null) {
+      resolvedProjects = projects;
+    } else {
+      List<LocalProjectMetadata> fallbackProjects;
+      try {
+        fallbackProjects = await ref
+            .read(localStorageServiceProvider)
+            .getProjects();
+      } catch (_) {
+        fallbackProjects = const <LocalProjectMetadata>[];
+      }
+      if (!mounted) return;
+      resolvedProjects = fallbackProjects;
+    }
+    final activeProjects = resolvedProjects
+        .where((p) => p.status != ProjectStatus.trashed)
+        .toList(growable: false);
+    final chosen = await showUiDialog<LocalProjectMetadata>(
+      context: context,
+      builder: (_) => _CanvasProjectPickerDialog(projects: activeProjects),
+    );
+    if (chosen == null || !mounted) return;
+    final link = NotesCanvasBridge.buildCanvasMarkdownLink(
+      projectId: chosen.id,
+      projectName: chosen.name,
+    );
+    final value = _markdownController.value;
+    final insertAt = insertionOffset.clamp(0, value.text.length);
+    final updated = value.text.replaceRange(insertAt, insertAt, link);
+    _markdownController.value = TextEditingValue(
+      text: updated,
+      selection: TextSelection.collapsed(offset: insertAt + link.length),
+    );
+    _markdownFocusNode.requestFocus();
   }
 
   Future<void> _openTableSizePicker() async {
@@ -4111,6 +4188,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
                     inlineSyntaxes: [
                       NotesInlineMathSyntax(),
                       NotesTaskCheckboxSyntax(),
+                      NotesCanvasWikiLinkSyntax(),
                     ],
                     builders: markdownBuilders,
                     onTapLink: (text, href, title) => _openPreviewLink(href),
@@ -4212,6 +4290,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
                             inlineSyntaxes: [
                               NotesInlineMathSyntax(),
                               NotesTaskCheckboxSyntax(),
+                              NotesCanvasWikiLinkSyntax(),
                             ],
                             builders: markdownBuilders,
                             onTapLink: (text, href, title) =>
@@ -4579,6 +4658,129 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
                   ),
               ],
             ),
+    );
+  }
+}
+
+class _CanvasProjectPickerDialog extends StatefulWidget {
+  const _CanvasProjectPickerDialog({required this.projects});
+
+  final List<LocalProjectMetadata> projects;
+
+  @override
+  State<_CanvasProjectPickerDialog> createState() =>
+      _CanvasProjectPickerDialogState();
+}
+
+class _CanvasProjectPickerDialogState
+    extends State<_CanvasProjectPickerDialog> {
+  String _query = '';
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final needle = _query.trim().toLowerCase();
+    final filtered = widget.projects
+        .where(
+          (project) =>
+              needle.isEmpty || project.name.toLowerCase().contains(needle),
+        )
+        .toList(growable: false);
+
+    return UiDialog(
+      semanticsLabel: 'Link Canvas project',
+      constraints: AppResponsive.dialogConstraints(
+        context,
+        maxWidth: 440,
+        maxHeight: 460,
+      ),
+      builder: (dialogContext, _) => Padding(
+        padding: const EdgeInsets.all(AppSpacing.lg),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            AppDialogHeader(
+              title: 'Link Canvas Project',
+              icon: shadcn.LucideIcons.layoutGrid,
+              onClose: () => Navigator.of(dialogContext).pop(),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            UiTextField(
+              key: const ValueKey('canvas-link-picker-search'),
+              autofocus: true,
+              prefix: const Icon(shadcn.LucideIcons.search),
+              hint: 'Search Canvas projects…',
+              onChanged: (value) => setState(() => _query = value),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            Flexible(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 280),
+                child: filtered.isEmpty
+                    ? Center(
+                        child: Padding(
+                          padding: const EdgeInsets.all(AppSpacing.lg),
+                          child: Text(
+                            widget.projects.isEmpty
+                                ? 'No Canvas projects found.'
+                                : 'No matching Canvas projects.',
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(color: tokens.textMuted),
+                          ),
+                        ),
+                      )
+                    : ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: filtered.length,
+                        itemBuilder: (context, index) {
+                          final project = filtered[index];
+                          return AppInteractiveRow(
+                            key: ValueKey('canvas-link-project-${project.id}'),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: AppSpacing.md,
+                              vertical: AppSpacing.sm,
+                            ),
+                            onTap: () =>
+                                Navigator.of(dialogContext).pop(project),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  shadcn.LucideIcons.layoutGrid,
+                                  size: 14,
+                                  color: tokens.accent,
+                                ),
+                                const SizedBox(width: AppSpacing.sm),
+                                Expanded(
+                                  child: Text(
+                                    project.name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(color: tokens.text),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+              ),
+            ),
+            const AppDivider(
+              padding: EdgeInsets.symmetric(vertical: AppSpacing.sm),
+            ),
+            Align(
+              alignment: Alignment.centerRight,
+              child: UiButton(
+                variant: UiButtonVariant.ghost,
+                size: UiButtonSize.sm,
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('Cancel'),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

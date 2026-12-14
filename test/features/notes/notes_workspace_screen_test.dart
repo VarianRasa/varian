@@ -13,6 +13,7 @@ import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/app/workspace_timestamp.dart';
 import 'package:go_router/go_router.dart';
 import 'package:varian/data/local/local_storage_service.dart';
+import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
 import 'package:varian/features/home/state/home_provider.dart';
 import 'package:varian/features/notes/data/workspace_note_repository.dart';
@@ -2683,6 +2684,259 @@ void main() {
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await tester.pumpAndSettle();
       expect(router.routeInformationProvider.value.uri.path, '/notes/graph');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'pane action menu exports active note to Canvas MindMap and Frame projects',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1440, 900);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final repo = _OrganizationRepository();
+      final noteA = _note(
+        id: 'note-a',
+        title: 'Roadmap Note',
+        markdown: '# Phase 1\n\n- [ ] Ship bridge',
+      );
+      final notes = _Notes(
+        WorkspaceNotesState(accountId: 'owner-a', notes: [noteA]),
+      );
+      final router = GoRouter(
+        initialLocation: '/notes/note-a',
+        routes: [
+          GoRoute(
+            path: '/notes/:id',
+            builder: (_, state) => NotesWorkspaceScreen(
+              selectedNoteId: state.pathParameters['id'],
+            ),
+          ),
+          GoRoute(
+            path: '/project/:projectId',
+            builder: (_, state) => Scaffold(
+              body: Text('Canvas:${state.pathParameters['projectId']}'),
+            ),
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            workspaceNotesProvider.overrideWith((_) => notes),
+            workspaceNoteRepositoryProvider.overrideWithValue(repo),
+            activeDocumentTabControllerProvider.overrideWith(
+              (ref) => _TabController(ref),
+            ),
+          ],
+          child: MaterialApp.router(
+            theme: AppTheme.darkTheme,
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('notes-pane-actions-menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Export note to Canvas MindMap'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Exported to Canvas Studio'), findsOneWidget);
+      final projects = await LocalStorageService().getProjects();
+      expect(projects.any((p) => p.name == 'Roadmap Note (MindMap)'), isTrue);
+      final mindMapProject = projects.firstWhere(
+        (p) => p.name == 'Roadmap Note (MindMap)',
+      );
+      final doc = await LocalStorageService().loadDocument(mindMapProject.id);
+      expect(doc, isNotNull);
+      expect(doc!.nodes.length, 3);
+      expect(doc.edges.length, 2);
+
+      await tester.tap(find.byKey(const ValueKey('export-canvas-open-action')));
+      await tester.pumpAndSettle();
+      expect(find.text('Canvas:${mindMapProject.id}'), findsOneWidget);
+
+      router.go('/notes/note-a');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('notes-pane-actions-menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Export note to Canvas Frame'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Exported to Canvas Studio'), findsOneWidget);
+      final updatedProjects = await LocalStorageService().getProjects();
+      final frameProject = updatedProjects.firstWhere(
+        (p) => p.name == 'Roadmap Note (Frame)',
+      );
+      final frameDoc = await LocalStorageService().loadDocument(
+        frameProject.id,
+      );
+      expect(frameDoc, isNotNull);
+      expect(frameDoc!.nodes.first.type, NodeType.frame);
+      expect(frameDoc.nodes.length, greaterThan(1));
+      await tester.tap(find.text('Stay in Notes'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'hovering right sidebar mention displays debounced preview and openDailyNoteOnStart creates daily note',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1440, 900);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final repo = _OrganizationRepository();
+      final noteA = _note(
+        id: 'note-a',
+        title: 'Target Hub',
+        markdown: 'Hub overview',
+      );
+      final noteB = _note(
+        id: 'note-b',
+        title: 'Source Mention',
+        markdown: 'Backlink body referencing [[Target Hub]]',
+      );
+      final notes = _DailyNotes(
+        WorkspaceNotesState(accountId: 'owner-a', notes: [noteA, noteB]),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            workspaceNotesProvider.overrideWith((_) => notes),
+            workspaceNoteRepositoryProvider.overrideWithValue(repo),
+            activeDocumentTabControllerProvider.overrideWith(
+              (ref) => _TabController(ref),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: const NotesWorkspaceScreen(selectedNoteId: 'note-a'),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final backlinkRow = find.byKey(const ValueKey('obsidian-mention-note-b'));
+      expect(backlinkRow, findsOneWidget);
+      final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await gesture.addPointer(location: Offset.zero);
+      addTearDown(gesture.removePointer);
+      await gesture.moveTo(tester.getCenter(backlinkRow));
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(
+        find.byKey(const ValueKey('note-hover-preview-note-b')),
+        findsOneWidget,
+      );
+      expect(find.text('Backlink body referencing Target Hub'), findsOneWidget);
+      await gesture.moveTo(Offset.zero);
+      await tester.pump();
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            workspaceNotesProvider.overrideWith((_) => notes),
+            workspaceNoteRepositoryProvider.overrideWithValue(repo),
+            activeDocumentTabControllerProvider.overrideWith(
+              (ref) => _TabController(ref),
+            ),
+          ],
+          child: MaterialApp.router(
+            theme: AppTheme.darkTheme,
+            routerConfig: GoRouter(
+              initialLocation: '/notes?daily=1',
+              routes: [
+                GoRoute(
+                  path: '/notes',
+                  builder: (_, state) => NotesWorkspaceScreen(
+                    openDailyNoteOnStart:
+                        state.uri.queryParameters['daily'] == '1',
+                  ),
+                ),
+                GoRoute(
+                  path: '/notes/:id',
+                  builder: (_, state) => NotesWorkspaceScreen(
+                    selectedNoteId: state.pathParameters['id'],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(notes.requests, hasLength(1));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'hovering sidebar note row displays debounced hover preview and cleans up timer',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1440, 900);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final repo = _OrganizationRepository();
+      final noteA = _note(
+        id: 'note-a',
+        title: 'Alpha Plan',
+        markdown: 'Alpha markdown summary body',
+      );
+      final notes = _Notes(
+        WorkspaceNotesState(accountId: 'owner-a', notes: [noteA]),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            workspaceNotesProvider.overrideWith((_) => notes),
+            workspaceNoteRepositoryProvider.overrideWithValue(repo),
+            activeDocumentTabControllerProvider.overrideWith(
+              (ref) => _TabController(ref),
+            ),
+          ],
+          child: MaterialApp(
+            theme: AppTheme.darkTheme,
+            home: const NotesWorkspaceScreen(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final row = find.byKey(const ValueKey('workspace-note-note-a')).first;
+      final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await gesture.addPointer(location: Offset.zero);
+      addTearDown(gesture.removePointer);
+      await gesture.moveTo(tester.getCenter(row));
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(
+        find.byKey(const ValueKey('note-hover-preview-note-a')),
+        findsOneWidget,
+      );
+      expect(find.text('Alpha markdown summary body'), findsOneWidget);
+
+      await gesture.moveTo(Offset.zero);
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('note-hover-preview-note-a')),
+        findsNothing,
+      );
       expect(tester.takeException(), isNull);
     },
   );

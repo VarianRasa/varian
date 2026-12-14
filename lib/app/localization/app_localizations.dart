@@ -565,6 +565,16 @@ class CreativeStudioLocalizations {
       : 'See relationships between notes as a graph.';
   String get settingsNotesQuickLinks =>
       isIndonesian ? 'Jalan pintas' : 'Quick links';
+  String get settingsNotesVault =>
+      isIndonesian ? 'Buka Brankas Catatan' : 'Open Notes Vault';
+  String get settingsNotesVaultDescription => isIndonesian
+      ? 'Buka ruang kerja catatan dan backlink Anda.'
+      : 'Open your notes workspace, tabs, and backlinks.';
+  String get settingsNotesCanvas =>
+      isIndonesian ? 'Kanvas Spasial Catatan' : 'Notes Spatial Canvas';
+  String get settingsNotesCanvasDescription => isIndonesian
+      ? 'Atur catatan, tautan, dan kartu di papan spasial.'
+      : 'Arrange notes, links, and cards on a spatial board.';
   String get settingsNotesTrash => isIndonesian ? 'Sampah' : 'Trash';
   String get settingsNotesTrashDescription => isIndonesian
       ? 'Pulihkan atau hapus permanen catatan yang terhapus.'

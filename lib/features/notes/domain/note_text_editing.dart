@@ -657,6 +657,7 @@ enum NoteSlashCommand {
   table,
   horizontalRule,
   internalLink,
+  canvasLink,
   embedAttachment;
 
   String get label => switch (this) {
@@ -672,6 +673,7 @@ enum NoteSlashCommand {
     NoteSlashCommand.table => 'Table',
     NoteSlashCommand.horizontalRule => 'Horizontal rule',
     NoteSlashCommand.internalLink => 'Internal link',
+    NoteSlashCommand.canvasLink => 'Canvas link',
     NoteSlashCommand.embedAttachment => 'Embed attachment',
   };
 
@@ -688,6 +690,7 @@ enum NoteSlashCommand {
     NoteSlashCommand.table => 'Markdown table skeleton',
     NoteSlashCommand.horizontalRule => 'Divider line',
     NoteSlashCommand.internalLink => 'Link to another note',
+    NoteSlashCommand.canvasLink => 'Link to a Canvas Studio project',
     NoteSlashCommand.embedAttachment => 'Attach an image or PDF',
   };
 
@@ -704,6 +707,7 @@ enum NoteSlashCommand {
     NoteSlashCommand.table => ['table', 'grid'],
     NoteSlashCommand.horizontalRule => ['divider', 'hr', 'rule'],
     NoteSlashCommand.internalLink => ['link', 'wikilink', 'note'],
+    NoteSlashCommand.canvasLink => ['canvas', 'board', 'project', 'link'],
     NoteSlashCommand.embedAttachment => ['embed', 'attach', 'image', 'file'],
   };
 }
@@ -733,6 +737,12 @@ enum NoteSlashCommand {
     NoteSlashCommand.internalLink => (
       text: linkTitle.isEmpty ? '[[]]' : '[[${linkTitle.trim()}]]',
       caret: linkTitle.isEmpty ? 2 : 2 + linkTitle.trim().length,
+    ),
+    NoteSlashCommand.canvasLink => (
+      text: linkTitle.isEmpty
+          ? '[Canvas: ](varian-canvas://)'
+          : '[Canvas: ${linkTitle.trim()}](varian-canvas://${linkTitle.trim()})',
+      caret: linkTitle.isEmpty ? 9 : 9 + linkTitle.trim().length,
     ),
     NoteSlashCommand.embedAttachment => (text: '![[]]', caret: 3),
   };

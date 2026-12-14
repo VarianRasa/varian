@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -13,6 +14,7 @@ import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:go_router/go_router.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:varian/app/workspace_timestamp.dart';
+import 'package:varian/data/local/local_storage_service.dart';
 import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
 import 'package:varian/features/export/data/export_file_saver.dart';
 import 'package:varian/features/notes/data/local_notes_vault_repository.dart';
@@ -2941,6 +2943,152 @@ $x$
       expect(pickedDate.toLocal().year, 2026);
       expect(pickedDate.toLocal().month, 10);
       expect(pickedDate.toLocal().day, 15);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'transforms [[canvas://...]] links in preview and routes varian-canvas:// clicks',
+    (tester) async {
+      final notes = _FakeWorkspaceNotesNotifier('account-a');
+      final openedCanvasIds = <String>[];
+
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1200, 800);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            workspaceNotesProvider.overrideWith((ref) => notes),
+            obsidianWorkspaceProvider.overrideWith(
+              (ref) =>
+                  ObsidianWorkspaceController()
+                    ..setViewMode(ObsidianViewMode.livePreview),
+            ),
+          ],
+          child: testApp(
+            NotesEditor(
+              noteId: 'note-1',
+              onOpenCanvasProject: openedCanvasIds.add,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await _completeOpen(
+        tester,
+        notes,
+        _note(markdown: 'Open [[canvas://proj-abc|System Map]]'),
+      );
+
+      final chip = find.byKey(
+        const ValueKey('canvas-link-preview-chip-proj-abc'),
+      );
+      expect(chip, findsOneWidget);
+      expect(find.text('Canvas: System Map'), findsOneWidget);
+
+      await tester.tap(chip);
+      await tester.pumpAndSettle();
+
+      expect(openedCanvasIds, ['proj-abc']);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    '/canvas slash command opens project picker and inserts canvas markdown link',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'ccs_local_projects_list': jsonEncode([
+          LocalProjectMetadata(
+            id: 'canvas-proj-1',
+            name: 'Roadmap Board',
+            createdAt: DateTime.utc(2026, 1, 1),
+            updatedAt: DateTime.utc(2026, 1, 2),
+          ).toJson(),
+        ]),
+      });
+
+      final notes = _FakeWorkspaceNotesNotifier('account-a');
+      await _openEditor(
+        tester,
+        notes,
+        initialViewMode: ObsidianViewMode.editing,
+      );
+      await _completeOpen(tester, notes, _note(markdown: ''));
+
+      final editor = find.byKey(const ValueKey('note-markdown-editor'));
+      await tester.enterText(editor, '/canvas');
+      await tester.pump();
+
+      final slashCanvas = find.byKey(
+        const ValueKey('slash-command-canvasLink'),
+      );
+      expect(slashCanvas, findsOneWidget);
+      await tester.tap(slashCanvas);
+      await tester.pumpAndSettle();
+
+      final projectRow = find.byKey(
+        const ValueKey('canvas-link-project-canvas-proj-1'),
+      );
+      expect(projectRow, findsOneWidget);
+      await tester.tap(projectRow);
+      await tester.pumpAndSettle();
+
+      final field = tester.widget<TextField>(editor);
+      expect(
+        field.controller!.text,
+        '[Canvas: Roadmap Board](varian-canvas://canvas-proj-1)',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'hovering wikilink preview chip shows debounced popover and disposes cleanly',
+    (tester) async {
+      final notes = _FakeWorkspaceNotesNotifier('account-a');
+      final target = _note(
+        id: 'target-9',
+        title: 'Target Spec',
+        markdown: '---\ntags: [spec]\n---\nClean excerpt from target note.',
+      );
+      final source = _note(
+        id: 'note-1',
+        markdown: 'Link to [[Target Spec]]<!--varian-note-id:target-9-->',
+      );
+      notes.state = notes.state.copyWith(notes: [source, target]);
+
+      await _openEditor(
+        tester,
+        notes,
+        initialViewMode: ObsidianViewMode.livePreview,
+      );
+      await _completeOpen(tester, notes, source);
+
+      final chip = find.byKey(const ValueKey('wikilink-preview-chip-target-9'));
+      expect(chip, findsOneWidget);
+
+      final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await gesture.addPointer(location: Offset.zero);
+      addTearDown(gesture.removePointer);
+      await gesture.moveTo(tester.getCenter(chip));
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(
+        find.byKey(const ValueKey('note-hover-preview-target-9')),
+        findsOneWidget,
+      );
+      expect(find.text('Clean excerpt from target note.'), findsOneWidget);
+
+      await gesture.moveTo(Offset.zero);
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('note-hover-preview-target-9')),
+        findsNothing,
+      );
       expect(tester.takeException(), isNull);
     },
   );

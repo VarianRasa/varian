@@ -12,6 +12,10 @@ import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/data/local/local_storage_service.dart';
 import 'package:varian/data/remote/supabase_service.dart';
+import 'package:varian/domain/models/connector_edge.dart';
+import 'package:varian/domain/models/document.dart';
+import 'package:varian/domain/models/node.dart';
+import 'package:varian/features/canvas/state/autosave_controller.dart';
 import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
 import 'package:varian/features/home/state/home_provider.dart';
 import 'package:varian/features/export/data/export_file_saver.dart';
@@ -24,6 +28,7 @@ import 'package:varian/features/notes/data/workspace_note_repository.dart';
 import 'package:uuid/uuid.dart';
 import 'package:varian/features/notes/domain/note_bookmark.dart';
 import 'package:varian/features/notes/domain/note_search_query.dart';
+import 'package:varian/features/notes/domain/notes_canvas_bridge.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
 import 'package:varian/features/notes/domain/workspace_note_folder.dart';
 import 'package:varian/features/notes/domain/workspace_notes_index.dart';
@@ -102,12 +107,14 @@ class NotesWorkspaceScreen extends ConsumerStatefulWidget {
     this.selectedNoteId,
     this.selectedAnchorFragment,
     this.initialSearchQuery,
+    this.openDailyNoteOnStart = false,
     super.key,
   });
 
   final String? selectedNoteId;
   final String? selectedAnchorFragment;
   final String? initialSearchQuery;
+  final bool openDailyNoteOnStart;
 
   @override
   ConsumerState<NotesWorkspaceScreen> createState() =>
@@ -132,14 +139,37 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
   String? _liveNoteId;
   String _liveMarkdown = '';
   bool _liveDirty = false;
+  bool _pendingDailyNoteOnStart = false;
 
   @override
   void initState() {
     super.initState();
     selectedId = widget.selectedNoteId;
+    _pendingDailyNoteOnStart = widget.openDailyNoteOnStart;
     _scheduleSyncRouteNote(widget.selectedNoteId);
     _applyInitialSearchQuery(widget.initialSearchQuery);
     _ensureProjectsLoaded();
+    if (_pendingDailyNoteOnStart) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _tryOpenInitialDailyNote();
+      });
+    }
+  }
+
+  void _tryOpenInitialDailyNote() {
+    if (!_pendingDailyNoteOnStart) return;
+    final state = ref.read(workspaceNotesProvider);
+    final accountId = state.accountId;
+    if (accountId == null || state.loading) return;
+    _pendingDailyNoteOnStart = false;
+    unawaited(
+      _openDailyNote(
+        localDate: DateTime.now(),
+        projectId: selectedProjectId,
+        accountId: accountId,
+      ),
+    );
   }
 
   void _applyInitialSearchQuery(String? initialQuery) {
@@ -854,6 +884,119 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
     }
   }
 
+  Future<void> _exportNoteToCanvasStudio(
+    WorkspaceNote note, {
+    required bool asMindMap,
+  }) async {
+    try {
+      var resolved = note;
+      if (_liveNoteId == note.id) {
+        resolved = note.copyWith(markdownContent: _liveMarkdown);
+      } else if (!note.hasMarkdownContent) {
+        resolved =
+            await ref.read(workspaceNotesProvider.notifier).openNote(note.id) ??
+            note;
+      }
+      if (!mounted) return;
+
+      final baseTitle = resolved.title.trim().isEmpty
+          ? 'Untitled Note'
+          : resolved.title.trim();
+      final projectTitle = asMindMap
+          ? '$baseTitle (MindMap)'
+          : '$baseTitle (Frame)';
+
+      final List<CanvasNode> nodes;
+      final List<CanvasEdge> edges;
+      if (asMindMap) {
+        final result = NotesCanvasBridge.noteToMindMapNodes(note: resolved);
+        nodes = result.nodes;
+        edges = result.edges;
+      } else {
+        final result = NotesCanvasBridge.noteToFrameStickies(note: resolved);
+        nodes = [result.frame, ...result.children];
+        edges = const [];
+      }
+
+      final meta = await ref
+          .read(homeProjectsProvider.notifier)
+          .createProject(projectTitle);
+      await ref
+          .read(localStorageServiceProvider)
+          .saveDocument(
+            CanvasDocument(
+              projectId: meta.id,
+              nodes: nodes,
+              edges: edges,
+              updatedAt: DateTime.now(),
+            ),
+          );
+      if (!mounted) return;
+
+      final openCanvas = await showUiDialog<bool>(
+        context: context,
+        builder: (dialogContext) => UiDialog(
+          semanticsLabel: 'Exported to Canvas Studio',
+          constraints: const BoxConstraints(maxWidth: 420),
+          builder: (context, style) => Padding(
+            padding: const EdgeInsets.all(AppSpacing.lg),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                AppDialogHeader(
+                  title: 'Exported to Canvas Studio',
+                  icon: shadcn.LucideIcons.layoutGrid,
+                  onClose: () => Navigator.of(dialogContext).pop(false),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                Text(
+                  'Created "${meta.name}" with ${nodes.length} canvas ${nodes.length == 1 ? 'object' : 'objects'}.',
+                  style: style.bodyTextStyle,
+                ),
+                const SizedBox(height: AppSpacing.lg),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    UiButton(
+                      variant: UiButtonVariant.ghost,
+                      size: UiButtonSize.sm,
+                      onPressed: () => Navigator.of(dialogContext).pop(false),
+                      child: const Text('Stay in Notes'),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    UiButton(
+                      key: const ValueKey('export-canvas-open-action'),
+                      size: UiButtonSize.sm,
+                      prefix: const Icon(
+                        shadcn.LucideIcons.arrowUpRight,
+                        size: 14,
+                      ),
+                      onPressed: () => Navigator.of(dialogContext).pop(true),
+                      child: const Text('Open Canvas'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      if (openCanvas == true && mounted) {
+        GoRouter.maybeOf(
+          context,
+        )?.push('/project/${Uri.encodeComponent(meta.id)}');
+      }
+    } catch (_) {
+      if (!mounted) return;
+      showUiToast(
+        context,
+        'Could not export note to Canvas Studio. Try again.',
+        variant: UiToastVariant.error,
+      );
+    }
+  }
+
   void _openGraphView([String? focusNoteId]) {
     unawaited(ref.read(workspaceNotesProvider.notifier).hydrateAllNoteBodies());
     final route = focusNoteId == null || focusNoteId.isEmpty
@@ -1137,6 +1280,20 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
           icon: shadcn.LucideIcons.squareDashed,
           onExecute: () => unawaited(_bookmarkBlock(selected)),
         ),
+        ObsidianPaletteCommand(
+          id: 'export-canvas-mindmap',
+          label: 'Export note to Canvas MindMap',
+          icon: shadcn.LucideIcons.gitFork,
+          onExecute: () =>
+              unawaited(_exportNoteToCanvasStudio(selected, asMindMap: true)),
+        ),
+        ObsidianPaletteCommand(
+          id: 'export-canvas-frame',
+          label: 'Export note to Canvas Frame',
+          icon: shadcn.LucideIcons.layoutGrid,
+          onExecute: () =>
+              unawaited(_exportNoteToCanvasStudio(selected, asMindMap: false)),
+        ),
       ],
       ObsidianPaletteCommand(
         id: 'toggle-left',
@@ -1357,6 +1514,11 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
         });
         _ensureProjectsLoaded();
       }
+      if (_pendingDailyNoteOnStart && next.accountId != null && !next.loading) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _tryOpenInitialDailyNote();
+        });
+      }
     });
 
     // The notes settings provider is recreated per account subject, so a
@@ -1561,6 +1723,18 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
             icon: shadcn.LucideIcons.folder,
             enabled: !state.loading,
           ),
+        if (selected != null)
+          const UiMenuAction(
+            value: 'exportMindMap',
+            label: 'Export note to Canvas MindMap',
+            icon: shadcn.LucideIcons.gitFork,
+          ),
+        if (selected != null)
+          const UiMenuAction(
+            value: 'exportFrame',
+            label: 'Export note to Canvas Frame',
+            icon: shadcn.LucideIcons.layoutGrid,
+          ),
         if (state.accountId != null)
           const UiMenuAction(
             value: 'templates',
@@ -1627,6 +1801,16 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
             state.accountId != null &&
             canManageScopeChange) {
           await _moveSelectedNoteScope(selected, state.accountId!);
+        } else if (action == 'exportMindMap' && selected != null) {
+          await _exportNoteToCanvasStudio(
+            liveSelected ?? selected,
+            asMindMap: true,
+          );
+        } else if (action == 'exportFrame' && selected != null) {
+          await _exportNoteToCanvasStudio(
+            liveSelected ?? selected,
+            asMindMap: false,
+          );
         } else if (action == 'templates') {
           _openTemplates(selectedScopeProjectId);
         } else if (action == 'daily') {
@@ -1807,6 +1991,36 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
                       : () =>
                             _moveSelectedNoteScope(selected, state.accountId!),
                 ),
+              UiMenuButton<String>(
+                buttonKey: const ValueKey('notes-pane-actions-menu'),
+                tooltip: 'Pane actions',
+                icon: shadcn.LucideIcons.ellipsisVertical,
+                items: const [
+                  UiMenuAction(
+                    value: 'exportMindMap',
+                    label: 'Export note to Canvas MindMap',
+                    icon: shadcn.LucideIcons.gitFork,
+                  ),
+                  UiMenuAction(
+                    value: 'exportFrame',
+                    label: 'Export note to Canvas Frame',
+                    icon: shadcn.LucideIcons.layoutGrid,
+                  ),
+                ],
+                onSelected: (action) async {
+                  if (action == 'exportMindMap') {
+                    await _exportNoteToCanvasStudio(
+                      liveSelected ?? selected,
+                      asMindMap: true,
+                    );
+                  } else if (action == 'exportFrame') {
+                    await _exportNoteToCanvasStudio(
+                      liveSelected ?? selected,
+                      asMindMap: false,
+                    );
+                  }
+                },
+              ),
             ],
           ),
         Expanded(

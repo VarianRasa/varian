@@ -457,10 +457,70 @@ void main() {
         isTrue,
       );
 
+      expect(find.text('Open Notes Vault'), findsOneWidget);
+      expect(find.text('Notes Spatial Canvas'), findsOneWidget);
       expect(find.text('Templates'), findsOneWidget);
       expect(find.text('Knowledge graph'), findsOneWidget);
       expect(find.text('Trash'), findsWidgets);
 
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Notes settings quick links navigate to Notes Vault and Notes Spatial Canvas',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 960);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final repository = SettingsRepository(
+        preferences: await SharedPreferences.getInstance(),
+      );
+      final router = GoRouter(
+        initialLocation: '/settings/notes',
+        routes: [
+          GoRoute(
+            path: '/settings',
+            builder: (context, state) => const SettingsScreen(),
+          ),
+          GoRoute(
+            path: '/settings/:section',
+            builder: (context, state) =>
+                SettingsScreen(section: state.pathParameters['section']),
+          ),
+          GoRoute(
+            path: '/notes',
+            builder: (_, _) => const Scaffold(body: Text('NotesVaultTarget')),
+          ),
+          GoRoute(
+            path: '/notes/canvas',
+            builder: (_, _) => const Scaffold(body: Text('NotesCanvasTarget')),
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(_app(router, repository));
+      await tester.pumpAndSettle();
+
+      final vaultLink = find.byKey(
+        const ValueKey('settings-overview-notes-vault'),
+      );
+      await tester.ensureVisible(vaultLink);
+      await tester.tap(vaultLink);
+      await tester.pumpAndSettle();
+      expect(find.text('NotesVaultTarget'), findsOneWidget);
+
+      router.go('/settings/notes');
+      await tester.pumpAndSettle();
+      final canvasLink = find.byKey(
+        const ValueKey('settings-overview-notes-canvas'),
+      );
+      await tester.ensureVisible(canvasLink);
+      await tester.tap(canvasLink);
+      await tester.pumpAndSettle();
+      expect(find.text('NotesCanvasTarget'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

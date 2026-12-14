@@ -6,6 +6,7 @@ import 'package:varian/features/notes/domain/note_markdown_metadata.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
 import 'package:varian/features/notes/domain/workspace_note_links.dart';
 import 'package:varian/features/notes/domain/workspace_notes_index.dart';
+import 'package:varian/features/notes/presentation/widgets/note_hover_preview.dart';
 import 'package:varian/features/notes/presentation/widgets/obsidian_snippet_text.dart';
 import 'package:varian/features/notes/state/obsidian_workspace_state.dart';
 
@@ -45,29 +46,32 @@ class ObsidianRightSidebar extends StatelessWidget {
     WorkspaceNote item, {
     String keyPrefix = 'obsidian-mention-',
   }) {
-    return AppInteractiveRow(
-      key: ValueKey('$keyPrefix${item.id}'),
-      onTap: () => onOpenNote(item),
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.sm,
-        vertical: AppSpacing.sm,
-      ),
-      child: Row(
-        children: [
-          Icon(shadcn.LucideIcons.fileText, size: 13, color: tokens.accent),
-          const SizedBox(width: AppSpacing.xs),
-          Expanded(
-            child: Text(
-              item.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                color: tokens.text,
-                fontWeight: FontWeight.w600,
+    return NoteHoverPreviewTrigger(
+      note: item,
+      child: AppInteractiveRow(
+        key: ValueKey('$keyPrefix${item.id}'),
+        onTap: () => onOpenNote(item),
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.sm,
+          vertical: AppSpacing.sm,
+        ),
+        child: Row(
+          children: [
+            Icon(shadcn.LucideIcons.fileText, size: 13, color: tokens.accent),
+            const SizedBox(width: AppSpacing.xs),
+            Expanded(
+              child: Text(
+                item.title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: tokens.text,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
@@ -82,41 +86,51 @@ class ObsidianRightSidebar extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        AppInteractiveRow(
-          key: ValueKey('obsidian-mention-${item.id}'),
-          onTap: () {
-            if (match.snippets.isNotEmpty && onOpenNoteAtLine != null) {
-              onOpenNoteAtLine!(item, match.snippets.first.lineNumber);
-            } else {
-              onOpenNote(item);
-            }
-          },
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.sm,
-            vertical: AppSpacing.xs,
-          ),
-          child: Row(
-            children: [
-              Icon(shadcn.LucideIcons.fileText, size: 13, color: tokens.accent),
-              const SizedBox(width: AppSpacing.xs),
-              Expanded(
-                child: Text(
-                  item.title,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: tokens.text,
-                    fontWeight: FontWeight.w600,
+        NoteHoverPreviewTrigger(
+          note: item,
+          child: AppInteractiveRow(
+            key: ValueKey('obsidian-mention-${item.id}'),
+            onTap: () {
+              if (match.snippets.isNotEmpty && onOpenNoteAtLine != null) {
+                onOpenNoteAtLine!(item, match.snippets.first.lineNumber);
+              } else {
+                onOpenNote(item);
+              }
+            },
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.sm,
+              vertical: AppSpacing.xs,
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  shadcn.LucideIcons.fileText,
+                  size: 13,
+                  color: tokens.accent,
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                Expanded(
+                  child: Text(
+                    item.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: tokens.text,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(width: AppSpacing.xs),
-              UiBadge('${match.matchCount}', variant: UiBadgeVariant.secondary),
-              if (trailingAction != null) ...[
                 const SizedBox(width: AppSpacing.xs),
-                trailingAction,
+                UiBadge(
+                  '${match.matchCount}',
+                  variant: UiBadgeVariant.secondary,
+                ),
+                if (trailingAction != null) ...[
+                  const SizedBox(width: AppSpacing.xs),
+                  trailingAction,
+                ],
               ],
-            ],
+            ),
           ),
         ),
         for (final snippet in match.snippets)

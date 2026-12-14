@@ -15,6 +15,7 @@ import 'package:varian/features/notes/domain/workspace_note_folder.dart';
 import 'package:varian/features/notes/domain/workspace_notes_index.dart';
 import 'package:varian/features/notes/presentation/notes_folder_dialog.dart';
 import 'package:varian/features/notes/presentation/notes_organization_panel.dart';
+import 'package:varian/features/notes/presentation/widgets/note_hover_preview.dart';
 import 'package:varian/features/notes/presentation/widgets/obsidian_snippet_text.dart';
 import 'package:varian/features/notes/state/obsidian_workspace_state.dart';
 import 'package:varian/features/notes/state/workspace_notes_provider.dart';
@@ -1193,65 +1194,70 @@ class _ObsidianFileRow extends ConsumerWidget {
           onOpenInNewTab();
         }
       },
-      child: AppInteractiveRow(
-        key: ValueKey('workspace-note-${note.id}'),
-        selected: selected,
-        padding: EdgeInsetsDirectional.only(
-          start: AppSpacing.md + depth * AppSpacing.md,
-          end: AppSpacing.xs,
-          top: 4,
-          bottom: 4,
-        ),
-        onTap: onTap,
-        onSecondaryTapUp: (details) =>
-            unawaited(_showContextMenu(context, ref, details.globalPosition)),
-        child: Row(
-          children: [
-            Icon(
-              shadcn.LucideIcons.fileText,
-              size: 13,
-              color: selected ? tokens.accent : tokens.textMuted,
-            ),
-            const SizedBox(width: AppSpacing.xs),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    note.title,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: selected ? tokens.text : tokens.textMuted,
-                      fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                    ),
-                  ),
-                  if (projectSubtitle != null)
+      child: NoteHoverPreviewTrigger(
+        note: note,
+        child: AppInteractiveRow(
+          key: ValueKey('workspace-note-${note.id}'),
+          selected: selected,
+          padding: EdgeInsetsDirectional.only(
+            start: AppSpacing.md + depth * AppSpacing.md,
+            end: AppSpacing.xs,
+            top: 4,
+            bottom: 4,
+          ),
+          onTap: onTap,
+          onSecondaryTapUp: (details) =>
+              unawaited(_showContextMenu(context, ref, details.globalPosition)),
+          child: Row(
+            children: [
+              Icon(
+                shadcn.LucideIcons.fileText,
+                size: 13,
+                color: selected ? tokens.accent : tokens.textMuted,
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
                     Text(
-                      projectSubtitle,
+                      note.title,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        fontSize: AppTypography.metadataSize,
-                        color: tokens.textMuted,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        color: selected ? tokens.text : tokens.textMuted,
+                        fontWeight: selected
+                            ? FontWeight.w600
+                            : FontWeight.w400,
                       ),
                     ),
-                ],
+                    if (projectSubtitle != null)
+                      Text(
+                        projectSubtitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          fontSize: AppTypography.metadataSize,
+                          color: tokens.textMuted,
+                        ),
+                      ),
+                  ],
+                ),
               ),
-            ),
-            if (matchCount != null && matchCount! > 0) ...[
-              const SizedBox(width: AppSpacing.xs),
-              UiBadge('$matchCount', variant: UiBadgeVariant.secondary),
+              if (matchCount != null && matchCount! > 0) ...[
+                const SizedBox(width: AppSpacing.xs),
+                UiBadge('$matchCount', variant: UiBadgeVariant.secondary),
+              ],
+              if (accountId != null)
+                NotesNoteActions(
+                  noteId: note.id,
+                  accountId: accountId!,
+                  isPinned: isPinned,
+                  folders: folders,
+                ),
             ],
-            if (accountId != null)
-              NotesNoteActions(
-                noteId: note.id,
-                accountId: accountId!,
-                isPinned: isPinned,
-                folders: folders,
-              ),
-          ],
+          ),
         ),
       ),
     );

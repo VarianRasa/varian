@@ -319,14 +319,19 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       index: 1,
                       child: _buildIntro(context, compact),
                     ),
-                    const SizedBox(height: AppSpacing.md),
+                    const SizedBox(height: AppSpacing.sm),
                     AppStaggeredEntrance(
                       index: 2,
+                      child: _buildNotesQuickEntryRow(context),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    AppStaggeredEntrance(
+                      index: 3,
                       child: _buildToolbar(context, compact),
                     ),
                     const SizedBox(height: AppSpacing.sm),
                     AppStaggeredEntrance(
-                      index: 3,
+                      index: 4,
                       child: _buildStatusTabs(
                         context,
                         projects,
@@ -408,6 +413,55 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         Expanded(child: title),
         const SizedBox(width: AppSpacing.md),
         actions,
+      ],
+    );
+  }
+
+  Widget _buildNotesQuickEntryRow(BuildContext context) {
+    final tokens = context.appTokens;
+    return Wrap(
+      key: const ValueKey('home-notes-quick-entry'),
+      spacing: AppSpacing.xs,
+      runSpacing: AppSpacing.xs,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(
+          'Notes',
+          style: AppTypography.bodySmall(context, color: tokens.textMuted),
+        ),
+        const SizedBox(width: AppSpacing.xs),
+        UiButton(
+          key: const ValueKey('home-quick-notes-vault'),
+          variant: UiButtonVariant.outline,
+          size: UiButtonSize.sm,
+          prefix: const Icon(LucideIcons.notebookPen, size: 14),
+          onPressed: () => GoRouter.maybeOf(context)?.go('/notes'),
+          child: const Text('Notes Vault'),
+        ),
+        UiButton(
+          key: const ValueKey('home-quick-daily-note'),
+          variant: UiButtonVariant.outline,
+          size: UiButtonSize.sm,
+          prefix: const Icon(LucideIcons.calendarDays, size: 14),
+          onPressed: () => GoRouter.maybeOf(context)?.go('/notes?daily=1'),
+          child: const Text("Today's Daily Note"),
+        ),
+        UiButton(
+          key: const ValueKey('home-quick-notes-graph'),
+          variant: UiButtonVariant.outline,
+          size: UiButtonSize.sm,
+          prefix: const Icon(LucideIcons.gitFork, size: 14),
+          onPressed: () => GoRouter.maybeOf(context)?.go('/notes/graph'),
+          child: const Text('Knowledge Graph'),
+        ),
+        UiButton(
+          key: const ValueKey('home-quick-notes-canvas'),
+          variant: UiButtonVariant.outline,
+          size: UiButtonSize.sm,
+          prefix: const Icon(LucideIcons.layoutGrid, size: 14),
+          onPressed: () => GoRouter.maybeOf(context)?.go('/notes/canvas'),
+          child: const Text('Notes Canvas'),
+        ),
       ],
     );
   }

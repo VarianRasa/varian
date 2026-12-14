@@ -1,4 +1,5 @@
 import 'note_markdown_metadata.dart';
+import 'notes_canvas_bridge.dart';
 import 'workspace_note.dart';
 
 final _uuid = RegExp(
@@ -163,6 +164,9 @@ List<WorkspaceWikiLink> parseWorkspaceWikiLinks(String markdown) {
         markerMatches.length == 1 &&
         _uuid.hasMatch(markerMatches.first.group(1)!);
     final rawTarget = match.group(1)!.trim();
+    if (NotesCanvasBridge.parseCanvasProjectId('[[$rawTarget]]') != null) {
+      continue;
+    }
     final separator = rawTarget.indexOf('#');
     final title = separator < 0
         ? rawTarget
@@ -433,11 +437,14 @@ String renderWorkspaceMarkdown(
   List<WorkspaceNote> notes, {
   WorkspaceNote? source,
 }) {
-  final links = parseWorkspaceWikiLinks(markdown);
+  final normalizedMarkdown = NotesCanvasBridge.normalizeNoteCanvasLinkMarkdown(
+    markdown,
+  );
+  final links = parseWorkspaceWikiLinks(normalizedMarkdown);
   final output = StringBuffer();
   var cursor = 0;
   for (final link in links) {
-    output.write(markdown.substring(cursor, link.start));
+    output.write(normalizedMarkdown.substring(cursor, link.start));
     final candidates = link.targetId != null
         ? notes
               .where(
@@ -467,15 +474,15 @@ String renderWorkspaceMarkdown(
       );
       output.write('[$safeLabel]($destination)');
     } else {
-      output.write(markdown.substring(link.start, link.end));
+      output.write(normalizedMarkdown.substring(link.start, link.end));
     }
     cursor = link.end;
     if (link.markerValid) {
-      final marker = _marker.matchAsPrefix(markdown, cursor);
+      final marker = _marker.matchAsPrefix(normalizedMarkdown, cursor);
       if (marker != null) cursor = marker.end;
     }
   }
-  output.write(markdown.substring(cursor));
+  output.write(normalizedMarkdown.substring(cursor));
   return output.toString();
 }
 
