@@ -4420,18 +4420,21 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                 color: tokens.textMuted,
                                               ),
                                               const SizedBox(width: 3),
-                                              Text(
-                                                folder.name,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: Theme.of(context)
-                                                    .textTheme
-                                                    .labelSmall
-                                                    ?.copyWith(
-                                                      fontSize: AppTypography
-                                                          .compactMetadataSize,
-                                                      color: tokens.textMuted,
-                                                    ),
+                                              Flexible(
+                                                child: Text(
+                                                  folder.name,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: Theme.of(context)
+                                                      .textTheme
+                                                      .labelSmall
+                                                      ?.copyWith(
+                                                        fontSize: AppTypography
+                                                            .compactMetadataSize,
+                                                        color: tokens.textMuted,
+                                                      ),
+                                                ),
                                               ),
                                             ],
                                           ),
@@ -4610,18 +4613,31 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final loaded = await ref
         .read(workspaceNotesProvider.notifier)
         .openNote(note.id);
-    if (!mounted || !context.mounted) return;
-    final resolved = loaded ?? note;
-    if (resolved.projectId == null && resolved.ownerUserId != accountId) {
+    if (!mounted ||
+        !context.mounted ||
+        ref.read(workspaceNotesProvider).accountId != accountId) {
+      return;
+    }
+    if (loaded == null) {
+      showUiToast(
+        context,
+        'Could not open note.',
+        variant: UiToastVariant.error,
+      );
+      return;
+    }
+    if (loaded.projectId == null && loaded.ownerUserId != accountId) {
       return;
     }
     await ref
         .read(activeDocumentTabControllerProvider)
-        .select(OpenDocumentTab.note(resolved));
-    if (!context.mounted) return;
-    GoRouter.maybeOf(
-      context,
-    )?.push('/notes/${Uri.encodeComponent(resolved.id)}');
+        .select(OpenDocumentTab.note(loaded));
+    if (!mounted ||
+        !context.mounted ||
+        ref.read(workspaceNotesProvider).accountId != accountId) {
+      return;
+    }
+    GoRouter.maybeOf(context)?.push('/notes/${Uri.encodeComponent(loaded.id)}');
   }
 
   Future<void> _openLinkedNoteInVault(
@@ -4640,13 +4656,21 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final loaded = await ref
         .read(workspaceNotesProvider.notifier)
         .openNote(noteId);
-    if (!mounted || !context.mounted) return;
+    if (!mounted ||
+        !context.mounted ||
+        ref.read(workspaceNotesProvider).accountId != accountId) {
+      return;
+    }
     if (loaded != null &&
         (loaded.projectId != null || loaded.ownerUserId == accountId)) {
       await ref
           .read(activeDocumentTabControllerProvider)
           .select(OpenDocumentTab.note(loaded));
-      if (!context.mounted) return;
+      if (!mounted ||
+          !context.mounted ||
+          ref.read(workspaceNotesProvider).accountId != accountId) {
+        return;
+      }
     }
     GoRouter.maybeOf(context)?.push('/notes/${Uri.encodeComponent(noteId)}');
   }
@@ -4852,7 +4876,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     WorkspaceNote? savedNote;
     if (choice.mode == SendSelectionToNoteMode.createNew) {
       final created = await notifier.createNote(title: choice.title);
-      if (!mounted || !context.mounted) return;
+      if (!mounted ||
+          !context.mounted ||
+          ref.read(workspaceNotesProvider).accountId != accountId) {
+        return;
+      }
       if (created == null) {
         final latestState = ref.read(workspaceNotesProvider);
         showUiToast(
@@ -4872,25 +4900,39 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           updatedAt: DateTime.now().toUtc(),
         ),
       );
-      if (!mounted || !context.mounted) return;
-      if (saveOutcome is WorkspaceNoteSaveSuccess) {
-        savedNote = saveOutcome.note;
-      } else {
-        savedNote =
-            ref
-                .read(workspaceNotesProvider)
-                .notes
-                .where((n) => n.id == created.id)
-                .firstOrNull ??
-            created;
+      if (!mounted ||
+          !context.mounted ||
+          ref.read(workspaceNotesProvider).accountId != accountId) {
+        return;
       }
+      if (saveOutcome is! WorkspaceNoteSaveSuccess) {
+        showUiToast(
+          context,
+          'Created note, but could not save selection content.',
+          variant: UiToastVariant.error,
+        );
+        return;
+      }
+      savedNote = saveOutcome.note;
     } else {
       final target = choice.targetNote;
       if (target == null) return;
       final hydrated = target.hasMarkdownContent
           ? target
           : await notifier.openNote(target.id);
-      if (!mounted || !context.mounted) return;
+      if (!mounted ||
+          !context.mounted ||
+          ref.read(workspaceNotesProvider).accountId != accountId) {
+        return;
+      }
+      if (!target.hasMarkdownContent && hydrated == null) {
+        showUiToast(
+          context,
+          'Could not load note content before appending.',
+          variant: UiToastVariant.error,
+        );
+        return;
+      }
       final resolved = hydrated ?? target;
       final existingBody = resolved.markdownContent.trimRight();
       final combinedMarkdown = existingBody.isEmpty
@@ -4902,7 +4944,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           updatedAt: DateTime.now().toUtc(),
         ),
       );
-      if (!mounted || !context.mounted) return;
+      if (!mounted ||
+          !context.mounted ||
+          ref.read(workspaceNotesProvider).accountId != accountId) {
+        return;
+      }
       if (saveOutcome is WorkspaceNoteSaveSuccess) {
         savedNote = saveOutcome.note;
       } else {

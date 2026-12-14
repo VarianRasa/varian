@@ -48,6 +48,11 @@ class _FakeWorkspaceNotesNotifier extends WorkspaceNotesNotifier {
 
   final bool _createError;
   int createCalls = 0;
+  int saveCalls = 0;
+  int deleteCalls = 0;
+  bool forceOpenReturnsNull = false;
+  bool forceSaveReturnsUnavailable = false;
+  WorkspaceNoteSaveOutcome? nextSaveOutcome;
   final WorkspaceNote createdNote = WorkspaceNote(
     id: 'workspace-created-note',
     ownerUserId: 'workspace-test-account',
@@ -86,6 +91,15 @@ class _FakeWorkspaceNotesNotifier extends WorkspaceNotesNotifier {
 
   @override
   Future<WorkspaceNoteSaveOutcome?> saveNote(WorkspaceNote note) async {
+    saveCalls++;
+    if (forceSaveReturnsUnavailable) {
+      return const WorkspaceNoteSaveUnavailable();
+    }
+    if (nextSaveOutcome != null) {
+      final outcome = nextSaveOutcome!;
+      nextSaveOutcome = null;
+      return outcome;
+    }
     final saved = note.copyWith(revision: note.revision + 1);
     state = state.copyWith(
       notes: [saved, ...state.notes.where((item) => item.id != saved.id)],
@@ -114,6 +128,7 @@ class _FakeWorkspaceNotesNotifier extends WorkspaceNotesNotifier {
 
   @override
   Future<bool> deleteNote(WorkspaceNote note) async {
+    deleteCalls++;
     if (state.accountId == null || note.ownerUserId != state.accountId) {
       return false;
     }
@@ -126,6 +141,7 @@ class _FakeWorkspaceNotesNotifier extends WorkspaceNotesNotifier {
 
   @override
   Future<WorkspaceNote?> openNote(String noteId) async {
+    if (forceOpenReturnsNull) return null;
     for (final note in state.notes) {
       if (note.id == noteId) return note;
     }
@@ -1321,6 +1337,176 @@ void main() {
         savedGuest.markdownContent,
         contains('varian-canvas://guest-canvas-proj'),
       );
+
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'Append to Note aborts when summary note hydration returns null and New Note reports error when saveNote fails',
+    (tester) async {
+      final now = DateTime.utc(2026, 10, 11);
+      final summaryNote = WorkspaceNote(
+        id: 'summary-note-1',
+        ownerUserId: 'workspace-test-account',
+        title: 'Summary Target Note',
+        markdownContent: '', // summary projection: hasMarkdownContent == false
+        createdAt: now,
+        updatedAt: now,
+      );
+      final stickyNode = CanvasNode(
+        id: 'sticky-fail-1',
+        type: NodeType.stickyNote,
+        x: 340,
+        y: 340,
+        width: 180,
+        height: 120,
+        payload: StickyNotePayload(text: 'Important sticky'),
+      );
+
+      final workspace = await pumpWorkspace(
+        tester,
+        initialShowWorkspace: false,
+        initialNodes: [stickyNode],
+      );
+      workspace.notes.state = workspace.notes.state.copyWith(
+        notes: [summaryNote],
+      );
+      workspace.notes.forceOpenReturnsNull = true;
+      await tester.pumpAndSettle();
+
+      workspace.container
+          .read(selectionProvider.notifier)
+          .select(stickyNode.id);
+      await tester.pumpAndSettle();
+
+      // 1. Append to Note when openNote returns null must abort without calling saveNote.
+      await tester.tap(
+        find.byKey(const ValueKey('canvas-send-selection-to-note')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('send-selection-mode-append')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('send-selection-target-summary-note-1')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('send-selection-to-note-confirm')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(workspace.notes.saveCalls, 0);
+      expect(
+        find.text('Could not load note content before appending.'),
+        findsOneWidget,
+      );
+      expect(
+        workspace.notes.state.notes
+            .where((n) => n.id == 'summary-note-1')
+            .single
+            .markdownContent,
+        isEmpty,
+      );
+
+      // 2. New Note when saveNote returns conflict/unavailable shows error toast, not success.
+      workspace.notes.nextSaveOutcome = WorkspaceNoteSaveConflict(summaryNote);
+      await tester.tap(
+        find.byKey(const ValueKey('canvas-send-selection-to-note')),
+      );
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('send-selection-title-input')),
+        'Failing Save Note',
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('send-selection-to-note-confirm')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(workspace.notes.saveCalls, 1);
+      expect(
+        find.text('Created note, but could not save selection content.'),
+        findsOneWidget,
+      );
+      expect(find.text('Saved selection to "Failing Save Note"'), findsNothing);
+
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'Drawer handles long folder names without overflow, gates non-owner delete, and guards openNote null',
+    (tester) async {
+      final now = DateTime.utc(2026, 10, 11);
+      final longFolder = WorkspaceNoteFolder(
+        id: 'long-folder-1',
+        ownerUserId: 'workspace-test-account',
+        name:
+            'Extremely Long Architecture & Cross-Functional Research Folder Name',
+        sortOrder: 0,
+        createdAt: now,
+        updatedAt: now,
+      );
+      final foreignProjectNote = WorkspaceNote(
+        id: 'shared-foreign-note',
+        ownerUserId: 'another-owner',
+        projectId: 'workspace-panel-project',
+        folderId: 'long-folder-1',
+        title: 'Shared Team Spec',
+        markdownContent: '# Shared\n#alpha #beta\nSome collaborative text',
+        createdAt: now,
+        updatedAt: now,
+      );
+      final navigatedRoutes = <String>[];
+
+      final workspace = await pumpWorkspace(
+        tester,
+        size: const Size(1440, 900),
+        folders: [longFolder],
+        navigatedRoutes: navigatedRoutes,
+        useRouter: true,
+      );
+      workspace.notes.state = workspace.notes.state.copyWith(
+        notes: [foreignProjectNote],
+      );
+      workspace.notes.forceOpenReturnsNull = true;
+      await tester.pumpAndSettle();
+
+      // Long folder badge fits inside 280px workspace panel without RenderFlex overflow.
+      expect(
+        find.byKey(const ValueKey('workspace-note-shared-foreign-note')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+
+      // Tapping note when openNote returns null shows error toast and does NOT navigate.
+      final foreignRowFinder = find.byKey(
+        const ValueKey('workspace-note-shared-foreign-note'),
+      );
+      await tester.ensureVisible(foreignRowFinder);
+      await tester.pumpAndSettle();
+      await tester.tap(foreignRowFinder);
+      await tester.pumpAndSettle();
+      expect(find.text('Could not open note.'), findsOneWidget);
+      expect(navigatedRoutes, isEmpty);
+
+      // Non-owner Delete menu item is disabled and does not trigger deleteNote or dialog.
+      final foreignActionsFinder = find.byKey(
+        const ValueKey('workspace-note-actions-shared-foreign-note'),
+      );
+      await tester.ensureVisible(foreignActionsFinder);
+      await tester.pumpAndSettle();
+      await tester.tap(foreignActionsFinder);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+      expect(find.text('Move Note to Trash?'), findsNothing);
+      expect(workspace.notes.deleteCalls, 0);
 
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
