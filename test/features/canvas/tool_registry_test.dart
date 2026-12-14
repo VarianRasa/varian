@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:varian/features/canvas/domain/tool_registry.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_tool_artwork.dart';
 import 'package:varian/features/canvas/state/pinned_tools_provider.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
@@ -17,6 +18,7 @@ void main() {
       expect(registeredTools.toSet(), equals(CanvasTool.values.toSet()));
       expect(registeredTools.length, equals(CanvasTool.values.length));
 
+      final iconCodePoints = <int>{};
       for (final tool in CanvasTool.values) {
         final descriptor = CanvasToolRegistry.byTool(tool);
         expect(descriptor, isNotNull, reason: 'Missing descriptor for $tool');
@@ -24,7 +26,10 @@ void main() {
         expect(descriptor.description.trim(), isNotEmpty);
         expect(descriptor.categoryId.trim(), isNotEmpty);
         expect(descriptor.categoryTitle.trim(), isNotEmpty);
+        expect(descriptor.icon, equals(CanvasToolArtwork.iconFor(tool)));
+        iconCodePoints.add(descriptor.icon.codePoint);
       }
+      expect(iconCodePoints.length, equals(CanvasTool.values.length));
     });
 
     test('exposes expected default pinned tools (4-5 per studio)', () {

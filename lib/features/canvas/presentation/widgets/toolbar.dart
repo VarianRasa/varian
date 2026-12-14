@@ -691,9 +691,9 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
     ToolCategory(
       id: 'pointer',
       title: 'Navigation',
-      defaultIcon: LucideIcons.mousePointer,
+      defaultIcon: LucideIcons.navigation,
       items: [
-        ToolItem(CanvasTool.select, LucideIcons.mousePointer, 'Select (V)'),
+        ToolItem(CanvasTool.select, LucideIcons.navigation, 'Select (V)'),
         ToolItem(CanvasTool.hand, LucideIcons.hand, 'Hand / Pan (H)'),
       ],
     ),
@@ -705,10 +705,10 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
         ToolItem(CanvasTool.frame, LucideIcons.focus, 'Frame Container (F)'),
         ToolItem(CanvasTool.rectangle, LucideIcons.square, 'Shape (R)'),
         ToolItem(CanvasTool.line, LucideIcons.minus, 'Line (L)'),
-        ToolItem(CanvasTool.arrow, LucideIcons.arrowRight, 'Arrow (A)'),
+        ToolItem(CanvasTool.arrow, LucideIcons.arrowUpRight, 'Arrow (A)'),
         ToolItem(
           CanvasTool.connector,
-          LucideIcons.hexagon,
+          LucideIcons.route,
           'Smart Connector (C)',
         ),
       ],
@@ -716,12 +716,12 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
     ToolCategory(
       id: 'diagrams',
       title: 'Diagrams',
-      defaultIcon: LucideIcons.gitBranch,
+      defaultIcon: LucideIcons.waypoints,
       items: [
-        ToolItem(CanvasTool.mindMap, LucideIcons.gitBranch, 'Mind map'),
-        ToolItem(CanvasTool.mermaid, LucideIcons.gitBranch, 'Mermaid source'),
+        ToolItem(CanvasTool.mindMap, LucideIcons.waypoints, 'Mind map'),
+        ToolItem(CanvasTool.mermaid, LucideIcons.workflow, 'Mermaid source'),
         ToolItem(CanvasTool.aiFlowNode, LucideIcons.sparkles, 'AI Flow'),
-        ToolItem(CanvasTool.mathNode, LucideIcons.sigma, 'Math'),
+        ToolItem(CanvasTool.mathNode, LucideIcons.squareFunction, 'Math'),
       ],
     ),
     ToolCategory(
@@ -733,22 +733,26 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
     ToolCategory(
       id: 'creative',
       title: 'Draw & Vector',
-      defaultIcon: LucideIcons.penLine,
+      defaultIcon: LucideIcons.paintbrush,
       items: [
         ToolItem(
           CanvasTool.drawingPaper,
-          LucideIcons.files,
+          LucideIcons.bookOpen,
           'Drawing Paper Studio',
         ),
-        ToolItem(CanvasTool.brush, LucideIcons.penLine, 'Brush / Freehand (B)'),
+        ToolItem(
+          CanvasTool.brush,
+          LucideIcons.paintbrush,
+          'Brush / Freehand (B)',
+        ),
         ToolItem(
           CanvasTool.highlight,
-          LucideIcons.penTool,
+          LucideIcons.highlighter,
           'Highlighter (Shift+D)',
         ),
         ToolItem(CanvasTool.eraser, LucideIcons.eraser, 'Eraser (E)'),
-        ToolItem(CanvasTool.pen, LucideIcons.pipette, 'Vector Pen Tool (P)'),
-        ToolItem(CanvasTool.sketchCard, LucideIcons.penTool, 'Sketch Card'),
+        ToolItem(CanvasTool.pen, LucideIcons.penTool, 'Vector Pen Tool (P)'),
+        ToolItem(CanvasTool.sketchCard, LucideIcons.squarePen, 'Sketch Card'),
         ToolItem(CanvasTool.annotate, LucideIcons.pin, 'Annotate Image'),
       ],
     ),
@@ -760,18 +764,14 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
         ToolItem(CanvasTool.text, LucideIcons.type, 'Text (T)'),
         ToolItem(
           CanvasTool.stickyNote,
-          LucideIcons.fileText,
+          LucideIcons.stickyNote,
           'Sticky Note (N)',
         ),
-        ToolItem(CanvasTool.stickyStack, LucideIcons.fileText, 'Sticky Stack'),
+        ToolItem(CanvasTool.stickyStack, LucideIcons.layers, 'Sticky Stack'),
         ToolItem(CanvasTool.document, LucideIcons.fileText, 'Document'),
-        ToolItem(
-          CanvasTool.colorSwatch,
-          LucideIcons.paintbrush,
-          'Color Swatch',
-        ),
+        ToolItem(CanvasTool.colorSwatch, LucideIcons.palette, 'Color Swatch'),
         ToolItem(CanvasTool.codeBlock, LucideIcons.code, 'Code Block'),
-        ToolItem(CanvasTool.flipCard, LucideIcons.arrowLeftRight, 'Flip Card'),
+        ToolItem(CanvasTool.flipCard, LucideIcons.flipHorizontal2, 'Flip Card'),
       ],
     ),
     ToolCategory(
@@ -779,11 +779,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
       title: 'Structure',
       defaultIcon: LucideIcons.table,
       items: [
-        ToolItem(
-          CanvasTool.todoList,
-          LucideIcons.squareCheck,
-          'To-do List (X)',
-        ),
+        ToolItem(CanvasTool.todoList, LucideIcons.listTodo, 'To-do List (X)'),
         ToolItem(CanvasTool.tableGrid, LucideIcons.table, 'Table Matrix (G)'),
         ToolItem(
           CanvasTool.columnContainer,
@@ -792,37 +788,53 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
         ),
         ToolItem(
           CanvasTool.nestedBoard,
-          LucideIcons.layoutGrid,
+          LucideIcons.folderKanban,
           'Nested Board',
         ),
-        ToolItem(CanvasTool.component, LucideIcons.box, 'Component (K)'),
-        ToolItem(CanvasTool.actionButton, LucideIcons.pointer, 'Action Button'),
-        ToolItem(CanvasTool.matrix2x2, LucideIcons.layoutGrid, '2×2 Matrix'),
-        ToolItem(CanvasTool.timeline, LucideIcons.chartBar, 'Timeline'),
+        ToolItem(CanvasTool.component, LucideIcons.component, 'Component (K)'),
+        ToolItem(
+          CanvasTool.actionButton,
+          LucideIcons.mousePointerClick,
+          'Action Button',
+        ),
+        ToolItem(CanvasTool.matrix2x2, LucideIcons.grid2x2, '2×2 Matrix'),
+        ToolItem(CanvasTool.timeline, LucideIcons.chartGantt, 'Timeline'),
       ],
     ),
     ToolCategory(
       id: 'media',
       title: 'Media & Cards',
-      defaultIcon: LucideIcons.images,
+      defaultIcon: LucideIcons.paperclip,
       items: [
-        ToolItem(CanvasTool.fileCard, LucideIcons.images, 'Media & Link (I)'),
+        ToolItem(
+          CanvasTool.fileCard,
+          LucideIcons.paperclip,
+          'Media & Link (I)',
+        ),
         ToolItem(CanvasTool.mapCard, LucideIcons.map, 'Map Location'),
       ],
     ),
     ToolCategory(
       id: 'collab',
       title: 'Feedback',
-      defaultIcon: LucideIcons.messageCircle,
+      defaultIcon: LucideIcons.messageSquareText,
       items: [
-        ToolItem(CanvasTool.comment, LucideIcons.messageCircle, 'Comment (M)'),
+        ToolItem(
+          CanvasTool.comment,
+          LucideIcons.messageSquareText,
+          'Comment (M)',
+        ),
         ToolItem(CanvasTool.poll, LucideIcons.chartColumn, 'Poll'),
         ToolItem(
           CanvasTool.alignmentScale,
           LucideIcons.slidersHorizontal,
           'Alignment Scale',
         ),
-        ToolItem(CanvasTool.spinnerWheel, LucideIcons.box, 'Spinner Wheel'),
+        ToolItem(
+          CanvasTool.spinnerWheel,
+          LucideIcons.refreshCw,
+          'Spinner Wheel',
+        ),
         ToolItem(
           CanvasTool.laser,
           LucideIcons.wandSparkles,

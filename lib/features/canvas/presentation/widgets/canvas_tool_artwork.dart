@@ -24,26 +24,27 @@ class CanvasToolArtwork extends StatelessWidget {
   static bool usesClassicIcon(CanvasTool tool) =>
       tool == CanvasTool.select || tool == CanvasTool.hand;
 
-  /// Maps every [CanvasTool] to a matching Lucide icon.
+  /// Maps every [CanvasTool] to a unique, function-accurate Lucide icon.
   static IconData iconFor(CanvasTool tool) => switch (tool) {
     // Navigation
     CanvasTool.select => LucideIcons.navigation,
     CanvasTool.hand => LucideIcons.hand,
+    CanvasTool.zoom => LucideIcons.zoomIn,
 
     // Shapes & Links
     CanvasTool.frame => LucideIcons.focus,
     CanvasTool.rectangle => LucideIcons.square,
     CanvasTool.ellipse => LucideIcons.circle,
     CanvasTool.diamond => LucideIcons.diamond,
-    CanvasTool.cylinder => LucideIcons.layers2,
-    CanvasTool.parallelogram => LucideIcons.copy,
+    CanvasTool.cylinder => LucideIcons.database,
+    CanvasTool.parallelogram => LucideIcons.arrowRightLeft,
     CanvasTool.line => LucideIcons.minus,
     CanvasTool.arrow => LucideIcons.arrowUpRight,
-    CanvasTool.connector => LucideIcons.gitBranch,
-    CanvasTool.diagramShape => LucideIcons.layoutGrid,
+    CanvasTool.connector => LucideIcons.route,
+    CanvasTool.diagramShape => LucideIcons.shapes,
 
-    // Diagrams
-    CanvasTool.mindMap => LucideIcons.chartPie,
+    // Diagrams & Math
+    CanvasTool.mindMap => LucideIcons.waypoints,
     CanvasTool.mermaid => LucideIcons.workflow,
     CanvasTool.aiFlowNode => LucideIcons.sparkles,
     CanvasTool.mathNode => LucideIcons.squareFunction,
@@ -52,44 +53,43 @@ class CanvasToolArtwork extends StatelessWidget {
     CanvasTool.chart => LucideIcons.chartBar,
 
     // Draw & Vector
-    CanvasTool.drawingPaper => LucideIcons.fileText,
+    CanvasTool.drawingPaper => LucideIcons.bookOpen,
     CanvasTool.brush => LucideIcons.paintbrush,
     CanvasTool.eraser => LucideIcons.eraser,
-    CanvasTool.highlight => LucideIcons.penTool,
+    CanvasTool.highlight => LucideIcons.highlighter,
     CanvasTool.laser => LucideIcons.wandSparkles,
-    CanvasTool.zoom => LucideIcons.zoomIn,
-    CanvasTool.pen => LucideIcons.penLine,
-    CanvasTool.sketchCard => LucideIcons.penTool,
+    CanvasTool.pen => LucideIcons.penTool,
+    CanvasTool.sketchCard => LucideIcons.squarePen,
     CanvasTool.annotate => LucideIcons.pin,
 
     // Text & Notes
     CanvasTool.text => LucideIcons.type,
-    CanvasTool.stickyNote => LucideIcons.fileText,
+    CanvasTool.stickyNote => LucideIcons.stickyNote,
     CanvasTool.stickyStack => LucideIcons.layers,
     CanvasTool.document => LucideIcons.fileText,
-    CanvasTool.colorSwatch => LucideIcons.pipette,
+    CanvasTool.colorSwatch => LucideIcons.palette,
     CanvasTool.codeBlock => LucideIcons.code,
-    CanvasTool.flipCard => LucideIcons.copy,
+    CanvasTool.flipCard => LucideIcons.flipHorizontal2,
 
     // Structure
-    CanvasTool.todoList => LucideIcons.squareCheck,
+    CanvasTool.todoList => LucideIcons.listTodo,
     CanvasTool.tableGrid => LucideIcons.table,
     CanvasTool.columnContainer => LucideIcons.columns3,
-    CanvasTool.nestedBoard => LucideIcons.layers,
-    CanvasTool.component => LucideIcons.box,
-    CanvasTool.actionButton => LucideIcons.pointer,
+    CanvasTool.nestedBoard => LucideIcons.folderKanban,
+    CanvasTool.component => LucideIcons.component,
+    CanvasTool.actionButton => LucideIcons.mousePointerClick,
     CanvasTool.matrix2x2 => LucideIcons.grid2x2,
-    CanvasTool.timeline => LucideIcons.calendar,
+    CanvasTool.timeline => LucideIcons.chartGantt,
 
     // Media & Cards
     CanvasTool.image => LucideIcons.image,
     CanvasTool.fileCard => LucideIcons.paperclip,
-    CanvasTool.model3d => LucideIcons.package,
+    CanvasTool.model3d => LucideIcons.box,
     CanvasTool.linkCard => LucideIcons.link,
     CanvasTool.videoCard => LucideIcons.video,
     CanvasTool.audioCard => LucideIcons.audioWaveform,
     CanvasTool.mapCard => LucideIcons.map,
-    CanvasTool.embed => LucideIcons.squarePlay,
+    CanvasTool.embed => LucideIcons.appWindow,
 
     // Feedback
     CanvasTool.comment => LucideIcons.messageSquareText,

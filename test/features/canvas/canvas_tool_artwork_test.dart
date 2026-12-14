@@ -31,6 +31,15 @@ void main() {
       for (final icon in icons) {
         expect(icon.icon?.fontFamily, LucideIcons.navigation.fontFamily);
       }
+      final mappedCodePoints = {
+        for (final tool in CanvasTool.values)
+          CanvasToolArtwork.iconFor(tool).codePoint,
+      };
+      expect(
+        mappedCodePoints.length,
+        CanvasTool.values.length,
+        reason: 'Every CanvasTool must map to a unique distinctive icon',
+      );
     },
   );
 
