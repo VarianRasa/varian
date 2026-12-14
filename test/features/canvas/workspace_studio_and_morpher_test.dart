@@ -1,8 +1,10 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/domain/nodes/node_morpher.dart';
@@ -11,6 +13,7 @@ import 'package:varian/features/canvas/presentation/widgets/canvas_editor_servic
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_surface.dart';
 import 'package:varian/features/canvas/presentation/widgets/object_context_toolbar.dart';
 import 'package:varian/features/canvas/presentation/widgets/tool_launcher_popover.dart';
+import 'package:varian/features/canvas/presentation/widgets/workspace_studio_switcher.dart';
 import 'package:varian/features/canvas/state/selection_provider.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
@@ -404,6 +407,56 @@ void main() {
         findsNothing,
       );
       expect(container.read(selectionProvider), isNotEmpty);
+    },
+  );
+
+  testWidgets(
+    'WorkspaceStudioSwitcher tooltips show only category title without long description',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 720);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        testApp(
+          Center(
+            child: WorkspaceStudioSwitcher(
+              selectedMode: WorkspaceStudioMode.canvas,
+              onSelected: (_) {},
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final tooltips = tester
+          .widgetList<UiFollowerSafeTooltip>(find.byType(UiFollowerSafeTooltip))
+          .toList(growable: false);
+      expect(tooltips, hasLength(WorkspaceStudioMode.values.length));
+      for (var i = 0; i < WorkspaceStudioMode.values.length; i++) {
+        final mode = WorkspaceStudioMode.values[i];
+        expect(
+          tooltips[i].message,
+          mode.title,
+          reason: 'Expected short tooltip ${mode.title}',
+        );
+      }
+
+      // Hover over Canvas tab to confirm the rendered tooltip overlay shows only 'Canvas'.
+      final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await gesture.addPointer(location: Offset.zero);
+      addTearDown(gesture.removePointer);
+      await gesture.moveTo(
+        tester.getCenter(
+          find.byKey(const ValueKey('workspace-studio-tab-canvas')),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(find.text('Canvas'), findsOneWidget);
+      expect(
+        find.textContaining(WorkspaceStudioMode.canvas.description),
+        findsNothing,
+      );
     },
   );
 }

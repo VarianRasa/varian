@@ -163,7 +163,7 @@ class WorkspaceStudioSwitcher extends StatelessWidget {
     required double width,
     required Duration duration,
   }) => UiFollowerSafeTooltip(
-    message: '${mode.title} — ${mode.description}',
+    message: mode.title,
     preferBelow: false,
     child: Semantics(
       button: true,
