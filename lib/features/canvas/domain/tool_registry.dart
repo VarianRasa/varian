@@ -1,6 +1,7 @@
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
+import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 
 /// Immutable metadata describing a single canvas tool for registries, search,
 /// quick-launchers, and toolbar customization.
@@ -48,7 +49,6 @@ abstract final class CanvasToolRegistry {
       description: 'Select, move, resize, and edit objects on the canvas.',
       shortcut: 'V',
       keywords: ['pointer', 'cursor', 'move', 'pick', 'arrow'],
-      defaultPinned: true,
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.hand,
@@ -168,6 +168,7 @@ abstract final class CanvasToolRegistry {
         'edge',
         'link',
       ],
+      defaultPinned: true,
       showInCompactCatalog: true,
       variantGroupLabel: 'Arrow / Connector / Line',
     ),
@@ -180,7 +181,6 @@ abstract final class CanvasToolRegistry {
       description: 'Connect nodes with auto-routed smart edges.',
       shortcut: 'C',
       keywords: ['edge', 'link', 'wire', 'flow', 'route', 'line'],
-      defaultPinned: true,
     ),
 
     // Diagrams
@@ -303,7 +303,6 @@ abstract final class CanvasToolRegistry {
           'Sketch freehand strokes in Drawing Studio or quick board markup.',
       shortcut: 'B',
       keywords: ['draw', 'freehand', 'ink', 'sketch', 'paint', 'stylus'],
-      defaultPinned: true,
     ),
     CanvasToolDescriptor(
       tool: CanvasTool.pen,
@@ -747,16 +746,154 @@ abstract final class CanvasToolRegistry {
     for (final descriptor in all) descriptor.tool: descriptor,
   };
 
-  /// Sensible default pinned tools for quick access.
-  static List<CanvasTool> get defaultPinnedTools => const [
-    CanvasTool.select,
-    CanvasTool.stickyNote,
-    CanvasTool.text,
-    CanvasTool.rectangle,
-    CanvasTool.connector,
-    CanvasTool.brush,
-    CanvasTool.frame,
-  ];
+  /// Per-studio default pinned tools (4-5 tools per studio so toolbars stay
+  /// uncluttered while remaining tools stay accessible in Tools & Search).
+  static List<CanvasTool> defaultPinnedToolsFor(WorkspaceStudioMode mode) =>
+      switch (mode) {
+        WorkspaceStudioMode.canvas => const [
+          CanvasTool.frame,
+          CanvasTool.rectangle,
+          CanvasTool.arrow,
+          CanvasTool.text,
+          CanvasTool.stickyNote,
+        ],
+        WorkspaceStudioMode.drawing => const [
+          CanvasTool.pen,
+          CanvasTool.brush,
+          CanvasTool.highlight,
+          CanvasTool.eraser,
+        ],
+        WorkspaceStudioMode.motion => const [
+          CanvasTool.frame,
+          CanvasTool.rectangle,
+          CanvasTool.arrow,
+          CanvasTool.text,
+        ],
+        WorkspaceStudioMode.dev => const [
+          CanvasTool.zoom,
+          CanvasTool.comment,
+          CanvasTool.codeBlock,
+          CanvasTool.component,
+        ],
+        WorkspaceStudioMode.decks => const [
+          CanvasTool.frame,
+          CanvasTool.rectangle,
+          CanvasTool.text,
+          CanvasTool.stickyNote,
+        ],
+        WorkspaceStudioMode.atelier => const [
+          CanvasTool.select,
+          CanvasTool.hand,
+        ],
+      };
+
+  /// Sensible default pinned tools for the default Canvas studio.
+  static List<CanvasTool> get defaultPinnedTools =>
+      defaultPinnedToolsFor(WorkspaceStudioMode.canvas);
+
+  /// Ordered tools belonging to [studioMode].
+  static List<CanvasToolDescriptor> studioToolsFor(
+    WorkspaceStudioMode studioMode, {
+    bool includeCollaboration = true,
+  }) {
+    final orderedTools = switch (studioMode) {
+      WorkspaceStudioMode.canvas => const <CanvasTool>[
+        CanvasTool.frame,
+        CanvasTool.rectangle,
+        CanvasTool.arrow,
+        CanvasTool.connector,
+        CanvasTool.line,
+        CanvasTool.text,
+        CanvasTool.stickyNote,
+        CanvasTool.stickyStack,
+        CanvasTool.flipCard,
+        CanvasTool.document,
+        CanvasTool.codeBlock,
+        CanvasTool.component,
+        CanvasTool.actionButton,
+        CanvasTool.colorSwatch,
+        CanvasTool.tableGrid,
+        CanvasTool.columnContainer,
+        CanvasTool.todoList,
+        CanvasTool.matrix2x2,
+        CanvasTool.timeline,
+        CanvasTool.nestedBoard,
+        CanvasTool.mindMap,
+        CanvasTool.mermaid,
+        CanvasTool.aiFlowNode,
+        CanvasTool.diagramShape,
+        CanvasTool.chart,
+        CanvasTool.mathNode,
+        CanvasTool.fileCard,
+        CanvasTool.mapCard,
+        CanvasTool.image,
+        CanvasTool.videoCard,
+        CanvasTool.audioCard,
+        CanvasTool.model3d,
+        CanvasTool.linkCard,
+        CanvasTool.embed,
+        CanvasTool.poll,
+        CanvasTool.alignmentScale,
+        CanvasTool.spinnerWheel,
+        CanvasTool.comment,
+        CanvasTool.laser,
+        CanvasTool.zoom,
+      ],
+      WorkspaceStudioMode.drawing => const <CanvasTool>[
+        CanvasTool.pen,
+        CanvasTool.brush,
+        CanvasTool.highlight,
+        CanvasTool.eraser,
+        CanvasTool.drawingPaper,
+        CanvasTool.sketchCard,
+        CanvasTool.annotate,
+        CanvasTool.frame,
+        CanvasTool.rectangle,
+        CanvasTool.text,
+      ],
+      WorkspaceStudioMode.motion => const <CanvasTool>[
+        CanvasTool.frame,
+        CanvasTool.rectangle,
+        CanvasTool.arrow,
+        CanvasTool.text,
+        CanvasTool.chart,
+        CanvasTool.document,
+        CanvasTool.timeline,
+        CanvasTool.mindMap,
+      ],
+      WorkspaceStudioMode.dev => const <CanvasTool>[
+        CanvasTool.zoom,
+        CanvasTool.comment,
+        CanvasTool.codeBlock,
+        CanvasTool.component,
+        CanvasTool.frame,
+        CanvasTool.document,
+        CanvasTool.actionButton,
+      ],
+      WorkspaceStudioMode.decks => const <CanvasTool>[
+        CanvasTool.frame,
+        CanvasTool.rectangle,
+        CanvasTool.text,
+        CanvasTool.stickyNote,
+        CanvasTool.tableGrid,
+        CanvasTool.chart,
+        CanvasTool.fileCard,
+        CanvasTool.timeline,
+        CanvasTool.actionButton,
+      ],
+      WorkspaceStudioMode.atelier => const <CanvasTool>[
+        CanvasTool.select,
+        CanvasTool.hand,
+      ],
+    };
+
+    return [
+      for (final tool in orderedTools)
+        if (_byToolMap[tool] case final descriptor?)
+          if (includeCollaboration || !descriptor.requiresCollaboration)
+            descriptor,
+    ];
+  }
 
   /// Returns the descriptor for [tool], or `null` if not registered.
   static CanvasToolDescriptor? byTool(CanvasTool tool) => _byToolMap[tool];
@@ -772,6 +909,16 @@ abstract final class CanvasToolRegistry {
       )
       .toList(growable: false);
 
+  /// Searches tools scoped to [studioMode].
+  static List<CanvasToolDescriptor> searchForStudio(
+    String query, {
+    required WorkspaceStudioMode studioMode,
+    bool includeCollaboration = true,
+  }) => _rankSearch(
+    query,
+    studioToolsFor(studioMode, includeCollaboration: includeCollaboration),
+  );
+
   /// Searches registered tools using case-insensitive exact, prefix, substring,
   /// and fuzzy subsequence matching across label, description, categoryTitle,
   /// shortcut, and keywords. Exact and prefix matches are ranked first.
@@ -779,14 +926,20 @@ abstract final class CanvasToolRegistry {
     String query, {
     bool includeCollaboration = true,
   }) {
-    final normalized = query.trim().toLowerCase();
     final eligible = all
         .where(
           (descriptor) =>
               includeCollaboration || !descriptor.requiresCollaboration,
         )
         .toList(growable: false);
+    return _rankSearch(query, eligible);
+  }
 
+  static List<CanvasToolDescriptor> _rankSearch(
+    String query,
+    List<CanvasToolDescriptor> eligible,
+  ) {
+    final normalized = query.trim().toLowerCase();
     if (normalized.isEmpty) {
       return eligible;
     }

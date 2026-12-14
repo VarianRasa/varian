@@ -6,62 +6,118 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:varian/features/canvas/domain/tool_registry.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
+import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 
-const String pinnedToolsStorageKey = 'canvas_pinned_tools_v1';
+const String pinnedToolsStorageKey = 'canvas_pinned_tools_v2';
 
 final pinnedToolsProvider =
     StateNotifierProvider<PinnedToolsNotifier, List<CanvasTool>>(
-      (ref) => PinnedToolsNotifier(),
+      (ref) => PinnedToolsNotifier(ref),
     );
 
 class PinnedToolsNotifier extends StateNotifier<List<CanvasTool>> {
+  final Ref? _ref;
   late final Future<void> ready;
   bool _hasLocalChange = false;
   Future<void> _writeQueue = Future<void>.value();
+  WorkspaceStudioMode _activeMode;
+  final Map<WorkspaceStudioMode, List<CanvasTool>> _byStudio;
 
-  PinnedToolsNotifier() : super(CanvasToolRegistry.defaultPinnedTools) {
+  PinnedToolsNotifier([this._ref])
+    : _activeMode =
+          _ref?.read(workspaceStudioModeProvider) ?? WorkspaceStudioMode.canvas,
+      _byStudio = _initialDefaults(),
+      super(
+        List<CanvasTool>.unmodifiable(
+          CanvasToolRegistry.defaultPinnedToolsFor(
+            _ref?.read(workspaceStudioModeProvider) ??
+                WorkspaceStudioMode.canvas,
+          ),
+        ),
+      ) {
+    _ref?.listen<WorkspaceStudioMode>(workspaceStudioModeProvider, (_, next) {
+      if (!mounted) return;
+      _activeMode = next;
+      state = List<CanvasTool>.unmodifiable(
+        _byStudio[next] ?? CanvasToolRegistry.defaultPinnedToolsFor(next),
+      );
+    });
     ready = _load();
   }
 
-  bool isPinned(CanvasTool tool) => state.contains(tool);
+  static Map<WorkspaceStudioMode, List<CanvasTool>> _initialDefaults() => {
+    for (final mode in WorkspaceStudioMode.values)
+      mode: List<CanvasTool>.unmodifiable(
+        CanvasToolRegistry.defaultPinnedToolsFor(mode),
+      ),
+  };
 
-  void pin(CanvasTool tool) {
-    if (state.contains(tool)) return;
-    _hasLocalChange = true;
-    final next = List<CanvasTool>.unmodifiable([...state, tool]);
-    state = next;
-    _enqueuePersist(next);
+  List<CanvasTool> pinnedFor(WorkspaceStudioMode mode) =>
+      List<CanvasTool>.unmodifiable(
+        _byStudio[mode] ?? CanvasToolRegistry.defaultPinnedToolsFor(mode),
+      );
+
+  bool isPinned(CanvasTool tool, [WorkspaceStudioMode? mode]) {
+    final target = mode ?? _activeMode;
+    return (_byStudio[target] ?? const <CanvasTool>[]).contains(tool);
   }
 
-  void unpin(CanvasTool tool) {
-    if (!state.contains(tool)) return;
+  void pin(CanvasTool tool, [WorkspaceStudioMode? mode]) {
+    final target = mode ?? _activeMode;
+    final current = _byStudio[target] ?? const <CanvasTool>[];
+    if (current.contains(tool)) return;
+    _hasLocalChange = true;
+    final next = List<CanvasTool>.unmodifiable([...current, tool]);
+    _byStudio[target] = next;
+    if (target == _activeMode) {
+      state = next;
+    }
+    _enqueuePersist(_snapshot());
+  }
+
+  void unpin(CanvasTool tool, [WorkspaceStudioMode? mode]) {
+    final target = mode ?? _activeMode;
+    final current = _byStudio[target] ?? const <CanvasTool>[];
+    if (!current.contains(tool)) return;
     _hasLocalChange = true;
     final next = List<CanvasTool>.unmodifiable(
-      state.where((entry) => entry != tool),
+      current.where((entry) => entry != tool),
     );
-    state = next;
-    _enqueuePersist(next);
+    _byStudio[target] = next;
+    if (target == _activeMode) {
+      state = next;
+    }
+    _enqueuePersist(_snapshot());
   }
 
-  void togglePin(CanvasTool tool) {
-    if (isPinned(tool)) {
-      unpin(tool);
+  void togglePin(CanvasTool tool, [WorkspaceStudioMode? mode]) {
+    if (isPinned(tool, mode)) {
+      unpin(tool, mode);
     } else {
-      pin(tool);
+      pin(tool, mode);
     }
   }
 
-  void resetDefaults() {
+  void resetDefaults([WorkspaceStudioMode? mode]) {
+    final target = mode ?? _activeMode;
     _hasLocalChange = true;
     final next = List<CanvasTool>.unmodifiable(
-      CanvasToolRegistry.defaultPinnedTools,
+      CanvasToolRegistry.defaultPinnedToolsFor(target),
     );
-    state = next;
-    _enqueuePersist(next);
+    _byStudio[target] = next;
+    if (target == _activeMode) {
+      state = next;
+    }
+    _enqueuePersist(_snapshot());
   }
 
-  void _enqueuePersist(List<CanvasTool> tools) {
-    final nextWrite = _writeQueue.then((_) => _persist(tools));
+  Map<WorkspaceStudioMode, List<CanvasTool>> _snapshot() => {
+    for (final entry in _byStudio.entries)
+      entry.key: List<CanvasTool>.unmodifiable(entry.value),
+  };
+
+  void _enqueuePersist(Map<WorkspaceStudioMode, List<CanvasTool>> snapshot) {
+    final nextWrite = _writeQueue.then((_) => _persist(snapshot));
     _writeQueue = nextWrite.catchError((_) {});
     unawaited(nextWrite);
   }
@@ -73,30 +129,59 @@ class PinnedToolsNotifier extends StateNotifier<List<CanvasTool>> {
       final raw = prefs.getString(pinnedToolsStorageKey);
       if (raw == null) return;
       final decoded = jsonDecode(raw);
-      if (decoded is! List) return;
-
       final byName = <String, CanvasTool>{
         for (final tool in CanvasTool.values) tool.name: tool,
       };
-      final restored = <CanvasTool>[];
-      final seen = <CanvasTool>{};
-      for (final item in decoded) {
-        if (item is! String) continue;
-        final tool = byName[item];
-        if (tool != null && seen.add(tool)) {
-          restored.add(tool);
+      if (decoded is List) {
+        final restored = _decodeToolList(decoded, byName);
+        _byStudio[WorkspaceStudioMode.canvas] = restored;
+        if (_activeMode == WorkspaceStudioMode.canvas) {
+          state = restored;
         }
+        return;
       }
-      state = List<CanvasTool>.unmodifiable(restored);
+      if (decoded is Map) {
+        for (final mode in WorkspaceStudioMode.values) {
+          final rawList = decoded[mode.id];
+          if (rawList is List) {
+            _byStudio[mode] = _decodeToolList(rawList, byName);
+          }
+        }
+        state = List<CanvasTool>.unmodifiable(
+          _byStudio[_activeMode] ??
+              CanvasToolRegistry.defaultPinnedToolsFor(_activeMode),
+        );
+      }
     } catch (error) {
       debugPrint('[PinnedTools] Could not load pinned tools: $error');
     }
   }
 
-  Future<void> _persist(List<CanvasTool> tools) async {
+  static List<CanvasTool> _decodeToolList(
+    List<dynamic> rawList,
+    Map<String, CanvasTool> byName,
+  ) {
+    final restored = <CanvasTool>[];
+    final seen = <CanvasTool>{};
+    for (final item in rawList) {
+      if (item is! String) continue;
+      final tool = byName[item];
+      if (tool != null && seen.add(tool)) {
+        restored.add(tool);
+      }
+    }
+    return List<CanvasTool>.unmodifiable(restored);
+  }
+
+  Future<void> _persist(
+    Map<WorkspaceStudioMode, List<CanvasTool>> snapshot,
+  ) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final encoded = jsonEncode([for (final tool in tools) tool.name]);
+      final encoded = jsonEncode({
+        for (final entry in snapshot.entries)
+          entry.key.id: [for (final tool in entry.value) tool.name],
+      });
       await prefs.setString(pinnedToolsStorageKey, encoded);
     } catch (error) {
       debugPrint('[PinnedTools] Could not save pinned tools: $error');

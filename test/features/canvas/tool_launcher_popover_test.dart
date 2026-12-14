@@ -216,4 +216,123 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'Tools & Search scopes strictly to active studio category and pin/unpin controls toolbar visibility across studios',
+    (tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        _wrapWithApp(
+          const SizedBox(width: 1400, height: 800, child: CanvasToolbar()),
+          container: container,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Default Canvas toolbar shows strictly the 5 default pinned tools.
+      for (final tool in const [
+        'frame',
+        'rectangle',
+        'arrow',
+        'text',
+        'stickyNote',
+      ]) {
+        expect(
+          find.byKey(ValueKey('canvas-toolbar-tool-$tool')),
+          findsOneWidget,
+        );
+      }
+      expect(
+        find.byKey(const ValueKey('canvas-toolbar-tool-mermaid')),
+        findsNothing,
+      );
+
+      // Open Tools & Search in Canvas mode: Canvas tools appear, Drawing-exclusive tools do not.
+      await tester.tap(
+        find.byKey(const ValueKey('canvas-toolbar-launcher-button')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('TOOLS & SEARCH · CANVAS'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('tool-launcher-item-mermaid')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('tool-launcher-item-brush')),
+        findsNothing,
+      );
+
+      // Pinning Mermaid adds it to the Canvas toolbar; unpinning Sticky Note removes it.
+      final pinMermaid = find.byKey(const ValueKey('tool-pin-mermaid'));
+      await tester.ensureVisible(pinMermaid);
+      await tester.pumpAndSettle();
+      await tester.tap(pinMermaid);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('canvas-toolbar-tool-mermaid')),
+        findsOneWidget,
+      );
+
+      final pinStickyNote = find.byKey(const ValueKey('tool-pin-stickyNote'));
+      await tester.ensureVisible(pinStickyNote);
+      await tester.pumpAndSettle();
+      await tester.tap(pinStickyNote);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('canvas-toolbar-tool-stickyNote')),
+        findsNothing,
+      );
+
+      // Switch to Drawing Studio: toolbar shows strictly 4 Drawing default pinned tools.
+      await tester.tap(
+        find.byKey(const ValueKey('workspace-studio-tab-drawing')),
+      );
+      await tester.pumpAndSettle();
+      for (final tool in const ['pen', 'brush', 'highlight', 'eraser']) {
+        expect(
+          find.byKey(ValueKey('canvas-toolbar-tool-$tool')),
+          findsOneWidget,
+        );
+      }
+      expect(
+        find.byKey(const ValueKey('canvas-toolbar-tool-mermaid')),
+        findsNothing,
+      );
+
+      // Open Tools & Search in Drawing Studio: shows only Drawing tools, not Mermaid.
+      await tester.tap(
+        find.byKey(const ValueKey('canvas-toolbar-launcher-button')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('TOOLS & SEARCH · DRAWING'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('tool-launcher-item-drawingPaper')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('tool-launcher-item-mermaid')),
+        findsNothing,
+      );
+
+      // Pin Drawing Paper in Drawing Studio -> appears on Drawing toolbar only.
+      final pinDrawingPaper = find.byKey(
+        const ValueKey('tool-pin-drawingPaper'),
+      );
+      await tester.ensureVisible(pinDrawingPaper);
+      await tester.pumpAndSettle();
+      await tester.tap(pinDrawingPaper);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('canvas-toolbar-tool-drawingPaper')),
+        findsOneWidget,
+      );
+    },
+  );
 }

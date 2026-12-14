@@ -13,6 +13,8 @@ import 'package:varian/data/local/durable/project_session.dart';
 import 'package:varian/data/remote/supabase_service.dart';
 import 'package:varian/domain/models/workspace_governance.dart';
 import 'package:varian/features/canvas/presentation/canvas_screen.dart';
+import 'package:varian/features/canvas/state/pinned_tools_provider.dart';
+import 'package:varian/features/canvas/state/tool_provider.dart';
 import 'package:varian/features/settings/domain/settings_models.dart';
 import 'package:varian/features/settings/presentation/settings_screen.dart';
 import 'package:varian/features/settings/state/settings_controller.dart';
@@ -155,6 +157,13 @@ void main() {
           findsOneWidget,
         );
       }
+
+      ProviderScope.containerOf(
+          canvasContext,
+        ).read(pinnedToolsProvider.notifier)
+        ..pin(CanvasTool.tableGrid)
+        ..pin(CanvasTool.mindMap);
+      await tester.pumpAndSettle();
 
       for (final entry in const [
         ('Boards', 'canvas-toolbar-tool-tableGrid'),

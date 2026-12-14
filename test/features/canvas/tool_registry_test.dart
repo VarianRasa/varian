@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:varian/features/canvas/domain/tool_registry.dart';
 import 'package:varian/features/canvas/state/pinned_tools_provider.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
+import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 
 void main() {
   group('CanvasToolRegistry', () {
@@ -26,24 +27,65 @@ void main() {
       }
     });
 
-    test('exposes expected default pinned tools', () {
+    test('exposes expected default pinned tools (4-5 per studio)', () {
       expect(
         CanvasToolRegistry.defaultPinnedTools,
         equals(const [
-          CanvasTool.select,
-          CanvasTool.stickyNote,
-          CanvasTool.text,
-          CanvasTool.rectangle,
-          CanvasTool.connector,
-          CanvasTool.brush,
           CanvasTool.frame,
+          CanvasTool.rectangle,
+          CanvasTool.arrow,
+          CanvasTool.text,
+          CanvasTool.stickyNote,
         ]),
+      );
+      expect(
+        CanvasToolRegistry.defaultPinnedToolsFor(WorkspaceStudioMode.drawing),
+        hasLength(4),
+      );
+      expect(
+        CanvasToolRegistry.defaultPinnedToolsFor(WorkspaceStudioMode.motion),
+        hasLength(4),
+      );
+      expect(
+        CanvasToolRegistry.defaultPinnedToolsFor(WorkspaceStudioMode.dev),
+        hasLength(4),
+      );
+      expect(
+        CanvasToolRegistry.defaultPinnedToolsFor(WorkspaceStudioMode.decks),
+        hasLength(4),
       );
 
       for (final tool in CanvasToolRegistry.defaultPinnedTools) {
         expect(CanvasToolRegistry.byTool(tool)?.defaultPinned, isTrue);
       }
     });
+
+    test(
+      'scopes studioToolsFor and searchForStudio to each studio category',
+      () {
+        final drawingTools = CanvasToolRegistry.studioToolsFor(
+          WorkspaceStudioMode.drawing,
+        ).map((d) => d.tool).toSet();
+        expect(drawingTools, containsAll([CanvasTool.pen, CanvasTool.brush]));
+        expect(drawingTools, isNot(contains(CanvasTool.tableGrid)));
+        expect(drawingTools, isNot(contains(CanvasTool.mermaid)));
+
+        final canvasSearchBrush = CanvasToolRegistry.searchForStudio(
+          'brush',
+          studioMode: WorkspaceStudioMode.canvas,
+        );
+        expect(
+          canvasSearchBrush.any((d) => d.tool == CanvasTool.brush),
+          isFalse,
+        );
+
+        final drawingSearchBrush = CanvasToolRegistry.searchForStudio(
+          'brush',
+          studioMode: WorkspaceStudioMode.drawing,
+        );
+        expect(drawingSearchBrush.first.tool, CanvasTool.brush);
+      },
+    );
 
     test('ranks exact and prefix matches above keyword and substring hits', () {
       final exactResults = CanvasToolRegistry.search('text');
@@ -97,7 +139,7 @@ void main() {
       await notifier.ready;
 
       expect(notifier.state, equals(CanvasToolRegistry.defaultPinnedTools));
-      expect(notifier.isPinned(CanvasTool.select), isTrue);
+      expect(notifier.isPinned(CanvasTool.frame), isTrue);
       expect(notifier.isPinned(CanvasTool.mermaid), isFalse);
 
       notifier.pin(CanvasTool.mermaid);
@@ -107,13 +149,21 @@ void main() {
       notifier.pin(CanvasTool.mermaid);
       expect(notifier.state.length, equals(countAfterPin));
 
-      notifier.unpin(CanvasTool.select);
-      expect(notifier.isPinned(CanvasTool.select), isFalse);
+      notifier.unpin(CanvasTool.frame);
+      expect(notifier.isPinned(CanvasTool.frame), isFalse);
 
       notifier.togglePin(CanvasTool.ellipse);
       expect(notifier.isPinned(CanvasTool.ellipse), isTrue);
       notifier.togglePin(CanvasTool.ellipse);
       expect(notifier.isPinned(CanvasTool.ellipse), isFalse);
+
+      // Pinning in another studio category stays isolated from Canvas.
+      notifier.pin(CanvasTool.drawingPaper, WorkspaceStudioMode.drawing);
+      expect(
+        notifier.isPinned(CanvasTool.drawingPaper, WorkspaceStudioMode.drawing),
+        isTrue,
+      );
+      expect(notifier.isPinned(CanvasTool.drawingPaper), isFalse);
 
       // Wait for async persistence and reload in a fresh notifier.
       await Future<void>.delayed(Duration.zero);
@@ -121,7 +171,11 @@ void main() {
       await reloaded.ready;
 
       expect(reloaded.isPinned(CanvasTool.mermaid), isTrue);
-      expect(reloaded.isPinned(CanvasTool.select), isFalse);
+      expect(reloaded.isPinned(CanvasTool.frame), isFalse);
+      expect(
+        reloaded.isPinned(CanvasTool.drawingPaper, WorkspaceStudioMode.drawing),
+        isTrue,
+      );
 
       reloaded.resetDefaults();
       expect(reloaded.state, equals(CanvasToolRegistry.defaultPinnedTools));

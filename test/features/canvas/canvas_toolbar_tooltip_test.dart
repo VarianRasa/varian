@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/canvas/presentation/widgets/toolbar.dart';
+import 'package:varian/features/canvas/state/pinned_tools_provider.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
 import '../../test_app.dart';
 
@@ -78,41 +79,37 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Unified dock shows shrunk polymorphic primary slots across 1 category.
+      // Unified Canvas dock shows only the 5 default pinned tools.
       for (final expectedTool in const [
         'frame',
         'rectangle',
         'arrow',
         'text',
         'stickyNote',
-        'tableGrid',
-        'mindMap',
-        'document',
-        'chart',
-        'mathNode',
-        'fileCard',
-        'poll',
       ]) {
         expect(
           find.byKey(ValueKey('canvas-toolbar-tool-$expectedTool')),
           findsOneWidget,
-          reason: 'Expected unified dock tool $expectedTool',
+          reason: 'Expected default pinned Canvas dock tool $expectedTool',
         );
       }
 
-      // Drawing tools and sub-variants do not clutter the primary dock.
-      expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-drawingPaper')),
-        findsNothing,
-      );
-      expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-connector')),
-        findsNothing,
-      );
-      expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-colorSwatch')),
-        findsNothing,
-      );
+      // Unpinned tools & sub-variants do not clutter the primary dock by default.
+      for (final unpinnedTool in const [
+        'drawingPaper',
+        'connector',
+        'colorSwatch',
+        'tableGrid',
+        'chart',
+        'mindMap',
+        'poll',
+      ]) {
+        expect(
+          find.byKey(ValueKey('canvas-toolbar-tool-$unpinnedTool')),
+          findsNothing,
+          reason: 'Expected $unpinnedTool to stay hidden until pinned',
+        );
+      }
 
       // Right-side switcher hosts all 6 workspace studio tabs.
       for (final tabId in const [
@@ -152,7 +149,9 @@ void main() {
         findsOneWidget,
       );
 
-      // Tapping Board opens BOARDS & PLANNING flyout (Kanban, To-do, Matrix, Timeline).
+      // Pinning Board & Planning adds tableGrid to the dock and reveals its flyout.
+      container.read(pinnedToolsProvider.notifier).pin(CanvasTool.tableGrid);
+      await tester.pumpAndSettle();
       await tester.tap(
         find.byKey(const ValueKey('canvas-toolbar-tool-tableGrid')),
       );
@@ -172,8 +171,15 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
 
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      container.read(pinnedToolsProvider.notifier)
+        ..pin(CanvasTool.tableGrid)
+        ..pin(CanvasTool.chart);
+
       await tester.pumpWidget(
-        ProviderScope(
+        UncontrolledProviderScope(
+          container: container,
           child: testApp(
             const Stack(
               children: [

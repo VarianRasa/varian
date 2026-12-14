@@ -33,6 +33,7 @@ import 'package:varian/domain/models/collaboration.dart';
 import 'package:varian/features/collaboration/state/collaboration_session_provider.dart';
 import 'package:varian/features/canvas/presentation/widgets/color_picker_primitives.dart';
 import 'package:varian/features/canvas/presentation/widgets/toolbar.dart';
+import 'package:varian/features/canvas/state/pinned_tools_provider.dart';
 import 'package:varian/features/canvas/state/autosave_controller.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
@@ -136,13 +137,19 @@ void main() {
     required String modeLabel,
     required CanvasTool tool,
   }) async {
-    final toolButton = find.byKey(ValueKey('canvas-toolbar-tool-${tool.name}'));
+    var toolButton = find.byKey(ValueKey('canvas-toolbar-tool-${tool.name}'));
     if (toolButton.evaluate().isEmpty) {
-      ProviderScope.containerOf(
+      final container = ProviderScope.containerOf(
         tester.element(find.byType(CanvasToolbar)),
-      ).read(activeToolProvider.notifier).setTool(tool);
+      );
+      container.read(pinnedToolsProvider.notifier).pin(tool);
       await tester.pumpAndSettle();
-      return;
+      toolButton = find.byKey(ValueKey('canvas-toolbar-tool-${tool.name}'));
+      if (toolButton.evaluate().isEmpty) {
+        container.read(activeToolProvider.notifier).setTool(tool);
+        await tester.pumpAndSettle();
+        return;
+      }
     }
     await tester.ensureVisible(toolButton);
     await tester.tap(toolButton);
@@ -2549,8 +2556,13 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Unified dock exposes Media, Embed & Map (fileCard) and Blocks & Docs (document);
-      // legacy separate media/link buttons are consolidated cleanly.
+      container.read(pinnedToolsProvider.notifier)
+        ..pin(CanvasTool.fileCard)
+        ..pin(CanvasTool.document);
+      await tester.pumpAndSettle();
+
+      // Unified dock exposes Media, Embed & Map (fileCard) and Blocks & Docs (document) once pinned;
+      // legacy separate media/link buttons remain consolidated cleanly.
       final mediaButton = find.byKey(
         const ValueKey('canvas-toolbar-tool-fileCard'),
       );
@@ -2647,6 +2659,8 @@ void main() {
         child: testApp(const CanvasToolbar()),
       ),
     );
+    await tester.pumpAndSettle();
+    container.read(pinnedToolsProvider.notifier).pin(CanvasTool.poll);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
 

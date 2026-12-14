@@ -266,7 +266,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Starts on unified Canvas mode.
+      // Starts on unified Canvas mode with 5 default pinned tools.
       expect(
         container.read(workspaceStudioModeProvider),
         WorkspaceStudioMode.canvas,
@@ -276,8 +276,12 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-tableGrid')),
+        find.byKey(const ValueKey('canvas-toolbar-tool-frame')),
         findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('canvas-toolbar-tool-tableGrid')),
+        findsNothing,
       );
 
       // Switching to Drawing keeps the live Canvas Page and dock mounted while
@@ -389,14 +393,18 @@ void main() {
         );
       }
 
-      // Returning to Canvas restores the full 1-category dock and closes extra strips.
+      // Returning to Canvas restores the default pinned Canvas dock and closes extra strips.
       await tester.tap(
         find.byKey(const ValueKey('workspace-studio-tab-canvas')),
       );
       await tester.pumpAndSettle();
       expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-tableGrid')),
+        find.byKey(const ValueKey('canvas-toolbar-tool-frame')),
         findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('canvas-toolbar-tool-tableGrid')),
+        findsNothing,
       );
       expect(
         find.byKey(const ValueKey('motion-timeline-dock-strip')),

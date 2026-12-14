@@ -10,10 +10,12 @@ import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/domain/models/drawing_payload.dart';
 import 'package:varian/features/canvas/domain/canvas_navigation.dart';
+import 'package:varian/features/canvas/domain/tool_registry.dart';
 import 'package:varian/features/canvas/presentation/widgets/atelier_dock_panels.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_tool_artwork.dart';
 import 'package:varian/features/canvas/presentation/widgets/color_picker_dialog.dart';
 import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
+import 'package:varian/features/canvas/state/pinned_tools_provider.dart';
 import 'package:varian/features/canvas/state/stacki_preview_provider.dart';
 import 'package:varian/features/canvas/presentation/widgets/stacki_insert_palette.dart';
 import 'package:varian/features/canvas/presentation/widgets/tool_launcher_popover.dart';
@@ -674,7 +676,8 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
 
   void _handleLauncherToolSelected(CanvasTool tool) {
     setState(() => _toolLauncherOpen = false);
-    if (tool == CanvasTool.drawingPaper || tool == CanvasTool.sketchCard) {
+    if ((tool == CanvasTool.drawingPaper || tool == CanvasTool.sketchCard) &&
+        ref.read(workspaceStudioModeProvider) != WorkspaceStudioMode.drawing) {
       _selectStudioMode(WorkspaceStudioMode.drawing);
       return;
     }
@@ -858,29 +861,6 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
     ),
   ];
 
-  List<ToolItem> _itemsForMode(
-    ToolMode mode, {
-    required bool showCollaborationTools,
-  }) {
-    final orderedCategories = <String>[
-      for (final categoryId in mode.categoryIds)
-        if (showCollaborationTools || categoryId != 'collab') categoryId,
-    ];
-    final byId = <String, ToolCategory>{
-      for (final category in _categories) category.id: category,
-    };
-    return [
-          for (final categoryId in orderedCategories)
-            if (byId[categoryId] != null) ...byId[categoryId]!.items,
-        ]
-        .where((item) {
-          final includedTools = mode.includedTools;
-          if (includedTools != null) return includedTools.contains(item.tool);
-          return !mode.excludedTools.contains(item.tool);
-        })
-        .toList(growable: false);
-  }
-
   static const Set<CanvasTool> _legacyShapeTools = {
     CanvasTool.ellipse,
     CanvasTool.diamond,
@@ -998,7 +978,12 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
         if (item.tool == tool) return item;
       }
     }
-    return null;
+    final descriptor = CanvasToolRegistry.byTool(tool);
+    if (descriptor == null) return null;
+    final tooltip = descriptor.shortcut == null
+        ? descriptor.label
+        : '${descriptor.label} (${descriptor.shortcut})';
+    return ToolItem(descriptor.tool, descriptor.icon, tooltip);
   }
 
   ToolCategory? _findFlyoutCategory(String? categoryId) {
@@ -1027,60 +1012,50 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
     ToolMode mode, {
     required WorkspaceStudioMode studioMode,
     required CanvasTool activeTool,
+    required List<CanvasTool> pinnedTools,
     required bool showCollaborationTools,
   }) {
-    if (studioMode == WorkspaceStudioMode.canvas) {
-      return _dockItemsForMode(
-        mode,
-        activeTool: activeTool,
-        showCollaborationTools: showCollaborationTools,
-      );
+    if (studioMode == WorkspaceStudioMode.atelier) {
+      // Atelier has NO dock creation tools on purpose: the page is built
+      // from Insert/Components panels; only pointer tools + permanent Atelier
+      // feature buttons stay in the dock.
+      return const <ToolItem>[];
     }
 
-    final studioTools = switch (studioMode) {
-      WorkspaceStudioMode.drawing => <CanvasTool>[
-        CanvasTool.pen,
-        CanvasTool.brush,
-        CanvasTool.highlight,
-        CanvasTool.eraser,
-        CanvasTool.frame,
-        CanvasTool.rectangle,
-        CanvasTool.text,
-        CanvasTool.drawingPaper,
-      ],
-      WorkspaceStudioMode.motion => <CanvasTool>[
-        CanvasTool.frame,
-        CanvasTool.rectangle,
-        CanvasTool.arrow,
-        CanvasTool.text,
-        CanvasTool.chart,
-        CanvasTool.document,
-      ],
-      WorkspaceStudioMode.dev => <CanvasTool>[
-        CanvasTool.zoom,
-        if (showCollaborationTools) CanvasTool.comment,
-      ],
-      WorkspaceStudioMode.decks => <CanvasTool>[
-        CanvasTool.frame,
-        CanvasTool.rectangle,
-        CanvasTool.text,
-        CanvasTool.stickyNote,
-        CanvasTool.tableGrid,
-        CanvasTool.chart,
-        CanvasTool.fileCard,
-      ],
-      // Atelier has NO dock creation tools on purpose (merge plan,
-      // batch 8): the page is built like a site builder builds a
-      // page — elements and components are click-inserted or
-      // drag-dropped from the Insert/Components panels onto the
-      // active page, never drawn with Figma-style tools. Only the
-      // base pointer-category tools (select/hand) plus the six
-      // permanent feature buttons remain (see _atelierFeatureItems).
-      WorkspaceStudioMode.atelier => const <CanvasTool>[],
-      WorkspaceStudioMode.canvas => const <CanvasTool>[],
+    final eligibleTools = {
+      for (final descriptor in CanvasToolRegistry.studioToolsFor(
+        studioMode,
+        includeCollaboration: showCollaborationTools,
+      ))
+        descriptor.tool,
     };
+    final visiblePinned = [
+      for (final tool in pinnedTools)
+        if (eligibleTools.contains(tool)) tool,
+    ];
 
-    return [for (final tool in studioTools) ?_findToolItem(tool)];
+    final result = <ToolItem>[];
+    final emitted = <CanvasTool>{};
+    for (final pinnedTool in visiblePinned) {
+      var displayTool = pinnedTool;
+      if (studioMode == WorkspaceStudioMode.canvas) {
+        final group = _dockGroupForTool(pinnedTool, modeId: mode.id);
+        if (group != null) {
+          final lastTool = _lastGroupTools[group.categoryId];
+          if (lastTool != null &&
+              lastTool != pinnedTool &&
+              group.tools.contains(lastTool) &&
+              !visiblePinned.contains(lastTool) &&
+              (showCollaborationTools || lastTool != CanvasTool.comment)) {
+            displayTool = lastTool;
+          }
+        }
+      }
+      if (!emitted.add(displayTool)) continue;
+      final item = _findToolItem(displayTool);
+      if (item != null) result.add(item);
+    }
+    return result;
   }
 
   /// Permanent Atelier feature buttons (merge plan, batch 2): dock
@@ -1215,37 +1190,6 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
         ),
       ),
     );
-  }
-
-  List<ToolItem> _dockItemsForMode(
-    ToolMode mode, {
-    required CanvasTool activeTool,
-    required bool showCollaborationTools,
-  }) {
-    final rawItems = _itemsForMode(
-      mode,
-      showCollaborationTools: showCollaborationTools,
-    );
-    final result = <ToolItem>[];
-    final emittedGroups = <String>{};
-
-    for (final item in rawItems) {
-      final group = _dockGroupForTool(item.tool, modeId: mode.id);
-      if (group == null) {
-        result.add(item);
-        continue;
-      }
-      if (!emittedGroups.add(group.categoryId)) continue;
-      final selectedTool = group.tools.contains(activeTool)
-          ? activeTool
-          : (_lastGroupTools[group.categoryId] ?? group.defaultTool);
-      final representative =
-          _findToolItem(selectedTool) ??
-          _findToolItem(group.defaultTool) ??
-          item;
-      result.add(representative);
-    }
-    return result;
   }
 
   void _activateTool(ToolItem item, {bool fromFlyout = false}) {
@@ -1582,7 +1526,6 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
     required VoidCallback onPressed,
   }) {
     final button = SizedBox(
-      key: key,
       width: 28,
       height: AppControlSize.minimumHitTarget,
       child: Center(
@@ -1609,11 +1552,15 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
         ),
       ),
     );
-    if (!enabled) return button;
-    return UiFollowerSafeTooltip(
-      message: tooltip,
-      preferBelow: false,
-      child: button,
+    return KeyedSubtree(
+      key: key,
+      child: enabled
+          ? UiFollowerSafeTooltip(
+              message: tooltip,
+              preferBelow: false,
+              child: button,
+            )
+          : button,
     );
   }
 
@@ -1632,6 +1579,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
 
     final activeTool = ref.watch(activeToolProvider);
     final studioMode = ref.watch(workspaceStudioModeProvider);
+    final pinnedTools = ref.watch(pinnedToolsProvider);
     final brushConfig = ref.watch(activeBrushConfigProvider);
     final atelierPanel = ref.watch(atelierPanelProvider);
     final navigatorVisible = ref.watch(stackiNavigatorVisibleProvider);
@@ -1658,6 +1606,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
             mode,
             studioMode: studioMode,
             activeTool: activeTool,
+            pinnedTools: pinnedTools,
             showCollaborationTools: widget.showCollaborationTools,
           );
           final expandedCategory =
@@ -1843,6 +1792,9 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                               ),
                             ),
                           SizedBox(
+                            key: const ValueKey(
+                              'canvas-toolbar-tools-viewport',
+                            ),
                             width: toolViewportWidth,
                             height: AppControlSize.minimumHitTarget,
                             child: ClipRect(
@@ -2541,6 +2493,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                                   padding: const EdgeInsets.all(AppSpacing.sm),
                                   child: CanvasToolLauncherPopover(
                                     embeddedInFloatingDock: true,
+                                    studioMode: studioMode,
                                     maxWidth: launcherPanelWidth,
                                     maxHeight: launcherPanelHeight,
                                     showCollaborationTools:

@@ -9,6 +9,7 @@ import 'package:varian/features/canvas/domain/tool_registry.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_tool_artwork.dart';
 import 'package:varian/features/canvas/state/pinned_tools_provider.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
+import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 
 /// Searchable `+` tool launcher popover inspired by Miro's tools menu.
 ///
@@ -22,6 +23,7 @@ class CanvasToolLauncherPopover extends ConsumerStatefulWidget {
   final bool embeddedInFloatingDock;
   final double? maxWidth;
   final double? maxHeight;
+  final WorkspaceStudioMode? studioMode;
 
   const CanvasToolLauncherPopover({
     required this.onToolSelected,
@@ -30,6 +32,7 @@ class CanvasToolLauncherPopover extends ConsumerStatefulWidget {
     this.embeddedInFloatingDock = false,
     this.maxWidth,
     this.maxHeight,
+    this.studioMode,
     super.key,
   });
 
@@ -73,8 +76,22 @@ class _CanvasToolLauncherPopoverState
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
     final activeTool = ref.watch(activeToolProvider);
-    final pinnedTools = ref.watch(pinnedToolsProvider);
-    final pinnedSet = pinnedTools.toSet();
+    final WorkspaceStudioMode activeStudioMode =
+        widget.studioMode ?? ref.watch(workspaceStudioModeProvider);
+    final watchedPinned = ref.watch(pinnedToolsProvider);
+    final pinnedTools = widget.studioMode == null
+        ? watchedPinned
+        : ref.read(pinnedToolsProvider.notifier).pinnedFor(activeStudioMode);
+    final studioCatalog = CanvasToolRegistry.studioToolsFor(
+      activeStudioMode,
+      includeCollaboration: widget.showCollaborationTools,
+    );
+    final studioToolSet = {for (final d in studioCatalog) d.tool};
+    final scopedPinnedTools = [
+      for (final tool in pinnedTools)
+        if (studioToolSet.contains(tool)) tool,
+    ];
+    final pinnedSet = scopedPinnedTools.toSet();
     final mediaSize = MediaQuery.sizeOf(context);
     final resolvedMaxWidth =
         widget.maxWidth ??
@@ -85,15 +102,14 @@ class _CanvasToolLauncherPopoverState
 
     final isSearching = _query.trim().isNotEmpty;
     final filteredTools = isSearching
-        ? CanvasToolRegistry.search(
+        ? CanvasToolRegistry.searchForStudio(
             _query,
+            studioMode: activeStudioMode,
             includeCollaboration: widget.showCollaborationTools,
           )
-        : CanvasToolRegistry.compactCatalog(
-            includeCollaboration: widget.showCollaborationTools,
-          );
+        : studioCatalog;
 
-    final pinnedDescriptors = pinnedTools
+    final pinnedDescriptors = scopedPinnedTools
         .map(CanvasToolRegistry.byTool)
         .whereType<CanvasToolDescriptor>()
         .where(
@@ -137,8 +153,8 @@ class _CanvasToolLauncherPopoverState
               Expanded(
                 child: Text(
                   widget.embeddedInFloatingDock
-                      ? 'TOOLS & SEARCH'
-                      : 'Tools & Search',
+                      ? 'TOOLS & SEARCH · ${activeStudioMode.shortLabel.toUpperCase()}'
+                      : 'Tools & Search · ${activeStudioMode.shortLabel}',
                   style: widget.embeddedInFloatingDock
                       ? Theme.of(context).textTheme.labelSmall!.copyWith(
                           color: tokens.textMuted,
@@ -200,7 +216,7 @@ class _CanvasToolLauncherPopoverState
                           size: UiButtonSize.sm,
                           onPressed: () => ref
                               .read(pinnedToolsProvider.notifier)
-                              .resetDefaults(),
+                              .resetDefaults(activeStudioMode),
                           child: const Text('Reset'),
                         ),
                       ),
@@ -216,7 +232,7 @@ class _CanvasToolLauncherPopoverState
                               onSelect: () => _selectTool(descriptor.tool),
                               onUnpin: () => ref
                                   .read(pinnedToolsProvider.notifier)
-                                  .unpin(descriptor.tool),
+                                  .unpin(descriptor.tool, activeStudioMode),
                             ),
                         ],
                       ),
@@ -244,7 +260,10 @@ class _CanvasToolLauncherPopoverState
                                 onSelect: () => _selectTool(descriptor.tool),
                                 onTogglePin: () => ref
                                     .read(pinnedToolsProvider.notifier)
-                                    .togglePin(descriptor.tool),
+                                    .togglePin(
+                                      descriptor.tool,
+                                      activeStudioMode,
+                                    ),
                               ),
                           ],
                         )
@@ -257,7 +276,7 @@ class _CanvasToolLauncherPopoverState
                             onSelect: () => _selectTool(descriptor.tool),
                             onTogglePin: () => ref
                                 .read(pinnedToolsProvider.notifier)
-                                .togglePin(descriptor.tool),
+                                .togglePin(descriptor.tool, activeStudioMode),
                           ),
                       SizedBox(
                         height: widget.embeddedInFloatingDock
