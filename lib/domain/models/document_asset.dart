@@ -201,10 +201,24 @@ class DocumentAsset {
           key.codeUnits.any((code) => code < 0x20 || code == 0x7f)) {
         continue;
       }
+      if (key == 'alt') {
+        final altText = _durableAltTextValue(entry.value);
+        if (altText != null) result[key] = altText;
+        continue;
+      }
       final value = _durablePersistenceMetadataValue(entry.value, depth: 0);
       if (value != null) result[key] = value;
     }
     return result;
+  }
+
+  static String? _durableAltTextValue(dynamic value) {
+    if (value is! String) return null;
+    final normalized = value
+        .replaceAll(RegExp(r'[\x00-\x1F\x7F]+'), ' ')
+        .trim();
+    if (normalized.isEmpty || normalized.length > 4096) return null;
+    return normalized;
   }
 
   static dynamic _durablePersistenceMetadataValue(

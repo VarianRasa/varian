@@ -4405,6 +4405,19 @@ class _TypographySection extends ConsumerWidget {
       ...customFonts.map((f) => f.family),
       ?currentFamily,
     ]);
+    final familyItems = <String, String>{};
+    for (final entry in familyOptions) {
+      var label = entry.label;
+      if (familyItems.containsKey(label)) {
+        label = '${entry.label} (${entry.category})';
+        var suffix = 2;
+        while (familyItems.containsKey(label)) {
+          label = '${entry.label} ($suffix)';
+          suffix++;
+        }
+      }
+      familyItems[label] = entry.family;
+    }
     return StackiSectionShell(
       heading: 'Typography',
       children: [
@@ -4415,12 +4428,10 @@ class _TypographySection extends ConsumerWidget {
           trailing: connectFor?.call('fontFamilyCss'),
           child: UiSelect<String>(
             key: const ValueKey('stacki-font-picker'),
-            items: {
-              for (final entry in familyOptions) entry.label: entry.family,
-            },
+            items: familyItems,
             value:
                 currentFamily != null &&
-                    familyOptions.any((e) => e.family == currentFamily)
+                    familyItems.values.contains(currentFamily)
                 ? currentFamily
                 : 'Inter',
             enabled: editable,

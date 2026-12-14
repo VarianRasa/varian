@@ -1670,7 +1670,8 @@ class _AtelierAssetsPanelState extends ConsumerState<AtelierAssetsPanel> {
       builder: (_) => _AssetDetailsDialog(asset: asset),
     );
     if (!mounted || widget.readOnly || result == null) return;
-    final latest = ref.read(documentAssetsProvider)[asset.id] ?? asset;
+    final latest = ref.read(documentAssetsProvider)[asset.id];
+    if (latest == null) return;
     final nextMetadata = Map<String, dynamic>.from(latest.metadata);
     if (result.alt.isEmpty) {
       nextMetadata.remove('alt');
@@ -1750,9 +1751,13 @@ class _AtelierAssetsPanelState extends ConsumerState<AtelierAssetsPanel> {
     final effectiveFilter =
         (_folderFilter == _allFoldersFilter ||
             _folderFilter == _unfiledFilter ||
-            folderIds.contains(_folderFilter))
+            (_folderFilter.startsWith('folder:') &&
+                folderIds.contains(_folderFilter.substring('folder:'.length))))
         ? _folderFilter
         : _allFoldersFilter;
+    final selectedFolderName = effectiveFilter.startsWith('folder:')
+        ? effectiveFilter.substring('folder:'.length)
+        : null;
     final filterItems = <String, String>{
       'All folders': _allFoldersFilter,
       'Unfiled': _unfiledFilter,
@@ -1760,9 +1765,12 @@ class _AtelierAssetsPanelState extends ConsumerState<AtelierAssetsPanel> {
         (folder == 'All folders' || folder == 'Unfiled')
                 ? 'Folder: $folder'
                 : folder:
-            folder,
+            'folder:$folder',
     };
-    final entries = switch (effectiveFilter) {
+    final validFilter = filterItems.values.contains(effectiveFilter)
+        ? effectiveFilter
+        : _allFoldersFilter;
+    final entries = switch (validFilter) {
       _allFoldersFilter => allEntries,
       _unfiledFilter =>
         allEntries
@@ -1770,7 +1778,7 @@ class _AtelierAssetsPanelState extends ConsumerState<AtelierAssetsPanel> {
             .toList(growable: false),
       _ =>
         allEntries
-            .where((a) => a.folderId?.trim() == effectiveFilter)
+            .where((a) => a.folderId?.trim() == selectedFolderName)
             .toList(growable: false),
     };
     return Column(
@@ -1781,7 +1789,7 @@ class _AtelierAssetsPanelState extends ConsumerState<AtelierAssetsPanel> {
           key: const ValueKey('atelier-assets-folder-filter'),
           label: 'Folder',
           items: filterItems,
-          value: effectiveFilter,
+          value: validFilter,
           onChanged: (value) {
             if (value == null) return;
             setState(() => _folderFilter = value);

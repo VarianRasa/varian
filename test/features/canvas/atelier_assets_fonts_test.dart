@@ -399,6 +399,74 @@ void main() {
         findsNothing,
       );
     });
+
+    testWidgets(
+      'preserves alt text with colons/slashes on persistence and prevents deleted asset resurrection & folder sentinel collisions',
+      (tester) async {
+        final now = DateTime.utc(2026, 1, 1);
+        final a1 = DocumentAsset(
+          id: 'a1',
+          kind: DocumentAssetKind.image,
+          storage: DocumentAssetStorage.remote,
+          name: 'Hero Banner',
+          mimeType: 'image/png',
+          durableReference: 'assets/hero.png',
+          folderId: '__all__',
+          metadata: const {'alt': 'Photo: Hero / Workshop\nLine 2'},
+          createdAt: now,
+          updatedAt: now,
+        );
+        final roundTripped = DocumentAsset.fromJson(a1.toPersistenceJson());
+        expect(roundTripped.metadata['alt'], 'Photo: Hero / Workshop Line 2');
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        container
+            .read(documentAssetsProvider.notifier)
+            .setManifest(DocumentAssetManifest(entries: {'a1': a1}));
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: testApp(
+              SizedBox(
+                width: 320,
+                height: 600,
+                child: AtelierAssetsPanel(
+                  readOnly: false,
+                  projectId: 'p-test',
+                  onInsertAsset: (_, _) {},
+                  onUpload: () {},
+                  onOpenFullLibrary: () {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('atelier-assets-folder-filter')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+
+        // Open Edit details, delete the asset mid-dialog, then Save: must not resurrect.
+        await tester.tap(find.byKey(const ValueKey('atelier-assets-edit-a1')));
+        await tester.pumpAndSettle();
+        container.read(documentAssetsProvider.notifier).remove('a1');
+        await tester.enterText(
+          find.byKey(const ValueKey('atelier-asset-alt-input')),
+          'Should not resurrect',
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('atelier-asset-details-save')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(container.read(documentAssetsProvider)['a1'], isNull);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 
   group('AtelierProjectSettingsPanel & Typography custom fonts', () {
@@ -508,6 +576,18 @@ void main() {
           container.read(designTokenSetProvider).stackiProject.customFonts,
           isEmpty,
         );
+
+        // A custom font whose family matches a bundled label ('Sans (Inter)')
+        // must disambiguate cleanly without throwing a DropdownButton assertion.
+        container
+            .read(designTokenSetProvider.notifier)
+            .upsertCustomFont(
+              const StackiCustomFont(
+                family: 'Sans (Inter)',
+                sourceUrl: 'https://cdn.example.com/fonts/sans-inter.woff2',
+              ),
+            );
+        await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
       },
     );
