@@ -2940,4 +2940,218 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('non-owner shared note hides Delete in file row context menu', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1440, 900);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final now = DateTime.utc(2026);
+    final sharedNote = _note(
+      id: 'shared-1',
+      title: 'Team Spec',
+      ownerId: 'owner-b',
+      projectId: 'proj-1',
+    );
+    final router = _router(initialLocation: '/notes');
+    addTearDown(router.dispose);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          workspaceNotesProvider.overrideWith(
+            (ref) => _Notes(
+              WorkspaceNotesState(accountId: 'owner-a', notes: [sharedNote]),
+            ),
+          ),
+          homeProjectsProvider.overrideWith(
+            (ref) => _FakeHomeProjects(ref, [
+              LocalProjectMetadata(
+                id: 'proj-1',
+                name: 'Project Alpha',
+                createdAt: now,
+                updatedAt: now,
+              ),
+            ]),
+          ),
+          activeDocumentTabControllerProvider.overrideWith(
+            (ref) => _TabController(ref),
+          ),
+        ],
+        child: MaterialApp.router(
+          theme: AppTheme.darkTheme,
+          routerConfig: router,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('notes-scope-selector')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Shared project · Project Alpha'));
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byKey(const ValueKey('workspace-note-shared-1')),
+      buttons: kSecondaryButton,
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Open in active tab'), findsOneWidget);
+    expect(find.text('Open in new tab'), findsOneWidget);
+    expect(find.text('Rename'), findsOneWidget);
+    expect(find.text('Move to folder...'), findsOneWidget);
+    expect(find.text('Delete'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('switching to an empty tab clears live dirty and markdown state', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1440, 900);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final noteA = _note(
+      id: 'note-a',
+      title: 'Alpha note',
+      markdown: 'Original body',
+    );
+    final notes = _Notes(
+      WorkspaceNotesState(accountId: 'owner-a', notes: [noteA]),
+    );
+    final router = _router(initialLocation: '/notes/note-a');
+    addTearDown(router.dispose);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          workspaceNotesProvider.overrideWith((_) => notes),
+          activeDocumentTabControllerProvider.overrideWith(
+            (ref) => _TabController(ref),
+          ),
+        ],
+        child: MaterialApp.router(
+          theme: AppTheme.darkTheme,
+          routerConfig: router,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byKey(const ValueKey('note-markdown-editor')),
+      'Unsaved draft text',
+    );
+    await tester.pump();
+    expect(
+      find.byKey(const ValueKey('obsidian-tab-dirty-note-a')),
+      findsOneWidget,
+    );
+
+    // Opening a new empty tab clears live dirty/markdown state.
+    await tester.tap(find.byKey(const ValueKey('obsidian-new-tab')));
+    await tester.pumpAndSettle();
+    expect(find.text('New note'), findsOneWidget);
+    expect(find.byTooltip('Unsaved changes'), findsNothing);
+
+    // Returning to note-a reloads persisted content without stale live draft.
+    await tester.tap(find.byKey(const ValueKey('obsidian-tab-note-a')));
+    await tester.pumpAndSettle();
+    var editor = tester.widget<TextField>(
+      find.byKey(const ValueKey('note-markdown-editor')),
+    );
+    expect(editor.controller!.text, 'Original body');
+    expect(find.byTooltip('Unsaved changes'), findsNothing);
+
+    // Switching to the existing empty tab via _selectTabById also clears live state.
+    await tester.enterText(
+      find.byKey(const ValueKey('note-markdown-editor')),
+      'Second unsaved draft',
+    );
+    await tester.pump();
+    expect(
+      find.byKey(const ValueKey('obsidian-tab-dirty-note-a')),
+      findsOneWidget,
+    );
+
+    await tester.tap(find.text('New tab'));
+    await tester.pumpAndSettle();
+    expect(find.text('New note'), findsOneWidget);
+    expect(find.byTooltip('Unsaved changes'), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('obsidian-tab-note-a')));
+    await tester.pumpAndSettle();
+    editor = tester.widget<TextField>(
+      find.byKey(const ValueKey('note-markdown-editor')),
+    );
+    expect(editor.controller!.text, 'Original body');
+    expect(find.byTooltip('Unsaved changes'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'accountId change force-reloads homeProjectsProvider even from AsyncData',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1440, 900);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final now = DateTime.utc(2026);
+      final notes = _Notes(
+        WorkspaceNotesState(
+          accountId: 'owner-a',
+          notes: [_note(id: 'note-a', title: 'Alpha')],
+        ),
+      );
+      late _FakeHomeProjects projectsNotifier;
+      final router = _router(initialLocation: '/notes');
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            workspaceNotesProvider.overrideWith((_) => notes),
+            homeProjectsProvider.overrideWith((ref) {
+              projectsNotifier = _FakeHomeProjects(ref, [
+                LocalProjectMetadata(
+                  id: 'proj-1',
+                  name: 'Account Project',
+                  createdAt: now,
+                  updatedAt: now,
+                ),
+              ], startLoading: false);
+              return projectsNotifier;
+            }),
+            activeDocumentTabControllerProvider.overrideWith(
+              (ref) => _TabController(ref),
+            ),
+          ],
+          child: MaterialApp.router(
+            theme: AppTheme.darkTheme,
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(projectsNotifier.loadCount, 0);
+
+      notes.state = WorkspaceNotesState(
+        accountId: 'owner-b',
+        notes: [_note(id: 'note-b', title: 'Beta', ownerId: 'owner-b')],
+      );
+      await tester.pumpAndSettle();
+
+      expect(projectsNotifier.loadCount, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

@@ -93,6 +93,8 @@ class _NotesGraphScreenState extends ConsumerState<NotesGraphScreen> {
     WorkspaceNotesGraphNode node,
     WorkspaceNotesGraph graph,
   ) async {
+    final accountId = ref.read(workspaceNotesProvider).accountId;
+    if (accountId == null) return;
     final title = node.unresolvedTitle?.trim();
     if (title == null || title.isEmpty) return;
     final notesById = {for (final n in graph.nodes) n.id: n};
@@ -109,11 +111,17 @@ class _NotesGraphScreenState extends ConsumerState<NotesGraphScreen> {
     final created = await ref
         .read(workspaceNotesProvider.notifier)
         .createNote(title: title, projectId: projectId);
-    if (!mounted || created == null) return;
+    if (!mounted ||
+        created == null ||
+        ref.read(workspaceNotesProvider).accountId != accountId) {
+      return;
+    }
     await ref
         .read(activeDocumentTabControllerProvider)
         .select(OpenDocumentTab.note(created));
-    if (!mounted) return;
+    if (!mounted || ref.read(workspaceNotesProvider).accountId != accountId) {
+      return;
+    }
     context.go('/notes/${Uri.encodeComponent(created.id)}');
   }
 

@@ -186,11 +186,11 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
     });
   }
 
-  void _ensureProjectsLoaded() {
+  void _ensureProjectsLoaded({bool forceReload = false}) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       final projectsState = ref.read(homeProjectsProvider);
-      if (projectsState.isLoading) {
+      if (forceReload || projectsState.isLoading) {
         unawaited(
           ref
               .read(homeProjectsProvider.notifier)
@@ -199,6 +199,18 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
         );
       }
     });
+  }
+
+  void _clearSelectionState() {
+    selectedId = null;
+    _syncedRouteNoteId = null;
+    _liveNoteId = null;
+    _liveMarkdown = '';
+    _liveDirty = false;
+    _headingAnchorNoteId = null;
+    _headingAnchorSlug = null;
+    _bookmarkAnchorNoteId = null;
+    _bookmarkAnchorFragment = null;
   }
 
   @override
@@ -259,17 +271,26 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
     WorkspaceNote note, {
     String? anchorFragment,
   }) async {
-    await ref
-        .read(activeDocumentTabControllerProvider)
-        .select(OpenDocumentTab.note(note));
+    try {
+      await ref
+          .read(activeDocumentTabControllerProvider)
+          .select(OpenDocumentTab.note(note));
+    } on StateError {
+      return;
+    }
     if (!mounted) return;
     setState(() {
       selectedId = note.id;
       _syncedRouteNoteId = note.id;
+      _headingAnchorNoteId = null;
+      _headingAnchorSlug = null;
       if (anchorFragment != null) {
         _bookmarkAnchorNoteId = note.id;
         _bookmarkAnchorFragment = anchorFragment;
         _anchorRequestToken++;
+      } else {
+        _bookmarkAnchorNoteId = null;
+        _bookmarkAnchorFragment = null;
       }
     });
     context.go('/notes/${Uri.encodeComponent(note.id)}');
@@ -307,13 +328,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
     if (activeTab != null && activeTab.isNote) {
       ref.read(activeDocumentTabControllerProvider).clearIfActive(activeTab);
     }
-    setState(() {
-      selectedId = null;
-      _syncedRouteNoteId = null;
-      _liveNoteId = null;
-      _liveMarkdown = '';
-      _liveDirty = false;
-    });
+    setState(_clearSelectionState);
     context.go('/notes');
   }
 
@@ -326,10 +341,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
       if (activeTab != null && activeTab.isNote) {
         ref.read(activeDocumentTabControllerProvider).clearIfActive(activeTab);
       }
-      setState(() {
-        selectedId = null;
-        _syncedRouteNoteId = null;
-      });
+      setState(_clearSelectionState);
       context.go('/notes');
       return;
     }
@@ -339,7 +351,12 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
     final note =
         before.notes.where((item) => item.id == noteId).firstOrNull ??
         await ref.read(workspaceNotesProvider.notifier).openNote(noteId);
-    if (!mounted || note == null) return;
+    if (!mounted ||
+        note == null ||
+        ref.read(workspaceNotesProvider).accountId != accountId ||
+        (note.projectId == null && note.ownerUserId != accountId)) {
+      return;
+    }
     await _activateResolvedNote(note);
   }
 
@@ -422,13 +439,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
     if (activeTab != null && activeTab.isNote) {
       ref.read(activeDocumentTabControllerProvider).clearIfActive(activeTab);
     }
-    setState(() {
-      selectedId = null;
-      _syncedRouteNoteId = null;
-      _liveNoteId = null;
-      _liveMarkdown = '';
-      _liveDirty = false;
-    });
+    setState(_clearSelectionState);
     if (mounted) context.go('/notes');
   }
 
@@ -599,11 +610,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
     });
     await WidgetsBinding.instance.endOfFrame;
     if (!mounted) return;
-    setState(() {
-      _bookmarkAnchorNoteId = noteId;
-      _bookmarkAnchorFragment = fragment;
-    });
-    await _openNote(noteId);
+    await _openNote(noteId, anchorFragment: fragment);
   }
 
   void _restoreSearchBookmark(WorkspaceNoteBookmark bookmark) {
@@ -1512,7 +1519,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
           _liveMarkdown = '';
           _liveDirty = false;
         });
-        _ensureProjectsLoaded();
+        _ensureProjectsLoaded(forceReload: true);
       }
       if (_pendingDailyNoteOnStart && next.accountId != null && !next.loading) {
         WidgetsBinding.instance.addPostFrameCallback((_) {

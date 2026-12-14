@@ -1065,13 +1065,14 @@ class _ObsidianFileRow extends ConsumerWidget {
             label: 'Rename',
             icon: shadcn.LucideIcons.pencil,
           ),
-          const UiMenuAction(
-            value: 'delete',
-            label: 'Delete',
-            icon: shadcn.LucideIcons.trash2,
-            destructive: true,
-            separatorBefore: true,
-          ),
+          if (note.ownerUserId == activeAccountId)
+            const UiMenuAction(
+              value: 'delete',
+              label: 'Delete',
+              icon: shadcn.LucideIcons.trash2,
+              destructive: true,
+              separatorBefore: true,
+            ),
         ],
       ],
     );
@@ -1154,7 +1155,7 @@ class _ObsidianFileRow extends ConsumerWidget {
       }
       return;
     }
-    if (action == 'delete') {
+    if (action == 'delete' && note.ownerUserId == activeAccountId) {
       final confirmed = await showUiConfirmationDialog(
         context: context,
         title: 'Move Note to Trash?',

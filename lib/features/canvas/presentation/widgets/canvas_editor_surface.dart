@@ -4870,7 +4870,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       markdownPreview: markdownBody,
       existingNotes: existingNotes,
     );
-    if (!mounted || !context.mounted || choice == null) return;
+    if (!mounted ||
+        !context.mounted ||
+        choice == null ||
+        ref.read(workspaceNotesProvider).accountId != accountId) {
+      return;
+    }
 
     final notifier = ref.read(workspaceNotesProvider.notifier);
     WorkspaceNote? savedNote;

@@ -657,9 +657,8 @@ class ObsidianLivePreviewEditorState extends State<ObsidianLivePreviewEditor> {
   }
 
   String _renderBlockMarkdown(LivePreviewBlock block) {
-    final withAttachments = widget.transformAttachmentEmbeds(block.rawText);
     final withChecklists = renderWorkspaceTaskCheckboxes(
-      withAttachments,
+      block.rawText,
       baseOffset: block.start,
     );
     final withCallouts = renderWorkspaceCallouts(
@@ -667,8 +666,9 @@ class ObsidianLivePreviewEditorState extends State<ObsidianLivePreviewEditor> {
       collapsedCallouts: widget.collapsedCallouts,
       baseOffset: block.start,
     );
+    final withAttachments = widget.transformAttachmentEmbeds(withCallouts);
     return renderWorkspaceMarkdown(
-      withCallouts,
+      withAttachments,
       widget.notes,
       source: widget.sourceNote,
     );

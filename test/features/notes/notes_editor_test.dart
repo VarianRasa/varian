@@ -4,6 +4,7 @@ import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -28,6 +29,7 @@ import 'package:varian/features/notes/domain/workspace_note_template.dart';
 import 'package:varian/features/notes/presentation/notes_editor.dart';
 import 'package:varian/features/notes/presentation/notes_markdown_syntax.dart';
 import 'package:varian/features/notes/presentation/notes_workspace_screen.dart';
+import 'package:varian/features/notes/presentation/widgets/obsidian_live_preview_editor.dart';
 import 'package:varian/features/notes/state/obsidian_workspace_state.dart';
 import 'package:varian/features/notes/state/workspace_notes_provider.dart';
 
@@ -3088,6 +3090,47 @@ $x$
       expect(
         find.byKey(const ValueKey('note-hover-preview-target-9')),
         findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Live Preview toggles exact task checkbox offset when preceded by attachment embed',
+    (tester) async {
+      const attachmentId = '123e4567-e89b-12d3-a456-426614174000';
+      final attachments = _FakeAttachmentRepository(
+        base64Decode(
+          'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO7+8k8AAAAASUVORK5CYII=',
+        ),
+        [_attachment(id: attachmentId)],
+      );
+      final notes = _FakeWorkspaceNotesNotifier('account-a');
+      const initialMarkdown = '![[attachment:$attachmentId]]\n- [ ] Check me';
+      await _openEditor(
+        tester,
+        notes,
+        attachmentRepository: attachments,
+        initialViewMode: ObsidianViewMode.livePreview,
+      );
+      await _completeOpen(tester, notes, _note(markdown: initialMarkdown));
+
+      await tester.tap(find.byIcon(shadcn.LucideIcons.square));
+      await tester.pump();
+
+      final livePreview = tester.widget<ObsidianLivePreviewEditor>(
+        find.byType(ObsidianLivePreviewEditor),
+      );
+      expect(
+        livePreview.markdownController.text,
+        '![[attachment:$attachmentId]]\n- [x] Check me',
+      );
+
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pumpAndSettle();
+      expect(
+        notes.saved.last.markdownContent,
+        '![[attachment:$attachmentId]]\n- [x] Check me',
       );
       expect(tester.takeException(), isNull);
     },

@@ -1512,4 +1512,53 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets(
+    'Send Selection to Note aborts cleanly if accountId changes while dialog is open',
+    (tester) async {
+      final stickyNode = CanvasNode(
+        id: 'sticky-abort-1',
+        type: NodeType.stickyNote,
+        x: 240,
+        y: 200,
+        width: 180,
+        height: 140,
+        payload: StickyNotePayload(text: 'Draft idea'),
+      );
+      final workspace = await pumpWorkspace(
+        tester,
+        initialShowWorkspace: false,
+        initialNodes: [stickyNode],
+      );
+      workspace.container
+          .read(selectionProvider.notifier)
+          .select(stickyNode.id);
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const ValueKey('canvas-send-selection-to-note')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('send-selection-to-note-dialog')),
+        findsOneWidget,
+      );
+
+      // Account switches while the dialog is open.
+      workspace.notes.state = workspace.notes.state.copyWith(
+        accountId: 'other-account',
+      );
+      await tester.pump();
+
+      await tester.tap(
+        find.byKey(const ValueKey('send-selection-to-note-confirm')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(workspace.notes.createCalls, 0);
+      expect(workspace.notes.saveCalls, 0);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 }

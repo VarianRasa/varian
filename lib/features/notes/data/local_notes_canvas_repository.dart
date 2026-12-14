@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:varian/features/collaboration/domain/crdt_primitives.dart';
 import 'package:varian/features/notes/data/notes_canvas_repository.dart';
 import 'package:varian/features/notes/domain/notes_canvas_board.dart';
 import 'package:varian/features/notes/domain/notes_canvas_document.dart';
@@ -164,17 +165,26 @@ class LocalNotesCanvasRepository implements NotesCanvasRepository {
     final board = store.boards[boardId];
     if (board == null) throw const NotesCanvasUnavailableException();
     final ops = store.operations.putIfAbsent(boardId, () => []);
-    final nextSequence =
-        (ops.isEmpty ? board.snapshotServerSequence : ops.last.serverSequence) +
-        1;
+    final currentSequence = ops.isEmpty
+        ? board.snapshotServerSequence
+        : ops.last.serverSequence;
+    final existing = ops
+        .where((record) => record.operation.opId == operation.opId)
+        .firstOrNull;
+    if (existing != null) {
+      return existing.serverSequence;
+    }
+    final document = NotesCanvasDocument.fromSnapshot(board.crdtSnapshot);
+    if (document.applyRemoteOperation(operation) != CrdtApplyStatus.applied) {
+      return currentSequence;
+    }
+    final nextSequence = currentSequence + 1;
     ops.add(
       NotesCanvasOperationRecord(
         serverSequence: nextSequence,
         operation: operation,
       ),
     );
-    final document = NotesCanvasDocument.fromSnapshot(board.crdtSnapshot);
-    document.applyRemoteOperation(operation);
     store.boards[boardId] = NotesCanvasBoard(
       id: board.id,
       ownerUserId: board.ownerUserId,
@@ -215,15 +225,25 @@ class LocalNotesCanvasRepository implements NotesCanvasRepository {
         ? board.snapshotServerSequence
         : ops.last.serverSequence;
     final document = NotesCanvasDocument.fromSnapshot(board.crdtSnapshot);
+    var appliedCount = 0;
     for (final operation in operations) {
+      if (ops.any((record) => record.operation.opId == operation.opId)) {
+        continue;
+      }
+      if (document.applyRemoteOperation(operation) != CrdtApplyStatus.applied) {
+        continue;
+      }
       nextSequence += 1;
+      appliedCount += 1;
       ops.add(
         NotesCanvasOperationRecord(
           serverSequence: nextSequence,
           operation: operation,
         ),
       );
-      document.applyRemoteOperation(operation);
+    }
+    if (appliedCount == 0) {
+      return nextSequence;
     }
     store.boards[boardId] = NotesCanvasBoard(
       id: board.id,
@@ -234,7 +254,7 @@ class LocalNotesCanvasRepository implements NotesCanvasRepository {
       state: document.boardState,
       crdtSnapshot: Map.unmodifiable(document.snapshotState()),
       versionVector: document.versionVector,
-      revision: board.revision + operations.length,
+      revision: board.revision + appliedCount,
       snapshotServerSequence: nextSequence,
       createdAt: board.createdAt,
       updatedAt: DateTime.now().toUtc(),

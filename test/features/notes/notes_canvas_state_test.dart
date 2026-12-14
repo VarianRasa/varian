@@ -350,4 +350,118 @@ void main() {
       throwsA(isA<NotesCanvasUnavailableException>()),
     );
   });
+
+  test(
+    'LocalNotesCanvasRepository appendOperation and appendOperations do not bump revision or duplicate existing operation IDs',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      const boardId = '00000000-0000-4000-8000-000000000031';
+      final repo = LocalNotesCanvasRepository(
+        resolveAccountId: () => 'account-a',
+      );
+      final doc = NotesCanvasDocument.fromState(
+        boardId,
+        NotesCanvasBoardState.empty(),
+      );
+      await repo.createBoard(
+        boardId: boardId,
+        title: 'Idempotency Board',
+        projectId: null,
+        document: doc,
+        expectedAccountId: 'account-a',
+      );
+
+      final firstOp = doc.createCard(
+        replicaId: 'r1',
+        card: const NotesCanvasTextCard(
+          id: textCardId,
+          markdown: '',
+          x: 10,
+          y: 20,
+          width: 240,
+          height: 160,
+        ),
+      );
+
+      final seq1 = await repo.appendOperation(
+        boardId: boardId,
+        operation: firstOp,
+        expectedAccountId: 'account-a',
+      );
+      expect(seq1, 1);
+      var board = await repo.getBoard(
+        boardId: boardId,
+        expectedAccountId: 'account-a',
+      );
+      expect(board.revision, 2);
+
+      // Re-submitting duplicate operation via appendOperation is a no-op.
+      final dupSeq = await repo.appendOperation(
+        boardId: boardId,
+        operation: firstOp,
+        expectedAccountId: 'account-a',
+      );
+      expect(dupSeq, 1);
+      board = await repo.getBoard(
+        boardId: boardId,
+        expectedAccountId: 'account-a',
+      );
+      expect(board.revision, 2);
+      var ops = await repo.listOperations(
+        boardId: boardId,
+        afterSequence: 0,
+        expectedAccountId: 'account-a',
+      );
+      expect(ops, hasLength(1));
+
+      // Submitting [duplicate, newOp] via appendOperations only applies newOp.
+      final secondOp = doc.createCard(
+        replicaId: 'r1',
+        card: const NotesCanvasTextCard(
+          id: noteId,
+          markdown: '',
+          x: 300,
+          y: 20,
+          width: 240,
+          height: 160,
+        ),
+      );
+      final seq2 = await repo.appendOperations(
+        boardId: boardId,
+        operations: [firstOp, secondOp],
+        expectedAccountId: 'account-a',
+      );
+      expect(seq2, 2);
+      board = await repo.getBoard(
+        boardId: boardId,
+        expectedAccountId: 'account-a',
+      );
+      expect(board.revision, 3);
+      ops = await repo.listOperations(
+        boardId: boardId,
+        afterSequence: 0,
+        expectedAccountId: 'account-a',
+      );
+      expect(ops, hasLength(2));
+
+      // Submitting only duplicate operations via appendOperations does not bump revision.
+      final dupBatchSeq = await repo.appendOperations(
+        boardId: boardId,
+        operations: [secondOp],
+        expectedAccountId: 'account-a',
+      );
+      expect(dupBatchSeq, 2);
+      board = await repo.getBoard(
+        boardId: boardId,
+        expectedAccountId: 'account-a',
+      );
+      expect(board.revision, 3);
+      ops = await repo.listOperations(
+        boardId: boardId,
+        afterSequence: 0,
+        expectedAccountId: 'account-a',
+      );
+      expect(ops, hasLength(2));
+    },
+  );
 }

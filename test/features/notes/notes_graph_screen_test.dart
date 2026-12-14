@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -267,14 +269,93 @@ void main() {
     expect(routes, ['/notes?q=tag%3Aarchitecture']);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'creating an unresolved node aborts tab selection and navigation if accountId changes mid-flight',
+    (tester) async {
+      tester.view.physicalSize = const Size(1100, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final pendingCreate = Completer<WorkspaceNote?>();
+      final notifier = _TestWorkspaceNotesNotifier(
+        WorkspaceNotesState(
+          accountId: 'account-a',
+          notes: [
+            makeNote('note-a', 'Alpha', markdown: 'Links to [[Ghost Target]]'),
+          ],
+        ),
+        pendingCreate: pendingCreate,
+      );
+      final tabController = _RecordingTabController();
+      final routes = <String>[];
+      final router = GoRouter(
+        initialLocation: '/notes/graph',
+        routes: [
+          GoRoute(
+            path: '/notes/graph',
+            builder: (context, state) => const NotesGraphScreen(),
+          ),
+          GoRoute(
+            path: '/notes/:id',
+            builder: (context, state) {
+              routes.add(state.uri.toString());
+              return const Scaffold(body: Text('Note Detail'));
+            },
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            workspaceNotesProvider.overrideWith((ref) => notifier),
+            activeDocumentTabControllerProvider.overrideWithValue(
+              tabController,
+            ),
+          ],
+          child: MaterialApp.router(
+            theme: AppTheme.lightTheme,
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('graph-toggle-unresolved')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(
+          const ValueKey(
+            'graph-node-unresolved:private:account-a:ghost target',
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(notifier.createdTitles, ['Ghost Target']);
+
+      // Account switches while createNote is awaiting completion.
+      notifier.state = notifier.state.copyWith(accountId: 'account-b');
+      pendingCreate.complete(makeNote('created-note-1', 'Ghost Target'));
+      await tester.pumpAndSettle();
+
+      expect(tabController.selectedTabs, isEmpty);
+      expect(routes, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 class _TestWorkspaceNotesNotifier extends WorkspaceNotesNotifier {
-  _TestWorkspaceNotesNotifier(WorkspaceNotesState initialState)
-    : super(null, null) {
+  _TestWorkspaceNotesNotifier(
+    WorkspaceNotesState initialState, {
+    this.pendingCreate,
+  }) : super(null, null) {
     state = initialState;
   }
 
+  final Completer<WorkspaceNote?>? pendingCreate;
   int reloadCount = 0;
   final List<String> createdTitles = [];
 
@@ -291,6 +372,9 @@ class _TestWorkspaceNotesNotifier extends WorkspaceNotesNotifier {
     String? folderId,
   }) async {
     createdTitles.add(title);
+    if (pendingCreate != null) {
+      return pendingCreate!.future;
+    }
     final now = DateTime.utc(2026);
     final created = WorkspaceNote(
       id: 'created-note-${createdTitles.length}',
@@ -304,6 +388,15 @@ class _TestWorkspaceNotesNotifier extends WorkspaceNotesNotifier {
     );
     state = state.copyWith(notes: [...state.notes, created]);
     return created;
+  }
+}
+
+class _RecordingTabController extends _NoopTabController {
+  final List<OpenDocumentTab> selectedTabs = [];
+
+  @override
+  Future<void> select(OpenDocumentTab tab) async {
+    selectedTabs.add(tab);
   }
 }
 
