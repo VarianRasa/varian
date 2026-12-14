@@ -1,4 +1,5 @@
 import 'package:drift/native.dart';
+import 'package:flutter/gestures.dart' show PointerDeviceKind;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -82,6 +83,39 @@ void main() {
       findsOneWidget,
     );
   });
+
+  for (final reduce in [false, true]) {
+    testWidgets('orbit pointer tilt and exit with reduced motion $reduce', (
+      tester,
+    ) async {
+      final platform = tester.binding.platformDispatcher;
+      platform.accessibilityFeaturesTestValue = FakeAccessibilityFeatures(
+        disableAnimations: reduce,
+      );
+      addTearDown(platform.clearAccessibilityFeaturesTestValue);
+      await pumpLanding(tester);
+      final tilt = find.byKey(const ValueKey('tilt-engage-activities'));
+      final center = tester.getCenter(tilt);
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: Offset.zero);
+      Future<double> angleAt(Offset position) async {
+        await mouse.moveTo(position);
+        await tester.pumpAndSettle();
+        return tester.widget<Transform>(tilt).transform.entry(0, 2);
+      }
+
+      expect(
+        await angleAt(center - const Offset(28, 0)),
+        reduce ? isZero : isPositive,
+      );
+      expect(
+        await angleAt(center + const Offset(28, 0)),
+        reduce ? isZero : isNegative,
+      );
+      expect(await angleAt(Offset.zero), isZero);
+      await mouse.removePointer();
+    });
+  }
 
   testWidgets('orbit preview opens the matching guide', (tester) async {
     await pumpLanding(tester);

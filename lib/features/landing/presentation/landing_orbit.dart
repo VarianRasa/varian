@@ -41,7 +41,8 @@ class _LandingOrbitState extends State<LandingOrbit>
   );
   final _saveData = landingSaveDataEnabled();
   bool _reduce = true;
-  String? _active;
+  String? _hovered;
+  String? _focused;
 
   @override
   void initState() {
@@ -61,7 +62,7 @@ class _LandingOrbitState extends State<LandingOrbit>
         !widget.scroll.hasClients ||
         !widget.scroll.position.hasViewportDimension ||
         widget.scroll.offset < widget.scroll.position.viewportDimension;
-    if (_reduce || !visible || _active != null) {
+    if (_reduce || !visible || _hovered != null || _focused != null) {
       _turn.stop();
     } else if (!_turn.isAnimating) {
       _turn.repeat();
@@ -79,19 +80,25 @@ class _LandingOrbitState extends State<LandingOrbit>
     final (slug, tint) = _previews[index];
     final guide = featureGuides.firstWhere((g) => g.slug == slug);
     final title = guide.title.localize(widget.id);
-    final selected = slug == _active;
+    final selected = slug == _hovered || slug == _focused;
     void open() => context.go('/docs/$slug');
-    void highlight(bool value) {
-      if (!value && !selected) return;
-      setState(() => _active = value ? slug : null);
+    void highlight(bool value, {required bool focus}) {
+      if (!mounted || (!value && (focus ? _focused : _hovered) != slug)) return;
+      setState(() {
+        if (focus) {
+          _focused = value ? slug : null;
+        } else {
+          _hovered = value ? slug : null;
+        }
+      });
       _sync();
     }
 
     return RepaintBoundary(
       child: FocusableActionDetector(
         mouseCursor: SystemMouseCursors.click,
-        onShowHoverHighlight: highlight,
-        onShowFocusHighlight: highlight,
+        onShowHoverHighlight: (value) => highlight(value, focus: false),
+        onShowFocusHighlight: (value) => highlight(value, focus: true),
         actions: {
           ActivateIntent: CallbackAction<ActivateIntent>(
             onInvoke: (_) {
@@ -106,9 +113,9 @@ class _LandingOrbitState extends State<LandingOrbit>
           child: Semantics(
             button: true,
             label: title,
-            child: AnimatedScale(
-              duration: AppMotion.durationFor(context, AppMotion.standard),
-              scale: selected ? 1.23 : 1,
+            child: _TiltPreview(
+              selected: selected,
+              slug: slug,
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   color: Color(tint),
@@ -145,23 +152,39 @@ class _LandingOrbitState extends State<LandingOrbit>
                           color: AppTokens.exhibitInk,
                           size: 16,
                         ),
-                      if (selected)
-                        ColoredBox(
-                          color: AppTokens.exhibitInk.withValues(alpha: .8),
-                          child: Padding(
-                            padding: const EdgeInsets.all(6),
-                            child: FittedBox(
-                              fit: BoxFit.scaleDown,
-                              child: Text(
-                                '$title ↗',
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 16,
+                      Align(
+                        alignment: Alignment.bottomCenter,
+                        child: FractionallySizedBox(
+                          widthFactor: 1,
+                          heightFactor: .31,
+                          child: AnimatedOpacity(
+                            duration: AppMotion.durationFor(
+                              context,
+                              AppMotion.hover,
+                            ),
+                            opacity: selected ? 1 : 0,
+                            child: ColoredBox(
+                              color: AppTokens.exhibitInk.withValues(alpha: .8),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 2,
+                                ),
+                                child: FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  child: Text(
+                                    '$title ↗',
+                                    style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 16,
+                                    ),
+                                  ),
                                 ),
                               ),
                             ),
                           ),
                         ),
+                      ),
                     ],
                   ),
                 ),
@@ -179,48 +202,225 @@ class _LandingOrbitState extends State<LandingOrbit>
       final w = box.maxWidth, h = box.maxHeight;
       final mobile = w < 720;
       final logo = math.min(w * (mobile ? .90 : .49), h * 1.24);
+      final base = math.min(w * (mobile ? .217 : .104), h * .197);
       return Stack(
         alignment: Alignment.center,
         children: [
-          SizedBox(width: logo, child: const VarianWordmark(decorated: true)),
-          Positioned(
-            top: h * .5 + logo * .113 + (mobile ? 40 : 10),
-            child: Text(
-              widget.id
-                  ? 'Kanvas, diagram, dan catatan.'
-                  : 'Canvas, diagrams and notes.',
-              style: const TextStyle(fontSize: 12, color: AppTokens.exhibitInk),
-            ),
-          ),
+          _InteractiveLogo(width: logo, mobile: mobile, id: widget.id),
           for (int i = 0; i < _previews.length; i++)
-            AnimatedBuilder(
-              animation: _turn,
-              child: _preview(i),
-              builder: (context, child) {
-                final a =
-                    (i / _previews.length + _turn.value) * 2 * math.pi - .08;
-                final depth = math.cos(a - 1);
-                final size =
-                    math.min(w * (mobile ? .217 : .104), h * .197) *
-                    (1 + .38 * depth);
-                final x = w * (.5 + (mobile ? .64 : .377) * math.cos(a));
-                final y = h * (.5 + .373 * math.sin(a));
-                return Positioned(
-                  left: x - size / 2,
-                  top: y - size * .3125,
-                  width: size,
-                  height: size * .625,
-                  child: Transform.rotate(
-                    angle: -.082 * math.cos(a * 5),
-                    child: child,
+            Positioned.fill(
+              child: AnimatedBuilder(
+                animation: _turn,
+                child: Center(
+                  child: SizedBox(
+                    width: base,
+                    height: base * .625,
+                    child: _preview(i),
                   ),
-                );
-              },
+                ),
+                builder: (context, child) {
+                  final a =
+                      (i / _previews.length + _turn.value) * 2 * math.pi - .08;
+                  final scale = 1 + .38 * math.cos(a - 1);
+                  return Transform(
+                    alignment: Alignment.center,
+                    transform: Matrix4.identity()
+                      ..translateByDouble(
+                        w * (mobile ? .64 : .377) * math.cos(a),
+                        h * .373 * math.sin(a),
+                        0,
+                        1,
+                      )
+                      ..rotateZ(-.082 * math.cos(a * 5))
+                      ..scaleByDouble(scale, scale, 1, 1),
+                    child: child,
+                  );
+                },
+              ),
             ),
         ],
       );
     },
   );
+}
+
+class _TiltPreview extends StatefulWidget {
+  const _TiltPreview({
+    required this.selected,
+    required this.slug,
+    required this.child,
+  });
+  final bool selected;
+  final String slug;
+  final Widget child;
+  @override
+  State<_TiltPreview> createState() => _TiltPreviewState();
+}
+
+class _TiltPreviewState extends State<_TiltPreview> {
+  Offset _target = Offset.zero;
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    void press(bool value) {
+      if (!reduce && _pressed != value) setState(() => _pressed = value);
+    }
+
+    return Listener(
+      behavior: HitTestBehavior.opaque,
+      onPointerDown: (_) => press(true),
+      onPointerUp: (_) => press(false),
+      onPointerCancel: (_) => press(false),
+      child: MouseRegion(
+        onHover: reduce
+            ? null
+            : (event) {
+                final size = context.size!;
+                final p = event.localPosition;
+                setState(
+                  () => _target = Offset(
+                    2 * p.dx / size.width - 1,
+                    2 * p.dy / size.height - 1,
+                  ),
+                );
+              },
+        onExit: (_) => setState(() => _target = Offset.zero),
+        child: TweenAnimationBuilder<Offset>(
+          duration: AppMotion.durationFor(context, AppMotion.hover),
+          curve: const Cubic(.23, 1, .32, 1),
+          tween: Tween(end: reduce ? Offset.zero : _target),
+          child: AnimatedScale(
+            duration: AppMotion.durationFor(context, AppMotion.standard),
+            curve: Curves.easeOutCubic,
+            scale: reduce
+                ? 1
+                : _pressed
+                ? .97
+                : widget.selected
+                ? 1.23
+                : 1,
+            child: widget.child,
+          ),
+          builder: (context, p, child) => Transform(
+            key: ValueKey('tilt-${widget.slug}'),
+            alignment: Alignment.center,
+            transformHitTests: false,
+            transform: Matrix4.identity()
+              ..setEntry(3, 2, -.002)
+              ..rotateX(p.dy * .30)
+              ..rotateY(-p.dx * .30),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _InteractiveLogo extends StatefulWidget {
+  const _InteractiveLogo({
+    required this.width,
+    required this.mobile,
+    required this.id,
+  });
+  final double width;
+  final bool mobile;
+  final bool id;
+  @override
+  State<_InteractiveLogo> createState() => _InteractiveLogoState();
+}
+
+class _InteractiveLogoState extends State<_InteractiveLogo> {
+  Offset _pointer = Offset.zero;
+  bool _inside = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final w = widget.width;
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    final height = w * .5 + 80;
+    return SizedBox(
+      width: w * 1.28,
+      height: height,
+      child: MouseRegion(
+        onHover: reduce
+            ? null
+            : (e) {
+                final relative =
+                    e.localPosition - context.size!.center(Offset.zero);
+                setState(() {
+                  _pointer = relative * (707 / w);
+                  _inside = true;
+                });
+              },
+        onExit: (_) => setState(() => _inside = false),
+        child: RepaintBoundary(
+          child: TweenAnimationBuilder<Offset>(
+            tween: Tween(end: _pointer),
+            curve: Curves.easeOutCubic,
+            duration: AppMotion.durationFor(context, AppMotion.hover),
+            builder: (context, p, _) => TweenAnimationBuilder<double>(
+              duration: AppMotion.durationFor(context, AppMotion.standard),
+              tween: Tween(end: _inside && !reduce ? 1 : 0),
+              builder: (context, amount, _) {
+                final captionY = w * .113 + (widget.mobile ? 40 : 10);
+                final near =
+                    (1 -
+                            (p * (w / 707) - Offset(0, captionY + 7)).distance /
+                                115)
+                        .clamp(0.0, 1.0) *
+                    amount;
+                return Stack(
+                  alignment: Alignment.center,
+                  clipBehavior: Clip.none,
+                  children: [
+                    SizedBox(
+                      width: w,
+                      child: Semantics(
+                        label: 'Varian',
+                        header: true,
+                        child: AspectRatio(
+                          aspectRatio: 6.6,
+                          child: CustomPaint(
+                            painter: _WordmarkPainter(
+                              true,
+                              pointer: p,
+                              amount: amount,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      top: height * .5 + captionY,
+                      child: Transform.scale(
+                        scale: 1 + .09 * near,
+                        child: Text(
+                          widget.id
+                              ? 'Kanvas, diagram, dan catatan.'
+                              : 'Canvas, diagrams and notes.',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Color.lerp(
+                              AppTokens.exhibitInk,
+                              AppTokens.exhibitBlue,
+                              near,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class VarianWordmark extends StatelessWidget {
@@ -238,29 +438,61 @@ class VarianWordmark extends StatelessWidget {
 }
 
 class _WordmarkPainter extends CustomPainter {
-  const _WordmarkPainter(this.decorated);
+  const _WordmarkPainter(
+    this.decorated, {
+    this.pointer = Offset.zero,
+    this.amount = 0,
+  });
+  final Offset pointer;
+  final double amount;
   final bool decorated;
 
   @override
   void paint(Canvas c, Size size) {
     c.scale(size.width / 707, size.height / 100);
-    final ink = Paint()..color = AppTokens.exhibitInk;
+    final point = pointer + const Offset(353.5, 50);
+    double proximity(Offset center, double range) {
+      final t = (1 - (point - center).distance / range).clamp(0.0, 1.0);
+      return amount * t * t * (3 - 2 * t);
+    }
+
+    final ink = Paint();
+    void letter(Path path, Paint paint) {
+      final center = path.getBounds().center;
+      final lift = proximity(center, 128);
+      c.save();
+      c.translate(0, -12 * lift);
+      paint.color = Color.lerp(
+        AppTokens.exhibitInk,
+        AppTokens.exhibitBlue,
+        lift,
+      )!;
+      c.drawPath(path, paint);
+      c.restore();
+    }
+
     final pen = Paint()
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round;
     void line(Path p, int color, double thickness) {
+      final pull = proximity(p.getBounds().center, 220);
+      c.save();
+      c.translate(pointer.dx * .026 * pull, pointer.dy * .075 * pull);
       c.drawPath(
         p,
         pen
           ..color = Color(color)
-          ..strokeWidth = thickness,
+          ..strokeWidth = thickness * (1 + .32 * pull),
       );
+      c.restore();
     }
 
     void star(double x, double y, double radius) {
       c.save();
       c.translate(x, y);
-      c.rotate(.19);
+      final spin = proximity(Offset(x, y), 130);
+      c.rotate(.19 + spin * 1.45);
+      c.scale(1 + spin * .33);
       for (int i = 0; i < 3; i++) {
         c.rotate(math.pi / 3);
         line(
@@ -293,7 +525,7 @@ class _WordmarkPainter extends CustomPainter {
         6,
       );
     }
-    c.drawPath(
+    letter(
       Path()
         ..moveTo(0, 0)
         ..lineTo(38, 0)
@@ -306,7 +538,7 @@ class _WordmarkPainter extends CustomPainter {
       ink,
     );
     void a(double x) {
-      c.drawPath(
+      letter(
         Path()
           ..fillType = PathFillType.evenOdd
           ..moveTo(x, 100)
@@ -327,7 +559,7 @@ class _WordmarkPainter extends CustomPainter {
     }
 
     a(100);
-    c.drawPath(
+    letter(
       Path()
         ..fillType = PathFillType.evenOdd
         ..moveTo(248, 100)
@@ -347,9 +579,9 @@ class _WordmarkPainter extends CustomPainter {
         ..close(),
       ink,
     );
-    c.drawRect(const Rect.fromLTWH(385, 0, 34, 100), ink);
+    letter(Path()..addRect(const Rect.fromLTWH(385, 0, 34, 100)), ink);
     a(425);
-    c.drawPath(
+    letter(
       Path()
         ..moveTo(573, 100)
         ..lineTo(573, 0)
@@ -385,5 +617,8 @@ class _WordmarkPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_WordmarkPainter old) => old.decorated != decorated;
+  bool shouldRepaint(_WordmarkPainter old) =>
+      old.decorated != decorated ||
+      old.pointer != pointer ||
+      old.amount != amount;
 }

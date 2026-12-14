@@ -82,7 +82,7 @@ class LandingTrail extends StatefulWidget {
 
 class _LandingTrailState extends State<LandingTrail>
     with SingleTickerProviderStateMixin {
-  static const _lifetime = Duration(milliseconds: 370);
+  static const _lifetime = Duration(milliseconds: 1000);
   final _points = <(Offset, int)>[];
   final _clock = Stopwatch()..start();
   late final AnimationController _fade;
@@ -100,7 +100,11 @@ class _LandingTrailState extends State<LandingTrail>
         (event.localPosition - _points.last.$1).distance > 180) {
       _points.clear();
     }
-    if (_points.length >= 60) _points.removeAt(0);
+    // Sample fast mice by time so the tail lasts equally long across devices.
+    if (_points.length > 1 && now - _points[_points.length - 2].$2 < 6) {
+      _points.removeLast();
+    }
+    if (_points.length >= 180) _points.removeAt(0);
     _points.add((event.localPosition, now));
     _fade.forward(from: 0);
   }
