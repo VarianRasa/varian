@@ -259,8 +259,8 @@ void main() {
   ) async {
     await pumpLanding(tester);
 
-    // The per-feature recording grid is part of the theatre; every card
-    // starts on its poster with an explicit play affordance.
+    // The queue loads only near the showcase.
+    expect(find.byType(LandingFeatureVideo), findsNothing);
     final section = find.byKey(
       const ValueKey('landing-feature-videos-section'),
     );
@@ -272,13 +272,18 @@ void main() {
       find.byKey(const ValueKey('landing-feature-video-connectors')),
       findsOneWidget,
     );
+    final posters = find.descendant(of: section, matching: find.byType(Image));
     expect(
-      find.byKey(const ValueKey('landing-feature-video-card-canvas-search')),
-      findsOneWidget,
+      posters,
+      findsNWidgets(featureGuides.where((g) => g.hasVideo).length),
     );
-    // Play affordances only exist on web (kIsWeb); widget tests run on
-    // the desktop harness, so the poster is what must be present here.
-    expect(find.byType(Image), findsWidgets);
+    final front = tester.getCenter(find.byType(LandingFeatureVideo));
+    final centers = tester
+        .widgetList<Image>(posters)
+        .map((image) => tester.getCenter(find.byWidget(image)));
+    expect(centers.any((p) => p.dx < front.dx - 360), isTrue);
+    expect(centers.any((p) => p.dx > front.dx + 360), isTrue);
+    expect(centers.any((p) => p.dy < front.dy - 240), isTrue);
     expect(tester.takeException(), isNull);
   });
 
@@ -304,6 +309,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.getCenter(counter).dy, closeTo(initialY, 1));
       expect(
+        find.descendant(of: section, matching: find.byType(Image)),
+        findsNWidgets(expected.length - i),
+      );
+      if (i > 0) {
+        expect(
+          find.byKey(ValueKey('landing-feature-video-card-${visited.last}')),
+          findsNothing,
+        );
+      }
+      expect(
         tester.getCenter(find.byType(LandingFeatureVideo)).dx,
         closeTo(tester.getCenter(section).dx, 1),
       );
@@ -318,6 +333,42 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.widget<Text>(counter).data, '01');
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a settled video keeps moving left until scroll reverses', (
+    tester,
+  ) async {
+    await pumpLanding(tester);
+    await tester.tap(find.byKey(const ValueKey('landing-features')));
+    await tester.pumpAndSettle();
+    final section = find.byKey(
+      const ValueKey('landing-feature-videos-section'),
+    );
+    final scroll = Scrollable.of(tester.element(section)).position;
+    final start = scroll.pixels;
+    final first = find.byKey(
+      const ValueKey('landing-feature-video-card-connectors'),
+    );
+    final step = scroll.viewportDimension * .85;
+    scroll.jumpTo(start + .8 * step);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(
+      tester.getCenter(find.byType(LandingFeatureVideo)).dx,
+      lessThan(tester.getCenter(section).dx),
+    );
+    await tester.pumpAndSettle();
+    expect(first, findsNothing);
+
+    // A small forward touchpad delta after snapping must not pull the
+    // previous card back into view, even briefly.
+    scroll.jumpTo(start + .84 * step);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(first, findsNothing);
+    scroll.jumpTo(start);
+    await tester.pumpAndSettle();
+    expect(first, findsOneWidget);
   });
 
   testWidgets(

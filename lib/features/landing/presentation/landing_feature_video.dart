@@ -43,6 +43,7 @@ class LandingFeatureVideo extends StatefulWidget {
     this.autoplay = true,
     this.exhibitTheme = false,
     this.showCaption = true,
+    this.preview,
   });
 
   /// Asset stem, e.g. `canvas-basics` for
@@ -65,6 +66,10 @@ class LandingFeatureVideo extends StatefulWidget {
   /// (`exhibitPaper`, `exhibitInk`, `exhibitBlue`) instead of active app tokens.
   final bool exhibitTheme;
   final bool showCaption;
+
+  /// A cached thumbnail from the incoming card. Keep it behind the full
+  /// poster while the web visibility check and player initialization run.
+  final Widget? preview;
 
   @override
   State<LandingFeatureVideo> createState() => _LandingFeatureVideoState();
@@ -807,6 +812,10 @@ class _LandingFeatureVideoState extends State<LandingFeatureVideo>
               child: Stack(
                 fit: StackFit.expand,
                 children: [
+                  if (kIsWeb &&
+                      widget.preview != null &&
+                      (!initialized || _progress == 0))
+                    widget.preview!,
                   // Once initialized, the video element stays mounted so
                   // pausing freezes the current frame instead of snapping
                   // back to the poster; position is retained by the

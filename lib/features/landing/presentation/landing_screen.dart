@@ -46,7 +46,7 @@ class _LandingScreenState extends ConsumerState<LandingScreen>
   bool _configureOpen = true;
 
   late final TabController _tabs;
-  final _travel = ValueNotifier<double>(0);
+  final _travel = ValueNotifier<double>(-1);
 
   @override
   void initState() {
@@ -77,7 +77,11 @@ class _LandingScreenState extends ConsumerState<LandingScreen>
     if (!mounted || !_scrollController.hasClients) return;
     final pixels = _scrollController.offset;
     final gallery = _offset(_featureSectionKey);
-    _travel.value = math.max(0, pixels - gallery);
+    // Do not fetch the ring of posters until the showcase approaches.
+    _travel.value =
+        pixels + _scrollController.position.viewportDimension * 1.35 < gallery
+        ? -1
+        : math.max(0, pixels - gallery);
     final threshold =
         pixels + _scrollController.position.viewportDimension * .25;
     final index = threshold >= gallery
