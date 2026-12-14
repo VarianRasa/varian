@@ -1981,12 +1981,14 @@ class CanvasMultiSelectionContextToolbar extends ConsumerWidget {
   final VoidCallback onDuplicate;
   final VoidCallback onDelete;
   final VoidCallback? onGroup;
+  final VoidCallback? onSendToNote;
 
   const CanvasMultiSelectionContextToolbar({
     required this.nodes,
     required this.onDuplicate,
     required this.onDelete,
     this.onGroup,
+    this.onSendToNote,
     super.key,
   });
 
@@ -2262,6 +2264,21 @@ class CanvasMultiSelectionContextToolbar extends ConsumerWidget {
                 ),
               ),
             ),
+            if (onSendToNote != null) ...[
+              Container(
+                width: AppBorder.thin,
+                height: 18,
+                margin: const EdgeInsets.symmetric(horizontal: 4),
+                color: tokens.panelBorder,
+              ),
+              UiIconButton(
+                key: const ValueKey('canvas-send-selection-to-note'),
+                icon: LucideIcons.squarePen,
+                tooltip: 'Send Selection to Note',
+                size: UiButtonSize.sm,
+                onPressed: onSendToNote,
+              ),
+            ],
             UiIconButton(
               icon: allLocked ? LucideIcons.lock : LucideIcons.lockOpen,
               tooltip: allLocked ? 'Unlock All' : 'Lock All',

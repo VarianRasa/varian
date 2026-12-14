@@ -7,6 +7,7 @@ import '../../../../app/theme.dart';
 import '../../../../domain/models/node.dart';
 import '../../../../domain/models/node_payload.dart';
 import '../../../diagrams/domain/diagram_shape_catalog.dart';
+import '../../../notes/domain/notes_canvas_bridge.dart';
 import '../../state/tool_provider.dart';
 import 'canvas_context_menu_primitives.dart';
 import 'canvas_tool_artwork.dart';
@@ -33,6 +34,8 @@ enum CanvasNodeContextAction {
   openMap,
   openFile,
   openDocument,
+  openLinkedNote,
+  sendToNote,
   editCodeBlock,
   openChartEditor,
   editMath,
@@ -104,6 +107,7 @@ class CanvasNodeContextMenuData {
   final bool hasMermaidSource;
   final bool mermaidIsNative;
   final bool mermaidConversionInFlight;
+  final bool canSendToNote;
 
   const CanvasNodeContextMenuData({
     required this.node,
@@ -118,6 +122,7 @@ class CanvasNodeContextMenuData {
     this.hasMermaidSource = false,
     this.mermaidIsNative = false,
     this.mermaidConversionInFlight = false,
+    this.canSendToNote = false,
   });
 }
 
@@ -310,6 +315,15 @@ class _NodeContextMenuOverlayState extends State<_NodeContextMenuOverlay> {
     final entries = <_NodeMenuEntry>[];
 
     if (isMulti) {
+      if (!d.readOnly && d.canSendToNote) {
+        entries.add(
+          const _NodeMenuEntry(
+            action: CanvasNodeContextResult(CanvasNodeContextAction.sendToNote),
+            label: 'Send Selection to Note',
+            icon: shadcn.LucideIcons.squarePen,
+          ),
+        );
+      }
       if (!d.readOnly && d.aiEnabled) {
         entries.add(
           const _NodeMenuEntry(
@@ -581,6 +595,17 @@ class _NodeContextMenuOverlayState extends State<_NodeContextMenuOverlay> {
             enabled: canEdit,
           ),
         );
+        if (NotesCanvasBridge.extractLinkedNoteIdFromNode(node) != null) {
+          entries.add(
+            const _NodeMenuEntry(
+              action: CanvasNodeContextResult(
+                CanvasNodeContextAction.openLinkedNote,
+              ),
+              label: 'Open in Notes Vault',
+              icon: shadcn.LucideIcons.bookOpen,
+            ),
+          );
+        }
         break;
       case NodeType.codeBlock:
         entries.add(
@@ -813,6 +838,16 @@ class _NodeContextMenuOverlayState extends State<_NodeContextMenuOverlay> {
           ),
           label: 'Browse Variants',
           icon: shadcn.LucideIcons.arrowLeftRight,
+        ),
+      );
+    }
+
+    if (!d.readOnly && d.canSendToNote) {
+      entries.add(
+        const _NodeMenuEntry(
+          action: CanvasNodeContextResult(CanvasNodeContextAction.sendToNote),
+          label: 'Send Selection to Note',
+          icon: shadcn.LucideIcons.squarePen,
         ),
       );
     }

@@ -4233,6 +4233,8 @@ void showUiToast(
   String message, {
   UiToastVariant variant = UiToastVariant.info,
   Duration duration = const Duration(seconds: 4),
+  String? actionLabel,
+  VoidCallback? onAction,
 }) {
   final tokens = context.appTokens;
   final (background, foreground) = switch (variant) {
@@ -4261,6 +4263,13 @@ void showUiToast(
           duration: duration,
           behavior: SnackBarBehavior.floating,
           backgroundColor: background,
+          action: actionLabel != null && onAction != null
+              ? SnackBarAction(
+                  label: actionLabel,
+                  textColor: foreground,
+                  onPressed: onAction,
+                )
+              : null,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(tokens.controlRadius),
             side: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
