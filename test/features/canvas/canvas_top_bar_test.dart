@@ -28,6 +28,7 @@ import 'package:varian/features/canvas/presentation/widgets/desktop_document_tab
 import 'package:varian/features/canvas/presentation/widgets/inspector_panel.dart';
 import 'package:varian/features/canvas/presentation/widgets/layers_panel.dart';
 import 'package:varian/features/canvas/presentation/widgets/panel_visibility_toggle.dart';
+import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
 import 'package:varian/domain/models/collaboration.dart';
 import 'package:varian/features/collaboration/state/collaboration_session_provider.dart';
@@ -137,11 +138,18 @@ void main() {
     required String modeLabel,
     required CanvasTool tool,
   }) async {
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(CanvasToolbar)),
+    );
+    if (modeId == 'draw' &&
+        container.read(workspaceStudioModeProvider) !=
+            WorkspaceStudioMode.drawing) {
+      container.read(workspaceStudioModeProvider.notifier).state =
+          WorkspaceStudioMode.drawing;
+      await tester.pumpAndSettle();
+    }
     var toolButton = find.byKey(ValueKey('canvas-toolbar-tool-${tool.name}'));
     if (toolButton.evaluate().isEmpty) {
-      final container = ProviderScope.containerOf(
-        tester.element(find.byType(CanvasToolbar)),
-      );
       container.read(pinnedToolsProvider.notifier).pin(tool);
       await tester.pumpAndSettle();
       toolButton = find.byKey(ValueKey('canvas-toolbar-tool-${tool.name}'));
@@ -2805,6 +2813,8 @@ void main() {
     final container = ProviderScope.containerOf(
       tester.element(find.byType(CanvasScreen)),
     );
+    container.read(workspaceStudioModeProvider.notifier).state =
+        WorkspaceStudioMode.drawing;
     container.read(activeToolProvider.notifier).setTool(CanvasTool.brush);
     await tester.pumpAndSettle();
 

@@ -388,6 +388,28 @@ void main() {
           find.byKey(const ValueKey('draw-open-paper-studio')),
           findsOneWidget,
         );
+
+        // Switching away from Drawing Studio hides the brush settings panel
+        // across every other studio category.
+        for (final tabKey in const [
+          'workspace-studio-tab-canvas',
+          'workspace-studio-tab-drawing',
+          'workspace-studio-tab-motion',
+          'workspace-studio-tab-drawing',
+          'workspace-studio-tab-dev',
+          'workspace-studio-tab-drawing',
+          'workspace-studio-tab-decks',
+          'workspace-studio-tab-drawing',
+          'workspace-studio-tab-atelier',
+        ]) {
+          await tester.tap(find.byKey(ValueKey(tabKey)));
+          await tester.pumpAndSettle();
+          final expectBrushPanel = tabKey == 'workspace-studio-tab-drawing';
+          expect(
+            find.byKey(const ValueKey('brush-settings-pill')),
+            expectBrushPanel ? findsOneWidget : findsNothing,
+          );
+        }
       },
     );
   });

@@ -652,8 +652,23 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
     setState(() {
       _expandedCategoryId = null;
       _toolLauncherOpen = false;
+      if (studioMode != WorkspaceStudioMode.drawing) {
+        _brushPickerOpen = false;
+      }
     });
     _closeAtelierPanel();
+    if (studioMode != WorkspaceStudioMode.drawing) {
+      final activeTool = ref.read(activeToolProvider);
+      if (activeTool == CanvasTool.brush ||
+          activeTool == CanvasTool.pen ||
+          activeTool == CanvasTool.highlight ||
+          activeTool == CanvasTool.eraser ||
+          activeTool == CanvasTool.drawingPaper ||
+          activeTool == CanvasTool.sketchCard ||
+          activeTool == CanvasTool.annotate) {
+        ref.read(activeToolProvider.notifier).setTool(CanvasTool.select);
+      }
+    }
     ref.read(workspaceStudioModeProvider.notifier).state = studioMode;
     widget.onStudioModeChanged?.call(studioMode);
   }
@@ -1715,11 +1730,11 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
           final showAtelierPanel =
               isAtelier && atelierPanel != null && !widget.aiActive;
           final isDrawTool =
-              activeTool == CanvasTool.brush ||
-              (studioMode == WorkspaceStudioMode.drawing &&
-                  (activeTool == CanvasTool.pen ||
-                      activeTool == CanvasTool.highlight ||
-                      activeTool == CanvasTool.eraser));
+              studioMode == WorkspaceStudioMode.drawing &&
+              (activeTool == CanvasTool.brush ||
+                  activeTool == CanvasTool.pen ||
+                  activeTool == CanvasTool.highlight ||
+                  activeTool == CanvasTool.eraser);
           final showBrushPanel =
               !showLauncherPanel &&
               !showAtelierPanel &&
@@ -1727,6 +1742,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
               !widget.aiActive &&
               expandedCategory == null;
           final showDrawingPaperPanel =
+              studioMode == WorkspaceStudioMode.drawing &&
               !showLauncherPanel &&
               !showAtelierPanel &&
               activeTool == CanvasTool.drawingPaper &&

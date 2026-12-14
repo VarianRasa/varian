@@ -8833,11 +8833,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           ref.read(activeToolProvider.notifier).setTool(CanvasTool.brush);
         }
       } else if (prev == WorkspaceStudioMode.drawing &&
-          next == WorkspaceStudioMode.canvas) {
+          next != WorkspaceStudioMode.drawing) {
         final currentTool = ref.read(activeToolProvider);
-        if (currentTool == CanvasTool.pen ||
+        if (currentTool == CanvasTool.brush ||
+            currentTool == CanvasTool.pen ||
             currentTool == CanvasTool.highlight ||
-            currentTool == CanvasTool.eraser) {
+            currentTool == CanvasTool.eraser ||
+            currentTool == CanvasTool.drawingPaper ||
+            currentTool == CanvasTool.sketchCard ||
+            currentTool == CanvasTool.annotate) {
           ref.read(activeToolProvider.notifier).setTool(CanvasTool.select);
         }
       }
