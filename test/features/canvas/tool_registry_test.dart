@@ -60,32 +60,43 @@ void main() {
       }
     });
 
-    test(
-      'scopes studioToolsFor and searchForStudio to each studio category',
-      () {
-        final drawingTools = CanvasToolRegistry.studioToolsFor(
-          WorkspaceStudioMode.drawing,
-        ).map((d) => d.tool).toSet();
-        expect(drawingTools, containsAll([CanvasTool.pen, CanvasTool.brush]));
-        expect(drawingTools, isNot(contains(CanvasTool.tableGrid)));
-        expect(drawingTools, isNot(contains(CanvasTool.mermaid)));
+    test('scopes studioToolsFor and searchForStudio to each studio category', () {
+      final drawingTools = CanvasToolRegistry.studioToolsFor(
+        WorkspaceStudioMode.drawing,
+      ).map((d) => d.tool).toSet();
+      expect(
+        drawingTools,
+        containsAll([CanvasTool.pen, CanvasTool.brush, CanvasTool.laser]),
+      );
+      expect(drawingTools, isNot(contains(CanvasTool.tableGrid)));
+      expect(drawingTools, isNot(contains(CanvasTool.mermaid)));
 
-        final canvasSearchBrush = CanvasToolRegistry.searchForStudio(
-          'brush',
-          studioMode: WorkspaceStudioMode.canvas,
-        );
-        expect(
-          canvasSearchBrush.any((d) => d.tool == CanvasTool.brush),
-          isFalse,
-        );
+      final drawingSearchLaser = CanvasToolRegistry.searchForStudio(
+        'laser',
+        studioMode: WorkspaceStudioMode.drawing,
+      );
+      expect(drawingSearchLaser.any((d) => d.tool == CanvasTool.laser), isTrue);
 
-        final drawingSearchBrush = CanvasToolRegistry.searchForStudio(
-          'brush',
-          studioMode: WorkspaceStudioMode.drawing,
-        );
-        expect(drawingSearchBrush.first.tool, CanvasTool.brush);
-      },
-    );
+      // Every CanvasTool must be reachable in at least one studio's Tools & Search
+      // so no tool is stranded exclusively in the global command search.
+      final allStudioTools = {
+        for (final mode in WorkspaceStudioMode.values)
+          for (final d in CanvasToolRegistry.studioToolsFor(mode)) d.tool,
+      };
+      expect(allStudioTools, equals(CanvasTool.values.toSet()));
+
+      final canvasSearchBrush = CanvasToolRegistry.searchForStudio(
+        'brush',
+        studioMode: WorkspaceStudioMode.canvas,
+      );
+      expect(canvasSearchBrush.any((d) => d.tool == CanvasTool.brush), isFalse);
+
+      final drawingSearchBrush = CanvasToolRegistry.searchForStudio(
+        'brush',
+        studioMode: WorkspaceStudioMode.drawing,
+      );
+      expect(drawingSearchBrush.first.tool, CanvasTool.brush);
+    });
 
     test('ranks exact and prefix matches above keyword and substring hits', () {
       final exactResults = CanvasToolRegistry.search('text');

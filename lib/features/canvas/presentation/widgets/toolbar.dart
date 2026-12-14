@@ -1837,6 +1837,10 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                                                         CanvasTool.rectangle &&
                                                     _legacyShapeTools.contains(
                                                       activeTool,
+                                                    ) &&
+                                                    !modeItems.any(
+                                                      (m) =>
+                                                          m.tool == activeTool,
                                                     )),
                                             tokens: tokens,
                                           ),

@@ -306,7 +306,7 @@ void main() {
         findsNothing,
       );
 
-      // Open Tools & Search in Drawing Studio: shows only Drawing tools, not Mermaid.
+      // Open Tools & Search in Drawing Studio: shows Drawing tools including Laser, not Mermaid.
       await tester.tap(
         find.byKey(const ValueKey('canvas-toolbar-launcher-button')),
       );
@@ -317,8 +317,23 @@ void main() {
         findsOneWidget,
       );
       expect(
+        find.byKey(const ValueKey('tool-launcher-item-laser')),
+        findsOneWidget,
+      );
+      expect(
         find.byKey(const ValueKey('tool-launcher-item-mermaid')),
         findsNothing,
+      );
+
+      // Pin Laser Pointer in Drawing Studio -> appears on Drawing toolbar.
+      final pinLaser = find.byKey(const ValueKey('tool-pin-laser'));
+      await tester.ensureVisible(pinLaser);
+      await tester.pumpAndSettle();
+      await tester.tap(pinLaser);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('canvas-toolbar-tool-laser')),
+        findsOneWidget,
       );
 
       // Pin Drawing Paper in Drawing Studio -> appears on Drawing toolbar only.

@@ -205,86 +205,89 @@ class _CanvasToolLauncherPopoverState
         Flexible(
           child: filteredTools.isEmpty
               ? _EmptySearchState(query: _query.trim(), onClear: _clearSearch)
-              : ListView(
-                  shrinkWrap: true,
-                  children: [
-                    if (!isSearching && pinnedDescriptors.isNotEmpty) ...[
-                      _SectionHeader(
-                        title: 'PINNED',
-                        trailing: UiButton(
-                          variant: UiButtonVariant.ghost,
-                          size: UiButtonSize.sm,
-                          onPressed: () => ref
-                              .read(pinnedToolsProvider.notifier)
-                              .resetDefaults(activeStudioMode),
-                          child: const Text('Reset'),
+              : SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (!isSearching && pinnedDescriptors.isNotEmpty) ...[
+                        _SectionHeader(
+                          title: 'PINNED',
+                          trailing: UiButton(
+                            variant: UiButtonVariant.ghost,
+                            size: UiButtonSize.sm,
+                            onPressed: () => ref
+                                .read(pinnedToolsProvider.notifier)
+                                .resetDefaults(activeStudioMode),
+                            child: const Text('Reset'),
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: AppSpacing.xs),
-                      Wrap(
-                        spacing: AppSpacing.xs,
-                        runSpacing: AppSpacing.xs,
-                        children: [
-                          for (final descriptor in pinnedDescriptors)
-                            _PinnedToolChip(
-                              descriptor: descriptor,
-                              isActive: activeTool == descriptor.tool,
-                              onSelect: () => _selectTool(descriptor.tool),
-                              onUnpin: () => ref
-                                  .read(pinnedToolsProvider.notifier)
-                                  .unpin(descriptor.tool, activeStudioMode),
-                            ),
-                        ],
-                      ),
-                      SizedBox(
-                        height: widget.embeddedInFloatingDock
-                            ? AppSpacing.md
-                            : AppSpacing.lg,
-                      ),
-                    ],
-                    for (final entry in groupedByCategory.entries) ...[
-                      _SectionHeader(
-                        title: categoryTitles[entry.key]!.toUpperCase(),
-                      ),
-                      const SizedBox(height: AppSpacing.xs),
-                      if (widget.embeddedInFloatingDock && !isSearching)
+                        const SizedBox(height: AppSpacing.xs),
                         Wrap(
                           spacing: AppSpacing.xs,
                           runSpacing: AppSpacing.xs,
                           children: [
-                            for (final descriptor in entry.value)
-                              _CompactLauncherToolChip(
+                            for (final descriptor in pinnedDescriptors)
+                              _PinnedToolChip(
                                 descriptor: descriptor,
                                 isActive: activeTool == descriptor.tool,
-                                isPinned: pinnedSet.contains(descriptor.tool),
                                 onSelect: () => _selectTool(descriptor.tool),
-                                onTogglePin: () => ref
+                                onUnpin: () => ref
                                     .read(pinnedToolsProvider.notifier)
-                                    .togglePin(
-                                      descriptor.tool,
-                                      activeStudioMode,
-                                    ),
+                                    .unpin(descriptor.tool, activeStudioMode),
                               ),
                           ],
-                        )
-                      else
-                        for (final descriptor in entry.value)
-                          _ToolCatalogRow(
-                            descriptor: descriptor,
-                            isActive: activeTool == descriptor.tool,
-                            isPinned: pinnedSet.contains(descriptor.tool),
-                            onSelect: () => _selectTool(descriptor.tool),
-                            onTogglePin: () => ref
-                                .read(pinnedToolsProvider.notifier)
-                                .togglePin(descriptor.tool, activeStudioMode),
-                          ),
-                      SizedBox(
-                        height: widget.embeddedInFloatingDock
-                            ? AppSpacing.xs
-                            : AppSpacing.md,
-                      ),
+                        ),
+                        SizedBox(
+                          height: widget.embeddedInFloatingDock
+                              ? AppSpacing.md
+                              : AppSpacing.lg,
+                        ),
+                      ],
+                      for (final entry in groupedByCategory.entries) ...[
+                        _SectionHeader(
+                          title: categoryTitles[entry.key]!.toUpperCase(),
+                        ),
+                        const SizedBox(height: AppSpacing.xs),
+                        if (widget.embeddedInFloatingDock && !isSearching)
+                          Wrap(
+                            spacing: AppSpacing.xs,
+                            runSpacing: AppSpacing.xs,
+                            children: [
+                              for (final descriptor in entry.value)
+                                _CompactLauncherToolChip(
+                                  descriptor: descriptor,
+                                  isActive: activeTool == descriptor.tool,
+                                  isPinned: pinnedSet.contains(descriptor.tool),
+                                  onSelect: () => _selectTool(descriptor.tool),
+                                  onTogglePin: () => ref
+                                      .read(pinnedToolsProvider.notifier)
+                                      .togglePin(
+                                        descriptor.tool,
+                                        activeStudioMode,
+                                      ),
+                                ),
+                            ],
+                          )
+                        else
+                          for (final descriptor in entry.value)
+                            _ToolCatalogRow(
+                              descriptor: descriptor,
+                              isActive: activeTool == descriptor.tool,
+                              isPinned: pinnedSet.contains(descriptor.tool),
+                              onSelect: () => _selectTool(descriptor.tool),
+                              onTogglePin: () => ref
+                                  .read(pinnedToolsProvider.notifier)
+                                  .togglePin(descriptor.tool, activeStudioMode),
+                            ),
+                        SizedBox(
+                          height: widget.embeddedInFloatingDock
+                              ? AppSpacing.xs
+                              : AppSpacing.md,
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
         ),
       ],
