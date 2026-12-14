@@ -1146,7 +1146,8 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
         ),
         const SizedBox(height: AppSpacing.md),
         Text(
-          'Page-load, scroll, and mouse-move timeline triggers are not supported.',
+          'Supports tap, hover, press, drag, page load, and scroll-into-view '
+          'triggers; exported to web CSS & JS motion.',
           style: TextStyle(
             color: tokens.textMuted,
             fontSize: AppTypography.metadataSize,
@@ -1518,6 +1519,8 @@ String _prototypeTriggerLabel(PrototypeTrigger trigger) => switch (trigger) {
   PrototypeTrigger.hover => 'Hover',
   PrototypeTrigger.press => 'Press',
   PrototypeTrigger.drag => 'Drag',
+  PrototypeTrigger.pageLoad => 'Page load',
+  PrototypeTrigger.scrollIntoView => 'Scroll into view',
 };
 
 IconData _prototypeTriggerIcon(PrototypeTrigger trigger) => switch (trigger) {
@@ -1525,6 +1528,8 @@ IconData _prototypeTriggerIcon(PrototypeTrigger trigger) => switch (trigger) {
   PrototypeTrigger.hover => LucideIcons.pointer,
   PrototypeTrigger.press => LucideIcons.hand,
   PrototypeTrigger.drag => LucideIcons.moveHorizontal,
+  PrototypeTrigger.pageLoad => LucideIcons.globe,
+  PrototypeTrigger.scrollIntoView => LucideIcons.eye,
 };
 
 String _prototypeActionLabel(PrototypeAction action) => switch (action) {

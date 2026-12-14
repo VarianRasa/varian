@@ -20,10 +20,12 @@ import '../../../assets/presentation/asset_library_catalog_panel.dart';
 import '../../../assets/state/asset_library_provider.dart';
 import '../../../canvas/domain/canvas_navigation.dart';
 import '../../../canvas/domain/dev_framework_codegen.dart';
+import '../../../canvas/domain/motion_timeline_engine.dart';
 import '../../../canvas/domain/page_audit.dart';
 import '../../../canvas/state/design_token_provider.dart';
 import '../../../canvas/state/document_assets_provider.dart';
 import '../../../canvas/state/document_nodes_provider.dart';
+import '../../../canvas/state/motion_timeline_provider.dart';
 import '../../../canvas/state/open_document_tabs_provider.dart';
 import '../../../canvas/state/selection_provider.dart';
 import '../../../canvas/state/stacki_preview_provider.dart';
@@ -1899,9 +1901,8 @@ class _AtelierAssetsPanelState extends ConsumerState<AtelierAssetsPanel> {
 /// existing `PrototypeInteractionEditorDialog` through the surface
 /// (mediated, gated); this panel never writes nodes itself.
 ///
-/// Honest scope header: only tap/hover/press/drag triggers exist —
-/// no GSAP-grade page-load/scroll/mouse-move/custom-event/modal/
-/// popover triggers are claimed.
+/// Honest scope header: supports tap, hover, press, drag, pageLoad,
+/// and scrollIntoView triggers exported to web CSS & JS motion.
 class AtelierInteractionsPanel extends ConsumerWidget {
   /// True when mutations are blocked (inspect || collaboration).
   final bool readOnly;
@@ -1962,9 +1963,9 @@ class AtelierInteractionsPanel extends ConsumerWidget {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
           child: Text(
-            'Triggers: tap, hover, press and drag. Actions: navigate, '
-            'overlay, set state, open URL and back. Page-load, scroll '
-            'and mouse-move animation triggers are not supported.',
+            'Triggers: tap, hover, press, drag, page load, and scroll into view. '
+            'Actions: navigate, overlay, set state, open URL, and back — '
+            'exported to web CSS & JS motion.',
             style: TextStyle(
               color: tokens.textMuted,
               fontSize: AppTypography.metadataSize,
@@ -2040,6 +2041,10 @@ class AtelierCodeAttributesPanel extends ConsumerStatefulWidget {
   /// computed from [documentNodesProvider] filtered by [activePageId]).
   final List<CanvasNode>? activePageNodes;
 
+  /// Optional override for motion timeline tracks (when omitted, watched from
+  /// [motionTimelineProvider]).
+  final Map<String, NodeMotionTrack>? motionTracks;
+
   /// Active page ID used to filter [documentNodesProvider] when
   /// [activePageNodes] is omitted.
   final String? activePageId;
@@ -2071,6 +2076,7 @@ class AtelierCodeAttributesPanel extends ConsumerStatefulWidget {
     required this.onOpenStyleSettings,
     this.onImportHtmlCss,
     this.activePageNodes,
+    this.motionTracks,
     this.activePageId,
     this.pageTitle,
     this.excludePageFromSearch = false,
@@ -2112,12 +2118,15 @@ class _AtelierCodeAttributesPanelState
     final tokens = context.appTokens;
     final nodes = ref.watch(documentNodesProvider);
     final tokenSet = ref.watch(designTokenSetProvider);
+    final motionTracks =
+        widget.motionTracks ?? ref.watch(motionTimelineProvider).tracks;
     final pageNodes =
         widget.activePageNodes ??
         CanvasNavigationMath.nodesForPage(nodes, widget.activePageId);
     final generatedHtmlCss = DevFrameworkCodegen.generateAtelierPageHtmlCss(
       nodes: pageNodes,
       tokenSet: tokenSet,
+      motionTracks: motionTracks,
       pageTitle: (widget.pageTitle?.trim().isNotEmpty ?? false)
           ? widget.pageTitle!.trim()
           : 'Atelier Page',

@@ -1,4 +1,4 @@
-enum PrototypeTrigger { tap, hover, press, drag }
+enum PrototypeTrigger { tap, hover, press, drag, pageLoad, scrollIntoView }
 
 enum PrototypeAction { navigate, overlay, setState, openUrl, back }
 

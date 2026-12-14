@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -8,8 +9,10 @@ import '../../../domain/models/component_payload.dart';
 import '../../../domain/models/design_tokens.dart';
 import '../../../domain/models/node.dart';
 import '../../../domain/models/node_payload.dart';
+import '../../../domain/models/prototype_interaction.dart';
 import '../../../domain/models/stacki_style.dart';
 import '../state/workspace_studio_provider.dart';
+import 'motion_timeline_engine.dart';
 
 /// UI blueprints users can materialize directly onto the Canvas in [WorkspaceStudioMode.dev].
 enum DevUiBlueprint {
@@ -822,6 +825,7 @@ struct ${componentName}View: View {
     'id',
     'hidden',
     'data-nosnippet',
+    'data-atelier-ix-id',
   };
 
   static final RegExp _htmlIdPattern = RegExp(r'^[A-Za-z][A-Za-z0-9_-]*$');
@@ -880,10 +884,11 @@ struct ${componentName}View: View {
   }
 
   /// Generates a complete, sanitized responsive HTML5 + CSS document from
-  /// [nodes] and [tokenSet].
+  /// [nodes], [tokenSet], and optional [motionTracks].
   static String generateAtelierPageHtmlCss({
     required List<CanvasNode> nodes,
     DesignTokenSet tokenSet = const DesignTokenSet(),
+    Map<String, NodeMotionTrack> motionTracks = const {},
     String pageTitle = 'Atelier Page',
     bool excludePageFromSearch = false,
     String metaDescription = '',
@@ -906,7 +911,15 @@ struct ${componentName}View: View {
       }
     }
 
-    final renderedNodes = <({CanvasNode node, String selector})>[];
+    final renderedNodes =
+        <
+          ({
+            CanvasNode node,
+            String selector,
+            String generatedClass,
+            String htmlId,
+          })
+        >[];
     final visited = <String>{};
     final bodyBuffer = StringBuffer();
 
@@ -931,15 +944,29 @@ struct ${componentName}View: View {
         visited.add(singleBodyRoot.id);
       } else {
         visited.add(singleBodyRoot.id);
-        final selector = _resolveRuleSelector(
-          singleBodyRoot,
-          generatedClassById[singleBodyRoot.id]!,
+        final generatedClass = generatedClassById[singleBodyRoot.id]!;
+        final selector = _resolveRuleSelector(singleBodyRoot, generatedClass);
+        final resolvedHtmlId = _resolveElementHtmlId(singleBodyRoot);
+        final activeIx = _exportableInteractions(singleBodyRoot);
+        final hasMotion = _hasExportableMotionTrack(
+          singleBodyRoot.id,
+          motionTracks,
         );
-        renderedNodes.add((node: singleBodyRoot, selector: selector));
+        final participates = activeIx.isNotEmpty || hasMotion;
+        renderedNodes.add((
+          node: singleBodyRoot,
+          selector: selector,
+          generatedClass: generatedClass,
+          htmlId: resolvedHtmlId,
+        ));
         final attrStr = _buildElementAttributes(
           singleBodyRoot,
           tag: 'body',
-          generatedClass: generatedClassById[singleBodyRoot.id]!,
+          generatedClass: generatedClass,
+          extraClasses: [
+            if (hasMotion && activeIx.isEmpty) 'atelier-motion-$generatedClass',
+          ],
+          atelierIxId: participates ? generatedClass : null,
         );
         bodyOpenTag = attrStr.isEmpty ? '<body>' : '<body $attrStr>';
         final bodyChildren = childrenByParent[singleBodyRoot.id] ?? const [];
@@ -954,6 +981,7 @@ struct ${componentName}View: View {
             renderedNodes: renderedNodes,
             out: bodyBuffer,
             tokenSet: tokenSet,
+            motionTracks: motionTracks,
           );
         }
       }
@@ -969,6 +997,7 @@ struct ${componentName}View: View {
           renderedNodes: renderedNodes,
           out: bodyBuffer,
           tokenSet: tokenSet,
+          motionTracks: motionTracks,
         );
       }
     }
@@ -976,6 +1005,11 @@ struct ${componentName}View: View {
     final cssText = _buildStylesheetCss(
       renderedNodes: renderedNodes,
       tokenSet: tokenSet,
+      motionTracks: motionTracks,
+    );
+    final interactionRuntimeMarkup = _buildInteractionRuntimeMarkup(
+      renderedNodes: renderedNodes,
+      motionTracks: motionTracks,
     );
 
     final safeTitle = _escapeHtml(
@@ -999,12 +1033,7 @@ struct ${componentName}View: View {
     }
     final trimmedSchema = schemaJsonLd.trim();
     if (trimmedSchema.isNotEmpty) {
-      final safeSchema = trimmedSchema
-          .replaceAll('</', r'<\/')
-          .replaceAll('<!--', r'\u003c!--')
-          .replaceAll('-->', r'--\u003e')
-          .replaceAll('\u2028', r'\u2028')
-          .replaceAll('\u2029', r'\u2029');
+      final safeSchema = _escapeJsonForScriptTag(trimmedSchema);
       headBuffer
         ..writeln('  <script type="application/ld+json">')
         ..writeln(safeSchema)
@@ -1030,6 +1059,9 @@ struct ${componentName}View: View {
       ..writeln('</head>')
       ..writeln(bodyOpenTag)
       ..write(bodyBuffer.toString());
+    if (interactionRuntimeMarkup.isNotEmpty) {
+      htmlBuffer.writeln(interactionRuntimeMarkup);
+    }
     if (trimmedFooterCode.isNotEmpty) {
       htmlBuffer.writeln(trimmedFooterCode);
     }
@@ -1124,9 +1156,13 @@ struct ${componentName}View: View {
     required Map<String, String> generatedClassById,
     required Set<String> usedClasses,
     required Set<String> visited,
-    required List<({CanvasNode node, String selector})> renderedNodes,
+    required List<
+      ({CanvasNode node, String selector, String generatedClass, String htmlId})
+    >
+    renderedNodes,
     required StringBuffer out,
     required DesignTokenSet tokenSet,
+    required Map<String, NodeMotionTrack> motionTracks,
     Set<String> activeComponentKeys = const {},
   }) {
     if (!visited.add(node.id)) return;
@@ -1152,14 +1188,30 @@ struct ${componentName}View: View {
         generatedClassById[node.id] ??
         _nextGeneratedClass(node.id, usedClasses);
     final selector = _resolveRuleSelector(node, generatedClass);
-    renderedNodes.add((node: node, selector: selector));
+    final resolvedHtmlId = _resolveElementHtmlId(
+      node,
+      resolvedIdOverride: resolvedCompId,
+    );
+    final activeIx = _exportableInteractions(node);
+    final hasMotion = _hasExportableMotionTrack(node.id, motionTracks);
+    final participates = activeIx.isNotEmpty || hasMotion;
+    renderedNodes.add((
+      node: node,
+      selector: selector,
+      generatedClass: generatedClass,
+      htmlId: resolvedHtmlId,
+    ));
 
     final attrStr = _buildElementAttributes(
       node,
       tag: tag,
       generatedClass: generatedClass,
-      extraClasses: [?variantClass],
+      extraClasses: [
+        ?variantClass,
+        if (hasMotion && activeIx.isEmpty) 'atelier-motion-$generatedClass',
+      ],
       resolvedIdOverride: resolvedCompId,
+      atelierIxId: participates ? generatedClass : null,
     );
     final pad = ' ' * indent;
     final openTag = attrStr.isEmpty ? '<$tag>' : '<$tag $attrStr>';
@@ -1250,6 +1302,7 @@ struct ${componentName}View: View {
             renderedNodes: renderedNodes,
             out: out,
             tokenSet: tokenSet,
+            motionTracks: motionTracks,
             activeComponentKeys: nextActiveKeys,
           );
         }
@@ -1290,23 +1343,19 @@ struct ${componentName}View: View {
         renderedNodes: renderedNodes,
         out: out,
         tokenSet: tokenSet,
+        motionTracks: motionTracks,
         activeComponentKeys: activeComponentKeys,
       );
     }
     out.writeln('$pad</$tag>');
   }
 
-  static String _buildElementAttributes(
+  static String _resolveElementHtmlId(
     CanvasNode node, {
-    required String tag,
-    required String generatedClass,
-    List<String> extraClasses = const [],
     String? resolvedIdOverride,
   }) {
     final style = node.payload.effectiveStackiStyle;
     final attrs = style.settingsAttributes;
-    final parts = <String>[];
-
     final selector = style.selectorCss?.trim();
     final isCompoundSelector =
         selector != null && _compoundSelectorPattern.hasMatch(selector);
@@ -1330,6 +1379,29 @@ struct ${componentName}View: View {
         resolvedId = _sanitizeHtmlId(idMatch.group(1)!);
       }
     }
+    return resolvedId;
+  }
+
+  static String _buildElementAttributes(
+    CanvasNode node, {
+    required String tag,
+    required String generatedClass,
+    List<String> extraClasses = const [],
+    String? resolvedIdOverride,
+    String? atelierIxId,
+  }) {
+    final style = node.payload.effectiveStackiStyle;
+    final attrs = style.settingsAttributes;
+    final parts = <String>[];
+
+    final selector = style.selectorCss?.trim();
+    final isCompoundSelector =
+        selector != null && _compoundSelectorPattern.hasMatch(selector);
+
+    final resolvedId = _resolveElementHtmlId(
+      node,
+      resolvedIdOverride: resolvedIdOverride,
+    );
     if (resolvedId.isNotEmpty) {
       parts.add('id="${_escapeAttr(resolvedId)}"');
     }
@@ -1409,6 +1481,9 @@ struct ${componentName}View: View {
     if (!node.visible && attrs.keepInHtml) {
       parts.add('hidden');
     }
+    if (atelierIxId != null && atelierIxId.isNotEmpty) {
+      parts.add('data-atelier-ix-id="${_escapeAttr(atelierIxId)}"');
+    }
 
     final seenAttrs = <String>{...emittedAttrs};
     for (final entry in attrs.attributes) {
@@ -1472,8 +1547,12 @@ struct ${componentName}View: View {
   }
 
   static String _buildStylesheetCss({
-    required List<({CanvasNode node, String selector})> renderedNodes,
+    required List<
+      ({CanvasNode node, String selector, String generatedClass, String htmlId})
+    >
+    renderedNodes,
     required DesignTokenSet tokenSet,
+    required Map<String, NodeMotionTrack> motionTracks,
   }) {
     final blocks = <String>[];
 
@@ -1649,7 +1728,570 @@ struct ${componentName}View: View {
       }
     }
 
+    // 4. Motion @keyframes & interaction utility rules
+    _appendMotionAndInteractionCss(
+      blocks: blocks,
+      renderedNodes: renderedNodes,
+      motionTracks: motionTracks,
+    );
+
     return blocks.join('\n\n');
+  }
+
+  static List<PrototypeInteraction> _exportableInteractions(CanvasNode node) {
+    final result = <PrototypeInteraction>[];
+    for (final raw in node.prototypeInteractions) {
+      final ix = raw.normalized();
+      if (!ix.enabled || !ix.isValid) continue;
+      if (ix.action == PrototypeAction.openUrl) {
+        final safeUrl = _sanitizeSafeUrl(ix.url);
+        if (safeUrl == null) continue;
+        result.add(ix.copyWith(url: safeUrl));
+      } else if (ix.action == PrototypeAction.navigate) {
+        final target = ix.targetFrameId?.trim() ?? '';
+        final compact = target.replaceAll(RegExp(r'\s+'), '').toLowerCase();
+        if (compact.startsWith('javascript:') ||
+            compact.startsWith('vbscript:') ||
+            compact.startsWith('data:')) {
+          continue;
+        }
+        result.add(ix);
+      } else {
+        result.add(ix);
+      }
+    }
+    return result;
+  }
+
+  static bool _hasExportableMotionTrack(
+    String nodeId,
+    Map<String, NodeMotionTrack> motionTracks,
+  ) {
+    final track = motionTracks[nodeId];
+    return track != null && track.keyframes.length >= 2;
+  }
+
+  static String _cssEasing(MotionEasing easing) => switch (easing) {
+    MotionEasing.linear => 'linear',
+    MotionEasing.easeInOut => 'cubic-bezier(0.65, 0, 0.35, 1)',
+    MotionEasing.easeOut => 'cubic-bezier(0.33, 1, 0.68, 1)',
+    MotionEasing.spring => 'cubic-bezier(0.34, 1.56, 0.64, 1)',
+  };
+
+  static String _fmtCssNum(double value, {int decimals = 3}) {
+    if (!value.isFinite) return '0';
+    final fixed = double.parse(value.toStringAsFixed(decimals));
+    if (fixed == 0) return '0';
+    if ((fixed - fixed.roundToDouble()).abs() < 1e-6) {
+      return fixed.round().toString();
+    }
+    var s = fixed.toString();
+    if (s.contains('.')) {
+      s = s.replaceFirst(RegExp(r'0+$'), '').replaceFirst(RegExp(r'\.$'), '');
+    }
+    return s;
+  }
+
+  static void _appendMotionAndInteractionCss({
+    required List<String> blocks,
+    required List<
+      ({CanvasNode node, String selector, String generatedClass, String htmlId})
+    >
+    renderedNodes,
+    required Map<String, NodeMotionTrack> motionTracks,
+  }) {
+    var hasAnyMotionOrIx = false;
+    for (final item in renderedNodes) {
+      if (_exportableInteractions(item.node).isNotEmpty ||
+          _hasExportableMotionTrack(item.node.id, motionTracks)) {
+        hasAnyMotionOrIx = true;
+        break;
+      }
+    }
+    if (!hasAnyMotionOrIx) return;
+
+    blocks.add('''
+.atelier-ix-hidden {
+  display: none !important;
+  opacity: 0;
+}
+
+.atelier-ix-open {
+  display: block !important;
+  opacity: 1;
+}
+
+.atelier-ix-active {
+  will-change: transform, opacity;
+}
+
+@keyframes atelier-tx-dissolve {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes atelier-tx-slideLeft {
+  from { opacity: 0; transform: translateX(32px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes atelier-tx-slideRight {
+  from { opacity: 0; transform: translateX(-32px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes atelier-tx-slideUp {
+  from { opacity: 0; transform: translateY(32px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes atelier-tx-slideDown {
+  from { opacity: 0; transform: translateY(-32px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes atelier-tx-smartAnimate {
+  from { opacity: 0.85; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes atelier-tx-push {
+  from { opacity: 0.9; transform: translateX(48px); }
+  to { opacity: 1; transform: translateX(0); }
+}
+
+.atelier-ix-active.atelier-tx-dissolve {
+  animation: atelier-tx-dissolve var(--atelier-ix-duration, 300ms) ease both;
+}
+
+.atelier-ix-active.atelier-tx-slideLeft {
+  animation: atelier-tx-slideLeft var(--atelier-ix-duration, 300ms) ease-out both;
+}
+
+.atelier-ix-active.atelier-tx-slideRight {
+  animation: atelier-tx-slideRight var(--atelier-ix-duration, 300ms) ease-out both;
+}
+
+.atelier-ix-active.atelier-tx-slideUp {
+  animation: atelier-tx-slideUp var(--atelier-ix-duration, 300ms) ease-out both;
+}
+
+.atelier-ix-active.atelier-tx-slideDown {
+  animation: atelier-tx-slideDown var(--atelier-ix-duration, 300ms) ease-out both;
+}
+
+.atelier-ix-active.atelier-tx-smartAnimate {
+  animation: atelier-tx-smartAnimate var(--atelier-ix-duration, 300ms) cubic-bezier(0.33, 1, 0.68, 1) both;
+}
+
+.atelier-ix-active.atelier-tx-push {
+  animation: atelier-tx-push var(--atelier-ix-duration, 300ms) ease-out both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-atelier-ix-id] {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}''');
+
+    for (final item in renderedNodes) {
+      final activeIx = _exportableInteractions(item.node);
+      final triggers = {for (final ix in activeIx) ix.trigger};
+      final safeId = item.generatedClass;
+      if (triggers.contains(PrototypeTrigger.tap)) {
+        blocks.add('[data-atelier-ix-id="$safeId"] {\n  cursor: pointer;\n}');
+      }
+      final track = motionTracks[item.node.id];
+      if (track == null || track.keyframes.length < 2) continue;
+
+      final sorted = [...track.keyframes]
+        ..sort((a, b) => a.timeSeconds.compareTo(b.timeSeconds));
+      final minT = sorted.first.timeSeconds;
+      final maxT = sorted.last.timeSeconds;
+      final span = (maxT - minT) > 1e-6 ? (maxT - minT) : 1.0;
+      final durationSec = math.max(0.1, span);
+      final durationStr = _fmtCssNum(durationSec);
+      final defaultEasing = _cssEasing(sorted.last.easing);
+
+      final kfStops = <String>[];
+      for (var i = 0; i < sorted.length; i++) {
+        final kf = sorted[i];
+        final pct = (maxT - minT) > 1e-6
+            ? ((kf.timeSeconds - minT) / span * 100.0).clamp(0.0, 100.0)
+            : (i / (sorted.length - 1) * 100.0);
+        final pctStr = _fmtCssNum(pct, decimals: 1);
+        final tx = _fmtCssNum(kf.dx, decimals: 2);
+        final ty = _fmtCssNum(kf.dy, decimals: 2);
+        final sc = _fmtCssNum(kf.scale.clamp(0.05, 6.0));
+        final rot = _fmtCssNum(kf.rotationDeg, decimals: 2);
+        final op = _fmtCssNum(kf.opacity.clamp(0.0, 1.0));
+        final stopLines = <String>[
+          '    transform: translate(${tx}px, ${ty}px) scale($sc) rotate(${rot}deg);',
+          '    opacity: $op;',
+          if (i < sorted.length - 1)
+            '    animation-timing-function: ${_cssEasing(sorted[i + 1].easing)};',
+        ];
+        kfStops.add('  $pctStr% {\n${stopLines.join('\n')}\n  }');
+      }
+
+      final kfName = 'atelier-kf-$safeId';
+      blocks.add('@keyframes $kfName {\n${kfStops.join('\n')}\n}');
+
+      if (activeIx.isEmpty) {
+        blocks.add(
+          '.atelier-motion-$safeId {\n  animation: $kfName ${durationStr}s $defaultEasing both;\n}',
+        );
+      } else {
+        if (triggers.contains(PrototypeTrigger.hover)) {
+          blocks.add(
+            '[data-atelier-ix-id="$safeId"]:hover,\n'
+            '[data-atelier-ix-id="$safeId"].atelier-ix-hover {\n'
+            '  animation: $kfName ${durationStr}s $defaultEasing both;\n}',
+          );
+        }
+        if (triggers.contains(PrototypeTrigger.press)) {
+          blocks.add(
+            '[data-atelier-ix-id="$safeId"]:active,\n'
+            '[data-atelier-ix-id="$safeId"].atelier-ix-press {\n'
+            '  animation: $kfName ${durationStr}s $defaultEasing both;\n}',
+          );
+        }
+        if (triggers.any(
+          (t) =>
+              t == PrototypeTrigger.pageLoad ||
+              t == PrototypeTrigger.scrollIntoView ||
+              t == PrototypeTrigger.tap ||
+              t == PrototypeTrigger.drag,
+        )) {
+          blocks.add(
+            '[data-atelier-ix-id="$safeId"].atelier-ix-active {\n'
+            '  animation: $kfName ${durationStr}s $defaultEasing both;\n}',
+          );
+        }
+      }
+    }
+  }
+
+  static String _escapeJsonForScriptTag(String json) => json
+      .replaceAll('</', r'<\/')
+      .replaceAll('<!--', r'\u003c!--')
+      .replaceAll('-->', r'--\u003e')
+      .replaceAll('\u2028', r'\u2028')
+      .replaceAll('\u2029', r'\u2029');
+
+  static String _buildInteractionRuntimeMarkup({
+    required List<
+      ({CanvasNode node, String selector, String generatedClass, String htmlId})
+    >
+    renderedNodes,
+    required Map<String, NodeMotionTrack> motionTracks,
+  }) {
+    final nodeLookup = <String, ({String htmlId, String generatedClass})>{
+      for (final item in renderedNodes)
+        item.node.id: (
+          htmlId: item.htmlId,
+          generatedClass: item.generatedClass,
+        ),
+    };
+
+    String? resolveTargetSelector(String? targetId) {
+      if (targetId == null || targetId.trim().isEmpty) return null;
+      final clean = targetId.trim();
+      final target = nodeLookup[clean];
+      if (target != null) {
+        if (target.htmlId.isNotEmpty) return '#${target.htmlId}';
+        return '.${target.generatedClass}';
+      }
+      final asHtmlId = _sanitizeHtmlId(
+        clean.startsWith('#') ? clean.substring(1) : clean,
+      );
+      if (asHtmlId.isNotEmpty) return '#$asHtmlId';
+      return null;
+    }
+
+    final nodesConfig = <String, Map<String, dynamic>>{};
+    for (final item in renderedNodes) {
+      final activeIx = _exportableInteractions(item.node);
+      final hasTrack = _hasExportableMotionTrack(item.node.id, motionTracks);
+      if (activeIx.isEmpty && !hasTrack) continue;
+
+      nodesConfig[item.generatedClass] = {
+        'interactions': [
+          for (final ix in activeIx)
+            {
+              'id': ix.id,
+              'trigger': ix.trigger.name,
+              'action': ix.action.name,
+              if (ix.targetFrameId != null) 'targetFrameId': ix.targetFrameId,
+              if (ix.targetNodeId != null) 'targetNodeId': ix.targetNodeId,
+              if (ix.action == PrototypeAction.navigate &&
+                  resolveTargetSelector(ix.targetFrameId) != null)
+                'targetSelector': resolveTargetSelector(ix.targetFrameId),
+              if (ix.action == PrototypeAction.overlay &&
+                  resolveTargetSelector(ix.targetNodeId) != null)
+                'targetSelector': resolveTargetSelector(ix.targetNodeId),
+              if (ix.stateId != null) 'stateId': ix.stateId,
+              if (ix.url != null) 'url': ix.url,
+              'transition': ix.transition.name,
+              'durationMs': ix.durationMs,
+            },
+        ],
+        'hasTrack': hasTrack,
+      };
+    }
+
+    if (nodesConfig.isEmpty) return '';
+
+    final safeJson = _escapeJsonForScriptTag(
+      jsonEncode({'nodes': nodesConfig}),
+    );
+
+    return '''  <script type="application/json" id="atelier-ix-data">
+$safeJson
+  </script>
+  <script>
+(function () {
+  var dataEl = document.getElementById('atelier-ix-data');
+  if (!dataEl) return;
+  var config;
+  try {
+    config = JSON.parse(dataEl.textContent || '{}');
+  } catch (_) {
+    return;
+  }
+  var nodesMap = config && config.nodes;
+  if (!nodesMap || typeof nodesMap !== 'object') return;
+
+  var ALLOWED_TX = {
+    dissolve: true,
+    slideLeft: true,
+    slideRight: true,
+    slideUp: true,
+    slideDown: true,
+    smartAnimate: true,
+    push: true
+  };
+
+  function isSafeUrl(raw) {
+    if (typeof raw !== 'string') return false;
+    var s = raw.trim();
+    if (!s) return false;
+    if (s.charAt(0) === '#' || (s.charAt(0) === '/' && s.charAt(1) !== '/')) {
+      return true;
+    }
+    try {
+      var u = new URL(s, window.location.href);
+      return (
+        u.protocol === 'https:' ||
+        u.protocol === 'http:' ||
+        u.protocol === 'mailto:' ||
+        u.protocol === 'tel:'
+      );
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function resolveTarget(selector, fallbackId) {
+    if (typeof selector === 'string' && selector) {
+      try {
+        var found = document.querySelector(selector);
+        if (found) return found;
+      } catch (_) {}
+    }
+    if (typeof fallbackId === 'string' && fallbackId) {
+      return document.getElementById(fallbackId);
+    }
+    return null;
+  }
+
+  function applyTransition(el, ix) {
+    if (!el) return;
+    el.classList.add('atelier-ix-active');
+    if (ix && ix.transition && ALLOWED_TX[ix.transition]) {
+      var dur = Math.max(0, Math.min(10000, Number(ix.durationMs) || 300));
+      el.style.setProperty('--atelier-ix-duration', dur + 'ms');
+      el.classList.add('atelier-tx-' + ix.transition);
+    }
+  }
+
+  function executeInteraction(el, ix) {
+    applyTransition(el, ix);
+    if (!ix || typeof ix.action !== 'string') return;
+    if (ix.action === 'openUrl') {
+      if (isSafeUrl(ix.url)) {
+        window.location.assign(ix.url);
+      }
+    } else if (ix.action === 'navigate') {
+      var navTarget = resolveTarget(ix.targetSelector, ix.targetFrameId);
+      if (navTarget && typeof navTarget.scrollIntoView === 'function') {
+        navTarget.scrollIntoView({
+          behavior: ix.transition === 'instant' ? 'auto' : 'smooth',
+          block: 'start'
+        });
+      }
+    } else if (ix.action === 'overlay') {
+      var overlay = resolveTarget(ix.targetSelector, ix.targetNodeId);
+      if (!overlay) return;
+      if (overlay.tagName === 'DIALOG') {
+        if (overlay.open && typeof overlay.close === 'function') {
+          overlay.close();
+        } else if (typeof overlay.showModal === 'function') {
+          overlay.showModal();
+          applyTransition(overlay, ix);
+        } else {
+          overlay.setAttribute('open', '');
+          applyTransition(overlay, ix);
+        }
+      } else if (
+        overlay.hasAttribute('hidden') ||
+        overlay.classList.contains('atelier-ix-hidden')
+      ) {
+        overlay.removeAttribute('hidden');
+        overlay.classList.remove('atelier-ix-hidden');
+        overlay.classList.add('atelier-ix-open');
+        applyTransition(overlay, ix);
+      } else {
+        overlay.setAttribute('hidden', '');
+        overlay.classList.remove('atelier-ix-open');
+        overlay.classList.add('atelier-ix-hidden');
+      }
+    } else if (ix.action === 'setState') {
+      if (typeof ix.stateId === 'string' && ix.stateId) {
+        el.setAttribute('data-state', ix.stateId);
+      }
+    } else if (ix.action === 'back') {
+      window.history.back();
+    }
+  }
+
+  var pageLoadQueue = [];
+  var scrollQueue = [];
+  var elements = document.querySelectorAll('[data-atelier-ix-id]');
+  for (var i = 0; i < elements.length; i++) {
+    (function (el) {
+      var id = el.getAttribute('data-atelier-ix-id');
+      var entry = id && nodesMap[id];
+      if (!entry || !Array.isArray(entry.interactions)) return;
+      var byTrigger = {};
+      for (var j = 0; j < entry.interactions.length; j++) {
+        var ix = entry.interactions[j];
+        if (!ix || typeof ix.trigger !== 'string') continue;
+        if (!byTrigger[ix.trigger]) byTrigger[ix.trigger] = [];
+        byTrigger[ix.trigger].push(ix);
+      }
+
+      if (byTrigger.tap) {
+        el.addEventListener('click', function () {
+          for (var k = 0; k < byTrigger.tap.length; k++) {
+            executeInteraction(el, byTrigger.tap[k]);
+          }
+        });
+      }
+      if (byTrigger.hover) {
+        el.addEventListener('mouseenter', function () {
+          el.classList.add('atelier-ix-hover');
+          for (var k = 0; k < byTrigger.hover.length; k++) {
+            executeInteraction(el, byTrigger.hover[k]);
+          }
+        });
+        el.addEventListener('mouseleave', function () {
+          el.classList.remove('atelier-ix-hover');
+        });
+      }
+      if (byTrigger.press) {
+        el.addEventListener('pointerdown', function () {
+          el.classList.add('atelier-ix-press');
+          for (var k = 0; k < byTrigger.press.length; k++) {
+            executeInteraction(el, byTrigger.press[k]);
+          }
+        });
+        var clearPress = function () {
+          el.classList.remove('atelier-ix-press');
+        };
+        el.addEventListener('pointerup', clearPress);
+        el.addEventListener('pointercancel', clearPress);
+      }
+      if (byTrigger.drag) {
+        var dragStart = null;
+        el.addEventListener('pointerdown', function (ev) {
+          dragStart = { x: ev.clientX, y: ev.clientY };
+        });
+        el.addEventListener('pointerup', function (ev) {
+          if (!dragStart) return;
+          var dx = ev.clientX - dragStart.x;
+          var dy = ev.clientY - dragStart.y;
+          dragStart = null;
+          if (dx * dx + dy * dy >= 64) {
+            for (var k = 0; k < byTrigger.drag.length; k++) {
+              executeInteraction(el, byTrigger.drag[k]);
+            }
+          }
+        });
+      }
+      if (byTrigger.pageLoad) {
+        pageLoadQueue.push({ el: el, list: byTrigger.pageLoad });
+      }
+      if (byTrigger.scrollIntoView) {
+        scrollQueue.push({ el: el, list: byTrigger.scrollIntoView });
+      }
+    })(elements[i]);
+  }
+
+  function runPageLoad() {
+    for (var i = 0; i < pageLoadQueue.length; i++) {
+      var item = pageLoadQueue[i];
+      for (var j = 0; j < item.list.length; j++) {
+        executeInteraction(item.el, item.list[j]);
+      }
+    }
+  }
+
+  if (pageLoadQueue.length > 0) {
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', runPageLoad);
+    } else {
+      runPageLoad();
+    }
+  }
+
+  if (scrollQueue.length > 0) {
+    if ('IntersectionObserver' in window) {
+      var scrollLookup = [];
+      var observer = new IntersectionObserver(
+        function (entries) {
+          for (var i = 0; i < entries.length; i++) {
+            if (!entries[i].isIntersecting) continue;
+            var target = entries[i].target;
+            observer.unobserve(target);
+            for (var j = 0; j < scrollLookup.length; j++) {
+              if (scrollLookup[j].el === target) {
+                var list = scrollLookup[j].list;
+                for (var k = 0; k < list.length; k++) {
+                  executeInteraction(target, list[k]);
+                }
+                break;
+              }
+            }
+          }
+        },
+        { threshold: 0.15 }
+      );
+      for (var s = 0; s < scrollQueue.length; s++) {
+        scrollLookup.push(scrollQueue[s]);
+        observer.observe(scrollQueue[s].el);
+      }
+    } else {
+      for (var f = 0; f < scrollQueue.length; f++) {
+        for (var k = 0; k < scrollQueue[f].list.length; k++) {
+          executeInteraction(scrollQueue[f].el, scrollQueue[f].list[k]);
+        }
+      }
+    }
+  }
+})();
+  </script>''';
   }
 
   static List<String> _deltaCssDeclarations(StackiStyle override) {

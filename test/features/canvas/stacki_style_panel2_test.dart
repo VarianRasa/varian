@@ -1854,9 +1854,11 @@ void main() {
       expect(find.text('Hover'), findsOneWidget);
       expect(find.text('Press'), findsOneWidget);
       expect(find.text('Drag'), findsOneWidget);
+      expect(find.text('Page load'), findsOneWidget);
+      expect(find.text('Scroll into view'), findsOneWidget);
       expect(
         find.textContaining(
-          'Page-load, scroll, and mouse-move timeline triggers are not supported.',
+          'Supports tap, hover, press, drag, page load, and scroll-into-view triggers; exported to web CSS & JS motion.',
         ),
         findsOneWidget,
       );

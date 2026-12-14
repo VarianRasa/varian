@@ -564,6 +564,8 @@ class _PrototypeInteractionEditorDialogState
     PrototypeTrigger.hover => 'Hover',
     PrototypeTrigger.press => 'Press',
     PrototypeTrigger.drag => 'Drag',
+    PrototypeTrigger.pageLoad => 'Page load',
+    PrototypeTrigger.scrollIntoView => 'Scroll into view',
   };
 
   String _actionLabel(PrototypeAction value) => switch (value) {
