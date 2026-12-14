@@ -6,7 +6,18 @@ import 'node.dart';
 import 'node_payload.dart';
 import 'stacki_style.dart';
 
-enum ComponentPropType { text, boolean, variant, instanceSwap }
+enum ComponentPropType {
+  text,
+  richText,
+  boolean,
+  variant,
+  instanceSwap,
+  link,
+  image,
+  number,
+  id,
+  altText,
+}
 
 class ComponentProperty {
   final String id;
@@ -32,9 +43,15 @@ class ComponentProperty {
   factory ComponentProperty.fromJson(Map<String, dynamic> json) {
     final typeStr = json['type'] as String? ?? 'text';
     final propType = switch (typeStr) {
+      'richText' => ComponentPropType.richText,
       'boolean' => ComponentPropType.boolean,
       'variant' => ComponentPropType.variant,
       'instanceSwap' => ComponentPropType.instanceSwap,
+      'link' => ComponentPropType.link,
+      'image' => ComponentPropType.image,
+      'number' => ComponentPropType.number,
+      'id' => ComponentPropType.id,
+      'altText' => ComponentPropType.altText,
       _ => ComponentPropType.text,
     };
 
@@ -679,6 +696,320 @@ class ComponentPayload extends NodePayload {
 
   String? tokenFor(String target) => tokenBindings[target];
 
+  bool get hasOverrides =>
+      overrides.isNotEmpty ||
+      (variantId != null && variantId!.isNotEmpty) ||
+      slotContent.isNotEmpty;
+
+  bool get hasCustomPropValues {
+    if (hasOverrides) return true;
+    for (final prop in properties) {
+      if (propertyValues.containsKey(prop.id) &&
+          propertyValues[prop.id] != prop.defaultValue) {
+        return true;
+      }
+      if (propertyValues.containsKey(prop.name) &&
+          propertyValues[prop.name] != prop.defaultValue) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Resolves a component-root HTML id from any root-bound [ComponentPropType.id]
+  /// property, falling back to [stackiStyle.settingsAttributes.htmlId].
+  String resolvedHtmlId({DesignTokenSet? designTokens, String? mode}) {
+    for (final prop in properties) {
+      if (prop.type != ComponentPropType.id) continue;
+      if (prop.targetNodeId != null &&
+          prop.targetNodeId != masterComponentId &&
+          prop.targetNodeId!.isNotEmpty) {
+        continue;
+      }
+      final val = resolvedPropertyValue(
+        prop.id,
+        designTokens: designTokens,
+        mode: mode,
+      );
+      if (val != null) {
+        final sanitized = StackiSettingsAttributes.sanitizeHtmlId(
+          val.toString(),
+        );
+        if (sanitized.isNotEmpty) return sanitized;
+      }
+    }
+    return StackiSettingsAttributes.sanitizeHtmlId(
+      effectiveStackiStyle.settingsAttributes.htmlId,
+    );
+  }
+
+  /// Validates and normalizes an image URL for component image properties.
+  static String safeImageUrl(String raw) {
+    final trimmed = raw.replaceAll(RegExp(r'[\x00-\x1F\x7F]'), '').trim();
+    if (trimmed.isEmpty || trimmed.length > 2048) return '';
+    if (RegExp(r'''[\s<>"'\\]''').hasMatch(trimmed)) return '';
+    final lower = trimmed.toLowerCase();
+    if (lower.startsWith('javascript:') ||
+        lower.startsWith('vbscript:') ||
+        lower.startsWith('data:text/html') ||
+        trimmed.startsWith('//')) {
+      return '';
+    }
+    if (lower.startsWith('data:')) {
+      final isSafeImageData = RegExp(
+        r'^data:image/(png|jpeg|jpg|gif|webp|avif);base64,[A-Za-z0-9+/=]+$',
+      ).hasMatch(trimmed);
+      return isSafeImageData ? trimmed : '';
+    }
+    if (trimmed.startsWith('/') ||
+        trimmed.startsWith('./') ||
+        trimmed.startsWith('../')) {
+      return trimmed;
+    }
+    final uri = Uri.tryParse(trimmed);
+    if (uri != null &&
+        {'http', 'https'}.contains(uri.scheme.toLowerCase()) &&
+        uri.host.isNotEmpty &&
+        uri.userInfo.isEmpty) {
+      return trimmed;
+    }
+    final colonIdx = lower.indexOf(':');
+    if (colonIdx < 0) return trimmed;
+    final slashIdx = lower.indexOf('/');
+    if (slashIdx >= 0 && slashIdx < colonIdx) return trimmed;
+    return '';
+  }
+
+  /// Formats a numeric component property value cleanly for display/HTML.
+  static String formatNumberProp(Object? value) {
+    if (value == null) return '';
+    final parsed = value is num ? value : num.tryParse(value.toString().trim());
+    if (parsed == null || !parsed.isFinite) return '';
+    if (parsed is int) return parsed.toString();
+    final d = parsed.toDouble();
+    if (d == d.roundToDouble()) return d.toInt().toString();
+    return d.toString();
+  }
+
+  /// Applies bound component [propValues] and [props] onto a template/slot child
+  /// [node] without mutating inputs.
+  static CanvasNode applyPropsToTemplateNode(
+    CanvasNode node,
+    Map<String, dynamic> propValues,
+    List<ComponentProperty> props,
+  ) {
+    var resolvedNode = node;
+
+    Object? readPropValue(ComponentProperty prop) {
+      if (propValues.containsKey(prop.id)) {
+        return _coerceValue(prop, propValues[prop.id]);
+      }
+      if (propValues.containsKey(prop.name)) {
+        return _coerceValue(prop, propValues[prop.name]);
+      }
+      return _coerceValue(prop, prop.defaultValue);
+    }
+
+    bool matchesNode(
+      ComponentProperty prop, {
+      Set<String> fallbackKeys = const {},
+    }) {
+      if (prop.targetNodeId != null) {
+        return prop.targetNodeId == resolvedNode.id;
+      }
+      if (fallbackKeys.isEmpty) return false;
+      return fallbackKeys.contains(prop.id.toLowerCase()) ||
+          fallbackKeys.contains(prop.name.toLowerCase());
+    }
+
+    final idLower = resolvedNode.id.trim().toLowerCase();
+    final nameLower = resolvedNode.name?.trim().toLowerCase();
+
+    for (final prop in props) {
+      final value = readPropValue(prop);
+      if (value == null) continue;
+
+      switch (prop.type) {
+        case ComponentPropType.text:
+        case ComponentPropType.richText:
+          final textFallbacks = <String>{
+            idLower,
+            if (nameLower != null && nameLower.isNotEmpty) nameLower,
+            if (resolvedNode.payload is TextPayload) ...{
+              'label',
+              'text',
+              'content',
+            },
+          };
+          if (!matchesNode(prop, fallbackKeys: textFallbacks)) continue;
+          final textStr = value.toString();
+          final currentPayload = resolvedNode.payload;
+          if (currentPayload is TextPayload) {
+            resolvedNode = resolvedNode.copyWith(
+              payload: currentPayload.copyWith(text: textStr),
+            );
+          } else if (currentPayload is ActionButtonPayload) {
+            resolvedNode = resolvedNode.copyWith(
+              payload: currentPayload.copyWith(label: textStr),
+            );
+          } else {
+            resolvedNode = _withUpdatedAttr(resolvedNode, 'data-text', textStr);
+          }
+        case ComponentPropType.number:
+          final numFallbacks = <String>{
+            idLower,
+            if (nameLower != null && nameLower.isNotEmpty) nameLower,
+          };
+          if (!matchesNode(prop, fallbackKeys: numFallbacks)) continue;
+          final formatted = formatNumberProp(value);
+          if (formatted.isEmpty) continue;
+          final currentPayload = resolvedNode.payload;
+          if (currentPayload is TextPayload) {
+            resolvedNode = resolvedNode.copyWith(
+              payload: currentPayload.copyWith(text: formatted),
+            );
+          } else if (currentPayload is ActionButtonPayload) {
+            resolvedNode = resolvedNode.copyWith(
+              payload: currentPayload.copyWith(label: formatted),
+            );
+          } else {
+            resolvedNode = _withUpdatedAttr(
+              resolvedNode,
+              'data-text',
+              formatted,
+            );
+          }
+        case ComponentPropType.boolean:
+          if (prop.targetNodeId != resolvedNode.id) continue;
+          bool? boolVal;
+          if (value is bool) {
+            boolVal = value;
+          } else if (value is String) {
+            if (value.toLowerCase() == 'true') boolVal = true;
+            if (value.toLowerCase() == 'false') boolVal = false;
+          }
+          if (boolVal != null) {
+            resolvedNode = resolvedNode.copyWith(visible: boolVal);
+          }
+        case ComponentPropType.link:
+          final linkFallbacks = <String>{
+            idLower,
+            if (nameLower != null && nameLower.isNotEmpty) nameLower,
+            if (resolvedNode.payload is LinkPayload) ...{'link', 'href', 'url'},
+          };
+          if (!matchesNode(prop, fallbackKeys: linkFallbacks)) continue;
+          final safeUrl =
+              StackiSettingsAttributes.safeLinkDestination(value.toString()) ??
+              '';
+          var currentPayload = resolvedNode.payload;
+          if (currentPayload is LinkPayload) {
+            currentPayload = currentPayload.copyWith(url: safeUrl);
+          }
+          final style = currentPayload.effectiveStackiStyle;
+          final attrs = style.settingsAttributes;
+          final nextTag =
+              attrs.tag.isEmpty &&
+                  safeUrl.isNotEmpty &&
+                  currentPayload is! LinkPayload
+              ? 'a'
+              : null;
+          resolvedNode = resolvedNode.copyWith(
+            payload: currentPayload.withStackiStyle(
+              style.copyWith(
+                settingsAttributes: attrs.copyWith(
+                  tag: nextTag,
+                  linkDestination: safeUrl,
+                ),
+              ),
+            ),
+          );
+        case ComponentPropType.image:
+          final imgFallbacks = <String>{
+            idLower,
+            if (nameLower != null && nameLower.isNotEmpty) nameLower,
+            if (resolvedNode.payload is ImagePayload) ...{
+              'image',
+              'src',
+              'photo',
+            },
+          };
+          if (!matchesNode(prop, fallbackKeys: imgFallbacks)) continue;
+          final safeImg = safeImageUrl(value.toString());
+          final currentPayload = resolvedNode.payload;
+          if (currentPayload is ImagePayload) {
+            resolvedNode = resolvedNode.copyWith(
+              payload: currentPayload.copyWith(url: safeImg),
+            );
+          }
+        case ComponentPropType.id:
+          if (prop.targetNodeId != resolvedNode.id) continue;
+          final safeId = StackiSettingsAttributes.sanitizeHtmlId(
+            value.toString(),
+          );
+          final currentPayload = resolvedNode.payload;
+          final style = currentPayload.effectiveStackiStyle;
+          resolvedNode = resolvedNode.copyWith(
+            payload: currentPayload.withStackiStyle(
+              style.copyWith(
+                settingsAttributes: style.settingsAttributes.copyWith(
+                  htmlId: safeId,
+                ),
+              ),
+            ),
+          );
+        case ComponentPropType.altText:
+          final altFallbacks = <String>{
+            idLower,
+            if (nameLower != null && nameLower.isNotEmpty) nameLower,
+            if (resolvedNode.payload is ImagePayload) ...{
+              'alt',
+              'alttext',
+              'alt_text',
+            },
+          };
+          if (!matchesNode(prop, fallbackKeys: altFallbacks)) continue;
+          final altStr = value.toString().trim();
+          final currentPayload = resolvedNode.payload;
+          if (currentPayload is ImagePayload) {
+            resolvedNode = resolvedNode.copyWith(
+              payload: currentPayload.copyWith(
+                caption: altStr,
+                description: altStr,
+              ),
+            );
+          } else {
+            resolvedNode = _withUpdatedAttr(resolvedNode, 'alt', altStr);
+          }
+        case ComponentPropType.variant:
+        case ComponentPropType.instanceSwap:
+          break;
+      }
+    }
+    return resolvedNode;
+  }
+
+  static CanvasNode _withUpdatedAttr(
+    CanvasNode node,
+    String key,
+    String value,
+  ) {
+    final payload = node.payload;
+    final style = payload.effectiveStackiStyle;
+    final attrs = style.settingsAttributes;
+    final nextAttrs = [
+      for (final entry in attrs.attributes)
+        if (entry.key.trim().toLowerCase() != key.toLowerCase()) entry,
+      MapEntry(key, value),
+    ];
+    return node.copyWith(
+      payload: payload.withStackiStyle(
+        style.copyWith(
+          settingsAttributes: attrs.copyWith(attributes: nextAttrs),
+        ),
+      ),
+    );
+  }
+
   static ({bool present, Object? value}) _readValue(
     Map<String, dynamic> values,
     ComponentProperty definition,
@@ -733,7 +1064,24 @@ class ComponentPayload extends NodePayload {
                 definition.options.contains(componentId)
             ? componentId
             : definition.defaultValue;
+      case ComponentPropType.link:
+        return StackiSettingsAttributes.safeLinkDestination(value.toString()) ??
+            '';
+      case ComponentPropType.image:
+        return safeImageUrl(value.toString());
+      case ComponentPropType.number:
+        if (value is num) {
+          return value.isFinite ? value : definition.defaultValue;
+        }
+        final parsed = num.tryParse(value.toString().trim());
+        return parsed != null && parsed.isFinite
+            ? parsed
+            : definition.defaultValue;
+      case ComponentPropType.id:
+        return StackiSettingsAttributes.sanitizeHtmlId(value.toString());
       case ComponentPropType.text:
+      case ComponentPropType.richText:
+      case ComponentPropType.altText:
         return value.toString();
     }
   }
@@ -1249,6 +1597,31 @@ class ComponentInstanceFactory {
     );
   }
 
+  /// Resets all overrides, active variant, slot content, and restores default
+  /// property values on [payload] without requiring a separate master node.
+  static ComponentPayload resetAllProps(
+    ComponentPayload payload, {
+    ComponentPayload? master,
+  }) {
+    final source = master ?? payload;
+    final restoredValues = <String, dynamic>{
+      for (final prop in source.properties)
+        prop.id: source.propertyValues.containsKey(prop.id)
+            ? source.propertyValues[prop.id]
+            : (source.propertyValues.containsKey(prop.name)
+                  ? source.propertyValues[prop.name]
+                  : prop.defaultValue),
+    };
+    return payload.copyWith(
+      overrides: const {},
+      variantId: null,
+      slotContent: const {},
+      propertyValues: master != null
+          ? restoredValues
+          : {for (final prop in payload.properties) prop.id: prop.defaultValue},
+    );
+  }
+
   static CanvasNode resetInstance(
     CanvasNode instance, {
     required CanvasNode master,
@@ -1379,46 +1752,22 @@ class ComponentInstanceFactory {
     ComponentPayload component, {
     DesignTokenSet? designTokens,
   }) {
-    var resolvedNode = child;
-    final childPayload = child.payload;
+    var resolvedNode = ComponentPayload.applyPropsToTemplateNode(
+      child,
+      component.resolvedPropertyValues(designTokens: designTokens),
+      component.properties,
+    );
+    final childPayload = resolvedNode.payload;
     if (childPayload is TextPayload) {
-      final targets = <String>{
-        child.id.toLowerCase(),
-        if (child.name != null) child.name!.toLowerCase(),
-        'label',
-        'text',
-        'content',
-      };
-      final property = component.properties
-          .where(
-            (candidate) =>
-                candidate.type == ComponentPropType.text &&
-                (candidate.targetNodeId == child.id ||
-                    (candidate.targetNodeId == null &&
-                        (targets.contains(candidate.id.toLowerCase()) ||
-                            targets.contains(candidate.name.toLowerCase())))),
-          )
-          .firstOrNull;
-      if (property != null) {
-        final value = component.resolvedPropertyValue(
-          property.id,
-          designTokens: designTokens,
-        );
-        if (value != null) {
-          resolvedNode = resolvedNode.copyWith(
-            payload: childPayload.copyWith(text: value.toString()),
-          );
-        }
-      }
       final color = _componentColor(
         component.resolvedTargetValue(
           '${child.id}.color',
           designTokens: designTokens,
         ),
       );
-      if (color != null && resolvedNode.payload is TextPayload) {
+      if (color != null) {
         resolvedNode = resolvedNode.copyWith(
-          payload: (resolvedNode.payload as TextPayload).copyWith(color: color),
+          payload: childPayload.copyWith(color: color),
         );
       }
     } else if (childPayload is ShapePayload) {
@@ -1447,21 +1796,13 @@ class ComponentInstanceFactory {
       );
     }
 
-    final visibilityProperty = component.properties
-        .where(
-          (property) =>
-              property.type == ComponentPropType.boolean &&
-              property.targetNodeId == child.id,
-        )
-        .firstOrNull;
-    final propertyVisibility = visibilityProperty == null
+    final hasBoolProp = component.properties.any(
+      (property) =>
+          property.type == ComponentPropType.boolean &&
+          property.targetNodeId == child.id,
+    );
+    final visible = hasBoolProp
         ? null
-        : component.resolvedPropertyValue(
-            visibilityProperty.id,
-            designTokens: designTokens,
-          );
-    final visible = propertyVisibility is bool
-        ? propertyVisibility
         : _componentBool(
             component.resolvedTargetValue(
               '${child.id}.visible',

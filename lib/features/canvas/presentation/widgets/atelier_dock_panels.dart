@@ -638,6 +638,12 @@ class AtelierComponentsPanel extends ConsumerStatefulWidget {
   /// Inserts an instance of [masterId] (surface-mediated spawn).
   final ValueChanged<String> onInsertMaster;
 
+  /// Opens the component editor for the selected component node (surface dialog).
+  final ValueChanged<String>? onEditSelectedComponent;
+
+  /// Resets all overrides/props/variant on the selected component node.
+  final ValueChanged<String>? onResetSelectedComponentProps;
+
   const AtelierComponentsPanel({
     super.key,
     required this.readOnly,
@@ -645,6 +651,8 @@ class AtelierComponentsPanel extends ConsumerStatefulWidget {
     required this.onEditMaster,
     required this.onOpenLibrary,
     required this.onInsertMaster,
+    this.onEditSelectedComponent,
+    this.onResetSelectedComponentProps,
   });
 
   @override
@@ -692,12 +700,138 @@ class _AtelierComponentsPanelState
         : masters
               .where((m) => m.name.toLowerCase().contains(_query.toLowerCase()))
               .toList(growable: false);
-    final hasSelection = ref.watch(selectionProvider).isNotEmpty;
+    final selection = ref.watch(selectionProvider);
+    final hasSelection = selection.isNotEmpty;
+    CanvasNode? selectedComponentNode;
+    if (selection.length == 1) {
+      final selectedId = selection.first;
+      for (final node in nodes) {
+        if (node.id == selectedId &&
+            node.type == NodeType.component &&
+            node.payload is ComponentPayload) {
+          selectedComponentNode = node;
+          break;
+        }
+      }
+    }
+    final selectedPayload = selectedComponentNode?.payload as ComponentPayload?;
+    final selectedVariant = selectedPayload?.resolveVariant();
 
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (selectedComponentNode != null && selectedPayload != null) ...[
+          Container(
+            key: const ValueKey('atelier-component-selected-card'),
+            padding: const EdgeInsets.all(AppSpacing.sm),
+            decoration: BoxDecoration(
+              color: tokens.panelElevated,
+              borderRadius: BorderRadius.circular(tokens.controlRadius),
+              border: Border.all(color: tokens.panelBorder),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      LucideIcons.component,
+                      size: AppIconSize.regular,
+                      color: tokens.accent,
+                    ),
+                    const SizedBox(width: AppSpacing.xs),
+                    Expanded(
+                      child: Text(
+                        selectedPayload.componentName.isNotEmpty
+                            ? selectedPayload.componentName
+                            : (selectedComponentNode.name ?? 'Component'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: tokens.text,
+                          fontSize: AppTypography.bodySmallSize,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    if (selectedVariant != null) ...[
+                      const SizedBox(width: AppSpacing.xs),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.xs,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: tokens.accentSoft,
+                          borderRadius: BorderRadius.circular(
+                            tokens.controlRadius,
+                          ),
+                        ),
+                        child: Text(
+                          selectedVariant.name,
+                          style: TextStyle(
+                            color: tokens.accent,
+                            fontSize: AppTypography.metadataSize,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Text(
+                  'Selected component',
+                  style: TextStyle(
+                    color: tokens.textMuted,
+                    fontSize: AppTypography.metadataSize,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                Wrap(
+                  spacing: AppSpacing.xs,
+                  runSpacing: AppSpacing.xs,
+                  children: [
+                    UiButton(
+                      key: const ValueKey('atelier-component-edit-selected'),
+                      onPressed:
+                          (!widget.readOnly &&
+                              widget.onEditSelectedComponent != null)
+                          ? () => widget.onEditSelectedComponent!(
+                              selectedComponentNode!.id,
+                            )
+                          : null,
+                      variant: UiButtonVariant.outline,
+                      size: UiButtonSize.sm,
+                      prefix: const Icon(
+                        LucideIcons.slidersHorizontal,
+                        size: 13,
+                      ),
+                      child: const Text('Edit props'),
+                    ),
+                    UiButton(
+                      key: const ValueKey('atelier-component-reset-props'),
+                      onPressed:
+                          (!widget.readOnly &&
+                              widget.onResetSelectedComponentProps != null &&
+                              selectedPayload.hasCustomPropValues)
+                          ? () => widget.onResetSelectedComponentProps!(
+                              selectedComponentNode!.id,
+                            )
+                          : null,
+                      variant: UiButtonVariant.ghost,
+                      size: UiButtonSize.sm,
+                      prefix: const Icon(LucideIcons.rotateCcw, size: 13),
+                      child: const Text('Reset all props'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+        ],
         TextField(
           key: const ValueKey('atelier-components-search'),
           controller: _searchController,

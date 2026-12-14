@@ -476,6 +476,8 @@ class CanvasToolbar extends ConsumerStatefulWidget {
   final ValueChanged<String>? onAtelierFocusFrame;
   final VoidCallback? onAtelierCreateComponent;
   final ValueChanged<String>? onAtelierEditComponent;
+  final ValueChanged<String>? onAtelierEditSelectedComponent;
+  final ValueChanged<String>? onAtelierResetSelectedComponentProps;
   final VoidCallback? onAtelierOpenComponentLibrary;
   final ValueChanged<String>? onAtelierInsertComponent;
   final ValueChanged<String>? onAtelierSelectSelector;
@@ -524,6 +526,8 @@ class CanvasToolbar extends ConsumerStatefulWidget {
     this.onAtelierFocusFrame,
     this.onAtelierCreateComponent,
     this.onAtelierEditComponent,
+    this.onAtelierEditSelectedComponent,
+    this.onAtelierResetSelectedComponentProps,
     this.onAtelierOpenComponentLibrary,
     this.onAtelierInsertComponent,
     this.onAtelierSelectSelector,
@@ -2229,6 +2233,18 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                                               widget.onAtelierInsertComponent
                                                   ?.call(masterId);
                                             },
+                                            onEditSelectedComponent:
+                                                widget.onAtelierEditSelectedComponent ==
+                                                    null
+                                                ? null
+                                                : (nodeId) {
+                                                    _closeAtelierPanel();
+                                                    widget
+                                                        .onAtelierEditSelectedComponent
+                                                        ?.call(nodeId);
+                                                  },
+                                            onResetSelectedComponentProps: widget
+                                                .onAtelierResetSelectedComponentProps,
                                           )
                                         : atelierPanel == AtelierPanel.selectors
                                         ? AtelierSelectorsPanel(

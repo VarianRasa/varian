@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../app/theme.dart';
+import '../../../domain/models/component_payload.dart';
 import '../../../domain/models/design_tokens.dart';
 import '../../../domain/models/node.dart';
 import '../../../domain/models/node_payload.dart';
@@ -891,6 +892,7 @@ struct ${componentName}View: View {
     String footerCode = '',
   }) {
     final generatedClassById = _assignGeneratedClasses(nodes);
+    final usedClasses = generatedClassById.values.toSet();
     final childrenByParent = <String, List<CanvasNode>>{};
     final nodeIds = {for (final n in nodes) n.id};
     final roots = <CanvasNode>[];
@@ -947,9 +949,11 @@ struct ${componentName}View: View {
             indent: 2,
             childrenByParent: childrenByParent,
             generatedClassById: generatedClassById,
+            usedClasses: usedClasses,
             visited: visited,
             renderedNodes: renderedNodes,
             out: bodyBuffer,
+            tokenSet: tokenSet,
           );
         }
       }
@@ -960,9 +964,11 @@ struct ${componentName}View: View {
           indent: 2,
           childrenByParent: childrenByParent,
           generatedClassById: generatedClassById,
+          usedClasses: usedClasses,
           visited: visited,
           renderedNodes: renderedNodes,
           out: bodyBuffer,
+          tokenSet: tokenSet,
         );
       }
     }
@@ -1034,26 +1040,43 @@ struct ${componentName}View: View {
     return htmlBuffer.toString();
   }
 
+  static String _nextGeneratedClass(String nodeId, Set<String> used) {
+    final cleaned = nodeId
+        .replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '-')
+        .replaceAll(RegExp(r'^-+'), '');
+    final shortId = cleaned.isEmpty
+        ? 'node'
+        : (cleaned.length > 16 ? cleaned.substring(0, 16) : cleaned);
+    var candidate = 'el-$shortId';
+    var suffix = 2;
+    while (used.contains(candidate)) {
+      candidate = 'el-$shortId-$suffix';
+      suffix++;
+    }
+    used.add(candidate);
+    return candidate;
+  }
+
   static Map<String, String> _assignGeneratedClasses(List<CanvasNode> nodes) {
     final used = <String>{};
     final result = <String, String>{};
     for (final node in nodes) {
-      final cleaned = node.id
-          .replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '-')
-          .replaceAll(RegExp(r'^-+'), '');
-      final shortId = cleaned.isEmpty
-          ? 'node'
-          : (cleaned.length > 16 ? cleaned.substring(0, 16) : cleaned);
-      var candidate = 'el-$shortId';
-      var suffix = 2;
-      while (used.contains(candidate)) {
-        candidate = 'el-$shortId-$suffix';
-        suffix++;
-      }
-      used.add(candidate);
-      result[node.id] = candidate;
+      result[node.id] = _nextGeneratedClass(node.id, used);
     }
     return result;
+  }
+
+  static String? _variantSlugClass(ComponentVariant variant) {
+    final slug = variant.name
+        .trim()
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9_-]+'), '-')
+        .replaceAll(RegExp(r'^-+|-+$'), '');
+    if (slug.isEmpty) return null;
+    final candidate = 'variant-$slug';
+    return candidate.length <= 64 && _cssClassPattern.hasMatch(candidate)
+        ? candidate
+        : null;
   }
 
   static String _resolveAtelierTag(
@@ -1099,9 +1122,12 @@ struct ${componentName}View: View {
     required int indent,
     required Map<String, List<CanvasNode>> childrenByParent,
     required Map<String, String> generatedClassById,
+    required Set<String> usedClasses,
     required Set<String> visited,
     required List<({CanvasNode node, String selector})> renderedNodes,
     required StringBuffer out,
+    required DesignTokenSet tokenSet,
+    Set<String> activeComponentKeys = const {},
   }) {
     if (!visited.add(node.id)) return;
     final style = node.payload.effectiveStackiStyle;
@@ -1110,8 +1136,21 @@ struct ${componentName}View: View {
       return;
     }
 
+    final payload = node.payload;
+    final compPayload = payload is ComponentPayload ? payload : null;
+    final activeVariant = compPayload?.resolveVariant();
+    final variantClass = activeVariant == null
+        ? null
+        : _variantSlugClass(activeVariant);
+    final resolvedCompId = compPayload?.resolvedHtmlId(
+      designTokens: tokenSet,
+      mode: tokenSet.activeMode,
+    );
+
     final tag = _resolveAtelierTag(node, attrs, allowBody: false);
-    final generatedClass = generatedClassById[node.id]!;
+    final generatedClass =
+        generatedClassById[node.id] ??
+        _nextGeneratedClass(node.id, usedClasses);
     final selector = _resolveRuleSelector(node, generatedClass);
     renderedNodes.add((node: node, selector: selector));
 
@@ -1119,6 +1158,8 @@ struct ${componentName}View: View {
       node,
       tag: tag,
       generatedClass: generatedClass,
+      extraClasses: [?variantClass],
+      resolvedIdOverride: resolvedCompId,
     );
     final pad = ' ' * indent;
     final openTag = attrStr.isEmpty ? '<$tag>' : '<$tag $attrStr>';
@@ -1128,14 +1169,30 @@ struct ${componentName}View: View {
       return;
     }
 
-    final children = childrenByParent[node.id] ?? const [];
+    final canvasChildren = childrenByParent[node.id] ?? const [];
+    final compKey = compPayload == null
+        ? null
+        : (compPayload.masterComponentId.isNotEmpty
+              ? compPayload.masterComponentId
+              : node.id);
+    final canExpandComponent =
+        compPayload != null &&
+        compKey != null &&
+        activeComponentKeys.length < 16 &&
+        !activeComponentKeys.contains(compKey);
+    final hasComponentBody =
+        canExpandComponent &&
+        (compPayload.templateChildren.isNotEmpty ||
+            compPayload.slots.isNotEmpty);
+    final hasChildren = canvasChildren.isNotEmpty || hasComponentBody;
+
     final innerText = _resolveInnerText(
       node,
       tag: tag,
-      hasChildren: children.isNotEmpty,
+      hasChildren: hasChildren,
     );
 
-    if (children.isEmpty) {
+    if (!hasChildren) {
       if (innerText == null || innerText.isEmpty) {
         out.writeln('$pad$openTag</$tag>');
       } else {
@@ -1148,15 +1205,92 @@ struct ${componentName}View: View {
     if (innerText != null && innerText.isNotEmpty) {
       out.writeln('$pad  $innerText');
     }
-    for (final child in children) {
+
+    if (canExpandComponent) {
+      final nextActiveKeys = {...activeComponentKeys, compKey};
+      final effectivePropValues = <String, dynamic>{
+        ...compPayload.propertyValues,
+        if (activeVariant != null) ...activeVariant.propertyValues,
+        ...compPayload.resolvedPropertyValues(
+          designTokens: tokenSet,
+          mode: tokenSet.activeMode,
+        ),
+        ...compPayload.overrides,
+      };
+
+      void renderSubtree(List<CanvasNode> sourceNodes, int childIndent) {
+        final resolvedNodes = [
+          for (final child in sourceNodes)
+            ComponentPayload.applyPropsToTemplateNode(
+              child,
+              effectivePropValues,
+              compPayload.properties,
+            ),
+        ];
+        final localIds = {for (final n in resolvedNodes) n.id};
+        final localRoots = <CanvasNode>[];
+        final localByParent = <String, List<CanvasNode>>{};
+        for (final n in resolvedNodes) {
+          final pid = n.parentId;
+          if (pid == null || !localIds.contains(pid)) {
+            localRoots.add(n);
+          } else {
+            localByParent.putIfAbsent(pid, () => []).add(n);
+          }
+        }
+        final localVisited = <String>{};
+        for (final child in localRoots) {
+          _renderNodeHtml(
+            node: child,
+            indent: childIndent,
+            childrenByParent: localByParent,
+            generatedClassById: const {},
+            usedClasses: usedClasses,
+            visited: localVisited,
+            renderedNodes: renderedNodes,
+            out: out,
+            tokenSet: tokenSet,
+            activeComponentKeys: nextActiveKeys,
+          );
+        }
+      }
+
+      if (compPayload.templateChildren.isNotEmpty) {
+        renderSubtree(compPayload.templateChildren, indent + 2);
+      }
+      for (final slot in compPayload.slots) {
+        final rawSlotContent = compPayload.slotContent[slot.id];
+        final slotNodes = (rawSlotContent != null && rawSlotContent.isNotEmpty)
+            ? rawSlotContent
+            : slot.fallbackChildren;
+        final slotPad = ' ' * (indent + 2);
+        final safeSlotAttr = _escapeAttr(slot.id);
+        if (slotNodes.isEmpty) {
+          out.writeln(
+            '$slotPad<div class="atelier-slot" data-slot="$safeSlotAttr"></div>',
+          );
+        } else {
+          out.writeln(
+            '$slotPad<div class="atelier-slot" data-slot="$safeSlotAttr">',
+          );
+          renderSubtree(slotNodes, indent + 4);
+          out.writeln('$slotPad</div>');
+        }
+      }
+    }
+
+    for (final child in canvasChildren) {
       _renderNodeHtml(
         node: child,
         indent: indent + 2,
         childrenByParent: childrenByParent,
         generatedClassById: generatedClassById,
+        usedClasses: usedClasses,
         visited: visited,
         renderedNodes: renderedNodes,
         out: out,
+        tokenSet: tokenSet,
+        activeComponentKeys: activeComponentKeys,
       );
     }
     out.writeln('$pad</$tag>');
@@ -1166,6 +1300,8 @@ struct ${componentName}View: View {
     CanvasNode node, {
     required String tag,
     required String generatedClass,
+    List<String> extraClasses = const [],
+    String? resolvedIdOverride,
   }) {
     final style = node.payload.effectiveStackiStyle;
     final attrs = style.settingsAttributes;
@@ -1175,7 +1311,11 @@ struct ${componentName}View: View {
     final isCompoundSelector =
         selector != null && _compoundSelectorPattern.hasMatch(selector);
 
-    var resolvedId = _sanitizeHtmlId(attrs.htmlId);
+    var resolvedId = _sanitizeHtmlId(
+      resolvedIdOverride != null && resolvedIdOverride.isNotEmpty
+          ? resolvedIdOverride
+          : attrs.htmlId,
+    );
     if (resolvedId.isEmpty) {
       for (final entry in attrs.attributes) {
         if (entry.key.trim().toLowerCase() == 'id') {
@@ -1209,6 +1349,9 @@ struct ${componentName}View: View {
       for (final match in _compoundClassTokenPattern.allMatches(selector)) {
         addClass(match.group(1)!);
       }
+    }
+    for (final extra in extraClasses) {
+      addClass(extra);
     }
     addClass(generatedClass);
     if (classTokens.isNotEmpty) {
@@ -1246,9 +1389,18 @@ struct ${componentName}View: View {
       if (safeSrc != null) {
         parts.add('src="${_escapeAttr(safeSrc)}"');
       }
-      final alt = (payload.caption ?? payload.description ?? node.name ?? '')
-          .trim();
+      String? attrAlt;
+      for (final entry in attrs.attributes) {
+        if (entry.key.trim().toLowerCase() == 'alt') {
+          attrAlt = entry.value;
+          break;
+        }
+      }
+      final alt =
+          (payload.caption ?? payload.description ?? attrAlt ?? node.name ?? '')
+              .trim();
       parts.add('alt="${_escapeAttr(alt)}"');
+      emittedAttrs.add('alt');
     }
 
     if (attrs.excludeFromSearch) {

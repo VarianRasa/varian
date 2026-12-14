@@ -7,6 +7,7 @@ import '../../../../app/widgets/ui_primitives.dart';
 import '../../../../domain/models/component_payload.dart';
 import '../../../../domain/models/node.dart';
 import '../../../../domain/models/node_payload.dart';
+import '../../../../domain/models/stacki_style.dart';
 import 'color_picker_dialog.dart';
 
 class ComponentEditorModal extends StatefulWidget {
@@ -345,14 +346,129 @@ class _ComponentEditorModalState extends State<ComponentEditorModal>
   List<CanvasNode> _targetLayers(ComponentPropType type) => _templateNodes
       .where((node) {
         return switch (type) {
-          ComponentPropType.text => node.payload is TextPayload,
-          ComponentPropType.boolean => true,
+          ComponentPropType.text ||
+          ComponentPropType.richText => node.payload is TextPayload,
+          ComponentPropType.boolean || ComponentPropType.id => true,
+          ComponentPropType.link =>
+            node.payload is LinkPayload ||
+                node.payload is FramePayload ||
+                node.payload is TextPayload,
+          ComponentPropType.image ||
+          ComponentPropType.altText => node.payload is ImagePayload,
+          ComponentPropType.number =>
+            node.payload is TextPayload || node.payload is FramePayload,
           ComponentPropType.instanceSwap =>
             node.type == NodeType.component && node.payload is ComponentPayload,
           ComponentPropType.variant => false,
         };
       })
       .toList(growable: false);
+
+  static bool _isTextEditableProp(ComponentPropType type) => switch (type) {
+    ComponentPropType.text ||
+    ComponentPropType.richText ||
+    ComponentPropType.link ||
+    ComponentPropType.image ||
+    ComponentPropType.number ||
+    ComponentPropType.id ||
+    ComponentPropType.altText => true,
+    ComponentPropType.boolean ||
+    ComponentPropType.variant ||
+    ComponentPropType.instanceSwap => false,
+  };
+
+  static ({bool valid, Object? value, String? error})
+  _parseAndValidatePropInput(
+    ComponentPropType type,
+    String raw, {
+    Object? fallback,
+  }) {
+    switch (type) {
+      case ComponentPropType.link:
+        final safe = StackiSettingsAttributes.safeLinkDestination(raw);
+        if (safe == null) {
+          return (
+            valid: false,
+            value: null,
+            error: 'Enter a valid http(s), /path, #id, mailto:, or tel: URL.',
+          );
+        }
+        return (valid: true, value: safe, error: null);
+      case ComponentPropType.image:
+        final trimmed = raw.trim();
+        if (trimmed.isEmpty) {
+          return (valid: true, value: '', error: null);
+        }
+        final safe = ComponentPayload.safeImageUrl(trimmed);
+        if (safe.isEmpty) {
+          return (
+            valid: false,
+            value: null,
+            error: 'Enter a valid http(s), /path, or image data URL.',
+          );
+        }
+        return (valid: true, value: safe, error: null);
+      case ComponentPropType.id:
+        final trimmed = raw.trim();
+        if (trimmed.isEmpty) {
+          return (valid: true, value: '', error: null);
+        }
+        final safe = StackiSettingsAttributes.sanitizeHtmlId(trimmed);
+        if (safe.isEmpty) {
+          return (
+            valid: false,
+            value: null,
+            error: 'Use 1–64 letters, digits, - or _, starting with a letter.',
+          );
+        }
+        return (valid: true, value: safe, error: null);
+      case ComponentPropType.number:
+        final trimmed = raw.trim();
+        if (trimmed.isEmpty) {
+          return (valid: true, value: fallback ?? 0, error: null);
+        }
+        final parsed = num.tryParse(trimmed);
+        if (parsed == null || !parsed.isFinite) {
+          return (
+            valid: false,
+            value: null,
+            error: 'Enter a valid finite number.',
+          );
+        }
+        return (valid: true, value: parsed, error: null);
+      case ComponentPropType.text:
+      case ComponentPropType.richText:
+      case ComponentPropType.altText:
+        return (valid: true, value: raw, error: null);
+      case ComponentPropType.boolean:
+      case ComponentPropType.variant:
+      case ComponentPropType.instanceSwap:
+        return (valid: true, value: fallback, error: null);
+    }
+  }
+
+  static String _propDefaultHint(ComponentPropType type) => switch (type) {
+    ComponentPropType.richText => 'Rich content...',
+    ComponentPropType.link => 'https://example.com or /pricing',
+    ComponentPropType.image => 'https://example.com/photo.png',
+    ComponentPropType.number => '42',
+    ComponentPropType.id => 'hero-cta',
+    ComponentPropType.altText => 'Product preview',
+    _ => 'Button Label',
+  };
+
+  static ComponentPropType _parsePropType(String raw) => switch (raw) {
+    'richText' => ComponentPropType.richText,
+    'boolean' => ComponentPropType.boolean,
+    'variant' => ComponentPropType.variant,
+    'instanceSwap' => ComponentPropType.instanceSwap,
+    'link' => ComponentPropType.link,
+    'image' => ComponentPropType.image,
+    'number' => ComponentPropType.number,
+    'id' => ComponentPropType.id,
+    'altText' => ComponentPropType.altText,
+    _ => ComponentPropType.text,
+  };
 
   String _componentId(CanvasNode node) =>
       ComponentInstanceFactory.componentId(node);
@@ -756,18 +872,14 @@ class _ComponentEditorModalState extends State<ComponentEditorModal>
     final optionsCtrl = TextEditingController(
       text: 'Primary, Secondary, Danger, Ghost',
     );
+    String? validationError;
 
     showUiDialog<void>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) {
           final isSlot = selectedKind == 'slot';
-          final selectedType = switch (selectedKind) {
-            'boolean' => ComponentPropType.boolean,
-            'variant' => ComponentPropType.variant,
-            'instanceSwap' => ComponentPropType.instanceSwap,
-            _ => ComponentPropType.text,
-          };
+          final selectedType = _parsePropType(selectedKind);
           final targetLayers = isSlot
               ? const <CanvasNode>[]
               : _targetLayers(selectedType);
@@ -815,9 +927,15 @@ class _ComponentEditorModalState extends State<ComponentEditorModal>
                               UiSelect<String>(
                                 items: const {
                                   'text': 'Text Prop',
+                                  'richText': 'Rich Text',
                                   'boolean': 'Boolean Switch',
                                   'variant': 'Variant Options',
                                   'instanceSwap': 'Instance Swap',
+                                  'link': 'Link URL',
+                                  'image': 'Image URL',
+                                  'number': 'Number',
+                                  'id': 'HTML ID',
+                                  'altText': 'Alt Text',
                                   'slot': 'Content Slot',
                                 },
                                 value: selectedKind,
@@ -827,6 +945,7 @@ class _ComponentEditorModalState extends State<ComponentEditorModal>
                                     setDialogState(() {
                                       selectedKind = value;
                                       targetNodeId = null;
+                                      validationError = null;
                                     });
                                   }
                                 },
@@ -843,15 +962,49 @@ class _ComponentEditorModalState extends State<ComponentEditorModal>
                                 ),
                               ],
                               if (!isSlot &&
-                                  selectedType == ComponentPropType.text) ...[
+                                  _isTextEditableProp(selectedType)) ...[
                                 const SizedBox(
                                   height: AppSpacing.md - AppSpacing.xxs,
                                 ),
                                 UiTextField(
                                   controller: defaultCtrl,
                                   label: 'Default Value',
-                                  hint: 'Button Label',
+                                  hint: _propDefaultHint(selectedType),
+                                  minLines:
+                                      selectedType == ComponentPropType.richText
+                                      ? 2
+                                      : 1,
+                                  maxLines:
+                                      selectedType == ComponentPropType.richText
+                                      ? 4
+                                      : 1,
+                                  keyboardType:
+                                      selectedType == ComponentPropType.number
+                                      ? const TextInputType.numberWithOptions(
+                                          decimal: true,
+                                          signed: true,
+                                        )
+                                      : null,
+                                  onChanged: (_) {
+                                    if (validationError != null) {
+                                      setDialogState(
+                                        () => validationError = null,
+                                      );
+                                    }
+                                  },
                                 ),
+                                if (validationError != null) ...[
+                                  const SizedBox(height: AppSpacing.xs),
+                                  Text(
+                                    validationError!,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelSmall
+                                        ?.copyWith(
+                                          color: context.appTokens.danger,
+                                        ),
+                                  ),
+                                ],
                               ],
                               if (!isSlot &&
                                   selectedType ==
@@ -1019,13 +1172,68 @@ class _ComponentEditorModalState extends State<ComponentEditorModal>
                                 defaultVal = options.contains(currentId)
                                     ? currentId
                                     : options.first;
-                              } else if (defaultCtrl.text.trim().isNotEmpty) {
-                                defaultVal = defaultCtrl.text.trim();
-                              } else if (targetLayer?.payload is TextPayload) {
-                                defaultVal =
-                                    (targetLayer!.payload as TextPayload).text;
-                              } else {
-                                defaultVal = 'Button Label';
+                              } else if (_isTextEditableProp(selectedType)) {
+                                final rawDefault = defaultCtrl.text;
+                                if (rawDefault.trim().isNotEmpty) {
+                                  final parsed = _parseAndValidatePropInput(
+                                    selectedType,
+                                    rawDefault,
+                                  );
+                                  if (!parsed.valid) {
+                                    setDialogState(
+                                      () => validationError = parsed.error,
+                                    );
+                                    return;
+                                  }
+                                  defaultVal =
+                                      selectedType == ComponentPropType.number
+                                      ? parsed.value
+                                      : (selectedType ==
+                                                    ComponentPropType.link ||
+                                                selectedType ==
+                                                    ComponentPropType.image ||
+                                                selectedType ==
+                                                    ComponentPropType.id
+                                            ? parsed.value
+                                            : rawDefault.trim());
+                                } else if (selectedType ==
+                                    ComponentPropType.number) {
+                                  defaultVal = 0;
+                                } else if (selectedType ==
+                                        ComponentPropType.link &&
+                                    targetLayer?.payload is LinkPayload) {
+                                  defaultVal =
+                                      (targetLayer!.payload as LinkPayload).url;
+                                } else if (selectedType ==
+                                        ComponentPropType.image &&
+                                    targetLayer?.payload is ImagePayload) {
+                                  defaultVal =
+                                      (targetLayer!.payload as ImagePayload)
+                                          .url ??
+                                      '';
+                                } else if (selectedType ==
+                                        ComponentPropType.altText &&
+                                    targetLayer?.payload is ImagePayload) {
+                                  final img =
+                                      targetLayer!.payload as ImagePayload;
+                                  defaultVal =
+                                      img.caption ?? img.description ?? '';
+                                } else if ((selectedType ==
+                                            ComponentPropType.text ||
+                                        selectedType ==
+                                            ComponentPropType.richText) &&
+                                    targetLayer?.payload is TextPayload) {
+                                  defaultVal =
+                                      (targetLayer!.payload as TextPayload)
+                                          .text;
+                                } else if (selectedType ==
+                                        ComponentPropType.text ||
+                                    selectedType ==
+                                        ComponentPropType.richText) {
+                                  defaultVal = 'Button Label';
+                                } else {
+                                  defaultVal = '';
+                                }
                               }
 
                               final newProp = ComponentProperty(
@@ -1116,6 +1324,7 @@ class _ComponentEditorModalState extends State<ComponentEditorModal>
         : true;
     var targetNodeId = property.targetNodeId;
     final selectedPreferred = Set<String>.from(property.preferredValues);
+    String? validationError;
 
     showUiDialog<void>(
       context: context,
@@ -1156,11 +1365,49 @@ class _ComponentEditorModalState extends State<ComponentEditorModal>
                                 label: 'Property Name',
                               ),
                               const SizedBox(height: AppSpacing.md),
-                              if (property.type == ComponentPropType.text)
+                              if (_isTextEditableProp(property.type)) ...[
                                 UiTextField(
                                   controller: defaultCtrl,
                                   label: 'Default Value',
+                                  hint: _propDefaultHint(property.type),
+                                  minLines:
+                                      property.type ==
+                                          ComponentPropType.richText
+                                      ? 2
+                                      : 1,
+                                  maxLines:
+                                      property.type ==
+                                          ComponentPropType.richText
+                                      ? 4
+                                      : 1,
+                                  keyboardType:
+                                      property.type == ComponentPropType.number
+                                      ? const TextInputType.numberWithOptions(
+                                          decimal: true,
+                                          signed: true,
+                                        )
+                                      : null,
+                                  onChanged: (_) {
+                                    if (validationError != null) {
+                                      setDialogState(
+                                        () => validationError = null,
+                                      );
+                                    }
+                                  },
                                 ),
+                                if (validationError != null) ...[
+                                  const SizedBox(height: AppSpacing.xs),
+                                  Text(
+                                    validationError!,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelSmall
+                                        ?.copyWith(
+                                          color: context.appTokens.danger,
+                                        ),
+                                  ),
+                                ],
+                              ],
                               if (property.type == ComponentPropType.boolean)
                                 UiSwitch(
                                   label: const Text('Default enabled'),
@@ -1257,8 +1504,19 @@ class _ComponentEditorModalState extends State<ComponentEditorModal>
                               List<String> nextPreferred =
                                   property.preferredValues;
                               Object? nextDefault = property.defaultValue;
-                              if (property.type == ComponentPropType.text) {
-                                nextDefault = defaultCtrl.text;
+                              if (_isTextEditableProp(property.type)) {
+                                final parsed = _parseAndValidatePropInput(
+                                  property.type,
+                                  defaultCtrl.text,
+                                  fallback: property.defaultValue,
+                                );
+                                if (!parsed.valid) {
+                                  setDialogState(
+                                    () => validationError = parsed.error,
+                                  );
+                                  return;
+                                }
+                                nextDefault = parsed.value;
                               } else if (property.type ==
                                   ComponentPropType.boolean) {
                                 nextDefault = boolDefault;
@@ -2311,8 +2569,10 @@ class _ComponentEditorModalState extends State<ComponentEditorModal>
             ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
           )
         else
-          ..._payload.variants.map(
-            (variant) => Padding(
+          ..._payload.variants.asMap().entries.map((entry) {
+            final index = entry.key;
+            final variant = entry.value;
+            return Padding(
               padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
               child: Row(
                 children: [
@@ -2326,6 +2586,18 @@ class _ComponentEditorModalState extends State<ComponentEditorModal>
                         fontSize: AppTypography.labelSize,
                       ),
                     ),
+                  ),
+                  UiIconButton(
+                    icon: LucideIcons.arrowUp,
+                    tooltip: 'Move ${variant.name} up',
+                    onPressed: index > 0 ? () => _moveVariant(index, -1) : null,
+                  ),
+                  UiIconButton(
+                    icon: LucideIcons.arrowDown,
+                    tooltip: 'Move ${variant.name} down',
+                    onPressed: index < _payload.variants.length - 1
+                        ? () => _moveVariant(index, 1)
+                        : null,
                   ),
                   UiIconButton(
                     icon: LucideIcons.pencil,
@@ -2353,10 +2625,22 @@ class _ComponentEditorModalState extends State<ComponentEditorModal>
                   ),
                 ],
               ),
-            ),
-          ),
+            );
+          }),
       ],
     );
+  }
+
+  void _moveVariant(int index, int delta) {
+    final nextIndex = index + delta;
+    if (nextIndex < 0 || nextIndex >= _payload.variants.length) return;
+    final variants = List<ComponentVariant>.from(_payload.variants);
+    final item = variants.removeAt(index);
+    variants.insert(nextIndex, item);
+    setState(() {
+      _payload = _payload.copyWith(variants: variants);
+    });
+    _syncChanges();
   }
 
   void _addVariantDialog() {
@@ -2552,6 +2836,12 @@ class _ComponentEditorModalState extends State<ComponentEditorModal>
           },
         );
       case ComponentPropType.text:
+      case ComponentPropType.richText:
+      case ComponentPropType.link:
+      case ComponentPropType.image:
+      case ComponentPropType.number:
+      case ComponentPropType.id:
+      case ComponentPropType.altText:
         final text = current?.toString() ?? '';
         final controller = textControllers.putIfAbsent(
           property.id,
@@ -2560,7 +2850,25 @@ class _ComponentEditorModalState extends State<ComponentEditorModal>
         if (controller.text != text) controller.text = text;
         return UiTextField(
           controller: controller,
-          onChanged: (value) => values[property.id] = value,
+          hint: _propDefaultHint(property.type),
+          minLines: property.type == ComponentPropType.richText ? 2 : 1,
+          maxLines: property.type == ComponentPropType.richText ? 4 : 1,
+          keyboardType: property.type == ComponentPropType.number
+              ? const TextInputType.numberWithOptions(
+                  decimal: true,
+                  signed: true,
+                )
+              : null,
+          onChanged: (value) {
+            final parsed = _parseAndValidatePropInput(
+              property.type,
+              value,
+              fallback: property.defaultValue,
+            );
+            if (parsed.valid) {
+              values[property.id] = parsed.value;
+            }
+          },
         );
     }
   }
@@ -2767,13 +3075,23 @@ class _ComponentEditorModalState extends State<ComponentEditorModal>
                   value: value == true,
                   onChange: update,
                 )
-              : property.type == ComponentPropType.text
+              : _isTextEditableProp(property.type)
               ? UiTextField(
                   controller: _propertyController(
                     property.copyWith(id: 'nested-${nested.id}-${property.id}'),
                     value,
                   ),
-                  onChanged: update,
+                  hint: _propDefaultHint(property.type),
+                  onChanged: (raw) {
+                    final parsed = _parseAndValidatePropInput(
+                      property.type,
+                      raw,
+                      fallback: property.defaultValue,
+                    );
+                    if (parsed.valid) {
+                      update(parsed.value);
+                    }
+                  },
                 )
               : UiSelect<String>(
                   label: property.name,
@@ -2814,6 +3132,12 @@ class _ComponentEditorModalState extends State<ComponentEditorModal>
       ComponentPropType.variant => LucideIcons.list,
       ComponentPropType.instanceSwap => LucideIcons.link,
       ComponentPropType.text => LucideIcons.type,
+      ComponentPropType.richText => LucideIcons.alignLeft,
+      ComponentPropType.link => LucideIcons.externalLink,
+      ComponentPropType.image => LucideIcons.image,
+      ComponentPropType.number => LucideIcons.hash,
+      ComponentPropType.id => LucideIcons.tag,
+      ComponentPropType.altText => LucideIcons.fileText,
     };
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
@@ -2983,9 +3307,33 @@ class _ComponentEditorModalState extends State<ComponentEditorModal>
           },
         );
       case ComponentPropType.text:
+      case ComponentPropType.richText:
+      case ComponentPropType.link:
+      case ComponentPropType.image:
+      case ComponentPropType.number:
+      case ComponentPropType.id:
+      case ComponentPropType.altText:
         return UiTextField(
           controller: _propertyController(prop, currentVal),
-          onChanged: (val) => _setPropertyValue(prop, val),
+          hint: _propDefaultHint(prop.type),
+          minLines: prop.type == ComponentPropType.richText ? 2 : 1,
+          maxLines: prop.type == ComponentPropType.richText ? 4 : 1,
+          keyboardType: prop.type == ComponentPropType.number
+              ? const TextInputType.numberWithOptions(
+                  decimal: true,
+                  signed: true,
+                )
+              : null,
+          onChanged: (val) {
+            final parsed = _parseAndValidatePropInput(
+              prop.type,
+              val,
+              fallback: prop.defaultValue,
+            );
+            if (parsed.valid) {
+              _setPropertyValue(prop, parsed.value);
+            }
+          },
         );
     }
   }

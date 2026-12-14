@@ -2882,4 +2882,175 @@ void main() {
       expect(container.read(documentNodesProvider).length, countBeforeInspect);
     },
   );
+
+  testWidgets(
+    'Components panel Selected component card edits and resets all props',
+    (tester) async {
+      final master = CanvasNode(
+        id: 'master-btn',
+        type: NodeType.component,
+        name: 'Action Button',
+        x: 0,
+        y: 0,
+        width: 180,
+        height: 48,
+        payload: ComponentPayload(
+          masterComponentId: 'master-btn',
+          componentName: 'Action Button',
+          isMaster: true,
+          properties: const [
+            ComponentProperty(
+              id: 'label',
+              name: 'Label',
+              type: ComponentPropType.text,
+              defaultValue: 'Continue',
+            ),
+          ],
+          propertyValues: const {'label': 'Continue'},
+          variants: const [
+            ComponentVariant(id: 'primary', name: 'Primary', isDefault: true),
+            ComponentVariant(id: 'secondary', name: 'Secondary'),
+          ],
+        ),
+      );
+      final instance = CanvasNode(
+        id: 'inst-btn-1',
+        type: NodeType.component,
+        name: 'Action Button',
+        x: 220,
+        y: 0,
+        width: 180,
+        height: 48,
+        payload: ComponentPayload(
+          masterComponentId: 'master-btn',
+          componentName: 'Action Button',
+          isMaster: false,
+          variantId: 'secondary',
+          properties: const [
+            ComponentProperty(
+              id: 'label',
+              name: 'Label',
+              type: ComponentPropType.text,
+              defaultValue: 'Continue',
+            ),
+          ],
+          propertyValues: const {'label': 'Continue'},
+          overrides: const {'label': 'Buy Now'},
+          variants: const [
+            ComponentVariant(id: 'primary', name: 'Primary', isDefault: true),
+            ComponentVariant(id: 'secondary', name: 'Secondary'),
+          ],
+        ),
+      );
+
+      final container = await pumpSurface(tester, nodes: [master, instance]);
+      container.read(selectionProvider.notifier).select('inst-btn-1');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('atelier-dock-components')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('atelier-component-selected-card')),
+        findsOneWidget,
+      );
+      expect(find.text('Secondary'), findsOneWidget);
+
+      await tester.tap(
+        find.byKey(const ValueKey('atelier-component-reset-props')),
+      );
+      await tester.pumpAndSettle();
+
+      final afterReset =
+          container
+                  .read(documentNodesProvider)
+                  .firstWhere((n) => n.id == 'inst-btn-1')
+                  .payload
+              as ComponentPayload;
+      expect(afterReset.overrides, isEmpty);
+      expect(afterReset.variantId, isNull);
+      expect(afterReset.resolvedPropertyValue('label'), 'Continue');
+      expect(find.text('Primary'), findsOneWidget);
+
+      // Reset is undoable.
+      container.read(documentNodesProvider.notifier).undo();
+      await tester.pumpAndSettle();
+      final afterUndo =
+          container
+                  .read(documentNodesProvider)
+                  .firstWhere((n) => n.id == 'inst-btn-1')
+                  .payload
+              as ComponentPayload;
+      expect(afterUndo.overrides['label'], 'Buy Now');
+      expect(afterUndo.variantId, 'secondary');
+
+      await tester.tap(
+        find.byKey(const ValueKey('atelier-component-edit-selected')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Properties & Props'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Components panel Selected component card disables actions under inspect',
+    (tester) async {
+      final instance = CanvasNode(
+        id: 'inst-ro',
+        type: NodeType.component,
+        name: 'Badge',
+        x: 0,
+        y: 0,
+        width: 120,
+        height: 40,
+        payload: ComponentPayload(
+          masterComponentId: 'master-ro',
+          componentName: 'Badge',
+          isMaster: false,
+          variantId: 'alt',
+          overrides: const {'label': 'Overridden'},
+          variants: const [
+            ComponentVariant(id: 'base', name: 'Base', isDefault: true),
+            ComponentVariant(id: 'alt', name: 'Alt'),
+          ],
+        ),
+      );
+
+      final container = await pumpSurface(
+        tester,
+        nodes: [instance],
+        interact: false,
+      );
+      container.read(selectionProvider.notifier).select('inst-ro');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('atelier-dock-components')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('atelier-component-selected-card')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('atelier-component-reset-props')),
+      );
+      await tester.pumpAndSettle();
+      final stillModified =
+          container
+                  .read(documentNodesProvider)
+                  .firstWhere((n) => n.id == 'inst-ro')
+                  .payload
+              as ComponentPayload;
+      expect(stillModified.overrides['label'], 'Overridden');
+      expect(stillModified.variantId, 'alt');
+
+      await tester.tap(
+        find.byKey(const ValueKey('atelier-component-edit-selected')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(UiDialog), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

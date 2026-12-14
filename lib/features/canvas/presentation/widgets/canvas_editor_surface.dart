@@ -10057,6 +10057,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   },
                   onAtelierOpenComponentLibrary: () =>
                       unawaited(_openComponentLibrary()),
+                  onAtelierEditSelectedComponent: (nodeId) =>
+                      _editSelectedComponentProps(nodeId),
+                  onAtelierResetSelectedComponentProps: (nodeId) =>
+                      _resetSelectedComponentProps(nodeId),
                   onAtelierInsertComponent: (masterId) {
                     final current = ref.read(
                       atelierComponentSpawnRequestProvider,
@@ -15793,6 +15797,84 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         ref.read(selectionProvider.notifier).clear();
         return;
     }
+  }
+
+  void _editSelectedComponentProps(String nodeId) {
+    if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
+    final nodes = ref.read(documentNodesProvider);
+    CanvasNode? target;
+    for (final node in nodes) {
+      if (node.id == nodeId &&
+          node.type == NodeType.component &&
+          node.payload is ComponentPayload &&
+          !node.locked) {
+        target = node;
+        break;
+      }
+    }
+    if (target == null) return;
+    unawaited(
+      ComponentEditorModal.show(
+        context,
+        node: target,
+        availableComponents: nodes,
+        onUpdate: (updated) {
+          if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
+          CanvasNode? latest;
+          for (final candidate in ref.read(documentNodesProvider)) {
+            if (candidate.id == updated.id) {
+              latest = candidate;
+              break;
+            }
+          }
+          if (latest == null || latest.locked) return;
+          ref.read(documentNodesProvider.notifier).updateNode(updated);
+        },
+      ),
+    );
+  }
+
+  void _resetSelectedComponentProps(String nodeId) {
+    if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
+    final nodes = ref.read(documentNodesProvider);
+    CanvasNode? target;
+    for (final node in nodes) {
+      if (node.id == nodeId &&
+          node.type == NodeType.component &&
+          node.payload is ComponentPayload &&
+          !node.locked) {
+        target = node;
+        break;
+      }
+    }
+    if (target == null) return;
+    final payload = target.payload as ComponentPayload;
+    CanvasNode? master;
+    if (!payload.isMaster && payload.masterComponentId.isNotEmpty) {
+      for (final candidate in nodes) {
+        if (candidate.type == NodeType.component &&
+            candidate.payload is ComponentPayload &&
+            (candidate.payload as ComponentPayload).isMaster &&
+            (candidate.id == payload.masterComponentId ||
+                (candidate.payload as ComponentPayload).masterComponentId ==
+                    payload.masterComponentId)) {
+          master = candidate;
+          break;
+        }
+      }
+    }
+    final resetNode = master != null
+        ? ComponentInstanceFactory.resetInstance(
+            target,
+            master: master,
+            availableMasters: nodes,
+          )
+        : target.copyWith(
+            payload: ComponentInstanceFactory.resetAllProps(payload),
+          );
+    ref
+        .read(documentNodesProvider.notifier)
+        .executeCommand(UpdateNodeCommand(oldNode: target, newNode: resetNode));
   }
 
   void _createComponentFromSelection(List<String> selectedIds) {
