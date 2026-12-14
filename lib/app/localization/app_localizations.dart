@@ -337,6 +337,15 @@ class CreativeStudioLocalizations {
   String get notesGraphAllNotes => isIndonesian ? 'Semua catatan' : 'All notes';
   String get notesGraphIncludeUnlinked =>
       isIndonesian ? 'Sertakan tanpa tautan' : 'Include unlinked';
+  String get notesGraphGlobal => isIndonesian ? 'Global' : 'Global';
+  String get notesGraphLocal => isIndonesian ? 'Lokal' : 'Local';
+  String notesGraphDepth(int depth) =>
+      isIndonesian ? 'Kedalaman $depth' : 'Depth $depth';
+  String get notesGraphShowTags => isIndonesian ? 'Tag' : 'Tags';
+  String get notesGraphShowUnresolved =>
+      isIndonesian ? 'Belum dibuat' : 'Unresolved';
+  String get notesGraphResetLayout =>
+      isIndonesian ? 'Atur ulang tata letak' : 'Reset layout';
   String get notesGraphUntitled => isIndonesian ? 'Tanpa judul' : 'Untitled';
   String notesGraphCount(int visible, int total, bool capped) => isIndonesian
       ? 'Menampilkan $visible dari $total catatan${capped ? ' · batas 500 catatan' : ''}'

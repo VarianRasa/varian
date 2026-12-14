@@ -187,26 +187,14 @@ class NotesCanvasDocument {
       y = y
           .clamp(-NotesCanvasCard.maxCoordinate, NotesCanvasCard.maxCoordinate)
           .toDouble();
-      return switch (card) {
-        NotesCanvasNoteCard() => NotesCanvasNoteCard(
-          id: card.id,
-          noteId: card.noteId,
-          x: x,
-          y: y,
-          width: card.width,
-          height: card.height,
-          tombstoned: card.tombstoned,
-        ),
-        NotesCanvasTextCard() => NotesCanvasTextCard(
-          id: card.id,
-          markdown: _textSequences[card.id]!.visibleText,
-          x: x,
-          y: y,
-          width: card.width,
-          height: card.height,
-          tombstoned: card.tombstoned,
-        ),
-      };
+      return _withCardGeometry(
+        card,
+        x: x,
+        y: y,
+        markdownOverride: card is NotesCanvasTextCard
+            ? _textSequences[card.id]!.visibleText
+            : null,
+      );
     });
     return NotesCanvasBoardState(cards: cards, edges: _edges.values);
   }
@@ -279,6 +267,7 @@ class NotesCanvasDocument {
         y: card.y,
         width: card.width,
         height: card.height,
+        color: card.color,
         tombstoned: card.tombstoned,
       ),
     );
@@ -324,6 +313,81 @@ class NotesCanvasDocument {
       cardId: cardId,
       dx: dx,
       dy: dy,
+    ),
+  );
+
+  NotesCanvasOperation resizeCard({
+    required String replicaId,
+    required String cardId,
+    required double width,
+    required double height,
+  }) => _applyLocal(
+    replicaId,
+    (opId, counter, dependencies) => NotesCanvasCardResizeOperation(
+      boardId: boardId,
+      opId: opId,
+      replicaId: replicaId,
+      replicaCounter: counter,
+      dependencies: dependencies,
+      cardId: cardId,
+      width: width,
+      height: height,
+    ),
+  );
+
+  NotesCanvasOperation updateCard({
+    required String replicaId,
+    required String cardId,
+    String? color,
+    bool clearColor = false,
+    String? label,
+    bool clearLabel = false,
+    String? url,
+    String? fileName,
+    String? mimeType,
+    bool clearMimeType = false,
+    String? attachmentId,
+    bool clearAttachmentId = false,
+    String? assetUrl,
+    bool clearAssetUrl = false,
+  }) => _applyLocal(
+    replicaId,
+    (opId, counter, dependencies) => NotesCanvasCardUpdateOperation(
+      boardId: boardId,
+      opId: opId,
+      replicaId: replicaId,
+      replicaCounter: counter,
+      dependencies: dependencies,
+      cardId: cardId,
+      color: color,
+      clearColor: clearColor,
+      label: label,
+      clearLabel: clearLabel,
+      url: url,
+      fileName: fileName,
+      mimeType: mimeType,
+      clearMimeType: clearMimeType,
+      attachmentId: attachmentId,
+      clearAttachmentId: clearAttachmentId,
+      assetUrl: assetUrl,
+      clearAssetUrl: clearAssetUrl,
+    ),
+  );
+
+  NotesCanvasOperation reorderCard({
+    required String replicaId,
+    required String cardId,
+    required bool front,
+  }) => _applyLocal(
+    replicaId,
+    (opId, counter, dependencies) => NotesCanvasCardReorderOperation(
+      boardId: boardId,
+      opId: opId,
+      replicaId: replicaId,
+      replicaCounter: counter,
+      dependencies: dependencies,
+      cardId: cardId,
+      front: front,
     ),
   );
 
@@ -404,6 +468,33 @@ class NotesCanvasDocument {
       replicaCounter: counter,
       dependencies: dependencies,
       edge: edge,
+    ),
+  );
+
+  NotesCanvasOperation updateEdge({
+    required String replicaId,
+    required String edgeId,
+    String? label,
+    bool clearLabel = false,
+    String? color,
+    bool clearColor = false,
+    NotesCanvasEdgeEnd? fromEnd,
+    NotesCanvasEdgeEnd? toEnd,
+  }) => _applyLocal(
+    replicaId,
+    (opId, counter, dependencies) => NotesCanvasEdgeUpdateOperation(
+      boardId: boardId,
+      opId: opId,
+      replicaId: replicaId,
+      replicaCounter: counter,
+      dependencies: dependencies,
+      edgeId: edgeId,
+      label: label,
+      clearLabel: clearLabel,
+      color: color,
+      clearColor: clearColor,
+      fromEnd: fromEnd,
+      toEnd: toEnd,
     ),
   );
 
@@ -507,7 +598,7 @@ class NotesCanvasDocument {
       case NotesCanvasCardTombstoneOperation():
         final card = _baseCards[operation.cardId];
         if (card == null) return false;
-        _baseCards[card.id] = _withCardTombstone(card, true);
+        _baseCards[card.id] = _withCardGeometry(card, tombstoned: true);
       case NotesCanvasCardMoveOperation():
         if (!_baseCards.containsKey(operation.cardId)) return false;
         _moveDeltas
@@ -519,6 +610,99 @@ class NotesCanvasDocument {
                 dy: operation.dy,
               ),
             );
+      case NotesCanvasCardResizeOperation():
+        final card = _baseCards[operation.cardId];
+        if (card == null) return false;
+        _baseCards[card.id] = _withCardGeometry(
+          card,
+          width: operation.width,
+          height: operation.height,
+        );
+      case NotesCanvasCardUpdateOperation():
+        final card = _baseCards[operation.cardId];
+        if (card == null) return false;
+        final nextColor = operation.clearColor
+            ? null
+            : (operation.color ?? card.color);
+        _baseCards[card.id] = switch (card) {
+          NotesCanvasNoteCard() => NotesCanvasNoteCard(
+            id: card.id,
+            noteId: card.noteId,
+            x: card.x,
+            y: card.y,
+            width: card.width,
+            height: card.height,
+            color: nextColor,
+            tombstoned: card.tombstoned,
+          ),
+          NotesCanvasTextCard() => NotesCanvasTextCard(
+            id: card.id,
+            markdown: card.markdown,
+            x: card.x,
+            y: card.y,
+            width: card.width,
+            height: card.height,
+            color: nextColor,
+            tombstoned: card.tombstoned,
+          ),
+          NotesCanvasGroupCard() => NotesCanvasGroupCard(
+            id: card.id,
+            label: operation.clearLabel ? '' : (operation.label ?? card.label),
+            x: card.x,
+            y: card.y,
+            width: card.width,
+            height: card.height,
+            color: nextColor,
+            tombstoned: card.tombstoned,
+          ),
+          NotesCanvasLinkCard() => NotesCanvasLinkCard(
+            id: card.id,
+            url: operation.url ?? card.url,
+            label: operation.clearLabel
+                ? null
+                : (operation.label ?? card.label),
+            x: card.x,
+            y: card.y,
+            width: card.width,
+            height: card.height,
+            color: nextColor,
+            tombstoned: card.tombstoned,
+          ),
+          NotesCanvasFileCard() => NotesCanvasFileCard(
+            id: card.id,
+            fileName: operation.fileName ?? card.fileName,
+            mimeType: operation.clearMimeType
+                ? null
+                : (operation.mimeType ?? card.mimeType),
+            attachmentId: operation.clearAttachmentId
+                ? null
+                : (operation.attachmentId ?? card.attachmentId),
+            assetUrl: operation.clearAssetUrl
+                ? null
+                : (operation.assetUrl ?? card.assetUrl),
+            x: card.x,
+            y: card.y,
+            width: card.width,
+            height: card.height,
+            color: nextColor,
+            tombstoned: card.tombstoned,
+          ),
+        };
+      case NotesCanvasCardReorderOperation():
+        final target = _baseCards[operation.cardId];
+        if (target == null) return false;
+        if (operation.front) {
+          _baseCards.remove(operation.cardId);
+          _baseCards[operation.cardId] = target;
+        } else {
+          final entries = _baseCards.entries
+              .where((entry) => entry.key != operation.cardId)
+              .toList(growable: false);
+          _baseCards
+            ..clear()
+            ..[operation.cardId] = target
+            ..addEntries(entries);
+        }
       case NotesCanvasTextInsertOperation():
         final sequence = _textSequences[operation.cardId];
         if (sequence == null ||
@@ -543,6 +727,19 @@ class NotesCanvasDocument {
           return false;
         }
         _edges[edge.id] = edge;
+      case NotesCanvasEdgeUpdateOperation():
+        final edge = _edges[operation.edgeId];
+        if (edge == null) return false;
+        _edges[edge.id] = NotesCanvasEdge(
+          id: edge.id,
+          fromCardId: edge.fromCardId,
+          toCardId: edge.toCardId,
+          label: operation.clearLabel ? null : (operation.label ?? edge.label),
+          color: operation.clearColor ? null : (operation.color ?? edge.color),
+          fromEnd: operation.fromEnd ?? edge.fromEnd,
+          toEnd: operation.toEnd ?? edge.toEnd,
+          tombstoned: edge.tombstoned,
+        );
       case NotesCanvasEdgeTombstoneOperation():
         final edge = _edges[operation.edgeId];
         if (edge == null) return false;
@@ -550,6 +747,10 @@ class NotesCanvasDocument {
           id: edge.id,
           fromCardId: edge.fromCardId,
           toCardId: edge.toCardId,
+          label: edge.label,
+          color: edge.color,
+          fromEnd: edge.fromEnd,
+          toEnd: edge.toEnd,
           tombstoned: true,
         );
     }
@@ -617,27 +818,70 @@ String _seedActor(String cardId) => 'zzzz_canvas_snapshot_$cardId';
 String _dotKey(NotesCanvasOperation operation) =>
     '${operation.replicaId}:${operation.replicaCounter}';
 
-NotesCanvasCard _withCardTombstone(NotesCanvasCard card, bool tombstoned) =>
-    switch (card) {
-      NotesCanvasNoteCard() => NotesCanvasNoteCard(
-        id: card.id,
-        noteId: card.noteId,
-        x: card.x,
-        y: card.y,
-        width: card.width,
-        height: card.height,
-        tombstoned: tombstoned,
-      ),
-      NotesCanvasTextCard() => NotesCanvasTextCard(
-        id: card.id,
-        markdown: card.markdown,
-        x: card.x,
-        y: card.y,
-        width: card.width,
-        height: card.height,
-        tombstoned: tombstoned,
-      ),
-    };
+NotesCanvasCard _withCardGeometry(
+  NotesCanvasCard card, {
+  double? x,
+  double? y,
+  double? width,
+  double? height,
+  bool? tombstoned,
+  String? markdownOverride,
+}) => switch (card) {
+  NotesCanvasNoteCard() => NotesCanvasNoteCard(
+    id: card.id,
+    noteId: card.noteId,
+    x: x ?? card.x,
+    y: y ?? card.y,
+    width: width ?? card.width,
+    height: height ?? card.height,
+    color: card.color,
+    tombstoned: tombstoned ?? card.tombstoned,
+  ),
+  NotesCanvasTextCard() => NotesCanvasTextCard(
+    id: card.id,
+    markdown: markdownOverride ?? card.markdown,
+    x: x ?? card.x,
+    y: y ?? card.y,
+    width: width ?? card.width,
+    height: height ?? card.height,
+    color: card.color,
+    tombstoned: tombstoned ?? card.tombstoned,
+  ),
+  NotesCanvasGroupCard() => NotesCanvasGroupCard(
+    id: card.id,
+    label: card.label,
+    x: x ?? card.x,
+    y: y ?? card.y,
+    width: width ?? card.width,
+    height: height ?? card.height,
+    color: card.color,
+    tombstoned: tombstoned ?? card.tombstoned,
+  ),
+  NotesCanvasLinkCard() => NotesCanvasLinkCard(
+    id: card.id,
+    url: card.url,
+    label: card.label,
+    x: x ?? card.x,
+    y: y ?? card.y,
+    width: width ?? card.width,
+    height: height ?? card.height,
+    color: card.color,
+    tombstoned: tombstoned ?? card.tombstoned,
+  ),
+  NotesCanvasFileCard() => NotesCanvasFileCard(
+    id: card.id,
+    fileName: card.fileName,
+    mimeType: card.mimeType,
+    attachmentId: card.attachmentId,
+    assetUrl: card.assetUrl,
+    x: x ?? card.x,
+    y: y ?? card.y,
+    width: width ?? card.width,
+    height: height ?? card.height,
+    color: card.color,
+    tombstoned: tombstoned ?? card.tombstoned,
+  ),
+};
 
 void _validateTextSequenceSnapshot(Object? rawSequence) {
   if (rawSequence is! Map || rawSequence['atoms'] is! List) {

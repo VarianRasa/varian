@@ -502,4 +502,50 @@ Second body
       expect(hits.single.snippets[1].lineNumber, 1);
     },
   );
+
+  test(
+    'graph supports multi-hop focus, virtual tags/unresolved nodes, and degrees',
+    () {
+      final a = note(
+        'a',
+        'Alpha',
+        markdown: '---\ntags: [design]\n---\n[[Beta]] [[Missing Ghost]]',
+      );
+      final b = note('b', 'Beta', markdown: '[[Gamma]] #design');
+      final c = note('c', 'Gamma', markdown: '[[Delta]]');
+      final d = note('d', 'Delta', markdown: 'Leaf');
+      final index = WorkspaceNotesIndex([a, b, c, d]);
+
+      final hop1 = index.graph(focusNoteId: 'a', depth: 1);
+      expect(hop1.nodes.map((n) => n.id), ['a', 'b']);
+
+      final hop2 = index.graph(focusNoteId: 'a', depth: 2);
+      expect(hop2.nodes.map((n) => n.id), ['a', 'b', 'c']);
+
+      final hop3 = index.graph(focusNoteId: 'a', depth: 3);
+      expect(hop3.nodes.map((n) => n.id), ['a', 'b', 'd', 'c']);
+
+      final enriched = index.graph(
+        includeTags: true,
+        includeUnresolved: true,
+        includeUnlinked: true,
+      );
+      final tagNode = enriched.graphNodes.singleWhere(
+        (n) => n.kind == WorkspaceNotesGraphNodeKind.tag,
+      );
+      expect(tagNode.tag, 'design');
+      expect(tagNode.label, '#design');
+      expect(tagNode.edgeCount, 2);
+
+      final ghostNode = enriched.graphNodes.singleWhere(
+        (n) => n.kind == WorkspaceNotesGraphNodeKind.unresolved,
+      );
+      expect(ghostNode.unresolvedTitle, 'Missing Ghost');
+      expect(ghostNode.edgeCount, 1);
+
+      final alphaNode = enriched.graphNodes.singleWhere((n) => n.id == 'a');
+      expect(alphaNode.edgeCount, 3); // a->b, a->#design, a->Missing Ghost
+      expect(enriched.nodeDegrees['b'], 3); // a->b, b->c, b->#design
+    },
+  );
 }

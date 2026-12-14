@@ -178,6 +178,22 @@ class NotesCanvasRepository implements NotesCanvasSyncTransport {
     return sequence;
   }
 
+  Future<int> appendOperations({
+    required String boardId,
+    required List<NotesCanvasOperation> operations,
+    required String expectedAccountId,
+  }) async {
+    var lastSequence = 0;
+    for (final operation in operations) {
+      lastSequence = await appendOperation(
+        boardId: boardId,
+        operation: operation,
+        expectedAccountId: expectedAccountId,
+      );
+    }
+    return lastSequence;
+  }
+
   @override
   Future<List<NotesCanvasOperationRecord>> listOperations({
     required String boardId,
@@ -263,6 +279,29 @@ class NotesCanvasRepository implements NotesCanvasSyncTransport {
       }
       rethrow;
     }
+  }
+
+  Future<NotesCanvasBoard> renameBoard({
+    required String boardId,
+    required String title,
+    required String expectedAccountId,
+  }) async {
+    final accountId = _requireAccount(expectedAccountId);
+    final trimmed = title.trim();
+    if (trimmed.isEmpty || trimmed.length > 120) {
+      throw const FormatException('Notes Canvas board input is invalid.');
+    }
+    final board = await getBoard(
+      boardId: boardId,
+      expectedAccountId: accountId,
+    );
+    await _requireProjectEdit(board.projectId, accountId);
+    final raw = await _client.rpc(
+      'rename_workspace_note_canvas_board',
+      params: {'p_board_id': boardId, 'p_title': trimmed},
+    );
+    _requireAccount(accountId);
+    return NotesCanvasBoard.fromJson(_recordMap(raw));
   }
 
   Future<void> deleteBoard({

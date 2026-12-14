@@ -101,11 +101,13 @@ class NotesWorkspaceScreen extends ConsumerStatefulWidget {
   const NotesWorkspaceScreen({
     this.selectedNoteId,
     this.selectedAnchorFragment,
+    this.initialSearchQuery,
     super.key,
   });
 
   final String? selectedNoteId;
   final String? selectedAnchorFragment;
+  final String? initialSearchQuery;
 
   @override
   ConsumerState<NotesWorkspaceScreen> createState() =>
@@ -136,7 +138,22 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
     super.initState();
     selectedId = widget.selectedNoteId;
     _scheduleSyncRouteNote(widget.selectedNoteId);
+    _applyInitialSearchQuery(widget.initialSearchQuery);
     _ensureProjectsLoaded();
+  }
+
+  void _applyInitialSearchQuery(String? initialQuery) {
+    final trimmed = initialQuery?.trim();
+    if (trimmed == null || trimmed.isEmpty) return;
+    query = trimmed;
+    _searchController.value = TextEditingValue(
+      text: trimmed,
+      selection: TextSelection.collapsed(offset: trimmed.length),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _selectLeftTab(ObsidianLeftTab.search);
+    });
   }
 
   void _ensureProjectsLoaded() {
@@ -167,6 +184,11 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
     if (oldWidget.selectedNoteId != widget.selectedNoteId) {
       selectedId = widget.selectedNoteId;
       _scheduleSyncRouteNote(widget.selectedNoteId);
+    }
+    if (oldWidget.initialSearchQuery != widget.initialSearchQuery &&
+        widget.initialSearchQuery != null &&
+        widget.initialSearchQuery!.trim().isNotEmpty) {
+      _applyInitialSearchQuery(widget.initialSearchQuery);
     }
   }
 
@@ -1836,6 +1858,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
           ? null
           : (source) => unawaited(_linkUnlinkedMention(source, liveSelected)),
       onTagTap: (tag) => _searchByTag(tag, isNarrow: narrow),
+      onOpenLocalGraph: () => _openGraphView(liveSelected?.id),
     );
 
     final leftSidebar = ObsidianLeftSidebar(

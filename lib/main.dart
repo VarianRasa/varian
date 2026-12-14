@@ -369,13 +369,16 @@ final _router = GoRouter(
           _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
       builder: (context, state) => NotesGraphScreen(
         initialFocusNoteId: state.uri.queryParameters['focus'],
+        initialDepth: int.tryParse(state.uri.queryParameters['depth'] ?? ''),
       ),
     ),
     GoRoute(
       path: '/notes',
       redirect: (context, state) =>
           _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
-      builder: (context, state) => const NotesWorkspaceScreen(),
+      builder: (context, state) => NotesWorkspaceScreen(
+        initialSearchQuery: state.uri.queryParameters['q'],
+      ),
     ),
     GoRoute(
       path: '/notes/:noteId',

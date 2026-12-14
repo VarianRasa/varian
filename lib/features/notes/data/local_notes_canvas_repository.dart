@@ -194,6 +194,56 @@ class LocalNotesCanvasRepository implements NotesCanvasRepository {
   });
 
   @override
+  Future<int> appendOperations({
+    required String boardId,
+    required List<NotesCanvasOperation> operations,
+    required String expectedAccountId,
+  }) => _synchronized(() async {
+    final accountId = _requireAccount(expectedAccountId);
+    if (operations.isEmpty) return 0;
+    for (final operation in operations) {
+      operation.validate();
+      if (operation.boardId != boardId) {
+        throw const FormatException('Canvas operation targets another board.');
+      }
+    }
+    final store = await _readStore(accountId);
+    final board = store.boards[boardId];
+    if (board == null) throw const NotesCanvasUnavailableException();
+    final ops = store.operations.putIfAbsent(boardId, () => []);
+    var nextSequence = ops.isEmpty
+        ? board.snapshotServerSequence
+        : ops.last.serverSequence;
+    final document = NotesCanvasDocument.fromSnapshot(board.crdtSnapshot);
+    for (final operation in operations) {
+      nextSequence += 1;
+      ops.add(
+        NotesCanvasOperationRecord(
+          serverSequence: nextSequence,
+          operation: operation,
+        ),
+      );
+      document.applyRemoteOperation(operation);
+    }
+    store.boards[boardId] = NotesCanvasBoard(
+      id: board.id,
+      ownerUserId: board.ownerUserId,
+      createdBy: board.createdBy,
+      projectId: board.projectId,
+      title: board.title,
+      state: document.boardState,
+      crdtSnapshot: Map.unmodifiable(document.snapshotState()),
+      versionVector: document.versionVector,
+      revision: board.revision + operations.length,
+      snapshotServerSequence: nextSequence,
+      createdAt: board.createdAt,
+      updatedAt: DateTime.now().toUtc(),
+    );
+    await _writeStore(accountId, store);
+    return nextSequence;
+  });
+
+  @override
   Future<List<NotesCanvasOperationRecord>> listOperations({
     required String boardId,
     required int afterSequence,
@@ -245,6 +295,39 @@ class LocalNotesCanvasRepository implements NotesCanvasRepository {
       versionVector: document.versionVector,
       revision: board.revision + 1,
       snapshotServerSequence: throughServerSequence,
+      createdAt: board.createdAt,
+      updatedAt: DateTime.now().toUtc(),
+    );
+    store.boards[boardId] = updated;
+    await _writeStore(accountId, store);
+    return updated;
+  });
+
+  @override
+  Future<NotesCanvasBoard> renameBoard({
+    required String boardId,
+    required String title,
+    required String expectedAccountId,
+  }) => _synchronized(() async {
+    final accountId = _requireAccount(expectedAccountId);
+    final trimmed = title.trim();
+    if (trimmed.isEmpty || trimmed.length > 120) {
+      throw const FormatException('Notes Canvas board input is invalid.');
+    }
+    final store = await _readStore(accountId);
+    final board = store.boards[boardId];
+    if (board == null) throw const NotesCanvasUnavailableException();
+    final updated = NotesCanvasBoard(
+      id: board.id,
+      ownerUserId: board.ownerUserId,
+      createdBy: board.createdBy,
+      projectId: board.projectId,
+      title: trimmed,
+      state: board.state,
+      crdtSnapshot: board.crdtSnapshot,
+      versionVector: board.versionVector,
+      revision: board.revision + 1,
+      snapshotServerSequence: board.snapshotServerSequence,
       createdAt: board.createdAt,
       updatedAt: DateTime.now().toUtc(),
     );

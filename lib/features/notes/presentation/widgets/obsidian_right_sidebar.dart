@@ -22,6 +22,7 @@ class ObsidianRightSidebar extends StatelessWidget {
     this.onCreateNoteForLink,
     this.onLinkUnlinkedMention,
     this.onTagTap,
+    this.onOpenLocalGraph,
     super.key,
   });
 
@@ -36,6 +37,7 @@ class ObsidianRightSidebar extends StatelessWidget {
   final ValueChanged<String>? onCreateNoteForLink;
   final ValueChanged<WorkspaceNote>? onLinkUnlinkedMention;
   final ValueChanged<String>? onTagTap;
+  final VoidCallback? onOpenLocalGraph;
 
   Widget _mentionRow(
     BuildContext context,
@@ -237,6 +239,14 @@ class ObsidianRightSidebar extends StatelessWidget {
                   selected: activeTab == ObsidianRightTab.tags,
                   onPressed: () => onSelectTab(ObsidianRightTab.tags),
                 ),
+                if (active != null && onOpenLocalGraph != null)
+                  UiIconButton(
+                    key: const ValueKey('obsidian-right-open-local-graph'),
+                    tooltip: 'Local graph',
+                    icon: shadcn.LucideIcons.gitFork,
+                    size: UiButtonSize.sm,
+                    onPressed: onOpenLocalGraph,
+                  ),
               ],
             ),
           ),

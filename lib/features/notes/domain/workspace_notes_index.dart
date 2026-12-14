@@ -45,14 +45,40 @@ class WorkspaceNoteSearchMatch {
   final int matchCount;
 }
 
+enum WorkspaceNotesGraphNodeKind { note, tag, unresolved }
+
+enum WorkspaceNotesGraphEdgeKind { link, tag, unresolved }
+
+class WorkspaceNotesGraphNode {
+  const WorkspaceNotesGraphNode({
+    required this.id,
+    required this.label,
+    required this.kind,
+    required this.edgeCount,
+    this.note,
+    this.tag,
+    this.unresolvedTitle,
+  });
+
+  final String id;
+  final String label;
+  final WorkspaceNotesGraphNodeKind kind;
+  final int edgeCount;
+  final WorkspaceNote? note;
+  final String? tag;
+  final String? unresolvedTitle;
+}
+
 class WorkspaceNotesGraphEdge {
   const WorkspaceNotesGraphEdge({
     required this.sourceId,
     required this.targetId,
+    this.kind = WorkspaceNotesGraphEdgeKind.link,
   });
 
   final String sourceId;
   final String targetId;
+  final WorkspaceNotesGraphEdgeKind kind;
 }
 
 class WorkspaceNotesGraph {
@@ -60,11 +86,31 @@ class WorkspaceNotesGraph {
     required Iterable<WorkspaceNote> nodes,
     required Iterable<WorkspaceNotesGraphEdge> edges,
     required this.totalNodeCount,
+    Iterable<WorkspaceNotesGraphNode>? graphNodes,
+    Map<String, int>? nodeDegrees,
   }) : nodes = List.unmodifiable(nodes),
-       edges = List.unmodifiable(edges);
+       edges = List.unmodifiable(edges),
+       nodeDegrees = Map.unmodifiable(nodeDegrees ?? const {}),
+       graphNodes = List.unmodifiable(
+         graphNodes ??
+             [
+               for (final note in nodes)
+                 WorkspaceNotesGraphNode(
+                   id: note.id,
+                   label: note.title.trim().isEmpty
+                       ? 'Untitled'
+                       : note.title.trim(),
+                   kind: WorkspaceNotesGraphNodeKind.note,
+                   edgeCount: (nodeDegrees ?? const {})[note.id] ?? 0,
+                   note: note,
+                 ),
+             ],
+       );
 
   final List<WorkspaceNote> nodes;
+  final List<WorkspaceNotesGraphNode> graphNodes;
   final List<WorkspaceNotesGraphEdge> edges;
+  final Map<String, int> nodeDegrees;
   final int totalNodeCount;
 
   bool get isCapped => totalNodeCount > nodes.length;
@@ -366,6 +412,9 @@ class WorkspaceNotesIndex {
     String? focusNoteId,
     Set<String> selectedTags = const {},
     bool includeUnlinked = false,
+    int depth = 1,
+    bool includeTags = false,
+    bool includeUnresolved = false,
     int limit = 500,
   }) {
     var candidates = _notes.where((note) {
@@ -393,13 +442,22 @@ class WorkspaceNotesIndex {
         candidates = [];
         edges.clear();
       } else {
+        final clampedDepth = depth < 1 ? 1 : (depth > 3 ? 3 : depth);
         final focusedIds = <String>{focusNoteId};
-        for (final edge in edges) {
-          if (edge.sourceId == focusNoteId || edge.targetId == focusNoteId) {
-            focusedIds
-              ..add(edge.sourceId)
-              ..add(edge.targetId);
+        var frontier = <String>{focusNoteId};
+        for (var hop = 0; hop < clampedDepth && frontier.isNotEmpty; hop++) {
+          final nextFrontier = <String>{};
+          for (final edge in edges) {
+            if (frontier.contains(edge.sourceId) &&
+                focusedIds.add(edge.targetId)) {
+              nextFrontier.add(edge.targetId);
+            }
+            if (frontier.contains(edge.targetId) &&
+                focusedIds.add(edge.sourceId)) {
+              nextFrontier.add(edge.sourceId);
+            }
           }
+          frontier = nextFrontier;
         }
         candidates = candidates
             .where((note) => focusedIds.contains(note.id))
@@ -418,6 +476,20 @@ class WorkspaceNotesIndex {
         connected
           ..add(edge.sourceId)
           ..add(edge.targetId);
+      }
+      if (includeTags) {
+        for (final note in candidates) {
+          if (_metadata[note.id]!.tags.isNotEmpty) {
+            connected.add(note.id);
+          }
+        }
+      }
+      if (includeUnresolved) {
+        for (final note in candidates) {
+          if (unresolvedOutgoingLinksFor(note.id).isNotEmpty) {
+            connected.add(note.id);
+          }
+        }
       }
       candidates.removeWhere((note) => !connected.contains(note.id));
     }
@@ -445,9 +517,90 @@ class WorkspaceNotesIndex {
               renderedIds.contains(edge.targetId),
         )
         .toList();
+
+    final tagNodes = <String, ({String id, String tag})>{};
+    final unresolvedNodes =
+        <String, ({String id, String title, String? projectId})>{};
+    if (includeTags) {
+      for (final note in renderedNodes) {
+        final noteTags = _metadata[note.id]!.tags.toList()..sort(_compareText);
+        for (final tagName in noteTags) {
+          final tagId = 'tag:$tagName';
+          tagNodes.putIfAbsent(tagId, () => (id: tagId, tag: tagName));
+          renderedEdges.add(
+            WorkspaceNotesGraphEdge(
+              sourceId: note.id,
+              targetId: tagId,
+              kind: WorkspaceNotesGraphEdgeKind.tag,
+            ),
+          );
+        }
+      }
+    }
+    if (includeUnresolved) {
+      for (final note in renderedNodes) {
+        final scopeKey = note.projectId ?? 'private:${note.ownerUserId}';
+        for (final missing in unresolvedOutgoingLinksFor(note.id)) {
+          final unresolvedId = 'unresolved:$scopeKey:${missing.toLowerCase()}';
+          unresolvedNodes.putIfAbsent(
+            unresolvedId,
+            () => (id: unresolvedId, title: missing, projectId: note.projectId),
+          );
+          renderedEdges.add(
+            WorkspaceNotesGraphEdge(
+              sourceId: note.id,
+              targetId: unresolvedId,
+              kind: WorkspaceNotesGraphEdgeKind.unresolved,
+            ),
+          );
+        }
+      }
+    }
+
+    final degrees = <String, int>{};
+    for (final edge in renderedEdges) {
+      degrees[edge.sourceId] = (degrees[edge.sourceId] ?? 0) + 1;
+      if (edge.targetId != edge.sourceId) {
+        degrees[edge.targetId] = (degrees[edge.targetId] ?? 0) + 1;
+      }
+    }
+
+    final sortedTagEntries = tagNodes.values.toList()
+      ..sort((a, b) => _compareText(a.tag, b.tag));
+    final sortedUnresolvedEntries = unresolvedNodes.values.toList()
+      ..sort((a, b) => _compareText(a.title, b.title));
+    final graphNodes = <WorkspaceNotesGraphNode>[
+      for (final note in renderedNodes)
+        WorkspaceNotesGraphNode(
+          id: note.id,
+          label: note.title.trim().isEmpty ? 'Untitled' : note.title.trim(),
+          kind: WorkspaceNotesGraphNodeKind.note,
+          edgeCount: degrees[note.id] ?? 0,
+          note: note,
+        ),
+      for (final entry in sortedTagEntries)
+        WorkspaceNotesGraphNode(
+          id: entry.id,
+          label: '#${entry.tag}',
+          kind: WorkspaceNotesGraphNodeKind.tag,
+          edgeCount: degrees[entry.id] ?? 0,
+          tag: entry.tag,
+        ),
+      for (final entry in sortedUnresolvedEntries)
+        WorkspaceNotesGraphNode(
+          id: entry.id,
+          label: entry.title,
+          kind: WorkspaceNotesGraphNodeKind.unresolved,
+          edgeCount: degrees[entry.id] ?? 0,
+          unresolvedTitle: entry.title,
+        ),
+    ];
+
     return WorkspaceNotesGraph(
       nodes: renderedNodes,
+      graphNodes: graphNodes,
       edges: renderedEdges,
+      nodeDegrees: degrees,
       totalNodeCount: totalNodeCount,
     );
   }
