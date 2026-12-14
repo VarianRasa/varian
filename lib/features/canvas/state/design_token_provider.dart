@@ -145,4 +145,66 @@ class DesignTokenSetNotifier extends StateNotifier<DesignTokenSet> {
       collections: List<DesignTokenCollection>.unmodifiable(reordered),
     );
   }
+
+  /// Upserts a project custom font entry, deduplicating by `(family.toLowerCase(), weight, style)`.
+  void upsertCustomFont(StackiCustomFont font) {
+    final safeFamily = StackiCustomFont.sanitizeFamily(font.family);
+    final safeUrl = StackiCustomFont.sanitizeSourceUrl(font.sourceUrl);
+    final safeWeight = StackiCustomFont.sanitizeWeight(font.weight);
+    final safeStyle = StackiCustomFont.sanitizeStyle(font.style);
+    final safeFormat = StackiCustomFont.sanitizeFormat(font.format);
+    if (safeFamily == null ||
+        safeUrl == null ||
+        safeWeight == null ||
+        safeStyle == null ||
+        safeFormat == null) {
+      return;
+    }
+    final normalized = StackiCustomFont(
+      family: safeFamily,
+      sourceUrl: safeUrl,
+      weight: safeWeight,
+      style: safeStyle,
+      format: safeFormat,
+    );
+    final list = [...state.stackiProject.customFonts];
+    final idx = list.indexWhere(
+      (f) =>
+          f.family.toLowerCase() == safeFamily.toLowerCase() &&
+          f.weight == safeWeight &&
+          f.style == safeStyle,
+    );
+    if (idx >= 0) {
+      list[idx] = normalized;
+    } else {
+      if (list.length >= 64) return;
+      list.add(normalized);
+    }
+    state = state.withStackiProject(
+      state.stackiProject.copyWith(
+        customFonts: List<StackiCustomFont>.unmodifiable(list),
+      ),
+    );
+  }
+
+  /// Removes a project custom font matching `(family, weight, style)`.
+  void removeCustomFont(String family, String weight, String style) {
+    final normFamily = family.trim().toLowerCase();
+    final normWeight = weight.trim().toLowerCase();
+    final normStyle = style.trim().toLowerCase();
+    final current = state.stackiProject.customFonts;
+    final next = [
+      for (final f in current)
+        if (!(f.family.toLowerCase() == normFamily &&
+            f.weight.toLowerCase() == normWeight &&
+            f.style.toLowerCase() == normStyle))
+          f,
+    ];
+    if (next.length == current.length) return;
+    state = state.withStackiProject(
+      state.stackiProject.copyWith(
+        customFonts: List<StackiCustomFont>.unmodifiable(next),
+      ),
+    );
+  }
 }

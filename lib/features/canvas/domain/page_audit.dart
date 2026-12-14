@@ -7,7 +7,8 @@ import '../../../domain/models/design_tokens.dart';
 import '../../../domain/models/document_asset.dart';
 import '../../../domain/models/document_asset_dependencies.dart';
 import '../../../domain/models/node.dart';
-import '../../../domain/models/node_payload.dart' show LinkPayload, NodeType;
+import '../../../domain/models/node_payload.dart'
+    show ImagePayload, LinkPayload, NodeType;
 import '../../../domain/models/stacki_style.dart';
 import 'board_a11y_checker.dart';
 import 'canvas_navigation.dart';
@@ -88,7 +89,16 @@ class PageAudit {
     final issues = <PageAuditIssue>[];
 
     // --- Accessibility (forwarded from the board checker) ----------
+    final nodeById = {for (final node in nodes) node.id: node};
+    final emittedMissingAltNodeIds = <String>{};
     for (final a11y in BoardA11yChecker.audit(nodes)) {
+      if (a11y.code == 'missing_alt_text') {
+        final targetNode = nodeById[a11y.nodeId];
+        if (targetNode != null && _hasExplicitImageAlt(targetNode, manifest)) {
+          continue;
+        }
+        emittedMissingAltNodeIds.add(a11y.nodeId);
+      }
       issues.add(
         PageAuditIssue(
           id: a11y.id,
@@ -101,6 +111,29 @@ class PageAudit {
           rule: a11y.code,
           message: a11y.message,
           suggestion: a11y.suggestion,
+        ),
+      );
+    }
+    for (final node in nodes) {
+      if (!node.visible ||
+          node.type != NodeType.image ||
+          node.payload is! ImagePayload ||
+          emittedMissingAltNodeIds.contains(node.id) ||
+          _hasExplicitImageAlt(node, manifest)) {
+        continue;
+      }
+      issues.add(
+        PageAuditIssue(
+          id: '${node.id}:missing_alt_text',
+          nodeId: node.id,
+          severity: PageAuditSeverity.warning,
+          rule: 'missing_alt_text',
+          message:
+              'Image "${node.name ?? node.id}" has no alt text in attributes, '
+              'caption, description, or asset metadata.',
+          suggestion:
+              'Set alt text in Asset details or in the element Settings '
+              'attributes.',
         ),
       );
     }
@@ -534,5 +567,34 @@ class PageAudit {
     }
 
     return issues;
+  }
+
+  static bool _hasExplicitImageAlt(
+    CanvasNode node,
+    DocumentAssetManifest manifest,
+  ) {
+    final payload = node.payload;
+    if (payload is! ImagePayload) return false;
+    if (payload.caption != null && payload.caption!.trim().isNotEmpty) {
+      return true;
+    }
+    if (payload.description != null && payload.description!.trim().isNotEmpty) {
+      return true;
+    }
+    final attrs = payload.effectiveStackiStyle.settingsAttributes;
+    for (final attr in attrs.attributes) {
+      if (attr.key.trim().toLowerCase() == 'alt' &&
+          attr.value.trim().isNotEmpty) {
+        return true;
+      }
+    }
+    final assetId = payload.assetId;
+    if (assetId != null) {
+      final manifestAlt = manifest[assetId]?.metadata['alt']?.toString();
+      if (manifestAlt != null && manifestAlt.trim().isNotEmpty) {
+        return true;
+      }
+    }
+    return false;
   }
 }

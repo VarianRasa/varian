@@ -433,6 +433,197 @@ final class StackiBreakpointConfigEntry {
   int get hashCode => Object.hash(key, label, minWidthPx, maxWidthPx);
 }
 
+/// Project-level custom font entry (`@font-face`) stored inside [StackiProjectConfig].
+final class StackiCustomFont {
+  static final RegExp _disallowedFamilyChars = RegExp(r'''[;{}<>"'\\]''');
+  static final RegExp _weightRangePattern = RegExp(r'^(\d{3})(?:\s+(\d{3}))?$');
+  static const Set<String> _allowedStyles = {'normal', 'italic', 'oblique'};
+  static const Set<String> _allowedFormats = {
+    'woff2',
+    'woff',
+    'truetype',
+    'opentype',
+  };
+
+  final String family;
+  final String sourceUrl;
+  final String weight;
+  final String style;
+  final String format;
+
+  const StackiCustomFont({
+    required this.family,
+    required this.sourceUrl,
+    this.weight = '400',
+    this.style = 'normal',
+    this.format = 'woff2',
+  });
+
+  /// Validates and trims a CSS font-family name (1..80 chars, no CSS breakout chars).
+  static String? sanitizeFamily(String raw) {
+    final t = raw.trim();
+    if (t.isEmpty || t.length > 80) return null;
+    if (t.codeUnits.any((c) => c < 0x20 || c == 0x7F)) return null;
+    if (_disallowedFamilyChars.hasMatch(t)) return null;
+    return t;
+  }
+
+  /// Validates a custom font source URL (`https://...` with non-empty host and no
+  /// userInfo, or a single-slash `/...` path). Rejects whitespace, control chars,
+  /// quotes, angle brackets, backslashes, `//` protocol-relative URLs, and
+  /// `javascript:` / `vbscript:` / `data:` schemes.
+  static String? sanitizeSourceUrl(String raw) {
+    final t = raw.trim();
+    if (t.isEmpty || t.length > 2048) return null;
+    if (t.codeUnits.any((c) => c < 0x20 || c == 0x7F)) return null;
+    if (RegExp(r'\s').hasMatch(t)) return null;
+    if (t.contains('"') ||
+        t.contains("'") ||
+        t.contains('<') ||
+        t.contains('>') ||
+        t.contains(r'\')) {
+      return null;
+    }
+    if (t.startsWith('//')) return null;
+    final lower = t.toLowerCase();
+    if (lower.startsWith('javascript:') ||
+        lower.startsWith('vbscript:') ||
+        lower.startsWith('data:')) {
+      return null;
+    }
+    if (t.startsWith('/')) {
+      return Uri.tryParse(t) != null ? t : null;
+    }
+    if (lower.startsWith('https://')) {
+      final uri = Uri.tryParse(t);
+      if (uri == null || uri.scheme.toLowerCase() != 'https') return null;
+      if (uri.host.isEmpty || uri.userInfo.isNotEmpty) return null;
+      return t;
+    }
+    return null;
+  }
+
+  /// Validates a CSS font-weight descriptor (`100`–`900`, `normal`, `bold`, or `100 900`).
+  static String? sanitizeWeight(String raw) {
+    final t = raw.trim().toLowerCase();
+    if (t == 'normal' || t == 'bold') return t;
+    final m = _weightRangePattern.firstMatch(t);
+    if (m == null) return null;
+    final w1 = int.parse(m.group(1)!);
+    if (w1 < 100 || w1 > 900) return null;
+    final second = m.group(2);
+    if (second == null) return '$w1';
+    final w2 = int.parse(second);
+    if (w2 < w1 || w2 > 900) return null;
+    return '$w1 $w2';
+  }
+
+  /// Validates a CSS font-style descriptor (`normal`, `italic`, or `oblique`).
+  static String? sanitizeStyle(String raw) {
+    final t = raw.trim().toLowerCase();
+    return _allowedStyles.contains(t) ? t : null;
+  }
+
+  /// Validates a CSS `@font-face` format hint (`woff2`, `woff`, `truetype`, `opentype`).
+  static String? sanitizeFormat(String raw) {
+    final t = raw.trim().toLowerCase();
+    return _allowedFormats.contains(t) ? t : null;
+  }
+
+  StackiCustomFont copyWith({
+    String? family,
+    String? sourceUrl,
+    String? weight,
+    String? style,
+    String? format,
+  }) => StackiCustomFont(
+    family: family ?? this.family,
+    sourceUrl: sourceUrl ?? this.sourceUrl,
+    weight: weight ?? this.weight,
+    style: style ?? this.style,
+    format: format ?? this.format,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'family': family,
+    'sourceUrl': sourceUrl,
+    'weight': weight,
+    'style': style,
+    'format': format,
+  };
+
+  factory StackiCustomFont.fromJson(Object? raw) {
+    if (raw is! Map) {
+      throw const FormatException('Custom font entry must be an object.');
+    }
+    final rawFamily = raw['family'];
+    final family = rawFamily is String ? sanitizeFamily(rawFamily) : null;
+    if (family == null) {
+      throw const FormatException('Custom font family is invalid.');
+    }
+    final rawUrl = raw['sourceUrl'];
+    final sourceUrl = rawUrl is String ? sanitizeSourceUrl(rawUrl) : null;
+    if (sourceUrl == null) {
+      throw const FormatException('Custom font sourceUrl is invalid.');
+    }
+    final rawWeight = raw['weight'];
+    final String? weight;
+    if (rawWeight == null) {
+      weight = '400';
+    } else if (rawWeight is String) {
+      weight = sanitizeWeight(rawWeight);
+    } else {
+      weight = null;
+    }
+    if (weight == null) {
+      throw const FormatException('Custom font weight is invalid.');
+    }
+    final rawStyle = raw['style'];
+    final String? style;
+    if (rawStyle == null) {
+      style = 'normal';
+    } else if (rawStyle is String) {
+      style = sanitizeStyle(rawStyle);
+    } else {
+      style = null;
+    }
+    if (style == null) {
+      throw const FormatException('Custom font style is invalid.');
+    }
+    final rawFormat = raw['format'];
+    final String? format;
+    if (rawFormat == null) {
+      format = 'woff2';
+    } else if (rawFormat is String) {
+      format = sanitizeFormat(rawFormat);
+    } else {
+      format = null;
+    }
+    if (format == null) {
+      throw const FormatException('Custom font format is invalid.');
+    }
+    return StackiCustomFont(
+      family: family,
+      sourceUrl: sourceUrl,
+      weight: weight,
+      style: style,
+      format: format,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is StackiCustomFont &&
+      other.family == family &&
+      other.sourceUrl == sourceUrl &&
+      other.weight == weight &&
+      other.style == style &&
+      other.format == format;
+
+  @override
+  int get hashCode => Object.hash(family, sourceUrl, weight, style, format);
+}
+
 /// Project-level Stacki infrastructure (batch 9 completion):
 /// the pieces Stacki keeps per-project instead of per-node —
 /// stylesheet-sourced CSS variables, the selector keep-list, and
@@ -453,10 +644,14 @@ final class StackiProjectConfig {
   /// Breakpoint label/threshold overrides by enum-name key.
   final List<StackiBreakpointConfigEntry> breakpointOverrides;
 
+  /// Project-registered custom `@font-face` entries.
+  final List<StackiCustomFont> customFonts;
+
   const StackiProjectConfig({
     this.stylesheetVariables = const {},
     this.selectorKeepList = const [],
     this.breakpointOverrides = const [],
+    this.customFonts = const [],
   });
 
   static const empty = StackiProjectConfig();
@@ -464,16 +659,19 @@ final class StackiProjectConfig {
   bool get isEmpty =>
       stylesheetVariables.isEmpty &&
       selectorKeepList.isEmpty &&
-      breakpointOverrides.isEmpty;
+      breakpointOverrides.isEmpty &&
+      customFonts.isEmpty;
 
   StackiProjectConfig copyWith({
     Map<String, String>? stylesheetVariables,
     List<String>? selectorKeepList,
     List<StackiBreakpointConfigEntry>? breakpointOverrides,
+    List<StackiCustomFont>? customFonts,
   }) => StackiProjectConfig(
     stylesheetVariables: stylesheetVariables ?? this.stylesheetVariables,
     selectorKeepList: selectorKeepList ?? this.selectorKeepList,
     breakpointOverrides: breakpointOverrides ?? this.breakpointOverrides,
+    customFonts: customFonts ?? this.customFonts,
   );
 
   /// Display label for a breakpoint key under project config:
@@ -540,6 +738,8 @@ final class StackiProjectConfig {
     'variables': stylesheetVariables,
     'selectorKeepList': selectorKeepList,
     'breakpoints': breakpointOverrides.map((e) => e.toJson()).toList(),
+    if (customFonts.isNotEmpty)
+      'customFonts': customFonts.map((f) => f.toJson()).toList(),
   };
 
   /// Total parser (project infra is additive: malformed slots
@@ -590,10 +790,33 @@ final class StackiProjectConfig {
         if (bps.length >= 32) break;
       }
     }
+    final fonts = <StackiCustomFont>[];
+    final rawFonts = raw['customFonts'];
+    if (rawFonts is List) {
+      for (final v in rawFonts) {
+        StackiCustomFont? font;
+        try {
+          font = StackiCustomFont.fromJson(v);
+        } catch (_) {
+          font = null; // total: skip malformed rows
+        }
+        if (font != null &&
+            !fonts.any(
+              (f) =>
+                  f.family.toLowerCase() == font!.family.toLowerCase() &&
+                  f.weight == font.weight &&
+                  f.style == font.style,
+            )) {
+          fonts.add(font);
+        }
+        if (fonts.length >= 64) break;
+      }
+    }
     return StackiProjectConfig(
       stylesheetVariables: vars,
       selectorKeepList: keep,
       breakpointOverrides: bps,
+      customFonts: List<StackiCustomFont>.unmodifiable(fonts),
     );
   }
 
@@ -602,7 +825,8 @@ final class StackiProjectConfig {
       other is StackiProjectConfig &&
       _stringMapEquals(other.stylesheetVariables, stylesheetVariables) &&
       _stringListEquals(other.selectorKeepList, selectorKeepList) &&
-      _entryListEquals(other.breakpointOverrides, breakpointOverrides);
+      _entryListEquals(other.breakpointOverrides, breakpointOverrides) &&
+      _customFontListEquals(other.customFonts, customFonts);
 
   @override
   int get hashCode => Object.hash(
@@ -611,7 +835,16 @@ final class StackiProjectConfig {
     ),
     Object.hashAll(selectorKeepList),
     Object.hashAll(breakpointOverrides),
+    Object.hashAll(customFonts),
   );
+}
+
+bool _customFontListEquals(List<StackiCustomFont> a, List<StackiCustomFont> b) {
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (a[i] != b[i]) return false;
+  }
+  return true;
 }
 
 bool _stringMapEquals(Map<String, String> a, Map<String, String> b) {

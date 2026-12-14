@@ -1475,7 +1475,11 @@ class AtelierAssetsPanel extends ConsumerStatefulWidget {
 }
 
 class _AtelierAssetsPanelState extends ConsumerState<AtelierAssetsPanel> {
+  static const String _allFoldersFilter = '__all__';
+  static const String _unfiledFilter = '__unfiled__';
+
   bool _libraryTab = false;
+  String _folderFilter = _allFoldersFilter;
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
   int _catalogRequest = 0;
@@ -1659,6 +1663,31 @@ class _AtelierAssetsPanelState extends ConsumerState<AtelierAssetsPanel> {
     );
   }
 
+  Future<void> _openAssetDetailsDialog(DocumentAsset asset) async {
+    if (widget.readOnly) return;
+    final result = await showUiDialog<({String alt, String folder})>(
+      context: context,
+      builder: (_) => _AssetDetailsDialog(asset: asset),
+    );
+    if (!mounted || widget.readOnly || result == null) return;
+    final latest = ref.read(documentAssetsProvider)[asset.id] ?? asset;
+    final nextMetadata = Map<String, dynamic>.from(latest.metadata);
+    if (result.alt.isEmpty) {
+      nextMetadata.remove('alt');
+    } else {
+      nextMetadata['alt'] = result.alt;
+    }
+    ref
+        .read(documentAssetsProvider.notifier)
+        .upsert(
+          latest.copyWith(
+            folderId: result.folder.isEmpty ? null : result.folder,
+            metadata: nextMetadata,
+            updatedAt: DateTime.now().toUtc(),
+          ),
+        );
+  }
+
   Widget _documentAssetRow(DocumentAsset asset, int usageCount) {
     final canInsert = !widget.readOnly && asset.hasDurableReference;
     return _PanelRow(
@@ -1667,14 +1696,26 @@ class _AtelierAssetsPanelState extends ConsumerState<AtelierAssetsPanel> {
       label: asset.name,
       trailing: _CountBadge(count: usageCount),
       enabled: canInsert,
-      trailingAction: _PanelRowAction(
-        keyId: 'atelier-assets-doc-insert-${asset.id}',
-        icon: LucideIcons.plus,
-        tooltip: asset.hasDurableReference
-            ? 'Insert a copy'
-            : 'Asset has no durable reference',
-        enabled: canInsert,
-        onTap: () => widget.onInsertAsset(asset.id, true),
+      trailingAction: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _PanelRowAction(
+            keyId: 'atelier-assets-edit-${asset.id}',
+            icon: LucideIcons.pencil,
+            tooltip: 'Edit details',
+            enabled: !widget.readOnly,
+            onTap: () => _openAssetDetailsDialog(asset),
+          ),
+          _PanelRowAction(
+            keyId: 'atelier-assets-doc-insert-${asset.id}',
+            icon: LucideIcons.plus,
+            tooltip: asset.hasDurableReference
+                ? 'Insert a copy'
+                : 'Asset has no durable reference',
+            enabled: canInsert,
+            onTap: () => widget.onInsertAsset(asset.id, true),
+          ),
+        ],
       ),
       onTap: canInsert ? () => widget.onInsertAsset(asset.id, true) : null,
     );
@@ -1691,9 +1732,9 @@ class _AtelierAssetsPanelState extends ConsumerState<AtelierAssetsPanel> {
         usage[assetId] = (usage[assetId] ?? 0) + 1;
       }
     }
-    final entries = manifest.entries.values.toList()
+    final allEntries = manifest.entries.values.toList()
       ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
-    if (entries.isEmpty) {
+    if (allEntries.isEmpty) {
       return const _PanelEmptyState(
         icon: LucideIcons.image,
         message:
@@ -1701,38 +1742,87 @@ class _AtelierAssetsPanelState extends ConsumerState<AtelierAssetsPanel> {
             'tab or upload one below.',
       );
     }
+    final folderIds = <String>{
+      for (final asset in allEntries)
+        if (asset.folderId != null && asset.folderId!.trim().isNotEmpty)
+          asset.folderId!.trim(),
+    }.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    final effectiveFilter =
+        (_folderFilter == _allFoldersFilter ||
+            _folderFilter == _unfiledFilter ||
+            folderIds.contains(_folderFilter))
+        ? _folderFilter
+        : _allFoldersFilter;
+    final filterItems = <String, String>{
+      'All folders': _allFoldersFilter,
+      'Unfiled': _unfiledFilter,
+      for (final folder in folderIds)
+        (folder == 'All folders' || folder == 'Unfiled')
+                ? 'Folder: $folder'
+                : folder:
+            folder,
+    };
+    final entries = switch (effectiveFilter) {
+      _allFoldersFilter => allEntries,
+      _unfiledFilter =>
+        allEntries
+            .where((a) => a.folderId == null || a.folderId!.trim().isEmpty)
+            .toList(growable: false),
+      _ =>
+        allEntries
+            .where((a) => a.folderId?.trim() == effectiveFilter)
+            .toList(growable: false),
+    };
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        for (final asset in entries)
-          if (widget.readOnly || !asset.hasDurableReference)
-            _documentAssetRow(asset, usage[asset.id] ?? 0)
-          else
-            Draggable<AtelierDragPayload>(
-              data: AtelierDragPayload.asset(asset.id, fromDocument: true),
-              feedback: _assetDragFeedback(
-                tokens,
-                _iconForDocumentKind(asset.kind),
-                asset.name,
-              ),
-              childWhenDragging: Opacity(
-                opacity: 0.4,
+        UiSelect<String>(
+          key: const ValueKey('atelier-assets-folder-filter'),
+          label: 'Folder',
+          items: filterItems,
+          value: effectiveFilter,
+          onChanged: (value) {
+            if (value == null) return;
+            setState(() => _folderFilter = value);
+          },
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        if (entries.isEmpty)
+          const _PanelEmptyState(
+            icon: LucideIcons.folder,
+            message: 'No assets in this folder.',
+          )
+        else ...[
+          for (final asset in entries)
+            if (widget.readOnly || !asset.hasDurableReference)
+              _documentAssetRow(asset, usage[asset.id] ?? 0)
+            else
+              Draggable<AtelierDragPayload>(
+                data: AtelierDragPayload.asset(asset.id, fromDocument: true),
+                feedback: _assetDragFeedback(
+                  tokens,
+                  _iconForDocumentKind(asset.kind),
+                  asset.name,
+                ),
+                childWhenDragging: Opacity(
+                  opacity: 0.4,
+                  child: _documentAssetRow(asset, usage[asset.id] ?? 0),
+                ),
                 child: _documentAssetRow(asset, usage[asset.id] ?? 0),
               ),
-              child: _documentAssetRow(asset, usage[asset.id] ?? 0),
-            ),
-        if (!widget.readOnly)
-          Padding(
-            padding: const EdgeInsets.only(top: AppSpacing.xs),
-            child: Text(
-              'Drag an asset onto the page, or tap to insert it centered.',
-              style: TextStyle(
-                color: tokens.textMuted,
-                fontSize: AppTypography.metadataSize,
+          if (!widget.readOnly)
+            Padding(
+              padding: const EdgeInsets.only(top: AppSpacing.xs),
+              child: Text(
+                'Drag an asset onto the page, or tap to insert it centered.',
+                style: TextStyle(
+                  color: tokens.textMuted,
+                  fontSize: AppTypography.metadataSize,
+                ),
               ),
             ),
-          ),
+        ],
       ],
     );
   }
@@ -2118,6 +2208,7 @@ class _AtelierCodeAttributesPanelState
     final tokens = context.appTokens;
     final nodes = ref.watch(documentNodesProvider);
     final tokenSet = ref.watch(designTokenSetProvider);
+    final assetManifest = ref.watch(documentAssetsProvider);
     final motionTracks =
         widget.motionTracks ?? ref.watch(motionTimelineProvider).tracks;
     final pageNodes =
@@ -2126,6 +2217,7 @@ class _AtelierCodeAttributesPanelState
     final generatedHtmlCss = DevFrameworkCodegen.generateAtelierPageHtmlCss(
       nodes: pageNodes,
       tokenSet: tokenSet,
+      assetManifest: assetManifest,
       motionTracks: motionTracks,
       pageTitle: (widget.pageTitle?.trim().isNotEmpty ?? false)
           ? widget.pageTitle!.trim()
@@ -2400,8 +2492,14 @@ class _AtelierProjectSettingsPanelState
   final TextEditingController _labelController = TextEditingController();
   final TextEditingController _minController = TextEditingController();
   final TextEditingController _maxController = TextEditingController();
+  final TextEditingController _fontFamilyController = TextEditingController();
+  final TextEditingController _fontUrlController = TextEditingController();
+  final TextEditingController _fontWeightController = TextEditingController(
+    text: '400',
+  );
   StackiBreakpointContext _breakpoint = StackiBreakpointContext.large;
   String? _importMessage;
+  String? _fontError;
 
   @override
   void dispose() {
@@ -2409,6 +2507,9 @@ class _AtelierProjectSettingsPanelState
     _labelController.dispose();
     _minController.dispose();
     _maxController.dispose();
+    _fontFamilyController.dispose();
+    _fontUrlController.dispose();
+    _fontWeightController.dispose();
     super.dispose();
   }
 
@@ -2452,6 +2553,52 @@ class _AtelierProjectSettingsPanelState
                 : max,
           ),
         );
+  }
+
+  void _addCustomFont() {
+    if (widget.readOnly) return;
+    final family = StackiCustomFont.sanitizeFamily(_fontFamilyController.text);
+    if (family == null) {
+      setState(() {
+        _fontError =
+            'Enter a valid font family (1–80 chars, no quotes, braces, or semicolons).';
+      });
+      return;
+    }
+    final sourceUrl = StackiCustomFont.sanitizeSourceUrl(
+      _fontUrlController.text,
+    );
+    if (sourceUrl == null) {
+      setState(() {
+        _fontError =
+            'Enter a valid https:// URL or /... path (no spaces or script schemes).';
+      });
+      return;
+    }
+    final rawWeight = _fontWeightController.text.trim();
+    final weight = rawWeight.isEmpty
+        ? '400'
+        : StackiCustomFont.sanitizeWeight(rawWeight);
+    if (weight == null) {
+      setState(() {
+        _fontError =
+            'Weight must be 100–900, normal, bold, or a range like 100 900.';
+      });
+      return;
+    }
+    ref
+        .read(designTokenSetProvider.notifier)
+        .upsertCustomFont(
+          StackiCustomFont(
+            family: family,
+            sourceUrl: sourceUrl,
+            weight: weight,
+          ),
+        );
+    _fontFamilyController.clear();
+    _fontUrlController.clear();
+    _fontWeightController.text = '400';
+    setState(() => _fontError = null);
   }
 
   @override
@@ -2630,6 +2777,96 @@ class _AtelierProjectSettingsPanelState
                   onTap: () => notifier.unkeepSelector(selector),
                 ),
               ),
+          const Divider(height: AppSpacing.lg),
+          Column(
+            key: const ValueKey('atelier-project-custom-fonts'),
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              _PanelSectionLabel('Custom fonts'),
+              UiTextField(
+                key: const ValueKey('atelier-project-font-family'),
+                controller: _fontFamilyController,
+                enabled: !widget.readOnly,
+                label: 'Font family',
+                hint: 'e.g. Instrument Serif',
+                onChanged: (_) {
+                  if (_fontError != null) setState(() => _fontError = null);
+                },
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              UiTextField(
+                key: const ValueKey('atelier-project-font-url'),
+                controller: _fontUrlController,
+                enabled: !widget.readOnly,
+                label: 'Font URL',
+                hint: 'https://.../font.woff2 or /fonts/...',
+                onChanged: (_) {
+                  if (_fontError != null) setState(() => _fontError = null);
+                },
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Expanded(
+                    child: UiTextField(
+                      key: const ValueKey('atelier-project-font-weight'),
+                      controller: _fontWeightController,
+                      enabled: !widget.readOnly,
+                      label: 'Weight',
+                      hint: '400',
+                      onChanged: (_) {
+                        if (_fontError != null) {
+                          setState(() => _fontError = null);
+                        }
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                  UiButton(
+                    key: const ValueKey('atelier-project-font-add'),
+                    onPressed: widget.readOnly ? null : _addCustomFont,
+                    variant: UiButtonVariant.outline,
+                    size: UiButtonSize.sm,
+                    child: const Text('Add font'),
+                  ),
+                ],
+              ),
+              if (_fontError != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: AppSpacing.xs),
+                  child: Text(
+                    _fontError!,
+                    style: TextStyle(
+                      color: tokens.danger,
+                      fontSize: AppTypography.metadataSize,
+                    ),
+                  ),
+                ),
+              if (project.customFonts.isNotEmpty) ...[
+                const SizedBox(height: AppSpacing.xs),
+                for (var i = 0; i < project.customFonts.length; i++)
+                  _PanelRow(
+                    keyId: 'atelier-project-font-row-$i',
+                    icon: LucideIcons.type,
+                    label:
+                        '${project.customFonts[i].family} (${project.customFonts[i].weight})',
+                    trailingAction: _PanelRowAction(
+                      keyId: 'atelier-project-font-remove-$i',
+                      icon: LucideIcons.trash2,
+                      tooltip: 'Remove font',
+                      enabled: !widget.readOnly,
+                      onTap: () => notifier.removeCustomFont(
+                        project.customFonts[i].family,
+                        project.customFonts[i].weight,
+                        project.customFonts[i].style,
+                      ),
+                    ),
+                  ),
+              ],
+            ],
+          ),
           const Divider(height: AppSpacing.lg),
           _PanelSectionLabel('Canvas chrome'),
           UiSwitch(
@@ -2924,4 +3161,101 @@ AtelierPanel? atelierPanelByName(String name) {
     if (panel.name == name) return panel;
   }
   return null;
+}
+
+class _AssetDetailsDialog extends StatefulWidget {
+  final DocumentAsset asset;
+
+  const _AssetDetailsDialog({required this.asset});
+
+  @override
+  State<_AssetDetailsDialog> createState() => _AssetDetailsDialogState();
+}
+
+class _AssetDetailsDialogState extends State<_AssetDetailsDialog> {
+  late final TextEditingController _altController = TextEditingController(
+    text: widget.asset.metadata['alt']?.toString() ?? '',
+  );
+  late final TextEditingController _folderController = TextEditingController(
+    text: widget.asset.folderId ?? '',
+  );
+
+  @override
+  void dispose() {
+    _altController.dispose();
+    _folderController.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    Navigator.of(context).pop((
+      alt: _altController.text.trim(),
+      folder: _folderController.text.trim(),
+    ));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return UiDialog(
+      key: const ValueKey('atelier-asset-details-dialog'),
+      semanticsLabel: 'Asset details',
+      constraints: const BoxConstraints(maxWidth: 400),
+      builder: (dialogContext, style) => SingleChildScrollView(
+        padding: const EdgeInsets.all(AppSpacing.lg),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text('Asset details', style: style.titleTextStyle),
+            const SizedBox(height: AppSpacing.xxs),
+            Text(
+              widget.asset.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: tokens.textMuted,
+                fontSize: AppTypography.metadataSize,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            UiTextField(
+              key: const ValueKey('atelier-asset-alt-input'),
+              label: 'Alt text',
+              hint: 'Describe this asset for screen readers',
+              controller: _altController,
+              onSubmitted: (_) => _save(),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            UiTextField(
+              key: const ValueKey('atelier-asset-folder-input'),
+              label: 'Folder',
+              hint: 'e.g. Hero, Icons',
+              controller: _folderController,
+              onSubmitted: (_) => _save(),
+            ),
+            const SizedBox(height: AppSpacing.lg),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                UiButton(
+                  key: const ValueKey('atelier-asset-details-cancel'),
+                  variant: UiButtonVariant.ghost,
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: const Text('Cancel'),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                UiButton(
+                  key: const ValueKey('atelier-asset-details-save'),
+                  variant: UiButtonVariant.primary,
+                  onPressed: _save,
+                  child: const Text('Save'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

@@ -4326,7 +4326,7 @@ class _PositionSection extends StatelessWidget {
 /// Typography: payload-native fields for Text/Sticky/Shape stay wired
 /// through the original review path; the full CSS store fields render
 /// alongside for every node (study §5.12.3).
-class _TypographySection extends StatelessWidget {
+class _TypographySection extends ConsumerWidget {
   final CanvasNode node;
   final StackiStyle style;
   final void Function(StackiStyle Function(StackiStyle)) upd;
@@ -4348,7 +4348,7 @@ class _TypographySection extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final editable = update != null;
     // Native bridge values: payload fields win when set; the CSS store
     // stays the fallback so the panel keeps showing 16 / 1.5 defaults.
@@ -4397,8 +4397,14 @@ class _TypographySection extends StatelessWidget {
     // family plus any resolved-but-not-bundled value, so the current
     // value is always selectable; the free-text row below stays the
     // "Add a font" hatch for arbitrary CSS stacks.
+    final customFonts = ref.watch(
+      designTokenSetProvider.select((s) => s.stackiProject.customFonts),
+    );
     final currentFamily = style.fontFamilyCss ?? nativeFamily;
-    final familyOptions = fontCatalogWithCustom([?currentFamily]);
+    final familyOptions = fontCatalogWithCustom([
+      ...customFonts.map((f) => f.family),
+      ?currentFamily,
+    ]);
     return StackiSectionShell(
       heading: 'Typography',
       children: [

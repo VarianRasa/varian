@@ -7,6 +7,7 @@ import 'package:uuid/uuid.dart';
 import '../../../app/theme.dart';
 import '../../../domain/models/component_payload.dart';
 import '../../../domain/models/design_tokens.dart';
+import '../../../domain/models/document_asset.dart';
 import '../../../domain/models/node.dart';
 import '../../../domain/models/node_payload.dart';
 import '../../../domain/models/prototype_interaction.dart';
@@ -884,10 +885,11 @@ struct ${componentName}View: View {
   }
 
   /// Generates a complete, sanitized responsive HTML5 + CSS document from
-  /// [nodes], [tokenSet], and optional [motionTracks].
+  /// [nodes], [tokenSet], optional [assetManifest], and optional [motionTracks].
   static String generateAtelierPageHtmlCss({
     required List<CanvasNode> nodes,
     DesignTokenSet tokenSet = const DesignTokenSet(),
+    DocumentAssetManifest? assetManifest,
     Map<String, NodeMotionTrack> motionTracks = const {},
     String pageTitle = 'Atelier Page',
     bool excludePageFromSearch = false,
@@ -963,6 +965,7 @@ struct ${componentName}View: View {
           singleBodyRoot,
           tag: 'body',
           generatedClass: generatedClass,
+          assetManifest: assetManifest,
           extraClasses: [
             if (hasMotion && activeIx.isEmpty) 'atelier-motion-$generatedClass',
           ],
@@ -981,6 +984,7 @@ struct ${componentName}View: View {
             renderedNodes: renderedNodes,
             out: bodyBuffer,
             tokenSet: tokenSet,
+            assetManifest: assetManifest,
             motionTracks: motionTracks,
           );
         }
@@ -997,6 +1001,7 @@ struct ${componentName}View: View {
           renderedNodes: renderedNodes,
           out: bodyBuffer,
           tokenSet: tokenSet,
+          assetManifest: assetManifest,
           motionTracks: motionTracks,
         );
       }
@@ -1162,6 +1167,7 @@ struct ${componentName}View: View {
     renderedNodes,
     required StringBuffer out,
     required DesignTokenSet tokenSet,
+    DocumentAssetManifest? assetManifest,
     required Map<String, NodeMotionTrack> motionTracks,
     Set<String> activeComponentKeys = const {},
   }) {
@@ -1206,6 +1212,7 @@ struct ${componentName}View: View {
       node,
       tag: tag,
       generatedClass: generatedClass,
+      assetManifest: assetManifest,
       extraClasses: [
         ?variantClass,
         if (hasMotion && activeIx.isEmpty) 'atelier-motion-$generatedClass',
@@ -1302,6 +1309,7 @@ struct ${componentName}View: View {
             renderedNodes: renderedNodes,
             out: out,
             tokenSet: tokenSet,
+            assetManifest: assetManifest,
             motionTracks: motionTracks,
             activeComponentKeys: nextActiveKeys,
           );
@@ -1343,6 +1351,7 @@ struct ${componentName}View: View {
         renderedNodes: renderedNodes,
         out: out,
         tokenSet: tokenSet,
+        assetManifest: assetManifest,
         motionTracks: motionTracks,
         activeComponentKeys: activeComponentKeys,
       );
@@ -1386,6 +1395,7 @@ struct ${componentName}View: View {
     CanvasNode node, {
     required String tag,
     required String generatedClass,
+    DocumentAssetManifest? assetManifest,
     List<String> extraClasses = const [],
     String? resolvedIdOverride,
     String? atelierIxId,
@@ -1464,13 +1474,34 @@ struct ${componentName}View: View {
       String? attrAlt;
       for (final entry in attrs.attributes) {
         if (entry.key.trim().toLowerCase() == 'alt') {
-          attrAlt = entry.value;
-          break;
+          final v = entry.value.trim();
+          if (v.isNotEmpty) {
+            attrAlt = v;
+            break;
+          }
         }
       }
+      final captionAlt =
+          payload.caption != null && payload.caption!.trim().isNotEmpty
+          ? payload.caption!.trim()
+          : null;
+      final descAlt =
+          payload.description != null && payload.description!.trim().isNotEmpty
+          ? payload.description!.trim()
+          : null;
+      final manifestAltRaw = payload.assetId == null
+          ? null
+          : assetManifest?.entries[payload.assetId!]?.metadata['alt']
+                ?.toString();
+      final manifestAlt =
+          manifestAltRaw != null && manifestAltRaw.trim().isNotEmpty
+          ? manifestAltRaw.trim()
+          : null;
+      final nameAlt = node.name != null && node.name!.trim().isNotEmpty
+          ? node.name!.trim()
+          : null;
       final alt =
-          (payload.caption ?? payload.description ?? attrAlt ?? node.name ?? '')
-              .trim();
+          attrAlt ?? captionAlt ?? descAlt ?? manifestAlt ?? nameAlt ?? '';
       parts.add('alt="${_escapeAttr(alt)}"');
       emittedAttrs.add('alt');
     }
@@ -1555,6 +1586,31 @@ struct ${componentName}View: View {
     required Map<String, NodeMotionTrack> motionTracks,
   }) {
     final blocks = <String>[];
+
+    // 0. Custom @font-face rules (validated at emission time)
+    for (final font in tokenSet.stackiProject.customFonts) {
+      final safeFamily = StackiCustomFont.sanitizeFamily(font.family);
+      final safeUrl = StackiCustomFont.sanitizeSourceUrl(font.sourceUrl);
+      final safeWeight = StackiCustomFont.sanitizeWeight(font.weight);
+      final safeStyle = StackiCustomFont.sanitizeStyle(font.style);
+      final safeFormat = StackiCustomFont.sanitizeFormat(font.format);
+      if (safeFamily == null ||
+          safeUrl == null ||
+          safeWeight == null ||
+          safeStyle == null ||
+          safeFormat == null) {
+        continue;
+      }
+      blocks.add(
+        '@font-face {\n'
+        '  font-family: "$safeFamily";\n'
+        '  src: url("$safeUrl") format("$safeFormat");\n'
+        '  font-weight: $safeWeight;\n'
+        '  font-style: $safeStyle;\n'
+        '  font-display: swap;\n'
+        '}',
+      );
+    }
 
     // 1. :root tokens & stylesheetVariables
     final rootDecls = <String>[];
