@@ -20,6 +20,25 @@ class DesignTokenManagerDialog extends ConsumerStatefulWidget {
 
 class _DesignTokenManagerDialogState
     extends ConsumerState<DesignTokenManagerDialog> {
+  static const List<String> _sizeUnits = [
+    'px',
+    'rem',
+    'em',
+    'vh',
+    'vw',
+    'dvh',
+    'dvw',
+    '%',
+    'ch',
+  ];
+  static const Map<String, String> _breakpointItems = {
+    'Large (>=1280px)': 'large',
+    'Medium (<=991px)': 'medium',
+    'Small (<=767px)': 'small',
+    'Tiny (<=479px)': 'tiny',
+  };
+  static const String _allCollectionsKey = '__all__';
+
   final _idController = TextEditingController();
   final _nameController = TextEditingController();
   final _valueController = TextEditingController();
@@ -27,7 +46,14 @@ class _DesignTokenManagerDialogState
   final _modesController = TextEditingController(text: 'base');
   final _modeValuesController = TextEditingController();
   final _stylesheetController = TextEditingController();
+  final _collectionNameController = TextEditingController();
+  final _collectionModesController = TextEditingController(text: 'base');
   DesignTokenType _type = DesignTokenType.string;
+  String? _unit = 'px';
+  String _selectedCollectionId = _allCollectionsKey;
+  String _formCollectionId = 'default';
+  String _bpBindingKey = 'medium';
+  bool _creatingCollection = false;
   String? _editingId;
   String _previewMode = 'base';
   String _query = '';
@@ -41,6 +67,8 @@ class _DesignTokenManagerDialogState
     _modesController.dispose();
     _modeValuesController.dispose();
     _stylesheetController.dispose();
+    _collectionNameController.dispose();
+    _collectionModesController.dispose();
     super.dispose();
   }
 
@@ -54,6 +82,10 @@ class _DesignTokenManagerDialogState
       _modesController.text = ref.read(designTokenSetProvider).modes.join(', ');
       _modeValuesController.clear();
       _type = DesignTokenType.string;
+      _unit = 'px';
+      _formCollectionId = _selectedCollectionId == _allCollectionsKey
+          ? 'default'
+          : _selectedCollectionId;
     });
   }
 
@@ -71,25 +103,15 @@ class _DesignTokenManagerDialogState
       _modesController.text = set.modes.join(', ');
       _modeValuesController.text = modeValues;
       _type = token.type;
+      _unit =
+          token.unit ?? (token.type == DesignTokenType.percentage ? '%' : 'px');
+      _formCollectionId = token.collectionId.isEmpty
+          ? 'default'
+          : token.collectionId;
     });
   }
 
-  Object? _parseValue(String raw) {
-    final value = raw.trim();
-    switch (_type) {
-      case DesignTokenType.number:
-        return double.tryParse(value);
-      case DesignTokenType.boolean:
-        if (value.toLowerCase() == 'true') return true;
-        if (value.toLowerCase() == 'false') return false;
-        return null;
-      case DesignTokenType.color:
-      case DesignTokenType.string:
-        return value.isEmpty ? null : value;
-    }
-  }
-
-  Object? _parseModeValue(String raw) {
+  Object? _parseTypedValue(String raw) {
     final value = raw.trim();
     if (value.isEmpty) return null;
     switch (_type) {
@@ -99,10 +121,85 @@ class _DesignTokenManagerDialogState
         if (value.toLowerCase() == 'true') return true;
         if (value.toLowerCase() == 'false') return false;
         return null;
+      case DesignTokenType.size:
+      case DesignTokenType.percentage:
+        final intVal = int.tryParse(value);
+        if (intVal != null) return intVal;
+        final dblVal = double.tryParse(value);
+        if (dblVal != null && dblVal.isFinite) return dblVal;
+        return value;
       case DesignTokenType.color:
       case DesignTokenType.string:
+      case DesignTokenType.fontFamily:
         return value;
     }
+  }
+
+  Object? _parseValue(String raw) => _parseTypedValue(raw);
+
+  Object? _parseModeValue(String raw) => _parseTypedValue(raw);
+
+  void _createCollection() {
+    if (widget.readOnly) return;
+    final name = _collectionNameController.text.trim();
+    if (name.isEmpty) return;
+    final current = ref.read(designTokenSetProvider);
+    var baseId = name
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9_-]+'), '-')
+        .replaceAll(RegExp(r'-{2,}'), '-')
+        .replaceAll(RegExp(r'^-+|-+$'), '');
+    if (baseId.isEmpty || baseId == 'default' || baseId == _allCollectionsKey) {
+      baseId = 'collection-${current.collections.length + 1}';
+    }
+    var id = baseId;
+    var suffix = 2;
+    while (current.collections.any((c) => c.id == id)) {
+      id = '$baseId-$suffix';
+      suffix++;
+    }
+    final modes = _collectionModesController.text
+        .split(',')
+        .map((m) => m.trim())
+        .where((m) => m.isNotEmpty)
+        .toSet()
+        .toList(growable: false);
+    final collection = DesignTokenCollection(
+      id: id,
+      name: name,
+      order: current.collections.length,
+      modes: modes.isEmpty ? const ['base'] : modes,
+    );
+    ref.read(designTokenSetProvider.notifier).upsertCollection(collection);
+    setState(() {
+      _selectedCollectionId = id;
+      _formCollectionId = id;
+      _creatingCollection = false;
+      _collectionNameController.clear();
+      _collectionModesController.text = 'base';
+    });
+  }
+
+  void _setCollectionBreakpointMode(
+    DesignTokenCollection collection,
+    String breakpointKey,
+    String mode,
+  ) {
+    if (widget.readOnly) return;
+    final nextMap = Map<String, String>.from(collection.breakpointModes);
+    final trimmed = mode.trim();
+    if (trimmed.isEmpty) {
+      nextMap.remove(breakpointKey);
+    } else {
+      nextMap[breakpointKey] = trimmed;
+    }
+    ref
+        .read(designTokenSetProvider.notifier)
+        .upsertCollection(
+          collection.copyWith(
+            breakpointModes: Map<String, String>.unmodifiable(nextMap),
+          ),
+        );
   }
 
   void _save() {
@@ -128,6 +225,12 @@ class _DesignTokenManagerDialogState
       if (mode.isNotEmpty && parsed != null) modeValues[mode] = parsed;
     }
     final current = ref.read(designTokenSetProvider);
+    final resolvedUnit = _type == DesignTokenType.size
+        ? (_sizeUnits.contains(_unit) ? _unit : 'px')
+        : (_type == DesignTokenType.percentage ? '%' : null);
+    final resolvedCollectionId = _selectedCollectionId != _allCollectionsKey
+        ? _selectedCollectionId
+        : _formCollectionId;
     final token = DesignToken(
       id: id,
       name: name,
@@ -137,12 +240,14 @@ class _DesignTokenManagerDialogState
       description: _descriptionController.text.trim().isEmpty
           ? null
           : _descriptionController.text.trim(),
+      unit: resolvedUnit,
+      collectionId: resolvedCollectionId,
       updatedAt: DateTime.now().toUtc(),
     );
     ref
         .read(designTokenSetProvider.notifier)
         .setSet(
-          DesignTokenSet(
+          current.copyWith(
             version: current.version + 1,
             modes: modes,
             entries: {...current.entries, token.id: token},
@@ -158,9 +263,8 @@ class _DesignTokenManagerDialogState
     ref
         .read(designTokenSetProvider.notifier)
         .setSet(
-          DesignTokenSet(
+          current.copyWith(
             version: current.version + 1,
-            modes: current.modes,
             entries: {...current.entries}..remove(token.id),
           ),
         );
@@ -170,15 +274,28 @@ class _DesignTokenManagerDialogState
   @override
   Widget build(BuildContext context) {
     final tokenSet = ref.watch(designTokenSetProvider);
+    final allModes = <String>{
+      ...tokenSet.modes,
+      for (final collection in tokenSet.collections) ...collection.modes,
+    }.toList(growable: false);
+    if (_selectedCollectionId != _allCollectionsKey &&
+        _selectedCollectionId != 'default' &&
+        !tokenSet.collections.any((c) => c.id == _selectedCollectionId)) {
+      _selectedCollectionId = _allCollectionsKey;
+    }
     final normalizedQuery = _query.trim().toLowerCase();
     final tokens = tokenSet.entries.values.where((token) {
+      if (_selectedCollectionId != _allCollectionsKey) {
+        final col = token.collectionId.isEmpty ? 'default' : token.collectionId;
+        if (col != _selectedCollectionId) return false;
+      }
       if (normalizedQuery.isEmpty) return true;
       return '${token.id} ${token.name} ${token.description ?? ''}'
           .toLowerCase()
           .contains(normalizedQuery);
     }).toList()..sort((left, right) => left.id.compareTo(right.id));
-    if (!tokenSet.modes.contains(_previewMode) && tokenSet.modes.isNotEmpty) {
-      _previewMode = tokenSet.modes.first;
+    if (!allModes.contains(_previewMode) && allModes.isNotEmpty) {
+      _previewMode = allModes.first;
     }
 
     final compact = AppResponsive.isNarrow(context);
@@ -215,10 +332,14 @@ class _DesignTokenManagerDialogState
                           children: [
                             SizedBox(
                               height: 220,
-                              child: _buildTokenList(tokens, tokenSet),
+                              child: _buildTokenList(
+                                tokens,
+                                tokenSet,
+                                allModes,
+                              ),
                             ),
                             const SizedBox(height: AppSpacing.md),
-                            _buildTokenEditor(),
+                            _buildTokenEditor(tokenSet),
                           ],
                         ),
                       )
@@ -227,10 +348,10 @@ class _DesignTokenManagerDialogState
                         children: [
                           SizedBox(
                             width: 300,
-                            child: _buildTokenList(tokens, tokenSet),
+                            child: _buildTokenList(tokens, tokenSet, allModes),
                           ),
                           const VerticalDivider(width: AppSpacing.xl),
-                          Expanded(child: _buildTokenEditor()),
+                          Expanded(child: _buildTokenEditor(tokenSet)),
                         ],
                       ),
               ),
@@ -250,11 +371,15 @@ class _DesignTokenManagerDialogState
     );
   }
 
-  Widget _buildTokenList(List<DesignToken> tokens, DesignTokenSet tokenSet) {
+  Widget _buildTokenList(
+    List<DesignToken> tokens,
+    DesignTokenSet tokenSet,
+    List<String> allModes,
+  ) {
     final appTokens = context.appTokens;
-    final previewMode = tokenSet.modes.contains(_previewMode)
+    final previewMode = allModes.contains(_previewMode)
         ? _previewMode
-        : tokenSet.modes.firstOrNull;
+        : allModes.firstOrNull;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -269,9 +394,9 @@ class _DesignTokenManagerDialogState
         const SizedBox(height: AppSpacing.md - AppSpacing.xxs),
         UiSelect<String>(
           label: 'Preview mode',
-          items: {for (final mode in tokenSet.modes) mode: mode},
+          items: {for (final mode in allModes) mode: mode},
           value: previewMode,
-          enabled: tokenSet.modes.isNotEmpty,
+          enabled: allModes.isNotEmpty,
           onChanged: (value) {
             if (value != null) setState(() => _previewMode = value);
           },
@@ -325,9 +450,9 @@ class _DesignTokenManagerDialogState
                                     const SizedBox(height: AppSpacing.xxs + 1),
                                     Tooltip(
                                       message:
-                                          '${token.id} / ${token.resolve(previewMode ?? 'base')}',
+                                          '${token.id} / ${token.cssValue(previewMode ?? 'base')}',
                                       child: Text(
-                                        '${token.id} / ${token.resolve(previewMode ?? 'base')}',
+                                        '${token.id} / ${token.cssValue(previewMode ?? 'base')}',
                                         maxLines: 2,
                                         overflow: TextOverflow.ellipsis,
                                         style: Theme.of(context)
@@ -359,126 +484,361 @@ class _DesignTokenManagerDialogState
     );
   }
 
-  Widget _buildTokenEditor() => SingleChildScrollView(
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          _editingId == null ? 'Create token' : 'Edit token',
-          style: Theme.of(
-            context,
-          ).textTheme.bodyLarge!.copyWith(fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(height: AppSpacing.md - AppSpacing.xxs),
-        UiTextField(
-          key: const ValueKey('token-id'),
-          controller: _idController,
-          enabled: !widget.readOnly,
-          label: 'ID',
-          hint: 'color.brand.primary',
-        ),
-        UiTextField(
-          key: const ValueKey('token-name'),
-          controller: _nameController,
-          enabled: !widget.readOnly,
-          label: 'Name',
-        ),
-        UiSelect<DesignTokenType>(
-          label: 'Type',
-          items: {for (final type in DesignTokenType.values) type.name: type},
-          value: _type,
-          enabled: !widget.readOnly,
-          onChanged: (value) {
-            if (value != null) setState(() => _type = value);
-          },
-        ),
-        UiTextField(
-          key: const ValueKey('token-value'),
-          controller: _valueController,
-          enabled: !widget.readOnly,
-          label: 'Base value',
-        ),
-        UiTextField(
-          key: const ValueKey('token-modes'),
-          controller: _modesController,
-          enabled: !widget.readOnly,
-          label: 'Modes',
-          hint: 'base, dark, compact',
-        ),
-        UiTextField(
-          key: const ValueKey('token-mode-values'),
-          controller: _modeValuesController,
-          enabled: !widget.readOnly,
-          label: 'Mode values',
-          hint: 'dark=#ffffff, compact=#ff0000',
-        ),
-        UiTextField(
-          key: const ValueKey('token-description'),
-          controller: _descriptionController,
-          enabled: !widget.readOnly,
-          label: 'Description',
-          minLines: 2,
-          maxLines: 3,
-        ),
-        const SizedBox(height: AppSpacing.lg),
-        Text(
-          'Stylesheet variables (Atelier project)',
-          style: Theme.of(
-            context,
-          ).textTheme.bodyLarge!.copyWith(fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(height: AppSpacing.md - AppSpacing.xxs),
-        UiTextField(
-          key: const ValueKey('stylesheet-css-import'),
-          controller: _stylesheetController,
-          enabled: !widget.readOnly,
-          label: 'CSS text',
-          hint: ':root { --brand: #3366FF; --space-md: 16px; }',
-          minLines: 3,
-          maxLines: 5,
-        ),
-        if (!widget.readOnly) ...[
+  Map<String, String> _collectionItems(DesignTokenSet tokenSet) {
+    final items = <String, String>{
+      'All collections': _allCollectionsKey,
+      'Default': 'default',
+    };
+    final sorted = [...tokenSet.collections]
+      ..sort((a, b) => a.order.compareTo(b.order));
+    for (final c in sorted) {
+      if (c.id == 'default' || c.id == _allCollectionsKey) continue;
+      final label = items.containsKey(c.name) ? '${c.name} (${c.id})' : c.name;
+      items[label] = c.id;
+    }
+    return items;
+  }
+
+  Widget _buildTokenEditor(DesignTokenSet tokenSet) {
+    final sortedCollections = [...tokenSet.collections]
+      ..sort((a, b) => a.order.compareTo(b.order));
+    final selectedCollection = sortedCollections
+        .where((c) => c.id == _selectedCollectionId)
+        .firstOrNull;
+    final collectionItems = _collectionItems(tokenSet);
+    final selectedCollectionValue =
+        collectionItems.containsValue(_selectedCollectionId)
+        ? _selectedCollectionId
+        : _allCollectionsKey;
+    final valueHint = switch (_type) {
+      DesignTokenType.size => '16',
+      DesignTokenType.percentage => '50',
+      DesignTokenType.fontFamily => 'Inter, system-ui, sans-serif',
+      DesignTokenType.color => '#3366ff',
+      DesignTokenType.number => '1.5',
+      DesignTokenType.boolean => 'true',
+      DesignTokenType.string => 'value',
+    };
+
+    return SingleChildScrollView(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            _editingId == null ? 'Create token' : 'Edit token',
+            style: Theme.of(
+              context,
+            ).textTheme.bodyLarge!.copyWith(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: AppSpacing.md - AppSpacing.xxs),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: UiSelect<String>(
+                  key: const ValueKey('token-collection-select'),
+                  label: 'Collection',
+                  items: collectionItems,
+                  value: selectedCollectionValue,
+                  onChanged: (value) {
+                    if (value == null) return;
+                    setState(() {
+                      _selectedCollectionId = value;
+                      if (value != _allCollectionsKey) {
+                        _formCollectionId = value;
+                      }
+                    });
+                  },
+                ),
+              ),
+              if (!widget.readOnly) ...[
+                const SizedBox(width: AppSpacing.sm),
+                UiButton(
+                  key: const ValueKey('token-collection-add'),
+                  variant: UiButtonVariant.secondary,
+                  size: UiButtonSize.sm,
+                  prefix: const Icon(LucideIcons.plus, size: 14),
+                  onPressed: () => setState(
+                    () => _creatingCollection = !_creatingCollection,
+                  ),
+                  child: const Text('Collection'),
+                ),
+              ],
+            ],
+          ),
+          if (_creatingCollection && !widget.readOnly) ...[
+            const SizedBox(height: AppSpacing.sm),
+            UiSurface(
+              padding: const EdgeInsets.all(AppSpacing.sm),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  UiTextField(
+                    key: const ValueKey('token-collection-name-input'),
+                    controller: _collectionNameController,
+                    label: 'Collection name',
+                    hint: 'Theme',
+                  ),
+                  UiTextField(
+                    key: const ValueKey('token-collection-modes-input'),
+                    controller: _collectionModesController,
+                    label: 'Collection modes',
+                    hint: 'base, dark, compact',
+                  ),
+                  const SizedBox(height: AppSpacing.xs),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      UiButton(
+                        variant: UiButtonVariant.ghost,
+                        size: UiButtonSize.xs,
+                        onPressed: () =>
+                            setState(() => _creatingCollection = false),
+                        child: const Text('Cancel'),
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                      UiButton(
+                        key: const ValueKey('token-collection-create-confirm'),
+                        size: UiButtonSize.xs,
+                        onPressed: _createCollection,
+                        child: const Text('Add collection'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ],
+          if (selectedCollection != null && !widget.readOnly) ...[
+            const SizedBox(height: AppSpacing.sm),
+            UiSurface(
+              padding: const EdgeInsets.all(AppSpacing.sm),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Breakpoint mode binding (${selectedCollection.name})',
+                          style: Theme.of(context).textTheme.labelMedium!
+                              .copyWith(fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      UiIconButton(
+                        key: const ValueKey('token-collection-delete'),
+                        icon: LucideIcons.trash2,
+                        tooltip: 'Delete collection ${selectedCollection.name}',
+                        onPressed: () {
+                          ref
+                              .read(designTokenSetProvider.notifier)
+                              .removeCollection(selectedCollection.id);
+                          setState(() {
+                            _selectedCollectionId = _allCollectionsKey;
+                            _formCollectionId = 'default';
+                          });
+                        },
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: AppSpacing.xs),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: UiSelect<String>(
+                          key: const ValueKey('token-collection-bp-select'),
+                          label: 'Breakpoint',
+                          items: _breakpointItems,
+                          value: _bpBindingKey,
+                          onChanged: (value) {
+                            if (value != null) {
+                              setState(() => _bpBindingKey = value);
+                            }
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(
+                        child: UiSelect<String>(
+                          key: const ValueKey(
+                            'token-collection-bp-mode-select',
+                          ),
+                          label: 'Mode',
+                          items: {
+                            'None': '',
+                            for (final mode in selectedCollection.modes)
+                              mode: mode,
+                          },
+                          value:
+                              selectedCollection.modes.contains(
+                                selectedCollection
+                                    .breakpointModes[_bpBindingKey],
+                              )
+                              ? selectedCollection
+                                    .breakpointModes[_bpBindingKey]
+                              : '',
+                          onChanged: (mode) => _setCollectionBreakpointMode(
+                            selectedCollection,
+                            _bpBindingKey,
+                            mode ?? '',
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (selectedCollection.breakpointModes.isNotEmpty) ...[
+                    const SizedBox(height: AppSpacing.xs),
+                    Wrap(
+                      spacing: AppSpacing.xs,
+                      runSpacing: AppSpacing.xs,
+                      children: [
+                        for (final entry
+                            in selectedCollection.breakpointModes.entries)
+                          UiBadge(
+                            '${entry.key} → ${entry.value}',
+                            variant: UiBadgeVariant.outline,
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: AppSpacing.sm),
-          Wrap(
-            alignment: WrapAlignment.end,
-            spacing: AppSpacing.sm,
-            runSpacing: AppSpacing.sm,
-            children: [
-              UiButton(
-                key: const ValueKey('stylesheet-import'),
-                onPressed: () {
-                  ref
-                      .read(designTokenSetProvider.notifier)
-                      .importStylesheetVariables(_stylesheetController.text);
-                  _stylesheetController.clear();
-                },
-                child: const Text('Import variables'),
-              ),
-            ],
+          UiTextField(
+            key: const ValueKey('token-id'),
+            controller: _idController,
+            enabled: !widget.readOnly,
+            label: 'ID',
+            hint: 'color.brand.primary',
           ),
-        ],
-        if (!widget.readOnly) ...[
-          const SizedBox(height: AppSpacing.md + AppSpacing.xxs),
-          Wrap(
-            alignment: WrapAlignment.end,
-            spacing: AppSpacing.sm,
-            runSpacing: AppSpacing.sm,
-            children: [
-              UiButton(
-                variant: UiButtonVariant.ghost,
-                onPressed: _resetForm,
-                child: const Text('Clear'),
-              ),
-              UiButton(
-                key: const ValueKey('save-token'),
-                onPressed: _save,
-                prefix: const Icon(LucideIcons.save, size: 16),
-                child: Text(_editingId == null ? 'Create' : 'Save'),
-              ),
-            ],
+          UiTextField(
+            key: const ValueKey('token-name'),
+            controller: _nameController,
+            enabled: !widget.readOnly,
+            label: 'Name',
           ),
+          UiSelect<DesignTokenType>(
+            key: const ValueKey('token-type-select'),
+            label: 'Type',
+            items: {for (final type in DesignTokenType.values) type.name: type},
+            value: _type,
+            enabled: !widget.readOnly,
+            onChanged: (value) {
+              if (value == null) return;
+              setState(() {
+                _type = value;
+                if (value == DesignTokenType.size) {
+                  _unit = _sizeUnits.contains(_unit) ? _unit : 'px';
+                } else if (value == DesignTokenType.percentage) {
+                  _unit = '%';
+                } else {
+                  _unit = null;
+                }
+              });
+            },
+          ),
+          if (_type == DesignTokenType.size)
+            UiSelect<String>(
+              key: const ValueKey('token-unit-select'),
+              label: 'Unit',
+              items: {for (final u in _sizeUnits) u: u},
+              value: _sizeUnits.contains(_unit) ? _unit : 'px',
+              enabled: !widget.readOnly,
+              onChanged: (value) {
+                if (value != null) setState(() => _unit = value);
+              },
+            ),
+          UiTextField(
+            key: const ValueKey('token-value'),
+            controller: _valueController,
+            enabled: !widget.readOnly,
+            label: 'Base value',
+            hint: valueHint,
+          ),
+          UiTextField(
+            key: const ValueKey('token-modes'),
+            controller: _modesController,
+            enabled: !widget.readOnly,
+            label: 'Modes',
+            hint: 'base, dark, compact',
+          ),
+          UiTextField(
+            key: const ValueKey('token-mode-values'),
+            controller: _modeValuesController,
+            enabled: !widget.readOnly,
+            label: 'Mode values',
+            hint: 'dark=#ffffff, compact=#ff0000',
+          ),
+          UiTextField(
+            key: const ValueKey('token-description'),
+            controller: _descriptionController,
+            enabled: !widget.readOnly,
+            label: 'Description',
+            minLines: 2,
+            maxLines: 3,
+          ),
+          const SizedBox(height: AppSpacing.lg),
+          Text(
+            'Stylesheet variables (Atelier project)',
+            style: Theme.of(
+              context,
+            ).textTheme.bodyLarge!.copyWith(fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: AppSpacing.md - AppSpacing.xxs),
+          UiTextField(
+            key: const ValueKey('stylesheet-css-import'),
+            controller: _stylesheetController,
+            enabled: !widget.readOnly,
+            label: 'CSS text',
+            hint: ':root { --brand: #3366FF; --space-md: 16px; }',
+            minLines: 3,
+            maxLines: 5,
+          ),
+          if (!widget.readOnly) ...[
+            const SizedBox(height: AppSpacing.sm),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: AppSpacing.sm,
+              runSpacing: AppSpacing.sm,
+              children: [
+                UiButton(
+                  key: const ValueKey('stylesheet-import'),
+                  onPressed: () {
+                    ref
+                        .read(designTokenSetProvider.notifier)
+                        .importStylesheetVariables(_stylesheetController.text);
+                    _stylesheetController.clear();
+                  },
+                  child: const Text('Import variables'),
+                ),
+              ],
+            ),
+          ],
+          if (!widget.readOnly) ...[
+            const SizedBox(height: AppSpacing.md + AppSpacing.xxs),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: AppSpacing.sm,
+              runSpacing: AppSpacing.sm,
+              children: [
+                UiButton(
+                  variant: UiButtonVariant.ghost,
+                  onPressed: _resetForm,
+                  child: const Text('Clear'),
+                ),
+                UiButton(
+                  key: const ValueKey('save-token'),
+                  onPressed: _save,
+                  prefix: const Icon(LucideIcons.save, size: 16),
+                  child: Text(_editingId == null ? 'Create' : 'Save'),
+                ),
+              ],
+            ),
+          ],
         ],
-      ],
-    ),
-  );
+      ),
+    );
+  }
 }

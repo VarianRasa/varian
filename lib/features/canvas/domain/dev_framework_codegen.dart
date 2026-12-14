@@ -838,6 +838,7 @@ struct ${componentName}View: View {
     r'\.([A-Za-z_][A-Za-z0-9_-]*)',
   );
   static final RegExp _cssVarKeyPattern = RegExp(r'^--[A-Za-z0-9_-]+$');
+  static final RegExp _safeModeAttrPattern = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
 
   static final Set<String> _defaultCssLines = StackiStyle.empty
       .toCssText()
@@ -1330,7 +1331,7 @@ struct ${componentName}View: View {
     for (final token in tokenSet.entries.values) {
       final varName = _cssVariableName(token.id);
       if (varName == null) continue;
-      final value = token.value.toString().trim();
+      final value = token.cssValue(tokenSet.activeMode).trim();
       if (!_isSafeCssDeclarationValue(value)) continue;
       if (seenVars.add(varName)) {
         rootDecls.add('  $varName: $value;');
@@ -1349,6 +1350,33 @@ struct ${componentName}View: View {
       blocks.add(':root {\n${rootDecls.join('\n')}\n}');
     }
 
+    // 1b. Secondary mode blocks ([data-mode="<safe-mode>"])
+    final allModes = <String>{
+      ...tokenSet.modes,
+      for (final collection in tokenSet.collections) ...collection.modes,
+    };
+    for (final rawMode in allModes) {
+      final safeMode = rawMode.trim();
+      if (safeMode.isEmpty ||
+          safeMode == 'base' ||
+          !_safeModeAttrPattern.hasMatch(safeMode)) {
+        continue;
+      }
+      final modeDecls = <String>[];
+      final seenModeVars = <String>{};
+      for (final token in tokenSet.entries.values) {
+        if (!token.modeValues.containsKey(safeMode)) continue;
+        final varName = _cssVariableName(token.id);
+        if (varName == null || !seenModeVars.add(varName)) continue;
+        final value = token.cssValue(safeMode).trim();
+        if (!_isSafeCssDeclarationValue(value)) continue;
+        modeDecls.add('  $varName: $value;');
+      }
+      if (modeDecls.isNotEmpty) {
+        blocks.add('[data-mode="$safeMode"] {\n${modeDecls.join('\n')}\n}');
+      }
+    }
+
     // 2. Base & main pseudo-state rules
     for (final item in renderedNodes) {
       final node = item.node;
@@ -1365,6 +1393,25 @@ struct ${componentName}View: View {
                   (l) => l.isNotEmpty && !l.contains('<') && !l.contains('>'),
                 )
                 .toList();
+      if (style != null && style.variableModeOverrides.isNotEmpty) {
+        final scopedVarDecls = <String>[];
+        final seenScopedVars = <String>{};
+        for (final override in style.variableModeOverrides.entries) {
+          final collectionId = override.key;
+          final mode = override.value;
+          for (final token in tokenSet.entries.values) {
+            if (token.collectionId != collectionId) continue;
+            final varName = _cssVariableName(token.id);
+            if (varName == null || !seenScopedVars.add(varName)) continue;
+            final value = token.cssValue(mode).trim();
+            if (!_isSafeCssDeclarationValue(value)) continue;
+            scopedVarDecls.add('$varName: $value;');
+          }
+        }
+        if (scopedVarDecls.isNotEmpty) {
+          baseDecls.insertAll(0, scopedVarDecls);
+        }
+      }
       if (!node.visible && attrs.keepInHtml) {
         baseDecls.removeWhere((l) => l.startsWith('display:'));
         baseDecls.insert(0, 'display: none;');
@@ -1393,8 +1440,31 @@ struct ${componentName}View: View {
     }
 
     // 3. Responsive @media rules
+    final sortedCollections = [...tokenSet.collections]
+      ..sort((a, b) => a.order.compareTo(b.order));
     for (final bp in _responsiveBreakpoints) {
       final bpBlocks = <String>[];
+      final bpRootDecls = <String>[];
+      final seenBpVars = <String>{};
+      for (final collection in sortedCollections) {
+        final mode = collection.breakpointModes[bp.key]?.trim();
+        if (mode == null || mode.isEmpty) continue;
+        for (final token in tokenSet.entries.values) {
+          if (token.collectionId != collection.id) continue;
+          if (!token.modeValues.containsKey(mode) &&
+              !(mode == 'base' && tokenSet.activeMode != 'base')) {
+            continue;
+          }
+          final varName = _cssVariableName(token.id);
+          if (varName == null || !seenBpVars.add(varName)) continue;
+          final value = token.cssValue(mode).trim();
+          if (!_isSafeCssDeclarationValue(value)) continue;
+          bpRootDecls.add('    $varName: $value;');
+        }
+      }
+      if (bpRootDecls.isNotEmpty) {
+        bpBlocks.add('  :root {\n${bpRootDecls.join('\n')}\n  }');
+      }
       for (final item in renderedNodes) {
         final style = item.node.payload.stackiStyle;
         if (style == null) continue;

@@ -2131,7 +2131,11 @@ class _BaseSection extends ConsumerWidget {
     final tokenSet = ref.watch(designTokenSetProvider);
     final projectConfig = tokenSet.stackiProject;
     final tokenCount = tokenSet.entries.length;
-    final modeCount = tokenSet.modes.length;
+    final allModes = <String>{
+      ...tokenSet.modes,
+      for (final collection in tokenSet.collections) ...collection.modes,
+    }.toList(growable: false);
+    final modeCount = allModes.length;
     final activeClass = _activeClass(style);
     final classes = <String, StackiStyle>{};
     var sharedCount = 1;
@@ -2389,48 +2393,15 @@ class _BaseSection extends ConsumerWidget {
                 ),
             ],
           ),
-        Container(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.sm,
-            vertical: AppSpacing.xs,
-          ),
-          decoration: BoxDecoration(
-            color: tokens.panel,
-            borderRadius: BorderRadius.circular(tokens.controlRadius),
-            border: Border.all(
-              color: tokens.panelBorder,
-              width: AppBorder.thin,
-            ),
-          ),
-          child: Row(
-            children: [
-              Icon(
-                LucideIcons.database,
-                size: AppIconSize.compact,
-                color: tokens.textMuted,
-              ),
-              const SizedBox(width: AppSpacing.xs),
-              Expanded(
-                child: Text(
-                  '$tokenCount ${tokenCount == 1 ? 'variable' : 'variables'} · $modeCount ${modeCount == 1 ? 'mode' : 'modes'}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: tokens.textMuted,
-                    fontSize: AppTypography.metadataSize,
-                  ),
-                ),
-              ),
-              UiButton(
-                key: const ValueKey('stacki-variable-modes-open'),
-                variant: UiButtonVariant.ghost,
-                size: UiButtonSize.xs,
-                onPressed: onOpenVariables,
-                prefix: const Icon(LucideIcons.plus, size: AppIconSize.small),
-                child: const Text('Variables'),
-              ),
-            ],
-          ),
+        _VariableModesStrip(
+          tokenSet: tokenSet,
+          tokenCount: tokenCount,
+          modeCount: modeCount,
+          allModes: allModes,
+          style: style,
+          editable: editable,
+          upd: upd,
+          onOpenVariables: onOpenVariables,
         ),
         _HideFilterRow(
           key: const ValueKey('stacki-hide-global-selectors'),
@@ -2448,6 +2419,174 @@ class _BaseSection extends ConsumerWidget {
                 ref.read(stackiHideInheritedStylesProvider.notifier).state = v,
           ),
       ],
+    );
+  }
+}
+
+/// Variable modes strip in [_BaseSection]: shows token/mode count,
+/// opens the variable manager, and exposes active mode + per-selector
+/// collection mode overrides when modes or collections are configured.
+class _VariableModesStrip extends ConsumerStatefulWidget {
+  final DesignTokenSet tokenSet;
+  final int tokenCount;
+  final int modeCount;
+  final List<String> allModes;
+  final StackiStyle style;
+  final bool editable;
+  final void Function(StackiStyle Function(StackiStyle)) upd;
+  final VoidCallback? onOpenVariables;
+
+  const _VariableModesStrip({
+    required this.tokenSet,
+    required this.tokenCount,
+    required this.modeCount,
+    required this.allModes,
+    required this.style,
+    required this.editable,
+    required this.upd,
+    required this.onOpenVariables,
+  });
+
+  @override
+  ConsumerState<_VariableModesStrip> createState() =>
+      _VariableModesStripState();
+}
+
+class _VariableModesStripState extends ConsumerState<_VariableModesStrip> {
+  String? _selectedCollectionId;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final tokenSet = widget.tokenSet;
+    final sortedCollections = [...tokenSet.collections]
+      ..sort((a, b) => a.order.compareTo(b.order));
+    final targetCollection = sortedCollections.isEmpty
+        ? null
+        : (sortedCollections
+                  .where((c) => c.id == _selectedCollectionId)
+                  .firstOrNull ??
+              sortedCollections.first);
+    final showActiveMode =
+        widget.allModes.length > 1 ||
+        tokenSet.collections.any((c) => c.modes.length > 1);
+    final activeModeValue = widget.allModes.contains(tokenSet.activeMode)
+        ? tokenSet.activeMode
+        : widget.allModes.firstOrNull;
+    final collectionItems = <String, String>{};
+    for (final c in sortedCollections) {
+      final label = collectionItems.containsKey(c.name)
+          ? '${c.name} (${c.id})'
+          : c.name;
+      collectionItems[label] = c.id;
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.sm,
+        vertical: AppSpacing.xs,
+      ),
+      decoration: BoxDecoration(
+        color: tokens.panel,
+        borderRadius: BorderRadius.circular(tokens.controlRadius),
+        border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                LucideIcons.database,
+                size: AppIconSize.compact,
+                color: tokens.textMuted,
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              Expanded(
+                child: Text(
+                  '${widget.tokenCount} ${widget.tokenCount == 1 ? 'variable' : 'variables'} · ${widget.modeCount} ${widget.modeCount == 1 ? 'mode' : 'modes'}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: tokens.textMuted,
+                    fontSize: AppTypography.metadataSize,
+                  ),
+                ),
+              ),
+              UiButton(
+                key: const ValueKey('stacki-variable-modes-open'),
+                variant: UiButtonVariant.ghost,
+                size: UiButtonSize.xs,
+                onPressed: widget.onOpenVariables,
+                prefix: const Icon(LucideIcons.plus, size: AppIconSize.small),
+                child: const Text('Variables'),
+              ),
+            ],
+          ),
+          if (showActiveMode && widget.allModes.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.xs),
+            UiSelect<String>(
+              key: const ValueKey('stacki-active-variable-mode'),
+              label: 'Active mode',
+              items: {for (final m in widget.allModes) m: m},
+              value: activeModeValue,
+              enabled: widget.editable,
+              onChanged: (mode) {
+                if (mode == null) return;
+                ref.read(designTokenSetProvider.notifier).setActiveMode(mode);
+              },
+            ),
+          ],
+          if (widget.editable && targetCollection != null) ...[
+            if (sortedCollections.length > 1) ...[
+              const SizedBox(height: AppSpacing.xs),
+              UiSelect<String>(
+                key: const ValueKey('stacki-selector-override-collection'),
+                label: 'Collection override',
+                items: collectionItems,
+                value: targetCollection.id,
+                onChanged: (id) {
+                  if (id != null) setState(() => _selectedCollectionId = id);
+                },
+              ),
+            ],
+            const SizedBox(height: AppSpacing.xs),
+            UiSelect<String>(
+              key: const ValueKey('stacki-selector-mode-override'),
+              label: sortedCollections.length == 1
+                  ? '${targetCollection.name} mode'
+                  : 'Selector mode',
+              items: {
+                'Inherit (${tokenSet.activeMode})': '',
+                for (final m in targetCollection.modes) m: m,
+              },
+              value:
+                  targetCollection.modes.contains(
+                    widget.style.variableModeOverrides[targetCollection.id],
+                  )
+                  ? widget.style.variableModeOverrides[targetCollection.id]
+                  : '',
+              onChanged: (mode) {
+                widget.upd((s) {
+                  final next = Map<String, String>.from(
+                    s.variableModeOverrides,
+                  );
+                  if (mode == null || mode.isEmpty) {
+                    next.remove(targetCollection.id);
+                  } else {
+                    next[targetCollection.id] = mode;
+                  }
+                  return s.copyWith(
+                    variableModeOverrides: Map<String, String>.unmodifiable(
+                      next,
+                    ),
+                  );
+                });
+              },
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

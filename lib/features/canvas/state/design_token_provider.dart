@@ -79,4 +79,70 @@ class DesignTokenSetNotifier extends StateNotifier<DesignTokenSet> {
       state.stackiProject.copyWith(breakpointOverrides: list),
     );
   }
+
+  /// Sets the active variable mode while preserving collections and project config.
+  void setActiveMode(String mode) {
+    final trimmed = mode.trim();
+    if (trimmed.isEmpty || trimmed == state.activeMode) return;
+    state = state.copyWith(activeMode: trimmed);
+  }
+
+  /// Upserts a variable collection by id, keeping collections ordered by [order].
+  void upsertCollection(DesignTokenCollection collection) {
+    final list = [...state.collections];
+    final idx = list.indexWhere((c) => c.id == collection.id);
+    if (idx >= 0) {
+      list[idx] = collection;
+    } else {
+      list.add(collection);
+    }
+    list.sort((a, b) => a.order.compareTo(b.order));
+    state = state.copyWith(
+      collections: List<DesignTokenCollection>.unmodifiable(list),
+    );
+  }
+
+  /// Removes a collection by id and reassigns its tokens to `'default'`.
+  void removeCollection(String collectionId) {
+    final nextCollections = [
+      for (final c in state.collections)
+        if (c.id != collectionId) c,
+    ];
+    if (nextCollections.length == state.collections.length) return;
+    var entriesChanged = false;
+    final nextEntries = <String, DesignToken>{};
+    for (final entry in state.entries.entries) {
+      if (entry.value.collectionId == collectionId) {
+        nextEntries[entry.key] = entry.value.copyWith(collectionId: 'default');
+        entriesChanged = true;
+      } else {
+        nextEntries[entry.key] = entry.value;
+      }
+    }
+    state = state.copyWith(
+      collections: List<DesignTokenCollection>.unmodifiable(nextCollections),
+      entries: entriesChanged ? nextEntries : state.entries,
+    );
+  }
+
+  /// Reorders collections according to [orderedIds] and updates each [order].
+  void reorderCollections(List<String> orderedIds) {
+    if (state.collections.isEmpty) return;
+    final byId = {for (final c in state.collections) c.id: c};
+    final reordered = <DesignTokenCollection>[];
+    final seen = <String>{};
+    for (final id in orderedIds) {
+      final col = byId[id];
+      if (col == null || !seen.add(id)) continue;
+      reordered.add(col.copyWith(order: reordered.length));
+    }
+    for (final col in state.collections) {
+      if (seen.add(col.id)) {
+        reordered.add(col.copyWith(order: reordered.length));
+      }
+    }
+    state = state.copyWith(
+      collections: List<DesignTokenCollection>.unmodifiable(reordered),
+    );
+  }
 }

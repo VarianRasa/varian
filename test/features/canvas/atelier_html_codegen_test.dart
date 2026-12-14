@@ -1239,4 +1239,98 @@ void main() {
       );
     },
   );
+
+  test(
+    'emits typed size/percentage tokens, [data-mode], @media breakpoint modes, and per-selector variableModeOverrides',
+    () {
+      final tokenSet = DesignTokenSet(
+        modes: const ['base', 'dark', 'bad"mode'],
+        activeMode: 'base',
+        collections: const [
+          DesignTokenCollection(
+            id: 'theme',
+            name: 'Theme',
+            order: 0,
+            modes: ['base', 'dark'],
+          ),
+          DesignTokenCollection(
+            id: 'spacing',
+            name: 'Spacing',
+            order: 1,
+            modes: ['base', 'compact'],
+            breakpointModes: {'medium': 'compact'},
+          ),
+        ],
+        entries: {
+          'surface': DesignToken(
+            id: 'surface',
+            name: 'Surface',
+            type: DesignTokenType.color,
+            value: '#FFFFFF',
+            modeValues: const {'dark': '#0F172A', 'bad"mode': '#000000'},
+            collectionId: 'theme',
+            updatedAt: DateTime.utc(2026),
+          ),
+          'gap-md': DesignToken(
+            id: 'gap-md',
+            name: 'Gap MD',
+            type: DesignTokenType.size,
+            value: 24,
+            unit: 'px',
+            modeValues: const {'compact': 12},
+            collectionId: 'spacing',
+            updatedAt: DateTime.utc(2026),
+          ),
+          'container-w': DesignToken(
+            id: 'container-w',
+            name: 'Container Width',
+            type: DesignTokenType.percentage,
+            value: 80,
+            collectionId: 'spacing',
+            updatedAt: DateTime.utc(2026),
+          ),
+          'body-font': DesignToken(
+            id: 'body-font',
+            name: 'Body Font',
+            type: DesignTokenType.fontFamily,
+            value: 'Inter, sans-serif',
+            collectionId: 'theme',
+            updatedAt: DateTime.utc(2026),
+          ),
+        },
+      );
+
+      final darkCard = _frameNode(
+        id: 'dark-card',
+        style: const StackiStyle(
+          selectorCss: '.dark-card',
+          variableModeOverrides: {'theme': 'dark'},
+        ),
+      );
+
+      final output = DevFrameworkCodegen.generateAtelierPageHtmlCss(
+        nodes: [darkCard],
+        tokenSet: tokenSet,
+      );
+
+      expect(output, contains('--surface: #FFFFFF;'));
+      expect(output, contains('--gap-md: 24px;'));
+      expect(output, contains('--container-w: 80%;'));
+      expect(output, contains('--body-font: Inter, sans-serif;'));
+      expect(
+        output,
+        contains('[data-mode="dark"] {\n  --surface: #0F172A;\n}'),
+      );
+      expect(output, isNot(contains('[data-mode="bad"mode"]')));
+      expect(
+        output,
+        contains(
+          '@media (max-width: 991px) {\n  :root {\n    --gap-md: 12px;\n  }\n}',
+        ),
+      );
+      expect(output, contains('.dark-card {'));
+      expect(output, contains('  --surface: #0F172A;'));
+      expect(output, contains('  --body-font: Inter, sans-serif;'));
+    },
+  );
 }

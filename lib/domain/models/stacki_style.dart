@@ -1379,6 +1379,24 @@ bool _mapEquals<V>(Map<String, V> a, Map<String, V> b) {
   return true;
 }
 
+final RegExp _variableModeOverrideIdPattern = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
+
+Map<String, String> _sanitizeVariableModeOverrides(Object? raw) {
+  if (raw is! Map || raw.isEmpty) return const {};
+  final out = <String, String>{};
+  for (final entry in raw.entries) {
+    final key = entry.key is String ? (entry.key as String).trim() : '';
+    final value = entry.value is String ? (entry.value as String).trim() : '';
+    if (!_variableModeOverrideIdPattern.hasMatch(key) ||
+        !_variableModeOverrideIdPattern.hasMatch(value)) {
+      continue;
+    }
+    out[key] = value;
+    if (out.length >= 32) break;
+  }
+  return out.isEmpty ? const {} : Map<String, String>.unmodifiable(out);
+}
+
 int _orderedMapHash<V>(Map<String, V> map) =>
     Object.hashAll(map.entries.map((e) => Object.hash(e.key, e.value)));
 
@@ -1558,6 +1576,9 @@ class StackiStyle {
   // `StackiStyleField` constants in the panel).
   final Map<String, StackiVarBinding> variableBindings;
 
+  // Per-selector variable collection mode overrides (`collectionId` -> `mode`).
+  final Map<String, String> variableModeOverrides;
+
   // Per-context partial overrides keyed by [StackiStyleContext.key]
   // (`'large'`, `'small|hover'`, …). A scoped style is a *partial*:
   // only fields the user explicitly set in that context are present
@@ -1703,6 +1724,7 @@ class StackiStyle {
     this.selectorPinned = false,
     this.embedCss,
     this.variableBindings = const {},
+    this.variableModeOverrides = const {},
     this.contextOverrides = const {},
     this.settingsAttributes = const StackiSettingsAttributes(),
   });
@@ -1765,6 +1787,12 @@ class StackiStyle {
           (a is List && b is List && _listEquals(a, b)) ||
           (a is Map<String, dynamic> &&
               b is Map<String, dynamic> &&
+              _mapEquals(a, b)) ||
+          (a is Map<String, String> &&
+              b is Map<String, String> &&
+              _mapEquals(a, b)) ||
+          (a is Map<String, StackiVarBinding> &&
+              b is Map<String, StackiVarBinding> &&
               _mapEquals(a, b))) {
         return get(onto);
       }
@@ -1949,6 +1977,10 @@ class StackiStyle {
           ? onto.styleSourceCss
           : pick('styleSourceCss', (s) => s.styleSourceCss),
       variableBindings: pick('variableBindings', (s) => s.variableBindings),
+      variableModeOverrides: pick(
+        'variableModeOverrides',
+        (s) => s.variableModeOverrides,
+      ),
       settingsAttributes: classOnly
           ? onto.settingsAttributes
           : pick('settingsAttributes', (s) => s.settingsAttributes),
@@ -2170,6 +2202,9 @@ class StackiStyle {
       styleSourceCss: o.styleSourceCss ?? styleSourceCss,
       variableBindings: o.variableBindings.isNotEmpty
           ? o.variableBindings
+          : null,
+      variableModeOverrides: o.variableModeOverrides.isNotEmpty
+          ? {...variableModeOverrides, ...o.variableModeOverrides}
           : null,
     );
   }
@@ -2803,6 +2838,7 @@ class StackiStyle {
     bool? selectorPinned,
     Object? embedCss = _unset,
     Map<String, StackiVarBinding>? variableBindings,
+    Map<String, String>? variableModeOverrides,
     Map<String, StackiStyle>? contextOverrides,
     StackiSettingsAttributes? settingsAttributes,
   }) => StackiStyle(
@@ -3052,6 +3088,9 @@ class StackiStyle {
         ? this.styleSourceCss
         : stackiSafePathText(styleSourceCss as String?),
     variableBindings: variableBindings ?? this.variableBindings,
+    variableModeOverrides: variableModeOverrides == null
+        ? this.variableModeOverrides
+        : _sanitizeVariableModeOverrides(variableModeOverrides),
     contextOverrides: contextOverrides ?? this.contextOverrides,
     // Write-path parity (security review, batch 9 round 7): an
     // incoming settings object is re-sanitized through its own
@@ -3215,6 +3254,8 @@ class StackiStyle {
       for (final entry in variableBindings.entries)
         entry.key: entry.value.toJson(),
     },
+    if (variableModeOverrides.isNotEmpty)
+      'variableModeOverrides': variableModeOverrides,
     'settingsAttributes': settingsAttributes.toJson(),
     'contextOverrides': {
       for (final entry in contextOverrides.entries)
@@ -3605,6 +3646,9 @@ class StackiStyle {
       embedCss: safePathText(json['embedCss']),
       styleSourceCss: safePathText(json['styleSourceCss']),
       variableBindings: Map<String, StackiVarBinding>.unmodifiable(bindings),
+      variableModeOverrides: _sanitizeVariableModeOverrides(
+        json['variableModeOverrides'],
+      ),
       contextOverrides: Map<String, StackiStyle>.unmodifiable(overrides),
       settingsAttributes: json['settingsAttributes'] is Map
           ? StackiSettingsAttributes.fromJson(
@@ -4589,6 +4633,7 @@ class StackiStyle {
       _listEquals(other.backdropFilterFunctions, backdropFilterFunctions) &&
       _listEquals(other.customProperties, customProperties) &&
       _mapEquals(other.variableBindings, variableBindings) &&
+      _mapEquals(other.variableModeOverrides, variableModeOverrides) &&
       _mapEquals(other.contextOverrides, contextOverrides);
 
   @override
@@ -4602,6 +4647,7 @@ class StackiStyle {
     Object.hashAll(backdropFilterFunctions),
     Object.hashAll(customProperties),
     _orderedMapHash(variableBindings),
+    _orderedMapHash(variableModeOverrides),
     _orderedMapHash(contextOverrides),
     display,
     flexChildSizing,

@@ -4,15 +4,29 @@ import 'stacki_style.dart'
         stackiCssProbeHasBreakout,
         stackiSafeSelectorText;
 
-enum DesignTokenType { color, number, string, boolean }
+enum DesignTokenType {
+  color,
+  number,
+  string,
+  boolean,
+  size,
+  percentage,
+  fontFamily,
+}
 
 class DesignToken {
+  static final RegExp _numericOnlyPattern = RegExp(
+    r'^[+-]?(?:\d+(?:\.\d+)?|\.\d+)$',
+  );
+
   final String id;
   final String name;
   final DesignTokenType type;
   final Object value;
   final Map<String, Object> modeValues;
   final String? description;
+  final String? unit;
+  final String collectionId;
   final DateTime updatedAt;
 
   const DesignToken({
@@ -22,11 +36,32 @@ class DesignToken {
     required this.value,
     this.modeValues = const {},
     this.description,
+    this.unit,
+    this.collectionId = 'default',
     required this.updatedAt,
   });
 
   Object resolve([String? mode]) =>
       mode == null ? value : (modeValues[mode] ?? value);
+
+  String cssValue([String? mode]) {
+    final resolved = resolve(mode);
+    if (type == DesignTokenType.size || type == DesignTokenType.percentage) {
+      final trimmedUnit = unit?.trim();
+      final effectiveUnit = (trimmedUnit != null && trimmedUnit.isNotEmpty)
+          ? trimmedUnit
+          : (type == DesignTokenType.percentage ? '%' : null);
+      if (resolved is num) {
+        return effectiveUnit != null ? '$resolved$effectiveUnit' : '$resolved';
+      }
+      final text = resolved.toString().trim();
+      if (_numericOnlyPattern.hasMatch(text) && effectiveUnit != null) {
+        return '$text$effectiveUnit';
+      }
+      return text;
+    }
+    return '$resolved';
+  }
 
   DesignToken copyWith({
     String? id,
@@ -35,6 +70,8 @@ class DesignToken {
     Object? value,
     Map<String, Object>? modeValues,
     Object? description = _sentinel,
+    Object? unit = _sentinel,
+    String? collectionId,
     DateTime? updatedAt,
   }) => DesignToken(
     id: id ?? this.id,
@@ -45,6 +82,8 @@ class DesignToken {
     description: description == _sentinel
         ? this.description
         : description as String?,
+    unit: unit == _sentinel ? this.unit : unit as String?,
+    collectionId: collectionId ?? this.collectionId,
     updatedAt: updatedAt ?? this.updatedAt,
   );
 
@@ -55,6 +94,9 @@ class DesignToken {
     'value': value,
     if (modeValues.isNotEmpty) 'modeValues': modeValues,
     if (description != null) 'description': description,
+    if (unit != null && unit!.isNotEmpty) 'unit': unit,
+    if (collectionId.isNotEmpty && collectionId != 'default')
+      'collectionId': collectionId,
     'updatedAt': updatedAt.toUtc().toIso8601String(),
   };
 
@@ -82,6 +124,15 @@ class DesignToken {
         modes[key] = value as Object;
       }
     }
+    final rawUnit = json['unit'];
+    final unit = rawUnit is String && rawUnit.trim().isNotEmpty
+        ? rawUnit.trim()
+        : null;
+    final rawCollectionId = json['collectionId'];
+    final collectionId =
+        rawCollectionId is String && rawCollectionId.trim().isNotEmpty
+        ? rawCollectionId.trim()
+        : 'default';
     return DesignToken(
       id: id,
       name: name,
@@ -89,6 +140,8 @@ class DesignToken {
       value: rawValue as Object,
       modeValues: modes,
       description: json['description'] as String?,
+      unit: unit,
+      collectionId: collectionId,
       updatedAt:
           DateTime.tryParse(json['updatedAt'] as String? ?? '')?.toUtc() ??
           DateTime.fromMillisecondsSinceEpoch(0, isUtc: true),
@@ -104,10 +157,111 @@ class DesignToken {
   static const Object _sentinel = Object();
 }
 
+final class DesignTokenCollection {
+  static final RegExp _safeIdPattern = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
+
+  final String id;
+  final String name;
+  final int order;
+  final List<String> modes;
+  final Map<String, String> breakpointModes;
+
+  const DesignTokenCollection({
+    required this.id,
+    required this.name,
+    this.order = 0,
+    this.modes = const ['base'],
+    this.breakpointModes = const {},
+  });
+
+  DesignTokenCollection copyWith({
+    String? id,
+    String? name,
+    int? order,
+    List<String>? modes,
+    Map<String, String>? breakpointModes,
+  }) => DesignTokenCollection(
+    id: id ?? this.id,
+    name: name ?? this.name,
+    order: order ?? this.order,
+    modes: modes ?? this.modes,
+    breakpointModes: breakpointModes ?? this.breakpointModes,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'name': name,
+    'order': order,
+    'modes': modes,
+    if (breakpointModes.isNotEmpty) 'breakpointModes': breakpointModes,
+  };
+
+  factory DesignTokenCollection.fromJson(Map<String, dynamic> json) {
+    final id = DesignToken._required(json['id'], 'collection id');
+    final name = DesignToken._required(json['name'], 'collection name');
+    final order = (json['order'] as num?)?.toInt() ?? 0;
+    final rawModes = json['modes'];
+    final modes = <String>[];
+    if (rawModes is List) {
+      for (final item in rawModes) {
+        if (item is! String) continue;
+        final trimmed = item.trim();
+        if (trimmed.isEmpty || trimmed.length > 64 || modes.contains(trimmed)) {
+          continue;
+        }
+        modes.add(trimmed);
+      }
+    }
+    if (modes.isEmpty) modes.add('base');
+    final rawBpModes = json['breakpointModes'];
+    final bpModes = <String, String>{};
+    if (rawBpModes is Map) {
+      for (final entry in rawBpModes.entries) {
+        final key = entry.key is String ? (entry.key as String).trim() : '';
+        final val = entry.value is String ? (entry.value as String).trim() : '';
+        if (!_safeIdPattern.hasMatch(key) || !_safeIdPattern.hasMatch(val)) {
+          continue;
+        }
+        bpModes[key] = val;
+        if (bpModes.length >= 32) break;
+      }
+    }
+    return DesignTokenCollection(
+      id: id,
+      name: name,
+      order: order,
+      modes: List<String>.unmodifiable(modes),
+      breakpointModes: Map<String, String>.unmodifiable(bpModes),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is DesignTokenCollection &&
+      other.id == id &&
+      other.name == name &&
+      other.order == order &&
+      _stringListEquals(other.modes, modes) &&
+      _stringMapEquals(other.breakpointModes, breakpointModes);
+
+  @override
+  int get hashCode => Object.hash(
+    id,
+    name,
+    order,
+    Object.hashAll(modes),
+    Object.hashAllUnordered(
+      breakpointModes.entries.map((e) => Object.hash(e.key, e.value)),
+    ),
+  );
+}
+
 class DesignTokenSet {
   final int version;
   final List<String> modes;
   final Map<String, DesignToken> entries;
+  final List<DesignTokenCollection> collections;
+  final String activeMode;
 
   /// Project-level Stacki infrastructure (batch 9 completion):
   /// stylesheet variables, selector keep-list, breakpoint config.
@@ -118,44 +272,52 @@ class DesignTokenSet {
     this.version = 1,
     this.modes = const ['base'],
     this.entries = const {},
+    this.collections = const [],
+    this.activeMode = 'base',
     this.stackiProject = StackiProjectConfig.empty,
   });
 
   DesignToken? operator [](String id) => entries[id];
 
-  DesignTokenSet upsert(DesignToken token) => DesignTokenSet(
-    version: version,
-    modes: modes,
-    entries: {...entries, token.id: token},
-    stackiProject: stackiProject,
+  DesignTokenSet copyWith({
+    int? version,
+    List<String>? modes,
+    Map<String, DesignToken>? entries,
+    List<DesignTokenCollection>? collections,
+    String? activeMode,
+    StackiProjectConfig? stackiProject,
+  }) => DesignTokenSet(
+    version: version ?? this.version,
+    modes: modes ?? this.modes,
+    entries: entries ?? this.entries,
+    collections: collections ?? this.collections,
+    activeMode: activeMode ?? this.activeMode,
+    stackiProject: stackiProject ?? this.stackiProject,
   );
+
+  DesignTokenSet upsert(DesignToken token) =>
+      copyWith(entries: {...entries, token.id: token});
 
   DesignTokenSet remove(String id) {
     if (!entries.containsKey(id)) return this;
     final next = Map<String, DesignToken>.from(entries)..remove(id);
-    return DesignTokenSet(
-      version: version,
-      modes: modes,
-      entries: next,
-      stackiProject: stackiProject,
-    );
+    return copyWith(entries: next);
   }
 
   Object? resolve(String id, [String? mode]) => entries[id]?.resolve(mode);
 
   /// Returns a copy with project Stacki config replaced (other
   /// slots preserved; version bumped by callers that persist).
-  DesignTokenSet withStackiProject(StackiProjectConfig next) => DesignTokenSet(
-    version: version,
-    modes: modes,
-    entries: entries,
-    stackiProject: next,
-  );
+  DesignTokenSet withStackiProject(StackiProjectConfig next) =>
+      copyWith(stackiProject: next);
 
   Map<String, dynamic> toJson() => {
     'version': version,
     'modes': modes,
     'items': entries.values.map((token) => token.toJson()).toList(),
+    if (collections.isNotEmpty)
+      'collections': collections.map((c) => c.toJson()).toList(),
+    if (activeMode.isNotEmpty && activeMode != 'base') 'activeMode': activeMode,
     if (!stackiProject.isEmpty) 'stackiProject': stackiProject.toJson(),
   };
 
@@ -178,10 +340,34 @@ class DesignTokenSet {
         entries[token.id] = token;
       }
     }
+    final collections = <DesignTokenCollection>[];
+    final rawCollections = raw['collections'];
+    if (rawCollections is List) {
+      for (final item in rawCollections) {
+        if (item is! Map) continue;
+        try {
+          final collection = DesignTokenCollection.fromJson(
+            Map<String, dynamic>.from(item),
+          );
+          if (!collections.any((c) => c.id == collection.id)) {
+            collections.add(collection);
+          }
+        } catch (_) {
+          // Total parser: skip malformed collection entries.
+        }
+      }
+    }
+    final rawActiveMode = raw['activeMode'];
+    final activeMode =
+        rawActiveMode is String && rawActiveMode.trim().isNotEmpty
+        ? rawActiveMode.trim()
+        : 'base';
     return DesignTokenSet(
       version: (raw['version'] as num?)?.toInt() ?? 1,
       modes: List<String>.unmodifiable(modes),
       entries: entries,
+      collections: List<DesignTokenCollection>.unmodifiable(collections),
+      activeMode: activeMode,
       stackiProject: StackiProjectConfig.fromJson(raw['stackiProject']),
     );
   }
