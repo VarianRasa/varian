@@ -118,6 +118,22 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
     super.initState();
     selectedId = widget.selectedNoteId;
     _scheduleSyncRouteNote(widget.selectedNoteId);
+    _ensureProjectsLoaded();
+  }
+
+  void _ensureProjectsLoaded() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final projectsState = ref.read(homeProjectsProvider);
+      if (projectsState.isLoading) {
+        unawaited(
+          ref
+              .read(homeProjectsProvider.notifier)
+              .loadProjects()
+              .catchError((Object _) {}),
+        );
+      }
+    });
   }
 
   @override
@@ -1235,6 +1251,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
           _liveMarkdown = '';
           _liveDirty = false;
         });
+        _ensureProjectsLoaded();
       }
     });
 

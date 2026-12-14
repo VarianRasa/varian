@@ -96,6 +96,7 @@ class _WritableNotes extends _Notes {
 
   final List<({String title, String? projectId, String? folderId})>
   createRequests = [];
+  final List<({String noteId, String title})> renameRequests = [];
   int _seq = 0;
 
   @override
@@ -128,20 +129,40 @@ class _WritableNotes extends _Notes {
     );
     return WorkspaceNoteSaveSuccess(saved);
   }
+
+  @override
+  Future<WorkspaceNoteRenameOutcome?> renameNoteWithLinks({
+    required String noteId,
+    required String title,
+  }) async {
+    renameRequests.add((noteId: noteId, title: title));
+    final updated = [
+      for (final n in state.notes)
+        if (n.id == noteId) n.copyWith(title: title) else n,
+    ];
+    state = state.copyWith(notes: updated);
+    return WorkspaceNoteRenameSuccess(updated);
+  }
 }
 
 class _FakeHomeProjects extends HomeProjectsNotifier {
-  _FakeHomeProjects(Ref ref, List<LocalProjectMetadata> projects)
+  _FakeHomeProjects(Ref ref, this._projects, {bool startLoading = false})
     : super(
         ref,
         LocalStorageService(),
         OpenDocumentTabsNotifier(LocalStorageService()),
       ) {
-    state = AsyncData(projects);
+    state = startLoading ? const AsyncLoading() : AsyncData(_projects);
   }
 
+  final List<LocalProjectMetadata> _projects;
+  int loadCount = 0;
+
   @override
-  Future<void> loadProjects() async {}
+  Future<void> loadProjects() async {
+    loadCount++;
+    state = AsyncData(_projects);
+  }
 }
 
 class _OrganizationRepository implements WorkspaceNoteRepository {
@@ -2458,4 +2479,119 @@ void main() {
     expect(router.routeInformationProvider.value.uri.path, '/notes/note-b');
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('rename dialog preserves edited text across rebuilds', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1440, 900);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final noteA = _note(id: 'note-a', title: 'Alpha note');
+    final writable = _WritableNotes(
+      WorkspaceNotesState(accountId: 'owner-a', notes: [noteA]),
+    );
+    final router = _router(initialLocation: '/notes/note-a');
+    addTearDown(router.dispose);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          workspaceNotesProvider.overrideWith((ref) => writable),
+          activeDocumentTabControllerProvider.overrideWith(
+            (ref) => _TabController(ref),
+          ),
+        ],
+        child: MaterialApp.router(
+          theme: AppTheme.darkTheme,
+          routerConfig: router,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(
+      find.byKey(const ValueKey('workspace-note-note-a')),
+      buttons: kSecondaryButton,
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Rename'));
+    await tester.pumpAndSettle();
+
+    final inputFinder = find.byKey(const ValueKey('notes-rename-input'));
+    expect(inputFinder, findsOneWidget);
+    await tester.enterText(inputFinder, 'Renamed Alpha');
+    await tester.pump();
+
+    // Trigger dialog rebuild via viewport resize; edited text must remain intact.
+    tester.view.physicalSize = const Size(1180, 760);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<UiTextField>(inputFinder).controller?.text,
+      'Renamed Alpha',
+    );
+
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(writable.renameRequests, [
+      (noteId: 'note-a', title: 'Renamed Alpha'),
+    ]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'direct NotesWorkspaceScreen mount loads homeProjectsProvider to resolve scope names',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1440, 900);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final now = DateTime.utc(2026);
+      final sharedNote = _note(
+        id: 'proj-note',
+        title: 'Project Doc',
+        ownerId: 'owner-b',
+        projectId: 'proj-direct-123',
+      );
+      late _FakeHomeProjects projectsNotifier;
+      final router = _router();
+      addTearDown(router.dispose);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            workspaceNotesProvider.overrideWith(
+              (ref) => _Notes(
+                WorkspaceNotesState(accountId: 'owner-a', notes: [sharedNote]),
+              ),
+            ),
+            homeProjectsProvider.overrideWith((ref) {
+              projectsNotifier = _FakeHomeProjects(ref, [
+                LocalProjectMetadata(
+                  id: 'proj-direct-123',
+                  name: 'Direct Entry Project',
+                  createdAt: now,
+                  updatedAt: now,
+                ),
+              ], startLoading: true);
+              return projectsNotifier;
+            }),
+          ],
+          child: MaterialApp.router(
+            theme: AppTheme.darkTheme,
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(projectsNotifier.loadCount, 1);
+      await tester.tap(find.byKey(const ValueKey('notes-scope-selector')));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Shared project · Direct Entry Project'),
+        findsOneWidget,
+      );
+      expect(find.text('Shared project · proj-direct-123'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

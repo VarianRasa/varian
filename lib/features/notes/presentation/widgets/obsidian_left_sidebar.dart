@@ -1334,54 +1334,75 @@ Future<String?> _chooseNoteFolder(
 Future<String?> _promptRenameNote(BuildContext context, String initialTitle) {
   return showUiDialog<String>(
     context: context,
-    builder: (routeContext) {
-      final controller = TextEditingController(text: initialTitle);
-      return UiDialog(
-        semanticsLabel: 'Rename note',
-        constraints: AppResponsive.dialogConstraints(context, maxWidth: 420),
-        builder: (dialogContext, _) => Padding(
-          padding: AppResponsive.dialogPadding(dialogContext),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
+    builder: (_) => _RenameNoteDialog(initialTitle: initialTitle),
+  );
+}
+
+class _RenameNoteDialog extends StatefulWidget {
+  const _RenameNoteDialog({required this.initialTitle});
+
+  final String initialTitle;
+
+  @override
+  State<_RenameNoteDialog> createState() => _RenameNoteDialogState();
+}
+
+class _RenameNoteDialogState extends State<_RenameNoteDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.initialTitle,
+  );
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => UiDialog(
+    semanticsLabel: 'Rename note',
+    constraints: AppResponsive.dialogConstraints(context, maxWidth: 420),
+    builder: (dialogContext, _) => Padding(
+      padding: AppResponsive.dialogPadding(dialogContext),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AppDialogHeader(
+            title: 'Rename note',
+            icon: shadcn.LucideIcons.pencil,
+            onClose: () => Navigator.pop(context),
+          ),
+          const SizedBox(height: AppSpacing.md),
+          UiTextField(
+            key: const ValueKey('notes-rename-input'),
+            controller: _controller,
+            autofocus: true,
+            hint: 'Note title',
+            onSubmitted: (value) => Navigator.pop(context, value.trim()),
+          ),
+          const AppDivider(
+            padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+          ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
             children: [
-              AppDialogHeader(
-                title: 'Rename note',
-                icon: shadcn.LucideIcons.pencil,
-                onClose: () => Navigator.pop(routeContext),
+              UiButton(
+                variant: UiButtonVariant.ghost,
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel'),
               ),
-              const SizedBox(height: AppSpacing.md),
-              UiTextField(
-                controller: controller,
-                autofocus: true,
-                hint: 'Note title',
-                onSubmitted: (value) =>
-                    Navigator.pop(routeContext, value.trim()),
-              ),
-              const AppDivider(
-                padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
-              ),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  UiButton(
-                    variant: UiButtonVariant.ghost,
-                    onPressed: () => Navigator.pop(routeContext),
-                    child: const Text('Cancel'),
-                  ),
-                  const SizedBox(width: AppSpacing.sm),
-                  UiButton(
-                    onPressed: () =>
-                        Navigator.pop(routeContext, controller.text.trim()),
-                    child: const Text('Save'),
-                  ),
-                ],
+              const SizedBox(width: AppSpacing.sm),
+              UiButton(
+                onPressed: () =>
+                    Navigator.pop(context, _controller.text.trim()),
+                child: const Text('Save'),
               ),
             ],
           ),
-        ),
-      );
-    },
+        ],
+      ),
+    ),
   );
 }
 
