@@ -3402,6 +3402,7 @@ class InspectorPanel extends ConsumerWidget {
                 (LineMarker.arrow, 'Arrow left'),
                 (LineMarker.circle, 'Circle ●'),
                 (LineMarker.diamond, 'Diamond ◆'),
+                (LineMarker.square, 'Square ■'),
               ],
               onChanged: (value) {
                 ref
@@ -3422,6 +3423,7 @@ class InspectorPanel extends ConsumerWidget {
                 (LineMarker.arrow, 'Arrow right'),
                 (LineMarker.circle, 'Circle ●'),
                 (LineMarker.diamond, 'Diamond ◆'),
+                (LineMarker.square, 'Square ■'),
               ],
               onChanged: (value) {
                 ref
@@ -11579,6 +11581,7 @@ class InspectorPanel extends ConsumerWidget {
             (LineMarker.arrow, 'Arrow left'),
             (LineMarker.circle, 'Circle ●'),
             (LineMarker.diamond, 'Diamond ◆'),
+            (LineMarker.square, 'Square ■'),
           ],
           onChanged: (marker) {
             ref
@@ -11595,6 +11598,7 @@ class InspectorPanel extends ConsumerWidget {
             (LineMarker.arrow, 'Arrow right'),
             (LineMarker.circle, 'Circle ●'),
             (LineMarker.diamond, 'Diamond ◆'),
+            (LineMarker.square, 'Square ■'),
           ],
           onChanged: (marker) {
             ref

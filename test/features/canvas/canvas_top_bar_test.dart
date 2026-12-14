@@ -2619,30 +2619,52 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      final arrowGroup = find.byKey(
+      final arrowButton = find.byKey(
         const ValueKey('canvas-toolbar-tool-arrow'),
       );
-      expect(arrowGroup, findsOneWidget);
-      await tester.ensureVisible(arrowGroup);
+      expect(arrowButton, findsOneWidget);
+      await tester.ensureVisible(arrowButton);
       await tester.pumpAndSettle();
-      await tester.tap(arrowGroup);
+      await tester.tap(arrowButton);
       await tester.pumpAndSettle();
 
-      final line = find.byKey(
-        const ValueKey('canvas-toolbar-flyout-tool-line'),
-      );
-      expect(line, findsOneWidget);
-      await tester.ensureVisible(line);
-      await tester.pumpAndSettle();
+      // Arrow is unified without a separate Line/Connector flyout.
       expect(
-        tester.getSize(line).height,
+        find.byKey(const ValueKey('canvas-toolbar-flyout-tool-line')),
+        findsNothing,
+      );
+      final arrowSemantics = tester.getSemantics(
+        find.bySemanticsLabel('Arrow (A)'),
+      );
+      expect(
+        arrowSemantics.rect.height,
         greaterThanOrEqualTo(AppControlSize.minimumHitTarget),
       );
-      final target = tester.getSemantics(find.bySemanticsLabel('Line (L)'));
+
+      final stickyGroup = find.byKey(
+        const ValueKey('canvas-toolbar-tool-stickyNote'),
+      );
+      expect(stickyGroup, findsOneWidget);
+      await tester.ensureVisible(stickyGroup);
+      await tester.pumpAndSettle();
+      await tester.tap(stickyGroup);
+      await tester.pumpAndSettle();
+
+      final stickyStack = find.byKey(
+        const ValueKey('canvas-toolbar-flyout-tool-stickyStack'),
+      );
+      expect(stickyStack, findsOneWidget);
+      await tester.ensureVisible(stickyStack);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(stickyStack).height,
+        greaterThanOrEqualTo(AppControlSize.minimumHitTarget),
+      );
+      final target = tester.getSemantics(find.bySemanticsLabel('Sticky Stack'));
       expect(target.getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
       expect(target.getSemanticsData().flagsCollection.isButton, isTrue);
-      expect(target.label, 'Line (L)');
-      expect(find.bySemanticsLabel('Line (L)'), findsOneWidget);
+      expect(target.label, 'Sticky Stack');
+      expect(find.bySemanticsLabel('Sticky Stack'), findsOneWidget);
       expect(
         target.rect.height,
         greaterThanOrEqualTo(AppControlSize.minimumHitTarget),

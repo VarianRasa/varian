@@ -27,6 +27,7 @@ import 'package:varian/domain/models/stacki_style.dart';
 import '../../utils/brush_path_smoother.dart';
 import 'package:varian/features/canvas/utils/canvas_image_cache.dart';
 import 'arrowhead_painter.dart';
+import 'edge_painter.dart';
 import 'stacki_style_painter.dart';
 
 class NodePainter {
@@ -2140,9 +2141,13 @@ class NodePainter {
       strokePaint.strokeWidth,
     );
     final startHasDirectionalMarker =
-        startM == LineMarker.arrow || startM == LineMarker.diamond;
+        startM == LineMarker.arrow ||
+        startM == LineMarker.diamond ||
+        startM == LineMarker.square;
     final endHasDirectionalMarker =
-        endM == LineMarker.arrow || endM == LineMarker.diamond;
+        endM == LineMarker.arrow ||
+        endM == LineMarker.diamond ||
+        endM == LineMarker.square;
     final shaftPath = ArrowheadPainter.trimShaft(
       path,
       startInset: startHasDirectionalMarker ? markerInset : 0,
@@ -2176,40 +2181,14 @@ class NodePainter {
     }
 
     void drawMarker(Offset tip, double angle, LineMarker marker) {
-      if (marker == LineMarker.none || payload.strokeWidth <= 0) return;
-      final markerSize = max(8.0, payload.strokeWidth * 3.5);
-      final fillPaint = Paint()
-        ..color = payload.stroke
-        ..style = PaintingStyle.fill;
-
-      if (marker == LineMarker.arrow) {
-        ArrowheadPainter.paint(
-          canvas,
-          tip: tip,
-          angle: angle,
-          color: payload.stroke,
-          strokeWidth: payload.strokeWidth,
-        );
-      } else if (marker == LineMarker.circle) {
-        canvas.drawCircle(tip, markerSize * 0.4, fillPaint);
-      } else if (marker == LineMarker.diamond) {
-        final dP = Path()
-          ..moveTo(tip.dx, tip.dy)
-          ..lineTo(
-            tip.dx - markerSize * 0.6 * cos(angle - pi / 4),
-            tip.dy - markerSize * 0.6 * sin(angle - pi / 4),
-          )
-          ..lineTo(
-            tip.dx - markerSize * cos(angle),
-            tip.dy - markerSize * sin(angle),
-          )
-          ..lineTo(
-            tip.dx - markerSize * 0.6 * cos(angle + pi / 4),
-            tip.dy - markerSize * 0.6 * sin(angle + pi / 4),
-          )
-          ..close();
-        canvas.drawPath(dP, fillPaint);
-      }
+      EdgePainter.paintLineMarker(
+        canvas,
+        tip,
+        angle,
+        marker,
+        payload.stroke,
+        payload.strokeWidth,
+      );
     }
 
     // Calculate true tangent angles at endpoints according to line routing

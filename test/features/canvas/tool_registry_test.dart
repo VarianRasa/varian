@@ -82,13 +82,32 @@ void main() {
       );
       expect(drawingSearchLaser.any((d) => d.tool == CanvasTool.laser), isTrue);
 
-      // Every CanvasTool must be reachable in at least one studio's Tools & Search
-      // so no tool is stranded exclusively in the global command search.
+      // Every active CanvasTool (excluding legacy line/connector consolidated
+      // into the unified Arrow tool) must be reachable in at least one studio's
+      // Tools & Search so no tool is stranded exclusively in global search.
+      const consolidatedArrowAliases = {CanvasTool.line, CanvasTool.connector};
       final allStudioTools = {
         for (final mode in WorkspaceStudioMode.values)
           for (final d in CanvasToolRegistry.studioToolsFor(mode)) d.tool,
       };
-      expect(allStudioTools, equals(CanvasTool.values.toSet()));
+      expect(
+        allStudioTools,
+        equals(CanvasTool.values.toSet()..removeAll(consolidatedArrowAliases)),
+      );
+      expect(
+        CanvasToolRegistry.searchForStudio(
+          'connector',
+          studioMode: WorkspaceStudioMode.canvas,
+        ).any((d) => d.tool == CanvasTool.arrow),
+        isTrue,
+      );
+      expect(
+        CanvasToolRegistry.searchForStudio(
+          'line',
+          studioMode: WorkspaceStudioMode.canvas,
+        ).any((d) => d.tool == CanvasTool.arrow),
+        isTrue,
+      );
 
       final canvasSearchBrush = CanvasToolRegistry.searchForStudio(
         'brush',

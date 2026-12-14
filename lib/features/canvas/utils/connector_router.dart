@@ -249,13 +249,18 @@ class ConnectorRouter {
           node.locked ||
           node.id == excludeNodeId ||
           node.type == NodeType.line ||
-          node.type == NodeType.arrow ||
-          node.type == NodeType.frame) {
+          node.type == NodeType.arrow) {
         continue;
       }
       final inflated = node.bounds.inflate(borderTolerance);
       final unrotated = _worldToUnrotatedLocal(node, worldPoint);
       if (!inflated.contains(unrotated)) continue;
+      // Attach arrows to frames along their perimeter border while keeping free
+      // arrow creation/clicking inside frame interiors unobstructed.
+      if (node.type == NodeType.frame &&
+          node.bounds.deflate(borderTolerance).contains(unrotated)) {
+        continue;
+      }
 
       final w = max(1.0, node.width);
       final h = max(1.0, node.height);
@@ -607,10 +612,57 @@ class ConnectorRouter {
       routing,
       waypoints,
     );
+    if (routing == ConnectorRouting.curved && points.length >= 3) {
+      addCatmullRomCurve(path, points);
+      return path;
+    }
     for (final point in points.skip(1)) {
       path.lineTo(point.dx, point.dy);
     }
     return path;
+  }
+
+  /// Appends a smooth Catmull-Rom spline passing through every point in
+  /// [points] using uniform 1/6 cubic Bezier control handles.
+  static void addCatmullRomCurve(
+    Path path,
+    List<Offset> points, {
+    bool moveToFirst = false,
+  }) {
+    if (points.length < 2) return;
+    if (moveToFirst) {
+      path.moveTo(points.first.dx, points.first.dy);
+    }
+    if (points.length == 2) {
+      path.lineTo(points[1].dx, points[1].dy);
+      return;
+    }
+    for (var i = 0; i < points.length - 1; i++) {
+      final p0 = i == 0 ? points[0] : points[i - 1];
+      final p1 = points[i];
+      final p2 = points[i + 1];
+      final p3 = i + 2 < points.length ? points[i + 2] : points[i + 1];
+      final cp1 = p1 + (p2 - p0) / 6.0;
+      final cp2 = p2 - (p3 - p1) / 6.0;
+      path.cubicTo(cp1.dx, cp1.dy, cp2.dx, cp2.dy, p2.dx, p2.dy);
+    }
+  }
+
+  /// Returns the outward endpoint angle (in radians) at the start or end of
+  /// [path], falling back to [fallback] if the path has zero length.
+  static double endpointAngle(
+    Path path, {
+    required bool isStart,
+    double fallback = 0.0,
+  }) {
+    final metrics = path.computeMetrics().toList();
+    if (metrics.isEmpty) return fallback;
+    final metric = isStart ? metrics.first : metrics.last;
+    if (metric.length <= 0.001) return fallback;
+    final tangent = metric.getTangentForOffset(isStart ? 0.0 : metric.length);
+    if (tangent == null || tangent.vector.distance == 0) return fallback;
+    final vec = isStart ? -tangent.vector : tangent.vector;
+    return atan2(vec.dy, vec.dx);
   }
 
   static Offset pointAtRouteFraction(List<Offset> route, double fraction) {

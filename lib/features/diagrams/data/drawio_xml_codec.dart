@@ -701,6 +701,7 @@ class DrawioXmlCodec {
       'classic' || 'block' || 'open' || 'async' => LineMarker.arrow,
       'oval' || 'circle' => LineMarker.circle,
       'diamond' => LineMarker.diamond,
+      'box' || 'square' => LineMarker.square,
       'none' || null || '' => LineMarker.none,
       _ => fallback,
     };
@@ -710,6 +711,7 @@ class DrawioXmlCodec {
     LineMarker.arrow => 'classic',
     LineMarker.circle => 'oval',
     LineMarker.diamond => 'diamond',
+    LineMarker.square => 'box',
     LineMarker.none => 'none',
   };
 

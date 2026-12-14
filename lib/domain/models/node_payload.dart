@@ -667,7 +667,7 @@ class StickyNotePayload extends NodePayload {
 
 enum StrokeStyle { solid, dashed, dotted, draw }
 
-enum LineMarker { none, arrow, circle, diamond }
+enum LineMarker { none, arrow, circle, diamond, square }
 
 enum LineRouting { straight, orthogonal, curved }
 

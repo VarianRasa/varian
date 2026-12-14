@@ -899,14 +899,6 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
   static const List<_DockToolGroup> _dockGroups = [
     _DockToolGroup(
       modeId: 'canvas',
-      categoryId: 'links',
-      title: 'Arrows & Connectors',
-      icon: LucideIcons.arrowRight,
-      defaultTool: CanvasTool.arrow,
-      tools: [CanvasTool.arrow, CanvasTool.connector, CanvasTool.line],
-    ),
-    _DockToolGroup(
-      modeId: 'canvas',
       categoryId: 'notes',
       title: 'Notes & Cards',
       icon: LucideIcons.fileText,

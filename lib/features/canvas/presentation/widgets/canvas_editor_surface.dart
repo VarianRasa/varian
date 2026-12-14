@@ -398,6 +398,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   Offset? _connectorSnapPoint;
   ConnectorSnapTarget? _arrowCreationStartSnap;
   ConnectorSnapTarget? _arrowCreationEndSnap;
+  List<Offset> _arrowDraftPoints = [];
+  ConnectorSnapTarget? _arrowDraftStartSnap;
+  ConnectorSnapTarget? _arrowDraftEndSnap;
+  Offset? _arrowDraftLastTapWorld;
+  Offset? _arrowLastPointerDownWorld;
+  Offset? _arrowPrevPointerDownWorld;
   Offset? _connectorEditLastWorldPosition;
   Offset? _mouseWorldPos;
   String? _drawingOnSketchCardId;
@@ -2619,6 +2625,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     _suppressNextSecondaryTapUp = false;
     final isPrimaryButton =
         event.buttons == 0 || (event.buttons & kPrimaryButton) != 0;
+    if (isPrimaryButton &&
+        ref.read(activeToolProvider) == CanvasTool.arrow &&
+        !_collaborationReadOnly) {
+      _arrowPrevPointerDownWorld = _arrowLastPointerDownWorld;
+      _arrowLastPointerDownWorld = ref
+          .read(viewportProvider.notifier)
+          .toWorld(event.localPosition);
+    }
     if (isPrimaryButton &&
         ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.atelier) {
       final viewport = ref.read(viewportProvider);
@@ -5168,6 +5182,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       }
       if (_connectorEditEdgeId != null) {
         _cancelConnectorEdit();
+      } else if (_arrowDraftPoints.isNotEmpty) {
+        _finalizeArrowDraft();
       } else if (_activePenPoints.isNotEmpty) {
         _finalizePenPath(isClosed: false);
       } else if (_connectorSourceNodeId != null) {
@@ -5181,6 +5197,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         ref.read(activeToolProvider.notifier).setTool(CanvasTool.select);
         ref.read(selectionProvider.notifier).clear();
       }
+      return true;
+    }
+    if (key == LogicalKeyboardKey.enter && _arrowDraftPoints.isNotEmpty) {
+      _finalizeArrowDraft();
       return true;
     }
     if (key == LogicalKeyboardKey.enter && _activePenPoints.isNotEmpty) {
@@ -5417,9 +5437,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (key == LogicalKeyboardKey.keyF) return CanvasTool.frame;
     if (key == LogicalKeyboardKey.keyR) return CanvasTool.rectangle;
     if (key == LogicalKeyboardKey.keyO) return CanvasTool.ellipse;
-    if (key == LogicalKeyboardKey.keyL) return CanvasTool.line;
+    if (key == LogicalKeyboardKey.keyL) return CanvasTool.arrow;
     if (key == LogicalKeyboardKey.keyA) return CanvasTool.arrow;
-    if (key == LogicalKeyboardKey.keyC) return CanvasTool.connector;
+    if (key == LogicalKeyboardKey.keyC) return CanvasTool.arrow;
     if (key == LogicalKeyboardKey.keyB || key == LogicalKeyboardKey.keyD) {
       return CanvasTool.brush;
     }
@@ -8644,6 +8664,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       if (next != CanvasTool.select && _activeDockedEditor != null) {
         _closeDockedEditorPanel();
       }
+      if (previous == CanvasTool.arrow &&
+          next != CanvasTool.arrow &&
+          _arrowDraftPoints.isNotEmpty) {
+        _finalizeArrowDraft(returnToSelect: false);
+      }
     });
     // Atelier Insert panel (merge plan, batch 3): consume mediated
     // insert requests here — the surface is the only mutation door.
@@ -10614,6 +10639,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                 _connectorSnapNodeId,
                                             connectorSnapPoint:
                                                 _connectorSnapPoint,
+                                            arrowDraftPoints: List<Offset>.from(
+                                              _arrowDraftPoints,
+                                            ),
+                                            arrowHoverPosition:
+                                                _arrowDraftPoints.isNotEmpty
+                                                ? (_connectorSnapPoint ??
+                                                      _mouseWorldPos)
+                                                : null,
                                             activePenPoints:
                                                 List<BezierPoint>.from(
                                                   _activePenPoints,
@@ -10766,6 +10799,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                             documentNodesProvider,
                                                           ),
                                                           world,
+                                                          excludeNodeId:
+                                                              _arrowDraftPoints
+                                                                      .length ==
+                                                                  1
+                                                              ? _arrowDraftStartSnap
+                                                                    ?.nodeId
+                                                              : null,
                                                           zoom: ref
                                                               .read(
                                                                 viewportProvider,
@@ -10867,6 +10907,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                   final needsMouseWorldPos =
                                                       _connectorSourceNodeId !=
                                                           null ||
+                                                      _arrowDraftPoints
+                                                          .isNotEmpty ||
                                                       _activePenPoints
                                                           .isNotEmpty ||
                                                       activeTool ==
@@ -15384,6 +15426,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       _finalizePenPath(isClosed: false);
       return;
     }
+    if (activeTool == CanvasTool.arrow || _arrowDraftPoints.isNotEmpty) {
+      if (_stackiBlocksCreation(activeTool) || activeTool == CanvasTool.hand) {
+        _clearArrowDraft();
+        return;
+      }
+      _finalizeArrowDraft();
+      return;
+    }
     if (_connectorSourceNodeId != null) {
       setState(() => _connectorSourceNodeId = null);
       return;
@@ -17977,6 +18027,30 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (gatedTool != activeTool) return;
     _chartTapTimer?.cancel();
     _chartTapTimer = null;
+    if (activeTool == CanvasTool.arrow && _arrowDraftPoints.isNotEmpty) {
+      final tapB = ref
+          .read(viewportProvider.notifier)
+          .toWorld(_lastTapLocalPosition);
+      final tapA = _arrowPrevPointerDownWorld;
+      final zoom = ref.read(viewportProvider).zoom;
+      final sameSpotDoubleClick =
+          tapA != null && (tapB - tapA).distance * zoom <= 14.0;
+      if (sameSpotDoubleClick) {
+        if ((tapB - _arrowDraftPoints.last).distance * zoom > 14.0) {
+          _appendOrFinishArrowDraftTap(tapB);
+        }
+        if (_arrowDraftPoints.length >= 2) {
+          _finalizeArrowDraft();
+        }
+      } else {
+        if (tapA != null &&
+            (tapA - _arrowDraftPoints.last).distance * zoom > 14.0) {
+          _appendOrFinishArrowDraftTap(tapA);
+        }
+        _appendOrFinishArrowDraftTap(tapB);
+      }
+      return;
+    }
     if (activeTool != CanvasTool.select && activeTool != CanvasTool.text) {
       return;
     }
@@ -23354,7 +23428,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       }
       return;
     }
+    if (gatedTool == CanvasTool.hand && activeTool == CanvasTool.arrow) {
+      if (_arrowDraftPoints.isNotEmpty) {
+        _clearArrowDraft();
+      }
+      return;
+    }
     activeTool = gatedTool;
+    if (activeTool == CanvasTool.arrow && !_collaborationReadOnly) {
+      _appendOrFinishArrowDraftTap(worldPos);
+      return;
+    }
     if (activeTool == CanvasTool.pen) {
       final isShiftPressed =
           HardwareKeyboard.instance.logicalKeysPressed.contains(
@@ -23766,6 +23850,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           _connectorSourceNodeId = null;
         });
       }
+    } else if (activeTool == CanvasTool.text && !_collaborationReadOnly) {
+      _spawnNodeAt(activeTool, worldPos);
+      _maybeReturnToSelectTool();
     } else if (activeTool == CanvasTool.image ||
         activeTool == CanvasTool.model3d ||
         activeTool == CanvasTool.fileCard ||
@@ -23805,6 +23892,103 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     } else if (activeTool == CanvasTool.zoom) {
       final factor = _altPressed ? 0.72 : 1.35;
       ref.read(viewportProvider.notifier).zoomBy(factor, details.localPosition);
+    }
+  }
+
+  void _clearArrowDraft() {
+    if (_arrowDraftPoints.isEmpty &&
+        _arrowDraftStartSnap == null &&
+        _arrowDraftEndSnap == null &&
+        _arrowDraftLastTapWorld == null) {
+      return;
+    }
+    setState(() {
+      _arrowDraftPoints = [];
+      _arrowDraftStartSnap = null;
+      _arrowDraftEndSnap = null;
+      _arrowDraftLastTapWorld = null;
+      _arrowLastPointerDownWorld = null;
+      _arrowPrevPointerDownWorld = null;
+      _connectorSnapNodeId = null;
+      _connectorSnapPoint = null;
+    });
+  }
+
+  void _appendOrFinishArrowDraftTap(Offset worldPos) {
+    if (_collaborationReadOnly) return;
+    final zoom = ref.read(viewportProvider).zoom;
+    final nodes = ref.read(documentNodesProvider);
+    final snap = ConnectorRouter.findSnapTarget(
+      nodes,
+      worldPos,
+      excludeNodeId: _arrowDraftPoints.length == 1
+          ? _arrowDraftStartSnap?.nodeId
+          : null,
+      zoom: zoom,
+    );
+    final effectivePoint = snap?.snapPoint ?? worldPos;
+
+    if (_arrowDraftPoints.length >= 2 &&
+        (worldPos - _arrowDraftPoints.last).distance * zoom <= 14.0) {
+      _finalizeArrowDraft();
+      return;
+    }
+
+    setState(() {
+      if (_arrowDraftPoints.isEmpty) {
+        _arrowDraftStartSnap = snap;
+        _arrowDraftEndSnap = null;
+        _arrowDraftPoints = [effectivePoint];
+      } else {
+        _arrowDraftEndSnap = snap;
+        _arrowDraftPoints = [..._arrowDraftPoints, effectivePoint];
+      }
+      _arrowDraftLastTapWorld = worldPos;
+      _mouseWorldPos = worldPos;
+      _connectorSnapNodeId = snap?.nodeId;
+      _connectorSnapPoint = snap?.snapPoint;
+    });
+  }
+
+  void _finalizeArrowDraft({bool returnToSelect = true}) {
+    if (_arrowDraftPoints.length < 2) {
+      _clearArrowDraft();
+      return;
+    }
+    final gatedTool = _stackiGatedTool(CanvasTool.arrow);
+    if (_collaborationReadOnly || _stackiBlocksCreation(gatedTool)) {
+      _clearArrowDraft();
+      return;
+    }
+    final points = List<Offset>.from(_arrowDraftPoints);
+    final startSnap = _arrowDraftStartSnap;
+    final endSnap = _arrowDraftEndSnap;
+    final waypoints = points.length > 2
+        ? points.sublist(1, points.length - 1)
+        : const <Offset>[];
+    final edge = CanvasEdge(
+      id: const Uuid().v4(),
+      sourceNodeId: startSnap?.nodeId,
+      sourceAnchor: startSnap?.anchor ?? AnchorPosition.right,
+      sourceNormalizedAnchor: startSnap?.normalizedAnchor,
+      sourcePoint: startSnap == null ? points.first : null,
+      targetNodeId: endSnap?.nodeId,
+      targetAnchor: endSnap?.anchor ?? AnchorPosition.left,
+      targetNormalizedAnchor: endSnap?.normalizedAnchor,
+      targetPoint: endSnap == null ? points.last : null,
+      waypoints: waypoints,
+      routing: waypoints.isNotEmpty
+          ? ConnectorRouting.curved
+          : ConnectorRouting.straight,
+      strokeColor: _canvasObjectDefaults.ink,
+      strokeWidth: 2.2,
+      endMarker: LineMarker.arrow,
+    );
+    ref.read(documentEdgesProvider.notifier).addEdge(edge);
+    ref.read(selectionProvider.notifier).select(edge.id);
+    _clearArrowDraft();
+    if (returnToSelect) {
+      _maybeReturnToSelectTool();
     }
   }
 
@@ -24767,8 +24951,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         newNode = CanvasNode(
           id: id,
           type: NodeType.text,
-          x: pos.dx - 60,
-          y: pos.dy - 15,
+          x: pos.dx - 80,
+          y: pos.dy - 20,
           width: 160,
           height: 40,
           payload: TextPayload(
@@ -26205,6 +26389,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         final effectiveEnd = endSnap?.snapPoint ?? worldPos;
         _shapeDragStart = effectiveStart;
         setState(() {
+          _arrowDraftPoints = [];
+          _arrowDraftStartSnap = null;
+          _arrowDraftEndSnap = null;
+          _arrowDraftLastTapWorld = null;
+          _arrowLastPointerDownWorld = null;
+          _arrowPrevPointerDownWorld = null;
           _arrowCreationStartSnap = startSnap;
           _arrowCreationEndSnap = endSnap;
           _connectorSnapNodeId = (endSnap ?? startSnap)?.nodeId;

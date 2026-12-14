@@ -1128,6 +1128,10 @@ class CanvasObjectContextToolbar extends StatelessWidget {
           UiIconButton(
             key: const ValueKey('context-bar-line-start-marker'),
             icon: LucideIcons.chevronLeft,
+            iconWidget: _LineMarkerGlyph(
+              marker: payload.startMarker,
+              isStart: true,
+            ),
             tooltip: 'Start Head: ${payload.startMarker.name}',
             size: UiButtonSize.sm,
             selected: payload.startMarker != LineMarker.none,
@@ -1144,6 +1148,10 @@ class CanvasObjectContextToolbar extends StatelessWidget {
           UiIconButton(
             key: const ValueKey('context-bar-line-end-marker'),
             icon: LucideIcons.chevronRight,
+            iconWidget: _LineMarkerGlyph(
+              marker: payload.endMarker,
+              isStart: false,
+            ),
             tooltip: 'End Head: ${payload.endMarker.name}',
             size: UiButtonSize.sm,
             selected: payload.endMarker != LineMarker.none,
@@ -3155,6 +3163,10 @@ class CanvasEdgeContextToolbar extends StatelessWidget {
                 UiIconButton(
                   key: const ValueKey('edge-bar-start-marker'),
                   icon: LucideIcons.chevronLeft,
+                  iconWidget: _LineMarkerGlyph(
+                    marker: edge.startMarker,
+                    isStart: true,
+                  ),
                   tooltip: 'Start Head: ${edge.startMarker.name}',
                   size: UiButtonSize.sm,
                   selected: edge.startMarker != LineMarker.none,
@@ -3169,6 +3181,10 @@ class CanvasEdgeContextToolbar extends StatelessWidget {
                 UiIconButton(
                   key: const ValueKey('edge-bar-end-marker'),
                   icon: LucideIcons.chevronRight,
+                  iconWidget: _LineMarkerGlyph(
+                    marker: edge.endMarker,
+                    isStart: false,
+                  ),
                   tooltip: 'End Head: ${edge.endMarker.name}',
                   size: UiButtonSize.sm,
                   selected: edge.endMarker != LineMarker.none,
@@ -3339,5 +3355,104 @@ class _EdgeToolbarPill extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+class _LineMarkerGlyph extends StatelessWidget {
+  final LineMarker marker;
+  final bool isStart;
+
+  const _LineMarkerGlyph({required this.marker, required this.isStart});
+
+  @override
+  Widget build(BuildContext context) {
+    final color = IconTheme.of(context).color ?? context.appTokens.text;
+    return SizedBox(
+      width: 16,
+      height: 16,
+      child: CustomPaint(
+        painter: _LineMarkerGlyphPainter(
+          marker: marker,
+          isStart: isStart,
+          color: color,
+        ),
+      ),
+    );
+  }
+}
+
+class _LineMarkerGlyphPainter extends CustomPainter {
+  final LineMarker marker;
+  final bool isStart;
+  final Color color;
+
+  const _LineMarkerGlyphPainter({
+    required this.marker,
+    required this.isStart,
+    required this.color,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final strokePaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.65
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final fillPaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.fill;
+
+    final midY = size.height / 2;
+    if (isStart) {
+      // Mirror horizontally around center so every glyph faces outward left.
+      canvas.save();
+      canvas.translate(size.width, 0);
+      canvas.scale(-1, 1);
+    }
+
+    switch (marker) {
+      case LineMarker.none:
+        canvas.drawLine(Offset(2.5, midY), Offset(13.5, midY), strokePaint);
+        break;
+      case LineMarker.arrow:
+        canvas.drawLine(Offset(2.5, midY), Offset(13.0, midY), strokePaint);
+        final head = Path()
+          ..moveTo(9.0, midY - 3.6)
+          ..lineTo(13.5, midY)
+          ..lineTo(9.0, midY + 3.6);
+        canvas.drawPath(head, strokePaint);
+        break;
+      case LineMarker.circle:
+        canvas.drawLine(Offset(2.5, midY), Offset(9.5, midY), strokePaint);
+        canvas.drawCircle(Offset(11.3, midY), 2.7, fillPaint);
+        break;
+      case LineMarker.diamond:
+        canvas.drawLine(Offset(2.5, midY), Offset(8.5, midY), strokePaint);
+        final diamond = Path()
+          ..moveTo(14.0, midY)
+          ..lineTo(11.0, midY - 3.1)
+          ..lineTo(8.0, midY)
+          ..lineTo(11.0, midY + 3.1)
+          ..close();
+        canvas.drawPath(diamond, fillPaint);
+        break;
+      case LineMarker.square:
+        canvas.drawLine(Offset(2.5, midY), Offset(9.0, midY), strokePaint);
+        canvas.drawRect(Rect.fromLTWH(8.6, midY - 2.6, 5.2, 5.2), fillPaint);
+        break;
+    }
+
+    if (isStart) {
+      canvas.restore();
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _LineMarkerGlyphPainter oldDelegate) {
+    return oldDelegate.marker != marker ||
+        oldDelegate.isStart != isStart ||
+        oldDelegate.color != color;
   }
 }

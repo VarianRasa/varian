@@ -62,6 +62,8 @@ class CanvasPainter extends CustomPainter {
   final String? connectorSnapNodeId;
   final Offset? connectorSnapPoint;
 
+  final List<Offset> arrowDraftPoints;
+  final Offset? arrowHoverPosition;
   final List<BezierPoint> activePenPoints;
   final Offset? penHoverPosition;
   final Offset? brushCursorPosition;
@@ -137,6 +139,8 @@ class CanvasPainter extends CustomPainter {
     this.connectorEditPreview,
     this.connectorSnapNodeId,
     this.connectorSnapPoint,
+    this.arrowDraftPoints = const [],
+    this.arrowHoverPosition,
     this.activePenPoints = const [],
     this.penHoverPosition,
     this.brushCursorPosition,
@@ -981,6 +985,63 @@ class CanvasPainter extends CustomPainter {
 
   void _paintCreationPreview(Canvas canvas) {
     final palette = renderTokens ?? CanvasRenderTokens.dark;
+    if (arrowDraftPoints.isNotEmpty) {
+      final previewPoints = <Offset>[
+        ...arrowDraftPoints,
+        if (arrowHoverPosition != null &&
+            (arrowHoverPosition! - arrowDraftPoints.last).distance > 0.5)
+          arrowHoverPosition!,
+      ];
+      final strokePaint = Paint()
+        ..color = palette.accent
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.5
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round;
+      if (previewPoints.length >= 2) {
+        final previewPath = Path()
+          ..moveTo(previewPoints.first.dx, previewPoints.first.dy);
+        if (previewPoints.length >= 3) {
+          ConnectorRouter.addCatmullRomCurve(previewPath, previewPoints);
+        } else {
+          previewPath.lineTo(previewPoints[1].dx, previewPoints[1].dy);
+        }
+        canvas.drawPath(previewPath, strokePaint);
+        final fallbackAngle = atan2(
+          previewPoints.last.dy - previewPoints[previewPoints.length - 2].dy,
+          previewPoints.last.dx - previewPoints[previewPoints.length - 2].dx,
+        );
+        final endAngle = previewPoints.length >= 3
+            ? ConnectorRouter.endpointAngle(
+                previewPath,
+                isStart: false,
+                fallback: fallbackAngle,
+              )
+            : fallbackAngle;
+        EdgePainter.paintLineMarker(
+          canvas,
+          previewPoints.last,
+          endAngle,
+          LineMarker.arrow,
+          palette.accent,
+          2.5,
+        );
+      }
+      final pointFill = Paint()
+        ..color = palette.canvas
+        ..style = PaintingStyle.fill;
+      final pointStroke = Paint()
+        ..color = palette.accent
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.6 / viewport.zoom;
+      final pointRadius = 3.8 / viewport.zoom;
+      for (final point in arrowDraftPoints) {
+        canvas.drawCircle(point, pointRadius, pointFill);
+        canvas.drawCircle(point, pointRadius, pointStroke);
+      }
+      return;
+    }
+
     if (creationPreviewLine != null) {
       final (p1, p2) = creationPreviewLine!;
       final strokePaint = Paint()
@@ -990,43 +1051,15 @@ class CanvasPainter extends CustomPainter {
 
       canvas.drawLine(p1, p2, strokePaint);
 
-      if (activeCreationTool == CanvasTool.arrow) {
-        const double arrowSize = 12.0;
-        final arrowHead = Path()
-          ..moveTo(p2.dx, p2.dy)
-          ..lineTo(
-            p2.dx -
-                arrowSize *
-                    (p2 == p1
-                        ? 0
-                        : 0.866 * (p2 - p1).dx / (p2 - p1).distance -
-                              0.5 * (p2 - p1).dy / (p2 - p1).distance),
-            p2.dy -
-                arrowSize *
-                    (p2 == p1
-                        ? 0
-                        : 0.866 * (p2 - p1).dy / (p2 - p1).distance +
-                              0.5 * (p2 - p1).dx / (p2 - p1).distance),
-          )
-          ..lineTo(
-            p2.dx -
-                arrowSize *
-                    (p2 == p1
-                        ? 0
-                        : 0.866 * (p2 - p1).dx / (p2 - p1).distance +
-                              0.5 * (p2 - p1).dy / (p2 - p1).distance),
-            p2.dy -
-                arrowSize *
-                    (p2 == p1
-                        ? 0
-                        : 0.866 * (p2 - p1).dy / (p2 - p1).distance -
-                              0.5 * (p2 - p1).dx / (p2 - p1).distance),
-          )
-          ..close();
-        final arrowFill = Paint()
-          ..color = palette.accent
-          ..style = PaintingStyle.fill;
-        canvas.drawPath(arrowHead, arrowFill);
+      if (activeCreationTool == CanvasTool.arrow && p2 != p1) {
+        EdgePainter.paintLineMarker(
+          canvas,
+          p2,
+          atan2(p2.dy - p1.dy, p2.dx - p1.dx),
+          LineMarker.arrow,
+          palette.accent,
+          2.5,
+        );
       }
       return;
     }
@@ -2659,6 +2692,8 @@ class CanvasPainter extends CustomPainter {
         oldDelegate.connectorEditPreview != connectorEditPreview ||
         oldDelegate.connectorSnapNodeId != connectorSnapNodeId ||
         oldDelegate.connectorSnapPoint != connectorSnapPoint ||
+        oldDelegate.arrowDraftPoints != arrowDraftPoints ||
+        oldDelegate.arrowHoverPosition != arrowHoverPosition ||
         oldDelegate.activePenPoints != activePenPoints ||
         oldDelegate.penHoverPosition != penHoverPosition ||
         oldDelegate.brushCursorPosition != brushCursorPosition ||

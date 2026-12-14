@@ -2829,6 +2829,9 @@ LineMarker _marker(String? raw) {
   final lower = raw.toLowerCase();
   if (lower.contains('circle')) return LineMarker.circle;
   if (lower.contains('diamond')) return LineMarker.diamond;
+  if (lower.contains('square') || lower.contains('box')) {
+    return LineMarker.square;
+  }
   if (lower.contains('arrow') ||
       lower.contains('point') ||
       lower.contains('triangle')) {

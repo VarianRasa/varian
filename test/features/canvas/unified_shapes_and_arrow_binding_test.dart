@@ -314,5 +314,176 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'Single-click Text tool creates default-sized text node on canvas',
+      (tester) async {
+        tester.view.physicalSize = const Size(1400, 1000);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: testApp(
+              const CanvasEditorSurface(
+                projectId: 'single-click-text-test',
+                services: CanvasEditorServices.embedded,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        container.read(activeToolProvider.notifier).setTool(CanvasTool.text);
+        await tester.pump();
+
+        final pointerSurface = find.byKey(
+          const ValueKey('canvas-pointer-surface'),
+        );
+        final topLeft = tester.getTopLeft(pointerSurface);
+        final gesture = await tester.startGesture(
+          topLeft + const Offset(400, 350),
+        );
+        await tester.pump();
+        await gesture.up();
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump();
+
+        final nodes = container.read(documentNodesProvider);
+        expect(nodes, hasLength(1));
+        final textNode = nodes.single;
+        expect(textNode.type, NodeType.text);
+        expect(textNode.width, 160);
+        expect(textNode.height, inInclusiveRange(24.0, 48.0));
+        expect(textNode.x, closeTo(320, 1.0));
+        expect(textNode.y, closeTo(330, 1.0));
+        expect(container.read(selectionProvider), contains(textNode.id));
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Multi-click Arrow creates curved polyline edge and attaches to frame border & any node',
+      (tester) async {
+        tester.view.physicalSize = const Size(1400, 1000);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final frameNode = CanvasNode(
+          id: 'frame-attach',
+          type: NodeType.frame,
+          x: 200,
+          y: 220,
+          width: 180,
+          height: 160,
+          payload: FramePayload(name: 'Section Frame'),
+        );
+        final textNode = CanvasNode(
+          id: 'text-attach',
+          type: NodeType.text,
+          x: 580,
+          y: 360,
+          width: 160,
+          height: 40,
+          payload: TextPayload(text: 'Target Label'),
+        );
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        container.read(documentNodesProvider.notifier).setNodes([
+          frameNode,
+          textNode,
+        ]);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: testApp(
+              const CanvasEditorSurface(
+                projectId: 'multi-click-arrow-test',
+                services: CanvasEditorServices.embedded,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        container.read(activeToolProvider.notifier).setTool(CanvasTool.arrow);
+        await tester.pump();
+
+        final pointerSurface = find.byKey(
+          const ValueKey('canvas-pointer-surface'),
+        );
+        final topLeft = tester.getTopLeft(pointerSurface);
+
+        Future<void> singleCanvasTap(Offset screenPos) async {
+          final g = await tester.startGesture(screenPos);
+          await tester.pump();
+          await g.up();
+          await tester.pump(const Duration(milliseconds: 300));
+          await tester.pump(const Duration(milliseconds: 300));
+          await tester.pump();
+        }
+
+        // Point 1: frame right border (380, 300)
+        await singleCanvasTap(topLeft + const Offset(380, 300));
+
+        // Point 2: intermediate bend vertex (440, 220)
+        await singleCanvasTap(topLeft + const Offset(440, 220));
+
+        // Point 3: intermediate bend vertex (500, 440)
+        await singleCanvasTap(topLeft + const Offset(500, 440));
+
+        // Point 4: target text node center, then double-tap same spot to finish
+        final targetTap = topLeft + textNode.bounds.center;
+        final g4a = await tester.startGesture(targetTap);
+        await tester.pump();
+        await g4a.up();
+        await tester.pump(const Duration(milliseconds: 50));
+        final g4b = await tester.startGesture(targetTap);
+        await tester.pump();
+        await g4b.up();
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump();
+
+        final edges = container.read(documentEdgesProvider);
+        expect(edges, hasLength(1));
+        final edge = edges.single;
+        expect(edge.sourceNodeId, 'frame-attach');
+        expect(edge.targetNodeId, 'text-attach');
+        expect(edge.routing, ConnectorRouting.curved);
+        expect(edge.waypoints, hasLength(2));
+        expect(edge.endMarker, LineMarker.arrow);
+
+        // Curved route path bends smoothly away from straight chord around waypoints.
+        final path = ConnectorRouter.routeEdge(
+          const Offset(380, 300),
+          edge.sourceAnchor,
+          textNode.bounds.center,
+          edge.targetAnchor,
+          edge.routing,
+          waypoints: edge.waypoints,
+        );
+        final metric = path.computeMetrics().single;
+        final sampleMid = metric
+            .getTangentForOffset(metric.length * 0.5)!
+            .position;
+        expect(
+          sampleMid,
+          isNot(
+            Offset.lerp(const Offset(380, 300), textNode.bounds.center, 0.5),
+          ),
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

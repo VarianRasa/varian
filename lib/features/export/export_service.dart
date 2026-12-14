@@ -722,6 +722,22 @@ class ExportService {
       return 'M ${start.dx} ${start.dy} C ${cp1.dx} ${cp1.dy}, ${cp2.dx} ${cp2.dy}, ${end.dx} ${end.dy}';
     }
 
+    if (edge.routing == ConnectorRouting.curved && points.length >= 3) {
+      final commands = StringBuffer('M ${points.first.dx} ${points.first.dy}');
+      for (var i = 0; i < points.length - 1; i++) {
+        final p0 = i == 0 ? points[0] : points[i - 1];
+        final p1 = points[i];
+        final p2 = points[i + 1];
+        final p3 = i + 2 < points.length ? points[i + 2] : points[i + 1];
+        final cp1 = p1 + (p2 - p0) / 6.0;
+        final cp2 = p2 - (p3 - p1) / 6.0;
+        commands.write(
+          ' C ${cp1.dx} ${cp1.dy}, ${cp2.dx} ${cp2.dy}, ${p2.dx} ${p2.dy}',
+        );
+      }
+      return commands.toString();
+    }
+
     final commands = StringBuffer('M ${points.first.dx} ${points.first.dy}');
     for (final point in points.skip(1)) {
       commands.write(' L ${point.dx} ${point.dy}');

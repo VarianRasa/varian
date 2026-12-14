@@ -159,7 +159,7 @@ void main() {
     tester,
   ) async {
     CanvasNode? updated;
-    final node = CanvasNode(
+    var node = CanvasNode(
       id: 'line-1',
       type: NodeType.arrow,
       x: 0,
@@ -191,14 +191,42 @@ void main() {
       isNot(StrokeStyle.solid),
     );
 
-    await tester.tap(
-      find.byKey(const ValueKey('context-bar-line-start-marker')),
-    );
-    await tester.pumpAndSettle();
     expect(
-      (updated!.payload as ShapePayload).startMarker,
-      isNot(LineMarker.none),
+      find.descendant(
+        of: find.byKey(const ValueKey('context-bar-line-start-marker')),
+        matching: find.byType(CustomPaint),
+      ),
+      findsOneWidget,
     );
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('context-bar-line-end-marker')),
+        matching: find.byType(CustomPaint),
+      ),
+      findsOneWidget,
+    );
+
+    final startButtonFinder = find.byKey(
+      const ValueKey('context-bar-line-start-marker'),
+    );
+    await tester.tap(startButtonFinder);
+    await tester.pumpAndSettle();
+    expect((updated!.payload as ShapePayload).startMarker, LineMarker.arrow);
+
+    for (final expectedMarker in [
+      LineMarker.circle,
+      LineMarker.diamond,
+      LineMarker.square,
+      LineMarker.none,
+    ]) {
+      node = updated!;
+      await tester.pumpWidget(
+        wrapToolbar(node: node, onUpdate: (n) => updated = n),
+      );
+      await tester.tap(startButtonFinder);
+      await tester.pumpAndSettle();
+      expect((updated!.payload as ShapePayload).startMarker, expectedMarker);
+    }
   });
 
   testWidgets('Frame context bar opens Choose Preset and flips orientation', (

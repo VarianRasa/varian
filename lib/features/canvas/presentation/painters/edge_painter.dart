@@ -32,10 +32,12 @@ class EdgePainter {
     final path = geom.clippedPath;
     final startHasDirectionalMarker =
         edge.startMarker == LineMarker.arrow ||
-        edge.startMarker == LineMarker.diamond;
+        edge.startMarker == LineMarker.diamond ||
+        edge.startMarker == LineMarker.square;
     final endHasDirectionalMarker =
         edge.endMarker == LineMarker.arrow ||
-        edge.endMarker == LineMarker.diamond;
+        edge.endMarker == LineMarker.diamond ||
+        edge.endMarker == LineMarker.square;
     final markerInset = ArrowheadPainter.shaftInsetForStrokeWidth(
       edge.strokeWidth,
     );
@@ -83,9 +85,28 @@ class EdgePainter {
       canvas.drawPath(shaftPath, linePaint);
     }
 
-    final startAngle = _segmentAngle(points.first, points[1]);
-    final endAngle = _segmentAngle(points.last, points[points.length - 2]);
-    _paintMarker(
+    final fallbackStartAngle = _segmentAngle(points.first, points[1]);
+    final fallbackEndAngle = _segmentAngle(
+      points.last,
+      points[points.length - 2],
+    );
+    final bool useCurveTangent =
+        edge.routing == ConnectorRouting.curved && points.length >= 2;
+    final startAngle = useCurveTangent
+        ? ConnectorRouter.endpointAngle(
+            path,
+            isStart: true,
+            fallback: fallbackStartAngle,
+          )
+        : fallbackStartAngle;
+    final endAngle = useCurveTangent
+        ? ConnectorRouter.endpointAngle(
+            path,
+            isStart: false,
+            fallback: fallbackEndAngle,
+          )
+        : fallbackEndAngle;
+    paintLineMarker(
       canvas,
       points.first,
       startAngle,
@@ -93,7 +114,7 @@ class EdgePainter {
       edge.strokeColor,
       edge.strokeWidth,
     );
-    _paintMarker(
+    paintLineMarker(
       canvas,
       points.last,
       endAngle,
@@ -326,7 +347,8 @@ class EdgePainter {
     return atan2(delta.dy, delta.dx);
   }
 
-  static void _paintMarker(
+  /// Paints a directional endpoint [marker] at [point] oriented along [angle].
+  static void paintLineMarker(
     Canvas canvas,
     Offset point,
     double angle,
@@ -334,7 +356,7 @@ class EdgePainter {
     Color color,
     double strokeWidth,
   ) {
-    if (marker == LineMarker.none) return;
+    if (marker == LineMarker.none || strokeWidth <= 0) return;
     final double size = max(8.0, strokeWidth * 3.5);
     final fillPaint = Paint()
       ..color = color
@@ -364,6 +386,13 @@ class EdgePainter {
         )
         ..close();
       canvas.drawPath(dP, fillPaint);
+    } else if (marker == LineMarker.square) {
+      final side = size * 0.8;
+      canvas.save();
+      canvas.translate(point.dx, point.dy);
+      canvas.rotate(angle);
+      canvas.drawRect(Rect.fromLTWH(-side, -side * 0.5, side, side), fillPaint);
+      canvas.restore();
     }
   }
 

@@ -126,28 +126,15 @@ void main() {
         );
       }
 
-      // Tapping Arrow opens horizontal ARROWS & CONNECTORS flyout and swaps active slot tool.
+      // Tapping unified Arrow directly activates CanvasTool.arrow without opening a flyout.
       await tester.tap(find.byKey(const ValueKey('canvas-toolbar-tool-arrow')));
       await tester.pumpAndSettle();
-      expect(find.text('ARROWS & CONNECTORS'), findsOneWidget);
-      final arrowChip = tester.getRect(
-        find.byKey(const ValueKey('canvas-toolbar-flyout-tool-arrow')),
-      );
-      final connectorChip = tester.getRect(
-        find.byKey(const ValueKey('canvas-toolbar-flyout-tool-connector')),
-      );
-      expect(connectorChip.left, greaterThanOrEqualTo(arrowChip.right));
-      expect(connectorChip.center.dy, closeTo(arrowChip.center.dy, 1.0));
-      await tester.tap(
-        find.byKey(const ValueKey('canvas-toolbar-flyout-tool-connector')),
-      );
-      await tester.pumpAndSettle();
-
-      expect(container.read(activeToolProvider), CanvasTool.connector);
+      expect(find.text('ARROWS & CONNECTORS'), findsNothing);
       expect(
-        find.byKey(const ValueKey('canvas-toolbar-tool-connector')),
-        findsOneWidget,
+        find.byKey(const ValueKey('canvas-toolbar-flyout-tool-connector')),
+        findsNothing,
       );
+      expect(container.read(activeToolProvider), CanvasTool.arrow);
 
       // Pinning Board & Planning adds tableGrid to the dock and reveals its flyout.
       container.read(pinnedToolsProvider.notifier).pin(CanvasTool.tableGrid);
