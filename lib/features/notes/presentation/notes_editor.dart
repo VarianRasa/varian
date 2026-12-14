@@ -105,7 +105,9 @@ class NotesEditor extends ConsumerStatefulWidget {
 class NotesEditorState extends ConsumerState<NotesEditor> {
   final _titleController = TextEditingController();
   final _markdownController = TextEditingController();
-  final _markdownFocusNode = FocusNode();
+  late final FocusNode _markdownFocusNode = FocusNode(
+    onKeyEvent: _handleMarkdownKeyEvent,
+  );
   final _markdownUndoController = UndoHistoryController();
   final _markdownUndoStack = <TextEditingValue>[];
   final _markdownRedoStack = <TextEditingValue>[];
@@ -1362,6 +1364,31 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
     _toggleFormat(prefix: prefix, suffix: suffix);
   }
 
+  KeyEventResult _handleMarkdownKeyEvent(FocusNode node, KeyEvent event) {
+    if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    if (event.logicalKey == LogicalKeyboardKey.enter ||
+        event.logicalKey == LogicalKeyboardKey.numpadEnter) {
+      final hardware = HardwareKeyboard.instance;
+      if (hardware.isShiftPressed ||
+          hardware.isControlPressed ||
+          hardware.isMetaPressed ||
+          hardware.isAltPressed) {
+        return KeyEventResult.ignored;
+      }
+      if (_slashQuery != null && !_slashDismissed) {
+        return KeyEventResult.ignored;
+      }
+      final next = continueMarkdownListOnEnter(_markdownController.value);
+      if (next != null) {
+        _markdownController.value = next;
+        return KeyEventResult.handled;
+      }
+    }
+    return KeyEventResult.ignored;
+  }
+
   void _toggleFormat({required String prefix, required String suffix}) {
     final value = _markdownController.value;
     final selection = value.selection;
@@ -1381,6 +1408,24 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
         extentOffset: result.selection.end,
       ),
     );
+    _markdownFocusNode.requestFocus();
+  }
+
+  void _cycleHeading() {
+    _markdownController.value = cycleHeadingLevel(_markdownController.value);
+    _markdownFocusNode.requestFocus();
+  }
+
+  void _toggleLinePrefix(
+    String prefix, {
+    List<String> stripPrefixes = const [],
+  }) {
+    _markdownController.value = toggleLinePrefix(
+      _markdownController.value,
+      prefix,
+      stripPrefixes: stripPrefixes,
+    );
+    _markdownFocusNode.requestFocus();
   }
 
   void _toggleCodeBlock() {
@@ -1397,6 +1442,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
         extentOffset: result.selection.end,
       ),
     );
+    _markdownFocusNode.requestFocus();
   }
 
   void _wrapSelectionInLink() {
@@ -1411,6 +1457,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
         text: value.text.replaceRange(start, end, inserted),
         selection: TextSelection.collapsed(offset: start + 1),
       );
+      _markdownFocusNode.requestFocus();
       return;
     }
     final inserted = '[$selected]()';
@@ -1420,6 +1467,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
         offset: start + 1 + selected.length + 2,
       ),
     );
+    _markdownFocusNode.requestFocus();
   }
 
   ({String title, String slug, int line, int offset})? headingAtCaret() {
@@ -1948,6 +1996,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
     _markdownController.value = previous;
     _applyingMarkdownHistory = false;
     _lastMarkdownValue = previous;
+    _markdownFocusNode.requestFocus();
   }
 
   void _redoMarkdown() {
@@ -1958,6 +2007,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
     _markdownController.value = next;
     _applyingMarkdownHistory = false;
     _lastMarkdownValue = next;
+    _markdownFocusNode.requestFocus();
   }
 
   Future<void> _insertTemplate() async {
@@ -2828,14 +2878,45 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
     final metadata = parseNoteMarkdownMetadata(_markdownController.text);
     final yamlMap = metadata.yaml is Map ? metadata.yaml as Map : null;
 
-    Widget obsidianDocumentFrame(Widget child) => ColoredBox(
-      color: tokens.canvas,
-      child: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 740),
-          child: child,
-        ),
-      ),
+    Widget obsidianDocumentFrame(Widget child, {bool expandHeight = false}) =>
+        ColoredBox(
+          color: tokens.canvas,
+          child: Align(
+            alignment: Alignment.topCenter,
+            heightFactor: expandHeight ? null : 1.0,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 780),
+              child: expandHeight ? SizedBox.expand(child: child) : child,
+            ),
+          ),
+        );
+
+    InputDecoration borderlessDecoration({
+      required String hintText,
+      TextStyle? hintStyle,
+      EdgeInsetsGeometry contentPadding = EdgeInsets.zero,
+    }) => InputDecoration(
+      hintText: hintText,
+      hintStyle: hintStyle,
+      border: InputBorder.none,
+      enabledBorder: InputBorder.none,
+      focusedBorder: InputBorder.none,
+      disabledBorder: InputBorder.none,
+      errorBorder: InputBorder.none,
+      focusedErrorBorder: InputBorder.none,
+      filled: false,
+      fillColor: Colors.transparent,
+      hoverColor: Colors.transparent,
+      focusColor: Colors.transparent,
+      isCollapsed: false,
+      constraints: const BoxConstraints(),
+      contentPadding: contentPadding,
+    );
+
+    final titleStyle = Theme.of(context).textTheme.headlineMedium?.copyWith(
+      color: tokens.text,
+      fontWeight: FontWeight.w700,
+      letterSpacing: AppTypography.compactHeadingTracking,
     );
 
     final documentHeader = Padding(
@@ -2848,19 +2929,18 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          shadcn.TextField(
+          TextField(
             key: const ValueKey('note-title-field'),
             controller: _titleController,
-            placeholder: const Text('Untitled'),
-            border: const Border.fromBorderSide(BorderSide.none),
-            filled: false,
-            padding: EdgeInsets.zero,
-            style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-              color: tokens.text,
-              fontWeight: FontWeight.w700,
-              letterSpacing: AppTypography.compactHeadingTracking,
-            ),
+            style: titleStyle,
+            cursorColor: tokens.accent,
             textInputAction: TextInputAction.done,
+            decoration: borderlessDecoration(
+              hintText: 'Untitled',
+              hintStyle: titleStyle?.copyWith(
+                color: tokens.textMuted.withValues(alpha: 0.55),
+              ),
+            ),
           ),
           const SizedBox(height: AppSpacing.xs),
           Wrap(
@@ -3270,90 +3350,145 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
               ),
             if (!isReading) ...[
               (() {
-                final formattingStrip = SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
-                    children: [
-                      UiIconButton(
-                        key: const ValueKey('markdown-bold-action'),
-                        tooltip: 'Bold',
-                        onPressed: () => _applyMarkdown('**', '**'),
-                        icon: shadcn.LucideIcons.bold,
-                      ),
-                      UiIconButton(
-                        key: const ValueKey('markdown-italic-action'),
-                        tooltip: 'Italic',
-                        onPressed: () => _applyMarkdown('*', '*'),
-                        icon: shadcn.LucideIcons.italic,
-                      ),
-                      UiIconButton(
-                        key: const ValueKey('markdown-code-action'),
-                        tooltip: 'Inline code',
-                        onPressed: () =>
-                            _toggleFormat(prefix: '`', suffix: '`'),
-                        icon: shadcn.LucideIcons.code,
-                      ),
-                      UiIconButton(
-                        key: const ValueKey('markdown-strikethrough-action'),
-                        tooltip: 'Strikethrough',
-                        onPressed: () =>
-                            _toggleFormat(prefix: '~~', suffix: '~~'),
-                        icon: shadcn.LucideIcons.strikethrough,
-                      ),
-                      UiIconButton(
-                        key: const ValueKey('markdown-highlight-action'),
-                        tooltip: 'Highlight',
-                        onPressed: () =>
-                            _toggleFormat(prefix: '==', suffix: '=='),
-                        icon: shadcn.LucideIcons.highlighter,
-                      ),
-                      UiIconButton(
-                        key: const ValueKey('note-find-action'),
-                        tooltip: 'Find & replace',
-                        onPressed: () =>
-                            _openFindPanel(replaceMode: _findReplaceMode),
-                        icon: shadcn.LucideIcons.search,
-                      ),
-                      UiIconButton(
-                        key: const ValueKey('markdown-undo-action'),
-                        tooltip: 'Undo',
-                        onPressed: _markdownUndoStack.isEmpty
-                            ? null
-                            : _undoMarkdown,
-                        icon: shadcn.LucideIcons.undo,
-                      ),
-                      UiIconButton(
-                        key: const ValueKey('markdown-redo-action'),
-                        tooltip: 'Redo',
-                        onPressed: _markdownRedoStack.isEmpty
-                            ? null
-                            : _redoMarkdown,
-                        icon: shadcn.LucideIcons.redo,
-                      ),
-                      UiIconButton(
-                        key: const ValueKey('markdown-code-block-action'),
-                        tooltip: 'Code block',
-                        onPressed: _toggleCodeBlock,
-                        icon: shadcn.LucideIcons.squareCode,
-                      ),
-                      UiIconButton(
-                        key: const ValueKey('markdown-heading-action'),
-                        tooltip: 'Heading',
-                        onPressed: () => _applyMarkdown('## ', ''),
-                        icon: shadcn.LucideIcons.type,
-                      ),
-                      UiIconButton(
-                        key: const ValueKey('note-attachment-insert-action'),
-                        tooltip: 'Attach image or PDF',
-                        onPressed: _uploadingAttachment
-                            ? null
-                            : _insertNoteAttachment,
-                        icon: shadcn.LucideIcons.paperclip,
-                        iconWidget: _uploadingAttachment
-                            ? const UiProgressIndicator(size: 16)
-                            : const Icon(shadcn.LucideIcons.paperclip),
-                      ),
-                    ],
+                final formattingStrip = Focus(
+                  canRequestFocus: false,
+                  descendantsAreFocusable: false,
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        UiIconButton(
+                          key: const ValueKey('markdown-bold-action'),
+                          tooltip: 'Bold',
+                          onPressed: () => _applyMarkdown('**', '**'),
+                          icon: shadcn.LucideIcons.bold,
+                        ),
+                        UiIconButton(
+                          key: const ValueKey('markdown-italic-action'),
+                          tooltip: 'Italic',
+                          onPressed: () => _applyMarkdown('*', '*'),
+                          icon: shadcn.LucideIcons.italic,
+                        ),
+                        UiIconButton(
+                          key: const ValueKey('markdown-code-action'),
+                          tooltip: 'Inline code',
+                          onPressed: () =>
+                              _toggleFormat(prefix: '`', suffix: '`'),
+                          icon: shadcn.LucideIcons.code,
+                        ),
+                        UiIconButton(
+                          key: const ValueKey('markdown-strikethrough-action'),
+                          tooltip: 'Strikethrough',
+                          onPressed: () =>
+                              _toggleFormat(prefix: '~~', suffix: '~~'),
+                          icon: shadcn.LucideIcons.strikethrough,
+                        ),
+                        UiIconButton(
+                          key: const ValueKey('markdown-highlight-action'),
+                          tooltip: 'Highlight',
+                          onPressed: () =>
+                              _toggleFormat(prefix: '==', suffix: '=='),
+                          icon: shadcn.LucideIcons.highlighter,
+                        ),
+                        UiIconButton(
+                          key: const ValueKey('markdown-heading-action'),
+                          tooltip: 'Heading',
+                          onPressed: _cycleHeading,
+                          icon: shadcn.LucideIcons.type,
+                        ),
+                        UiIconButton(
+                          key: const ValueKey('markdown-bullet-action'),
+                          tooltip: 'Bullet list',
+                          onPressed: () => _toggleLinePrefix(
+                            '- ',
+                            stripPrefixes: const [
+                              '- [ ] ',
+                              '- [x] ',
+                              '- [X] ',
+                              '* ',
+                              '> ',
+                            ],
+                          ),
+                          icon: shadcn.LucideIcons.list,
+                        ),
+                        UiIconButton(
+                          key: const ValueKey('markdown-task-action'),
+                          tooltip: 'Task list',
+                          onPressed: () => _toggleLinePrefix(
+                            '- [ ] ',
+                            stripPrefixes: const [
+                              '- [x] ',
+                              '- [X] ',
+                              '- ',
+                              '* ',
+                              '> ',
+                            ],
+                          ),
+                          icon: shadcn.LucideIcons.listTodo,
+                        ),
+                        UiIconButton(
+                          key: const ValueKey('markdown-quote-action'),
+                          tooltip: 'Quote',
+                          onPressed: () => _toggleLinePrefix(
+                            '> ',
+                            stripPrefixes: const [
+                              '- [ ] ',
+                              '- [x] ',
+                              '- [X] ',
+                              '- ',
+                              '* ',
+                            ],
+                          ),
+                          icon: shadcn.LucideIcons.quote,
+                        ),
+                        UiIconButton(
+                          key: const ValueKey('markdown-link-action'),
+                          tooltip: 'Link',
+                          onPressed: _wrapSelectionInLink,
+                          icon: shadcn.LucideIcons.link,
+                        ),
+                        UiIconButton(
+                          key: const ValueKey('markdown-code-block-action'),
+                          tooltip: 'Code block',
+                          onPressed: _toggleCodeBlock,
+                          icon: shadcn.LucideIcons.squareCode,
+                        ),
+                        UiIconButton(
+                          key: const ValueKey('note-find-action'),
+                          tooltip: 'Find & replace',
+                          onPressed: () =>
+                              _openFindPanel(replaceMode: _findReplaceMode),
+                          icon: shadcn.LucideIcons.search,
+                        ),
+                        UiIconButton(
+                          key: const ValueKey('markdown-undo-action'),
+                          tooltip: 'Undo',
+                          onPressed: _markdownUndoStack.isEmpty
+                              ? null
+                              : _undoMarkdown,
+                          icon: shadcn.LucideIcons.undo,
+                        ),
+                        UiIconButton(
+                          key: const ValueKey('markdown-redo-action'),
+                          tooltip: 'Redo',
+                          onPressed: _markdownRedoStack.isEmpty
+                              ? null
+                              : _redoMarkdown,
+                          icon: shadcn.LucideIcons.redo,
+                        ),
+                        UiIconButton(
+                          key: const ValueKey('note-attachment-insert-action'),
+                          tooltip: 'Attach image or PDF',
+                          onPressed: _uploadingAttachment
+                              ? null
+                              : _insertNoteAttachment,
+                          icon: shadcn.LucideIcons.paperclip,
+                          iconWidget: _uploadingAttachment
+                              ? const UiProgressIndicator(size: 16)
+                              : const Icon(shadcn.LucideIcons.paperclip),
+                        ),
+                      ],
+                    ),
                   ),
                 );
                 if (isSplit) {
@@ -3496,7 +3631,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
             Expanded(
               child: switch (viewMode) {
                 ObsidianViewMode.editing => obsidianDocumentFrame(
-                  shadcn.TextField(
+                  TextField(
                     key: const ValueKey('note-markdown-editor'),
                     controller: _markdownController,
                     focusNode: _markdownFocusNode,
@@ -3504,18 +3639,30 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
                     expands: true,
                     maxLines: null,
                     minLines: null,
+                    keyboardType: TextInputType.multiline,
                     textAlignVertical: TextAlignVertical.top,
-                    style: const TextStyle(height: 1.65, fontSize: 15),
-                    border: const Border.fromBorderSide(BorderSide.none),
-                    filled: false,
-                    padding: const EdgeInsets.fromLTRB(
-                      AppSpacing.xl,
-                      AppSpacing.md,
-                      AppSpacing.xl,
-                      AppSpacing.xl,
+                    style: TextStyle(
+                      color: tokens.text,
+                      height: 1.65,
+                      fontSize: 15,
                     ),
-                    placeholder: const Text('Start writing… (type [[ to link)'),
+                    cursorColor: tokens.accent,
+                    decoration: borderlessDecoration(
+                      hintText: 'Start writing… (type [[ to link)',
+                      hintStyle: TextStyle(
+                        color: tokens.textMuted.withValues(alpha: 0.6),
+                        height: 1.65,
+                        fontSize: 15,
+                      ),
+                      contentPadding: const EdgeInsets.fromLTRB(
+                        AppSpacing.xl,
+                        AppSpacing.md,
+                        AppSpacing.xl,
+                        AppSpacing.xl,
+                      ),
+                    ),
                   ),
+                  expandHeight: true,
                 ),
                 ObsidianViewMode.reading => obsidianDocumentFrame(
                   Markdown(
@@ -3534,12 +3681,13 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
                       AppSpacing.xl,
                     ),
                   ),
+                  expandHeight: true,
                 ),
                 ObsidianViewMode.split => Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Expanded(
-                      child: shadcn.TextField(
+                      child: TextField(
                         key: const ValueKey('note-markdown-editor'),
                         controller: _markdownController,
                         focusNode: _markdownFocusNode,
@@ -3547,12 +3695,18 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
                         expands: true,
                         maxLines: null,
                         minLines: null,
+                        keyboardType: TextInputType.multiline,
                         textAlignVertical: TextAlignVertical.top,
-                        style: const TextStyle(height: 1.55),
-                        border: const Border.fromBorderSide(BorderSide.none),
-                        filled: false,
-                        padding: const EdgeInsets.all(AppSpacing.lg),
-                        placeholder: const Text('Write your note…'),
+                        style: TextStyle(color: tokens.text, height: 1.55),
+                        cursorColor: tokens.accent,
+                        decoration: borderlessDecoration(
+                          hintText: 'Write your note…',
+                          hintStyle: TextStyle(
+                            color: tokens.textMuted.withValues(alpha: 0.6),
+                            height: 1.55,
+                          ),
+                          contentPadding: const EdgeInsets.all(AppSpacing.lg),
+                        ),
                       ),
                     ),
                     VerticalDivider(width: 1, color: tokens.panelBorder),

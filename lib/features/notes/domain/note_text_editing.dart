@@ -1,3 +1,7 @@
+import 'dart:math' as math;
+
+import 'package:flutter/services.dart';
+
 import 'note_markdown_metadata.dart';
 import 'workspace_note_links.dart';
 
@@ -22,16 +26,50 @@ int _clampOffset(int offset, int length) => offset.clamp(0, length);
   return a <= b ? (start: a, end: b) : (start: b, end: a);
 }
 
+bool _hasBalancedInlineDelimiters(
+  String text,
+  int contentStart,
+  int contentEnd,
+  String prefix,
+  String suffix,
+) {
+  if (contentStart < prefix.length ||
+      contentEnd + suffix.length > text.length) {
+    return false;
+  }
+  if (text.substring(contentStart - prefix.length, contentStart) != prefix ||
+      text.substring(contentEnd, contentEnd + suffix.length) != suffix) {
+    return false;
+  }
+  if (prefix == '*' && suffix == '*') {
+    var beforeStars = 0;
+    while (contentStart - 1 - beforeStars >= 0 &&
+        text[contentStart - 1 - beforeStars] == '*') {
+      beforeStars++;
+    }
+    var afterStars = 0;
+    while (contentEnd + afterStars < text.length &&
+        text[contentEnd + afterStars] == '*') {
+      afterStars++;
+    }
+    if (beforeStars.isEven || afterStars.isEven) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /// Toggles inline markers (`**`, `*`, `` ` ``, `~~`, `==`) around a
-/// selection.
+/// selection or the word at a collapsed caret.
 ///
 /// - Non-empty selection already wrapped on BOTH sides: unwrap and keep
 ///   the inner text selected.
 /// - Non-empty selection otherwise: wrap and select the inner text.
-/// - Collapsed caret: insert both markers with the caret between them
-///   (legacy toolbar behaviour).
-/// - Markers present on only one side are treated as plain text to wrap,
-///   so partial markup is never corrupted into stray markers.
+/// - Collapsed caret directly inside empty delimiters (`**|**`): unwrap.
+/// - Collapsed caret inside or touching a word: toggle wrapping on that word
+///   while preserving relative caret position.
+/// - Collapsed caret on whitespace or an empty line: insert `$prefix$suffix`
+///   with the caret placed between the delimiters.
 NoteTextEditResult toggleInlineFormat(
   String text,
   ({int start, int end}) selection, {
@@ -47,19 +85,60 @@ NoteTextEditResult toggleInlineFormat(
   final end = sel.end;
 
   if (start == end) {
-    final updated = text.replaceRange(start, end, '$prefix$suffix');
-    final caret = start + prefix.length;
-    return NoteTextEditResult(updated, (start: caret, end: caret));
+    final caret = start;
+    if (_hasBalancedInlineDelimiters(text, caret, caret, prefix, suffix)) {
+      final removeStart = caret - prefix.length;
+      final removeEnd = caret + suffix.length;
+      final updated = text.replaceRange(removeStart, removeEnd, '');
+      return NoteTextEditResult(updated, (
+        start: removeStart,
+        end: removeStart,
+      ));
+    }
+
+    var wordStart = caret;
+    while (wordStart > 0 && _isWordChar(text[wordStart - 1])) {
+      wordStart--;
+    }
+    var wordEnd = caret;
+    while (wordEnd < text.length && _isWordChar(text[wordEnd])) {
+      wordEnd++;
+    }
+
+    if (wordStart < wordEnd) {
+      if (_hasBalancedInlineDelimiters(
+        text,
+        wordStart,
+        wordEnd,
+        prefix,
+        suffix,
+      )) {
+        final removeStart = wordStart - prefix.length;
+        final removeEnd = wordEnd + suffix.length;
+        final updated = text.replaceRange(
+          removeStart,
+          removeEnd,
+          text.substring(wordStart, wordEnd),
+        );
+        final nextCaret = caret - prefix.length;
+        return NoteTextEditResult(updated, (start: nextCaret, end: nextCaret));
+      }
+      final word = text.substring(wordStart, wordEnd);
+      final updated = text.replaceRange(
+        wordStart,
+        wordEnd,
+        '$prefix$word$suffix',
+      );
+      final nextCaret = caret + prefix.length;
+      return NoteTextEditResult(updated, (start: nextCaret, end: nextCaret));
+    }
+
+    final updated = text.replaceRange(caret, caret, '$prefix$suffix');
+    final nextCaret = caret + prefix.length;
+    return NoteTextEditResult(updated, (start: nextCaret, end: nextCaret));
   }
 
-  final hasOpening =
-      start >= prefix.length &&
-      text.substring(start - prefix.length, start) == prefix;
-  final hasClosing =
-      end + suffix.length <= text.length &&
-      text.substring(end, end + suffix.length) == suffix;
-
-  if (hasOpening && hasClosing) {
+  if (_hasBalancedInlineDelimiters(text, start, end, prefix, suffix)) {
     final innerStart = start - prefix.length;
     final innerEnd = end + suffix.length;
     final updated = text.replaceRange(
@@ -80,6 +159,300 @@ NoteTextEditResult toggleInlineFormat(
     start: innerStart,
     end: innerStart + selected.length,
   ));
+}
+
+typedef _LineSpan = ({int index, int start, int end, String text});
+
+({List<_LineSpan> allLines, List<_LineSpan> intersecting}) _intersectingLines(
+  String text,
+  int selStart,
+  int selEnd,
+) {
+  final allLines = <_LineSpan>[];
+  var lineStart = 0;
+  var index = 0;
+  for (var i = 0; i <= text.length; i++) {
+    if (i == text.length || text[i] == '\n') {
+      allLines.add((
+        index: index++,
+        start: lineStart,
+        end: i,
+        text: text.substring(lineStart, i),
+      ));
+      lineStart = i + 1;
+    }
+  }
+  final effectiveEnd = selEnd > selStart && text[selEnd - 1] == '\n'
+      ? selEnd - 1
+      : selEnd;
+  final intersecting = <_LineSpan>[
+    for (final line in allLines)
+      if (line.end >= selStart && line.start <= effectiveEnd) line,
+  ];
+  return (allLines: allLines, intersecting: intersecting);
+}
+
+TextEditingValue _transformLinePrefixes(
+  TextEditingValue value,
+  ({int removed, String added}) Function(String line) transform,
+) {
+  final text = value.text;
+  final selection = value.selection;
+  final rawBase = selection.isValid ? selection.baseOffset : text.length;
+  final rawExtent = selection.isValid ? selection.extentOffset : text.length;
+  final clampedBase = rawBase.clamp(0, text.length);
+  final clampedExtent = rawExtent.clamp(0, text.length);
+  final isReversed = clampedBase > clampedExtent;
+  final selStart = math.min(clampedBase, clampedExtent);
+  final selEnd = math.max(clampedBase, clampedExtent);
+
+  final (:allLines, :intersecting) = _intersectingLines(text, selStart, selEnd);
+  if (intersecting.isEmpty) return value;
+
+  final edits = <({int lineStart, int removed, int added})>[];
+  final buffer = StringBuffer();
+  final intersectingIndices = {for (final line in intersecting) line.index};
+  for (final line in allLines) {
+    if (line.index > 0) buffer.write('\n');
+    if (intersectingIndices.contains(line.index)) {
+      final edit = transform(line.text);
+      final removed = edit.removed.clamp(0, line.text.length);
+      edits.add((
+        lineStart: line.start,
+        removed: removed,
+        added: edit.added.length,
+      ));
+      buffer.write(edit.added);
+      buffer.write(line.text.substring(removed));
+    } else {
+      buffer.write(line.text);
+    }
+  }
+
+  int mapOffset(int offset) {
+    var shift = 0;
+    for (final edit in edits) {
+      if (offset < edit.lineStart) break;
+      if (offset < edit.lineStart + edit.removed) {
+        return edit.lineStart + shift + edit.added;
+      }
+      shift += edit.added - edit.removed;
+    }
+    return offset + shift;
+  }
+
+  final updatedText = buffer.toString();
+  final mappedStart = mapOffset(selStart).clamp(0, updatedText.length);
+  final mappedEnd = mapOffset(selEnd).clamp(0, updatedText.length);
+  return TextEditingValue(
+    text: updatedText,
+    selection: selStart == selEnd
+        ? TextSelection.collapsed(offset: mappedStart)
+        : TextSelection(
+            baseOffset: isReversed ? mappedEnd : mappedStart,
+            extentOffset: isReversed ? mappedStart : mappedEnd,
+          ),
+  );
+}
+
+/// Toggles a Markdown line prefix at column 0 of every line intersecting
+/// [value.selection].
+///
+/// If every intersecting line already starts with [prefix] (and not a longer
+/// prefix in [stripPrefixes]), [prefix] is removed from each line. Otherwise,
+/// any matching prefix from [stripPrefixes] is stripped and [prefix] is
+/// prepended at line start.
+TextEditingValue toggleLinePrefix(
+  TextEditingValue value,
+  String prefix, {
+  List<String> stripPrefixes = const [],
+}) {
+  final text = value.text;
+  final selStart = value.selection.isValid
+      ? math.min(value.selection.baseOffset, value.selection.extentOffset)
+      : text.length;
+  final selEnd = value.selection.isValid
+      ? math.max(value.selection.baseOffset, value.selection.extentOffset)
+      : text.length;
+  final (:allLines, :intersecting) = _intersectingLines(
+    text,
+    selStart.clamp(0, text.length),
+    selEnd.clamp(0, text.length),
+  );
+  if (intersecting.isEmpty) return value;
+
+  final sortedStrip = [
+    for (final sp in stripPrefixes)
+      if (sp.isNotEmpty && sp != prefix) sp,
+  ]..sort((a, b) => b.length.compareTo(a.length));
+
+  String? matchingStrip(String line) {
+    for (final sp in sortedStrip) {
+      if (line.startsWith(sp)) return sp;
+    }
+    return null;
+  }
+
+  final allHavePrefix = intersecting.every((line) {
+    if (!line.text.startsWith(prefix)) return false;
+    final conflicting = matchingStrip(line.text);
+    return conflicting == null || conflicting.length <= prefix.length;
+  });
+
+  return _transformLinePrefixes(value, (line) {
+    if (allHavePrefix) {
+      return (removed: prefix.length, added: '');
+    }
+    final conflicting = matchingStrip(line);
+    if (line.startsWith(prefix) &&
+        (conflicting == null || conflicting.length <= prefix.length)) {
+      return (removed: 0, added: '');
+    }
+    if (conflicting != null) {
+      return (removed: conflicting.length, added: prefix);
+    }
+    return (removed: 0, added: prefix);
+  });
+}
+
+const _allHeadingPrefixes = ['# ', '## ', '### ', '#### ', '##### ', '###### '];
+
+/// Cycles Markdown heading levels on every line intersecting
+/// [value.selection]: `none -> #  -> ##  -> ###  -> none`.
+TextEditingValue cycleHeadingLevel(TextEditingValue value, {int maxLevel = 3}) {
+  final boundedMax = maxLevel.clamp(1, 6);
+  final text = value.text;
+  final selStart = value.selection.isValid
+      ? math.min(value.selection.baseOffset, value.selection.extentOffset)
+      : text.length;
+  final selEnd = value.selection.isValid
+      ? math.max(value.selection.baseOffset, value.selection.extentOffset)
+      : text.length;
+  final (:allLines, :intersecting) = _intersectingLines(
+    text,
+    selStart.clamp(0, text.length),
+    selEnd.clamp(0, text.length),
+  );
+  if (intersecting.isEmpty) return value;
+
+  final firstLine = intersecting.first.text;
+  final match = RegExp(r'^(#{1,6})\s+').firstMatch(firstLine);
+  final currentLevel = match?.group(1)!.length ?? 0;
+  final nextLevel = currentLevel < boundedMax ? currentLevel + 1 : 0;
+
+  if (nextLevel == 0) {
+    return _transformLinePrefixes(value, (line) {
+      final lineMatch = RegExp(r'^#{1,6}\s+').firstMatch(line);
+      return (removed: lineMatch?.end ?? 0, added: '');
+    });
+  }
+
+  return toggleLinePrefix(
+    value,
+    '${'#' * nextLevel} ',
+    stripPrefixes: _allHeadingPrefixes,
+  );
+}
+
+/// Continues or exits Markdown lists (`- [ ] `, `- [x] `, `- `, `* `, `1. `)
+/// when Enter is pressed at a collapsed caret.
+///
+/// Returns `null` when the caret is not on a list item (or inside fenced code),
+/// letting the editor handle Enter normally. If the current list line has no
+/// content after its prefix, clears the prefix instead of inserting a new item.
+TextEditingValue? continueMarkdownListOnEnter(TextEditingValue value) {
+  final selection = value.selection;
+  if (!selection.isValid || !selection.isCollapsed) return null;
+
+  final text = value.text;
+  final caret = selection.extentOffset.clamp(0, text.length);
+  final prevNewline = caret > 0 ? text.lastIndexOf('\n', caret - 1) : -1;
+  final lineStart = prevNewline < 0 ? 0 : prevNewline + 1;
+  final nextNewline = text.indexOf('\n', caret);
+  final lineEnd = nextNewline < 0 ? text.length : nextNewline;
+  final line = text.substring(lineStart, lineEnd);
+
+  // Skip auto-continuation inside fenced code blocks.
+  final linesBefore = lineStart == 0
+      ? const <String>[]
+      : text.substring(0, lineStart - 1).split('\n');
+  var inFence = false;
+  var fenceChar = '';
+  var fenceLen = 0;
+  for (final prior in linesBefore) {
+    final openMatch = RegExp(r'^ {0,3}(`{3,}|~{3,})').firstMatch(prior);
+    if (!inFence && openMatch != null) {
+      final run = openMatch.group(1)!;
+      fenceChar = run[0];
+      fenceLen = run.length;
+      inFence = true;
+    } else if (inFence && _isMarkdownFenceClose(prior, fenceChar, fenceLen)) {
+      inFence = false;
+      fenceChar = '';
+      fenceLen = 0;
+    }
+  }
+  if (inFence) return null;
+
+  final taskMatch = RegExp(
+    r'^(\s*)([-*+]\s+\[(?: |x|X)\]\s+)(.*)$',
+  ).firstMatch(line);
+  String? fullPrefix;
+  String? nextPrefix;
+  String? content;
+  if (taskMatch != null) {
+    final indent = taskMatch.group(1)!;
+    final rawMarker = taskMatch.group(2)!;
+    final bullet = rawMarker[0];
+    fullPrefix = '$indent$rawMarker';
+    nextPrefix = '$indent$bullet [ ] ';
+    content = taskMatch.group(3)!;
+  } else {
+    final bulletMatch = RegExp(r'^(\s*)([-*+]\s+)(.*)$').firstMatch(line);
+    if (bulletMatch != null) {
+      final indent = bulletMatch.group(1)!;
+      final marker = bulletMatch.group(2)!;
+      fullPrefix = '$indent$marker';
+      nextPrefix = fullPrefix;
+      content = bulletMatch.group(3)!;
+    } else {
+      final orderedMatch = RegExp(
+        r'^(\s*)(\d+)([.)]\s+)(.*)$',
+      ).firstMatch(line);
+      if (orderedMatch != null) {
+        final indent = orderedMatch.group(1)!;
+        final number = int.tryParse(orderedMatch.group(2)!);
+        final punct = orderedMatch.group(3)!;
+        if (number != null) {
+          fullPrefix = '$indent${orderedMatch.group(2)!}$punct';
+          nextPrefix = '$indent${number + 1}$punct';
+          content = orderedMatch.group(4)!;
+        }
+      }
+    }
+  }
+
+  if (fullPrefix == null || nextPrefix == null || content == null) {
+    return null;
+  }
+
+  final caretInLine = caret - lineStart;
+  if (caretInLine < fullPrefix.length) return null;
+
+  if (content.trim().isEmpty) {
+    final updated = text.replaceRange(lineStart, lineEnd, '');
+    return TextEditingValue(
+      text: updated,
+      selection: TextSelection.collapsed(offset: lineStart),
+    );
+  }
+
+  final updated = text.replaceRange(caret, caret, '\n$nextPrefix');
+  final nextCaret = caret + 1 + nextPrefix.length;
+  return TextEditingValue(
+    text: updated,
+    selection: TextSelection.collapsed(offset: nextCaret),
+  );
 }
 
 /// Wraps the current line (or selection spanning lines) in a fenced code
@@ -370,9 +743,52 @@ NoteTextEditResult applySlashCommand(
   NoteSlashCommand command, {
   String linkTitle = '',
 }) {
-  final insertion = slashCommandInsertion(command, linkTitle: linkTitle);
   final start = query.start.clamp(0, text.length);
   final end = query.end.clamp(start, text.length);
+  final linePrefix = switch (command) {
+    NoteSlashCommand.heading1 => '# ',
+    NoteSlashCommand.heading2 => '## ',
+    NoteSlashCommand.heading3 => '### ',
+    NoteSlashCommand.bulletList => '- ',
+    NoteSlashCommand.numberedList => '1. ',
+    NoteSlashCommand.taskList => '- [ ] ',
+    NoteSlashCommand.blockquote => '> ',
+    _ => null,
+  };
+  if (linePrefix != null) {
+    final strippedText = text.replaceRange(start, end, '');
+    final value = TextEditingValue(
+      text: strippedText,
+      selection: TextSelection.collapsed(offset: start),
+    );
+    const conflictingPrefixes = [
+      '- [ ] ',
+      '- [x] ',
+      '- [X] ',
+      '### ',
+      '## ',
+      '# ',
+      '- ',
+      '* ',
+      '+ ',
+      '> ',
+    ];
+    final prevNl = start > 0 ? strippedText.lastIndexOf('\n', start - 1) : -1;
+    final lineStart = prevNl < 0 ? 0 : prevNl + 1;
+    if (strippedText.startsWith(linePrefix, lineStart)) {
+      return NoteTextEditResult(strippedText, (start: start, end: start));
+    }
+    final nextValue = toggleLinePrefix(
+      value,
+      linePrefix,
+      stripPrefixes: conflictingPrefixes,
+    );
+    return NoteTextEditResult(nextValue.text, (
+      start: nextValue.selection.start,
+      end: nextValue.selection.end,
+    ));
+  }
+  final insertion = slashCommandInsertion(command, linkTitle: linkTitle);
   final updated = text.replaceRange(start, end, insertion.text);
   final caret = start + insertion.caret;
   return NoteTextEditResult(updated, (start: caret, end: caret));

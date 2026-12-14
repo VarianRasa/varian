@@ -13,6 +13,7 @@ import 'package:varian/data/remote/supabase_service.dart';
 import 'package:varian/domain/models/document.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_surface.dart';
 import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
+import 'package:varian/features/notes/data/local_notes_vault_repository.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
 import 'package:varian/features/notes/state/workspace_notes_provider.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_panel_controller.dart';
@@ -97,6 +98,7 @@ void main() {
     Size size = const Size(1440, 900),
     String projectName = 'Panel Canvas',
     bool signedIn = true,
+    bool notesLocalOnly = true,
     bool notesListError = false,
     bool notesCreateError = false,
     bool notesAccountUnavailable = false,
@@ -111,17 +113,22 @@ void main() {
       initialShowInspector: false,
       initialShowWorkspace: true,
     );
+    final resolvedNotesAccountId =
+        notesAccountId ??
+        (notesAccountUnavailable
+            ? null
+            : signedIn
+            ? 'workspace-test-account'
+            : (notesLocalOnly ? localNotesGuestAccountId : null));
     final notes = _FakeWorkspaceNotesNotifier(
-      notesAccountId ??
-          (signedIn && !notesAccountUnavailable
-              ? 'workspace-test-account'
-              : null),
+      resolvedNotesAccountId,
       listError: notesListError,
       createError: notesCreateError,
     );
     final container = ProviderContainer(
       overrides: [
         durableProjectStoreProvider.overrideWithValue(store),
+        notesLocalOnlyModeProvider.overrideWithValue(notesLocalOnly),
         workspaceNotesProvider.overrideWith((ref) => notes),
         openNoteTabsProvider.overrideWith((ref) => _FakeOpenNoteTabsNotifier()),
         localStorageServiceProvider.overrideWithValue(storage),
@@ -207,7 +214,12 @@ void main() {
     WidgetTester tester,
     Size size,
   ) async {
-    await pumpWorkspace(tester, size: size, signedIn: false);
+    await pumpWorkspace(
+      tester,
+      size: size,
+      signedIn: false,
+      notesLocalOnly: false,
+    );
 
     expect(find.text('Sign in to your canvas'), findsOneWidget);
     expect(find.byTooltip('Back to canvas'), findsNothing);
@@ -592,6 +604,70 @@ void main() {
         ),
         findsNothing,
       );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'guest users see local vault Notes controls and can create a guest note without AuthScreen blocking',
+    (tester) async {
+      final workspace = await pumpWorkspace(
+        tester,
+        signedIn: false,
+        notesLocalOnly: true,
+      );
+      final guestNote = WorkspaceNote(
+        id: 'guest-sidebar-note',
+        ownerUserId: localNotesGuestAccountId,
+        title: 'Guest Scratchpad',
+        markdownContent: '# Guest',
+        createdAt: DateTime.utc(2026, 10, 11),
+        updatedAt: DateTime.utc(2026, 10, 11),
+      );
+      workspace.notes.state = workspace.notes.state.copyWith(
+        notes: [guestNote],
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Sign in to your canvas'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('workspace-guest-vault-banner')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('workspace-sign-in-action')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('workspace-notes-open-vault')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('workspace-notes-create')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('workspace-notes-refresh')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('workspace-note-guest-sidebar-note')),
+        findsOneWidget,
+      );
+
+      // Tapping Sign in opens the embedded AuthScreen and closing returns to Notes.
+      await tester.tap(find.byKey(const ValueKey('workspace-sign-in-action')));
+      await tester.pumpAndSettle();
+      expect(find.text('Sign in to your canvas'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('workspace-auth-back')));
+      await tester.pumpAndSettle();
+      expect(find.text('Sign in to your canvas'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('workspace-notes-create')),
+        findsOneWidget,
+      );
+
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },

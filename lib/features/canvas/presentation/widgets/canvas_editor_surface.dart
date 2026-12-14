@@ -640,6 +640,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   final TextEditingController _workspaceProjectSearchController =
       TextEditingController();
   String _workspaceProjectQuery = '';
+  bool _showEmbeddedWorkspaceAuth = false;
   late final TransientMediaSourceResolver _mediaSourceResolver;
   late final PortableAssetCollector _portableAssetCollector;
   late final CanvasImageCache _imageCache;
@@ -3509,6 +3510,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       ),
                     ),
                   ),
+                  if (_showEmbeddedWorkspaceAuth && !signedIn)
+                    UiIconButton(
+                      key: const ValueKey('workspace-auth-back'),
+                      tooltip: 'Back to Notes',
+                      onPressed: () =>
+                          setState(() => _showEmbeddedWorkspaceAuth = false),
+                      icon: LucideIcons.arrowLeft,
+                      iconSize: 18,
+                    ),
                   if (signedIn) const WorkspaceHelpButton(),
                   if (signedIn)
                     UiIconButton(
@@ -3531,7 +3541,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             ),
           ),
           Divider(height: 1, color: tokens.panelBorder),
-          if (!signedIn)
+          if (!signedIn && (!notesLocalOnly || _showEmbeddedWorkspaceAuth))
             Expanded(
               child: AuthScreen(
                 embedded: true,
@@ -3540,13 +3550,80 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     unawaited(
                       ref.read(homeProjectsProvider.notifier).loadProjects(),
                     );
-                    setState(() {});
+                    setState(() => _showEmbeddedWorkspaceAuth = false);
                   }
                 },
-                onClose: () => _closeWorkspacePanel(context),
+                onClose: () {
+                  if (_showEmbeddedWorkspaceAuth) {
+                    setState(() => _showEmbeddedWorkspaceAuth = false);
+                  } else {
+                    _closeWorkspacePanel(context);
+                  }
+                },
               ),
             )
-          else ...[
+          else if (!signedIn) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.md,
+                AppSpacing.sm,
+                AppSpacing.md,
+                AppSpacing.sm,
+              ),
+              child: Container(
+                key: const ValueKey('workspace-guest-vault-banner'),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.sm,
+                  vertical: AppSpacing.xs,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.panel,
+                  borderRadius: BorderRadius.circular(tokens.controlRadius),
+                  border: Border.all(
+                    color: tokens.panelBorder,
+                    width: AppBorder.thin,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      LucideIcons.hardDrive,
+                      size: 14,
+                      color: tokens.textMuted,
+                    ),
+                    const SizedBox(width: AppSpacing.xs),
+                    Expanded(
+                      child: Text(
+                        'Local guest vault · Sign in for cloud',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: tokens.textMuted,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.xs),
+                    UiButton(
+                      key: const ValueKey('workspace-sign-in-action'),
+                      variant: UiButtonVariant.ghost,
+                      size: UiButtonSize.xs,
+                      onPressed: () =>
+                          setState(() => _showEmbeddedWorkspaceAuth = true),
+                      child: const Text('Sign in'),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Divider(height: 1, color: tokens.panelBorder),
+            ..._buildWorkspaceNotesSection(
+              context,
+              notes: notes,
+              notesLocalOnly: notesLocalOnly,
+              notesCloudReady: notesCloudReady,
+              tokens: tokens,
+            ),
+          ] else ...[
             SizedBox(
               height: 44,
               child: Padding(
@@ -3780,197 +3857,200 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             ),
             Expanded(flex: 2, child: _buildWorkspaceCanvasList(context)),
             Divider(height: 1, color: tokens.panelBorder),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                AppSpacing.md,
-                AppSpacing.sm,
-                AppSpacing.md,
-                AppSpacing.xs,
-              ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Notes',
-                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
-                  if (notesLocalOnly)
-                    Tooltip(
-                      message: notes.accountId == localNotesGuestAccountId
-                          ? 'Local Notes Vault · Saved on this device (Guest)'
-                          : 'Local Notes Vault · Saved on this device for this account',
-                      child: const Icon(LucideIcons.hardDrive, size: 16),
-                    )
-                  else if (notes.accountId == null)
-                    const Tooltip(
-                      message: 'Private Notes require a signed-in account.',
-                      child: Icon(LucideIcons.cloud, size: 16),
-                    )
-                  else if (notes.error != null)
-                    Tooltip(
-                      message: workspaceNotesFailureMessage(
-                        notes.error,
-                        accountId: notes.accountId,
-                        cloudReady: notesCloudReady,
-                      ),
-                      child: const Icon(LucideIcons.cloud, size: 16),
-                    )
-                  else if (notes.loading)
-                    const Tooltip(
-                      message: 'Loading private Notes from cloud.',
-                      child: Icon(LucideIcons.cloud, size: 16),
-                    )
-                  else
-                    const Tooltip(
-                      message: 'Private Notes are stored in cloud.',
-                      child: Icon(LucideIcons.cloud, size: 16),
-                    ),
-                  UiIconButton(
-                    key: const ValueKey('workspace-notes-open-vault'),
-                    tooltip: 'Open Notes Vault',
-                    onPressed: () => GoRouter.maybeOf(context)?.push('/notes'),
-                    icon: LucideIcons.bookOpen,
-                    iconSize: 18,
-                  ),
-                  UiIconButton(
-                    key: const ValueKey('workspace-notes-create'),
-                    tooltip: 'Create Note',
-                    onPressed: () => unawaited(_createBlankNote(context)),
-                    icon: LucideIcons.plus,
-                    iconSize: 18,
-                  ),
-                  UiIconButton(
-                    key: const ValueKey('workspace-notes-refresh'),
-                    tooltip: 'Refresh Notes',
-                    onPressed: () => unawaited(
-                      ref.read(workspaceNotesProvider.notifier).load(),
-                    ),
-                    icon: LucideIcons.refreshCw,
-                    iconSize: 18,
-                  ),
-                ],
-              ),
-            ),
-            Expanded(
-              flex: 2,
-              child: notes.loading
-                  ? const Center(
-                      child: UiProgressIndicator(
-                        semanticsLabel: 'Loading Notes',
-                      ),
-                    )
-                  : notes.accountId == null
-                  ? Center(
-                      child: Text(
-                        'Sign in to access private Notes.',
-                        textAlign: TextAlign.center,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: tokens.textMuted,
-                        ),
-                      ),
-                    )
-                  : notes.error != null
-                  ? Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(AppSpacing.md),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              LucideIcons.cloud,
-                              size: 20,
-                              color: tokens.textMuted,
-                            ),
-                            const SizedBox(height: AppSpacing.xs),
-                            Text(
-                              'Notes could not be loaded',
-                              textAlign: TextAlign.center,
-                              style: Theme.of(context).textTheme.bodySmall
-                                  ?.copyWith(color: tokens.textMuted),
-                            ),
-                            const SizedBox(height: AppSpacing.xs),
-                            Text(
-                              workspaceNotesFailureMessage(
-                                notes.error,
-                                accountId: notes.accountId,
-                                cloudReady: notesCloudReady,
-                              ),
-                              textAlign: TextAlign.center,
-                              style: Theme.of(context).textTheme.bodySmall
-                                  ?.copyWith(color: tokens.textMuted),
-                            ),
-                            const SizedBox(height: AppSpacing.xs),
-                            UiButton(
-                              key: const ValueKey('workspace-notes-retry'),
-                              onPressed: () => unawaited(
-                                ref
-                                    .read(workspaceNotesProvider.notifier)
-                                    .load(),
-                              ),
-                              variant: UiButtonVariant.ghost,
-                              prefix: const Icon(
-                                LucideIcons.refreshCw,
-                                size: 16,
-                              ),
-                              child: const Text('Retry Notes'),
-                            ),
-                          ],
-                        ),
-                      ),
-                    )
-                  : notes.notes.isEmpty
-                  ? Center(
-                      child: Text(
-                        'No Notes yet',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: tokens.textMuted,
-                        ),
-                      ),
-                    )
-                  : ListView.builder(
-                      itemCount: notes.notes.length,
-                      itemBuilder: (context, index) {
-                        final note = notes.notes[index];
-                        return AppInteractiveRow(
-                          key: ValueKey('workspace-note-${note.id}'),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppSpacing.md,
-                            vertical: AppSpacing.xs,
-                          ),
-                          onTap: () => unawaited(
-                            _selectTypedTab(
-                              context,
-                              OpenDocumentTab.note(note),
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(LucideIcons.fileText, size: 18),
-                              const SizedBox(width: AppSpacing.sm),
-                              Expanded(
-                                child: Tooltip(
-                                  message: note.title,
-                                  child: Text(
-                                    note.title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
+            ..._buildWorkspaceNotesSection(
+              context,
+              notes: notes,
+              notesLocalOnly: notesLocalOnly,
+              notesCloudReady: notesCloudReady,
+              tokens: tokens,
             ),
           ],
         ],
       ),
     );
   }
+
+  List<Widget> _buildWorkspaceNotesSection(
+    BuildContext context, {
+    required WorkspaceNotesState notes,
+    required bool notesLocalOnly,
+    required bool notesCloudReady,
+    required AppTokens tokens,
+  }) => [
+    Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.md,
+        AppSpacing.sm,
+        AppSpacing.md,
+        AppSpacing.xs,
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              'Notes',
+              style: Theme.of(
+                context,
+              ).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
+            ),
+          ),
+          if (notesLocalOnly)
+            Tooltip(
+              message: notes.accountId == localNotesGuestAccountId
+                  ? 'Local Notes Vault · Saved on this device (Guest)'
+                  : 'Local Notes Vault · Saved on this device for this account',
+              child: const Icon(LucideIcons.hardDrive, size: 16),
+            )
+          else if (notes.accountId == null)
+            const Tooltip(
+              message: 'Private Notes require a signed-in account.',
+              child: Icon(LucideIcons.cloud, size: 16),
+            )
+          else if (notes.error != null)
+            Tooltip(
+              message: workspaceNotesFailureMessage(
+                notes.error,
+                accountId: notes.accountId,
+                cloudReady: notesCloudReady,
+              ),
+              child: const Icon(LucideIcons.cloud, size: 16),
+            )
+          else if (notes.loading)
+            const Tooltip(
+              message: 'Loading private Notes from cloud.',
+              child: Icon(LucideIcons.cloud, size: 16),
+            )
+          else
+            const Tooltip(
+              message: 'Private Notes are stored in cloud.',
+              child: Icon(LucideIcons.cloud, size: 16),
+            ),
+          UiIconButton(
+            key: const ValueKey('workspace-notes-open-vault'),
+            tooltip: 'Open Notes Vault',
+            onPressed: () => GoRouter.maybeOf(context)?.push('/notes'),
+            icon: LucideIcons.bookOpen,
+            iconSize: 18,
+          ),
+          UiIconButton(
+            key: const ValueKey('workspace-notes-create'),
+            tooltip: 'Create Note',
+            onPressed: () => unawaited(_createBlankNote(context)),
+            icon: LucideIcons.plus,
+            iconSize: 18,
+          ),
+          UiIconButton(
+            key: const ValueKey('workspace-notes-refresh'),
+            tooltip: 'Refresh Notes',
+            onPressed: () =>
+                unawaited(ref.read(workspaceNotesProvider.notifier).load()),
+            icon: LucideIcons.refreshCw,
+            iconSize: 18,
+          ),
+        ],
+      ),
+    ),
+    Expanded(
+      flex: 2,
+      child: notes.loading
+          ? const Center(
+              child: UiProgressIndicator(semanticsLabel: 'Loading Notes'),
+            )
+          : notes.accountId == null
+          ? Center(
+              child: Text(
+                'Sign in to access private Notes.',
+                textAlign: TextAlign.center,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+              ),
+            )
+          : notes.error != null
+          ? Center(
+              child: Padding(
+                padding: const EdgeInsets.all(AppSpacing.md),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(LucideIcons.cloud, size: 20, color: tokens.textMuted),
+                    const SizedBox(height: AppSpacing.xs),
+                    Text(
+                      'Notes could not be loaded',
+                      textAlign: TextAlign.center,
+                      style: Theme.of(
+                        context,
+                      ).textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+                    Text(
+                      workspaceNotesFailureMessage(
+                        notes.error,
+                        accountId: notes.accountId,
+                        cloudReady: notesCloudReady,
+                      ),
+                      textAlign: TextAlign.center,
+                      style: Theme.of(
+                        context,
+                      ).textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+                    ),
+                    const SizedBox(height: AppSpacing.xs),
+                    UiButton(
+                      key: const ValueKey('workspace-notes-retry'),
+                      onPressed: () => unawaited(
+                        ref.read(workspaceNotesProvider.notifier).load(),
+                      ),
+                      variant: UiButtonVariant.ghost,
+                      prefix: const Icon(LucideIcons.refreshCw, size: 16),
+                      child: const Text('Retry Notes'),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : notes.notes.isEmpty
+          ? Center(
+              child: Text(
+                'No Notes yet',
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+              ),
+            )
+          : ListView.builder(
+              itemCount: notes.notes.length,
+              itemBuilder: (context, index) {
+                final note = notes.notes[index];
+                return AppInteractiveRow(
+                  key: ValueKey('workspace-note-${note.id}'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md,
+                    vertical: AppSpacing.xs,
+                  ),
+                  onTap: () => unawaited(
+                    _selectTypedTab(context, OpenDocumentTab.note(note)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(LucideIcons.fileText, size: 18),
+                      const SizedBox(width: AppSpacing.sm),
+                      Expanded(
+                        child: Tooltip(
+                          message: note.title,
+                          child: Text(
+                            note.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+    ),
+  ];
 
   Widget _buildWorkspaceCanvasList(BuildContext context) {
     final projects = ref.watch(homeProjectsProvider);

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
+import 'package:varian/features/notes/data/local_notes_vault_repository.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
 import 'package:varian/data/remote/supabase_service.dart';
 
@@ -203,6 +204,74 @@ void main() {
         .clearIfActive(otherOwner);
     expect(container.read(activeDocumentTabProvider), selected);
     container.read(activeDocumentTabControllerProvider).clearIfActive(selected);
+    expect(container.read(activeDocumentTabProvider), isNull);
+  });
+
+  test(
+    'local-only guest mode opens and persists note tabs under localNotesGuestAccountId',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final container = ProviderContainer(
+        overrides: [
+          supabaseClientProvider.overrideWithValue(null),
+          notesLocalOnlyModeProvider.overrideWithValue(true),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final guestNote = WorkspaceNote(
+        id: 'guest-note-1',
+        ownerUserId: localNotesGuestAccountId,
+        title: 'Guest Note',
+        markdownContent: 'Hello guest',
+        createdAt: DateTime.utc(2026),
+        updatedAt: DateTime.utc(2026),
+      );
+
+      await container
+          .read(activeDocumentTabControllerProvider)
+          .select(OpenDocumentTab.note(guestNote));
+
+      final active = container.read(activeDocumentTabProvider)!;
+      expect(active.documentId, 'guest-note-1');
+      expect(active.ownerAccountId, localNotesGuestAccountId);
+      expect(container.read(openNoteTabsProvider), [active]);
+
+      final restored = OpenNoteTabsNotifier(null, localOnly: true);
+      addTearDown(restored.dispose);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(restored.state.single.documentId, 'guest-note-1');
+      expect(restored.state.single.ownerAccountId, localNotesGuestAccountId);
+    },
+  );
+
+  test('non-local mode still rejects signed-out note tab selection', () async {
+    SharedPreferences.setMockInitialValues({});
+    final container = ProviderContainer(
+      overrides: [
+        supabaseClientProvider.overrideWithValue(null),
+        notesLocalOnlyModeProvider.overrideWithValue(false),
+      ],
+    );
+    addTearDown(container.dispose);
+
+    final note = WorkspaceNote(
+      id: 'private-note-1',
+      ownerUserId: localNotesGuestAccountId,
+      title: 'Private Note',
+      markdownContent: '',
+      createdAt: DateTime.utc(2026),
+      updatedAt: DateTime.utc(2026),
+    );
+
+    await expectLater(
+      () => container
+          .read(activeDocumentTabControllerProvider)
+          .select(OpenDocumentTab.note(note)),
+      throwsA(isA<StateError>()),
+    );
+    expect(container.read(openNoteTabsProvider), isEmpty);
     expect(container.read(activeDocumentTabProvider), isNull);
   });
 }

@@ -3,11 +3,11 @@ import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:go_router/go_router.dart';
@@ -15,6 +15,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:varian/app/workspace_timestamp.dart';
 import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
 import 'package:varian/features/export/data/export_file_saver.dart';
+import 'package:varian/features/notes/data/local_notes_vault_repository.dart';
 import 'package:varian/features/notes/data/workspace_note_repository.dart';
 import 'package:varian/features/notes/data/workspace_note_attachment_repository.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
@@ -483,7 +484,7 @@ void main() {
     notes.pendingOpens['note-1']!.single.complete(note);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    final markdownField = tester.widget<shadcn.TextField>(
+    final markdownField = tester.widget<TextField>(
       find.byKey(const ValueKey('note-markdown-editor')),
     );
     markdownField.controller!.selection = const TextSelection.collapsed(
@@ -524,7 +525,7 @@ void main() {
     notes.pendingOpens['note-1']!.single.complete(note);
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
-    final markdownField = tester.widget<shadcn.TextField>(
+    final markdownField = tester.widget<TextField>(
       find.byKey(const ValueKey('note-markdown-editor')),
     );
 
@@ -709,18 +710,14 @@ void main() {
 
     expect(
       tester
-          .widget<shadcn.TextField>(
-            find.byKey(const ValueKey('note-title-field')),
-          )
+          .widget<TextField>(find.byKey(const ValueKey('note-title-field')))
           .controller!
           .text,
       'Historical title',
     );
     expect(
       tester
-          .widget<shadcn.TextField>(
-            find.byKey(const ValueKey('note-markdown-editor')),
-          )
+          .widget<TextField>(find.byKey(const ValueKey('note-markdown-editor')))
           .controller!
           .text,
       '  # exact\n\n- body  ',
@@ -880,9 +877,7 @@ void main() {
     expect(find.textContaining('Your draft is preserved.'), findsOneWidget);
     expect(
       tester
-          .widget<shadcn.TextField>(
-            find.byKey(const ValueKey('note-markdown-editor')),
-          )
+          .widget<TextField>(find.byKey(const ValueKey('note-markdown-editor')))
           .controller!
           .text,
       'Local draft',
@@ -891,9 +886,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(
       tester
-          .widget<shadcn.TextField>(
-            find.byKey(const ValueKey('note-markdown-editor')),
-          )
+          .widget<TextField>(find.byKey(const ValueKey('note-markdown-editor')))
           .controller!
           .text,
       'Remote body',
@@ -934,7 +927,7 @@ void main() {
       expect(notes.saved[1].revision, 2);
       expect(
         tester
-            .widget<shadcn.TextField>(
+            .widget<TextField>(
               find.byKey(const ValueKey('note-markdown-editor')),
             )
             .controller!
@@ -1035,7 +1028,7 @@ void main() {
     preview.onTapLink?.call('☐', 'varian-task://toggle/2', '');
     await tester.pump();
 
-    final editor = tester.widget<shadcn.TextField>(
+    final editor = tester.widget<TextField>(
       find.byKey(const ValueKey('note-markdown-editor')),
     );
     expect(editor.controller!.text, '- [x] Review the source');
@@ -1073,9 +1066,7 @@ void main() {
     expect(preview.data, contains('Hidden body'));
     expect(
       tester
-          .widget<shadcn.TextField>(
-            find.byKey(const ValueKey('note-markdown-editor')),
-          )
+          .widget<TextField>(find.byKey(const ValueKey('note-markdown-editor')))
           .controller!
           .text,
       markdown,
@@ -1119,9 +1110,7 @@ $x$
     expect(find.text(r'$\invalidcommand$'), findsOneWidget);
     expect(
       tester
-          .widget<shadcn.TextField>(
-            find.byKey(const ValueKey('note-markdown-editor')),
-          )
+          .widget<TextField>(find.byKey(const ValueKey('note-markdown-editor')))
           .controller!
           .text,
       markdown,
@@ -1139,9 +1128,7 @@ $x$
     expect(find.byType(NotesMermaidBlockPreview), findsOneWidget);
     expect(
       tester
-          .widget<shadcn.TextField>(
-            find.byKey(const ValueKey('note-markdown-editor')),
-          )
+          .widget<TextField>(find.byKey(const ValueKey('note-markdown-editor')))
           .controller!
           .text,
       markdown,
@@ -1159,9 +1146,7 @@ $x$
     expect(find.byType(Image), findsNothing);
     expect(
       tester
-          .widget<shadcn.TextField>(
-            find.byKey(const ValueKey('note-markdown-editor')),
-          )
+          .widget<TextField>(find.byKey(const ValueKey('note-markdown-editor')))
           .controller!
           .text,
       markdown,
@@ -1220,9 +1205,7 @@ $x$
     expect(attachments.uploadCalls, 1);
     expect(
       tester
-          .widget<shadcn.TextField>(
-            find.byKey(const ValueKey('note-markdown-editor')),
-          )
+          .widget<TextField>(find.byKey(const ValueKey('note-markdown-editor')))
           .controller!
           .text,
       contains('![[attachment:$attachmentId]]'),
@@ -1235,9 +1218,7 @@ $x$
     expect(attachments.deleteCalls, 1);
     expect(
       tester
-          .widget<shadcn.TextField>(
-            find.byKey(const ValueKey('note-markdown-editor')),
-          )
+          .widget<TextField>(find.byKey(const ValueKey('note-markdown-editor')))
           .controller!
           .text,
       isNot(contains('![[attachment:$attachmentId]]')),
@@ -1255,7 +1236,7 @@ $x$
       find.byKey(const ValueKey('note-markdown-editor')),
       'hello',
     );
-    final field = tester.widget<shadcn.TextField>(
+    final field = tester.widget<TextField>(
       find.byKey(const ValueKey('note-markdown-editor')),
     );
     field.controller!.selection = const TextSelection(
@@ -1299,7 +1280,7 @@ $x$
     await _openEditor(tester, notes);
     await _completeOpen(tester, notes, _note());
     final editor = find.byKey(const ValueKey('note-markdown-editor'));
-    final field = tester.widget<shadcn.TextField>(editor);
+    final field = tester.widget<TextField>(editor);
     await tester.enterText(editor, 'word');
     field.controller!.selection = const TextSelection(
       baseOffset: 0,
@@ -1335,7 +1316,7 @@ $x$
     await _openEditor(tester, notes);
     await _completeOpen(tester, notes, _note());
     final editor = find.byKey(const ValueKey('note-markdown-editor'));
-    final field = tester.widget<shadcn.TextField>(editor);
+    final field = tester.widget<TextField>(editor);
 
     await tester.enterText(editor, 'plain');
     await tester.pump();
@@ -1377,7 +1358,7 @@ $x$
     await _openEditor(tester, notes);
     await _completeOpen(tester, notes, _note());
     final editor = find.byKey(const ValueKey('note-markdown-editor'));
-    final field = tester.widget<shadcn.TextField>(editor);
+    final field = tester.widget<TextField>(editor);
 
     await tester.enterText(editor, 'word');
     field.controller!.selection = const TextSelection(
@@ -1404,6 +1385,13 @@ $x$
     await tester.pump();
     await tester.tap(find.byKey(const ValueKey('markdown-heading-action')));
     await tester.pump();
+    expect(field.controller!.text, '# Title');
+    expect(
+      field.controller!.selection,
+      const TextSelection(baseOffset: 2, extentOffset: 7),
+    );
+    await tester.tap(find.byKey(const ValueKey('markdown-heading-action')));
+    await tester.pump();
     expect(field.controller!.text, '## Title');
     expect(
       field.controller!.selection,
@@ -1421,7 +1409,7 @@ $x$
     await _openEditor(tester, notes);
     await _completeOpen(tester, notes, _note());
     final editor = find.byKey(const ValueKey('note-markdown-editor'));
-    final field = tester.widget<shadcn.TextField>(editor);
+    final field = tester.widget<TextField>(editor);
 
     await tester.enterText(editor, 'word');
     field.controller!.selection = const TextSelection(
@@ -1460,7 +1448,7 @@ $x$
     await _openEditor(tester, notes);
     await _completeOpen(tester, notes, _note());
     final editor = find.byKey(const ValueKey('note-markdown-editor'));
-    final field = tester.widget<shadcn.TextField>(editor);
+    final field = tester.widget<TextField>(editor);
 
     await tester.enterText(editor, '/h1');
     await tester.pump();
@@ -1475,7 +1463,7 @@ $x$
     await _openEditor(tester, notes);
     await _completeOpen(tester, notes, _note());
     final editor = find.byKey(const ValueKey('note-markdown-editor'));
-    final field = tester.widget<shadcn.TextField>(editor);
+    final field = tester.widget<TextField>(editor);
 
     await tester.enterText(editor, 'hello');
     field.controller!.selection = const TextSelection(
@@ -1499,7 +1487,7 @@ $x$
     await _openEditor(tester, notes);
     await _completeOpen(tester, notes, _note(markdown: 'cat scatter cat'));
     final editor = find.byKey(const ValueKey('note-markdown-editor'));
-    final field = tester.widget<shadcn.TextField>(editor);
+    final field = tester.widget<TextField>(editor);
 
     await tester.tap(editor);
     await tester.pump();
@@ -1564,10 +1552,7 @@ $x$
       ),
       findsOneWidget,
     );
-    expect(
-      tester.widget<shadcn.TextField>(editor).controller!.text,
-      'cat and cat',
-    );
+    expect(tester.widget<TextField>(editor).controller!.text, 'cat and cat');
   });
 
   testWidgets('replace keeps the selected match after text edits', (
@@ -1577,7 +1562,7 @@ $x$
     await _openEditor(tester, notes);
     await _completeOpen(tester, notes, _note(markdown: 'cat x cat'));
     final editor = find.byKey(const ValueKey('note-markdown-editor'));
-    final field = tester.widget<shadcn.TextField>(editor);
+    final field = tester.widget<TextField>(editor);
     await tester.tap(editor);
     await tester.pump();
     await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
@@ -1614,7 +1599,7 @@ $x$
       _note(markdown: '# Main\n\nfirst paragraph\n\nsecond block'),
     );
     final editor = find.byKey(const ValueKey('note-markdown-editor'));
-    final field = tester.widget<shadcn.TextField>(editor);
+    final field = tester.widget<TextField>(editor);
     final state = tester.state<NotesEditorState>(find.byType(NotesEditor));
     field.controller!.selection = TextSelection.collapsed(
       offset: field.controller!.text.indexOf('second'),
@@ -1663,10 +1648,7 @@ $x$
     const exactMarkdown =
         '---\\nstatus: active\\n---\\n## Exact **Markdown**\\n'
         '[[Target]]<!--varian-note-id:123e4567-e89b-12d3-a456-426614174000-->\\n';
-    await tester.enterText(
-      find.byType(shadcn.TextField).first,
-      'Bad:?Changed title',
-    );
+    await tester.enterText(find.byType(TextField).first, 'Bad:?Changed title');
     await tester.enterText(
       find.byKey(const ValueKey('note-markdown-editor')),
       exactMarkdown,
@@ -1678,10 +1660,7 @@ $x$
     expect(savedBytes, Uint8List.fromList(utf8.encode(exactMarkdown)));
     expect(notes.saved, isEmpty);
     expect(
-      tester
-          .widget<shadcn.TextField>(find.byType(shadcn.TextField).first)
-          .controller!
-          .text,
+      tester.widget<TextField>(find.byType(TextField).first).controller!.text,
       'Bad:?Changed title',
     );
   });
@@ -1766,9 +1745,7 @@ $x$
 
     expect(
       tester
-          .widget<shadcn.TextField>(
-            find.byKey(const ValueKey('note-markdown-editor')),
-          )
+          .widget<TextField>(find.byKey(const ValueKey('note-markdown-editor')))
           .controller!
           .text,
       '[[Systems thinking]]<!--varian-note-id:$targetId-->',
@@ -1808,7 +1785,7 @@ $x$
     await tester.pump();
 
     expect(notes.createRequests, [('New topic', 'project-1')]);
-    final markdownField = tester.widget<shadcn.TextField>(
+    final markdownField = tester.widget<TextField>(
       find.byKey(const ValueKey('note-markdown-editor')),
     );
     expect(
@@ -1843,7 +1820,7 @@ $x$
     await tester.pumpAndSettle();
 
     expect(
-      tester.widget<shadcn.TextField>(editor).controller!.text,
+      tester.widget<TextField>(editor).controller!.text,
       '[[Different topic',
     );
     expect(tester.takeException(), isNull);
@@ -1933,7 +1910,7 @@ $x$
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.byKey(const ValueKey('note-markdown-editor')), findsOneWidget);
-    final sourceEditor = tester.widget<shadcn.TextField>(
+    final sourceEditor = tester.widget<TextField>(
       find.byKey(const ValueKey('note-markdown-editor')),
     );
     expect(sourceEditor.controller!.selection.extentOffset, 0);
@@ -1990,9 +1967,7 @@ $x$
     expect(find.text('Related note'), findsOneWidget);
     expect(
       tester
-          .widget<shadcn.TextField>(
-            find.byKey(const ValueKey('note-title-field')),
-          )
+          .widget<TextField>(find.byKey(const ValueKey('note-title-field')))
           .controller!
           .text,
       'Renamed note',
@@ -2101,9 +2076,7 @@ $x$
       expect(find.text('private backend detail'), findsNothing);
       expect(
         tester
-            .widget<shadcn.TextField>(
-              find.byKey(const ValueKey('note-title-field')),
-            )
+            .widget<TextField>(find.byKey(const ValueKey('note-title-field')))
             .controller!
             .text,
         'Keep this rename draft',
@@ -2183,18 +2156,14 @@ $x$
 
     expect(
       tester
-          .widget<shadcn.TextField>(
-            find.byKey(const ValueKey('note-title-field')),
-          )
+          .widget<TextField>(find.byKey(const ValueKey('note-title-field')))
           .controller!
           .text,
       'Remote title',
     );
     expect(
       tester
-          .widget<shadcn.TextField>(
-            find.byKey(const ValueKey('note-markdown-editor')),
-          )
+          .widget<TextField>(find.byKey(const ValueKey('note-markdown-editor')))
           .controller!
           .text,
       'remote body',
@@ -2223,4 +2192,195 @@ $x$
     expect(find.text('Secret content'), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'editor fills available vertical height and uses borderless transparent fields',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1280, 800));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final notes = _FakeWorkspaceNotesNotifier('account-a');
+      await _openEditor(tester, notes, wrapInScaffold: true);
+      await _completeOpen(tester, notes, _note(markdown: 'Top line'));
+
+      final titleField = tester.widget<TextField>(
+        find.byKey(const ValueKey('note-title-field')),
+      );
+      final bodyFinder = find.byKey(const ValueKey('note-markdown-editor'));
+      final bodyField = tester.widget<TextField>(bodyFinder);
+
+      expect(titleField.decoration?.border, InputBorder.none);
+      expect(titleField.decoration?.filled, isFalse);
+      expect(bodyField.decoration?.border, InputBorder.none);
+      expect(bodyField.decoration?.filled, isFalse);
+
+      final bodyRect = tester.getRect(bodyFinder);
+      final editorRect = tester.getRect(find.byType(NotesEditor));
+      expect(bodyRect.height, greaterThan(500));
+      expect(bodyRect.bottom, closeTo(editorRect.bottom, 1.0));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'bold button wraps word at collapsed caret without trailing **** and keeps focus',
+    (tester) async {
+      final notes = _FakeWorkspaceNotesNotifier('account-a');
+      await _openEditor(tester, notes);
+      await _completeOpen(tester, notes, _note());
+      final editor = find.byKey(const ValueKey('note-markdown-editor'));
+      final field = tester.widget<TextField>(editor);
+
+      await tester.enterText(editor, '## Notes');
+      field.controller!.selection = const TextSelection.collapsed(offset: 8);
+      await tester.pump();
+
+      await tester.tap(find.byKey(const ValueKey('markdown-bold-action')));
+      await tester.pump();
+      expect(field.controller!.text, '## **Notes**');
+      expect(
+        field.controller!.selection,
+        const TextSelection.collapsed(offset: 10),
+      );
+      expect(field.focusNode?.hasFocus, isTrue);
+
+      await tester.tap(find.byKey(const ValueKey('markdown-bold-action')));
+      await tester.pump();
+      expect(field.controller!.text, '## Notes');
+      expect(
+        field.controller!.selection,
+        const TextSelection.collapsed(offset: 8),
+      );
+      expect(field.focusNode?.hasFocus, isTrue);
+
+      await tester.enterText(editor, '## ');
+      field.controller!.selection = const TextSelection.collapsed(offset: 3);
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('markdown-bold-action')));
+      await tester.pump();
+      expect(field.controller!.text, '## ****');
+      await tester.tap(find.byKey(const ValueKey('markdown-bold-action')));
+      await tester.pump();
+      expect(field.controller!.text, '## ');
+    },
+  );
+
+  testWidgets(
+    'bullet, task, quote actions and Enter list continuation work cleanly',
+    (tester) async {
+      final notes = _FakeWorkspaceNotesNotifier('account-a');
+      await _openEditor(tester, notes);
+      await _completeOpen(tester, notes, _note());
+      final editor = find.byKey(const ValueKey('note-markdown-editor'));
+      final field = tester.widget<TextField>(editor);
+
+      await tester.enterText(editor, 'alpha');
+      field.controller!.selection = const TextSelection.collapsed(offset: 2);
+      await tester.pump();
+
+      await tester.tap(find.byKey(const ValueKey('markdown-bullet-action')));
+      await tester.pump();
+      expect(field.controller!.text, '- alpha');
+      expect(field.focusNode?.hasFocus, isTrue);
+
+      await tester.tap(find.byKey(const ValueKey('markdown-task-action')));
+      await tester.pump();
+      expect(field.controller!.text, '- [ ] alpha');
+
+      await tester.tap(find.byKey(const ValueKey('markdown-quote-action')));
+      await tester.pump();
+      expect(field.controller!.text, '> alpha');
+
+      await tester.tap(find.byKey(const ValueKey('markdown-bullet-action')));
+      await tester.pump();
+      expect(field.controller!.text, '- alpha');
+
+      field.controller!.selection = const TextSelection.collapsed(offset: 7);
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pump();
+      expect(field.controller!.text, '- alpha\n- ');
+    },
+  );
+
+  testWidgets(
+    'local-guest vault opens notes and follows wikilinks without StateError',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final guestSource = _note(
+        id: 'guest-src',
+        owner: localNotesGuestAccountId,
+        title: 'Guest Home',
+        markdown: '[[Guest Target]]<!--varian-note-id:guest-target-->',
+      );
+      final guestTarget = _note(
+        id: 'guest-target',
+        owner: localNotesGuestAccountId,
+        title: 'Guest Target',
+        markdown: 'Target body',
+      );
+      final notes = _FakeWorkspaceNotesNotifier(localNotesGuestAccountId)
+        ..state = WorkspaceNotesState(
+          accountId: localNotesGuestAccountId,
+          notes: [guestSource, guestTarget],
+        );
+
+      final container = ProviderContainer(
+        overrides: [
+          notesLocalOnlyModeProvider.overrideWithValue(true),
+          workspaceNotesProvider.overrideWith((ref) => notes),
+          obsidianWorkspaceProvider.overrideWith(
+            (ref) =>
+                ObsidianWorkspaceController()
+                  ..setViewMode(ObsidianViewMode.reading),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      final router = GoRouter(
+        initialLocation: '/notes/guest-src',
+        routes: [
+          GoRoute(
+            path: '/notes/:id',
+            builder: (context, state) => Scaffold(
+              body: NotesEditor(noteId: state.pathParameters['id']!),
+            ),
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp.router(
+            theme: AppTheme.darkTheme,
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await _completeOpen(tester, notes, guestSource, noteId: 'guest-src');
+      final preview = tester
+          .widgetList<EditableText>(find.byType(EditableText))
+          .where((field) => field.readOnly)
+          .single;
+      final previewRect = tester.getRect(find.byWidget(preview));
+      await tester.tapAt(Offset(previewRect.left + 20, previewRect.top + 12));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(
+        container.read(activeDocumentTabProvider)?.documentId,
+        'guest-target',
+      );
+      expect(
+        container.read(activeDocumentTabProvider)?.ownerAccountId,
+        localNotesGuestAccountId,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

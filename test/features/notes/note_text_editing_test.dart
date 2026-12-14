@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/features/notes/domain/note_text_editing.dart';
 
@@ -25,16 +26,92 @@ void main() {
       expect(result.selection, (start: 0, end: 5));
     });
 
-    test('collapsed caret inserts markers with caret between', () {
-      final result = toggleInlineFormat(
-        'ab',
-        (start: 1, end: 1),
-        prefix: '**',
-        suffix: '**',
-      );
-      expect(result.text, 'a****b');
-      expect(result.selection, (start: 3, end: 3));
-    });
+    test(
+      'collapsed caret inside or touching word wraps and unwraps cleanly',
+      () {
+        final wrappedMid = toggleInlineFormat(
+          'ab',
+          (start: 1, end: 1),
+          prefix: '**',
+          suffix: '**',
+        );
+        expect(wrappedMid.text, '**ab**');
+        expect(wrappedMid.selection, (start: 3, end: 3));
+
+        final unwrappedMid = toggleInlineFormat(
+          wrappedMid.text,
+          wrappedMid.selection,
+          prefix: '**',
+          suffix: '**',
+        );
+        expect(unwrappedMid.text, 'ab');
+        expect(unwrappedMid.selection, (start: 1, end: 1));
+
+        final wrappedEnd = toggleInlineFormat(
+          '## Notes',
+          (start: 8, end: 8),
+          prefix: '**',
+          suffix: '**',
+        );
+        expect(wrappedEnd.text, '## **Notes**');
+        expect(wrappedEnd.selection, (start: 10, end: 10));
+
+        final unwrappedEnd = toggleInlineFormat(
+          wrappedEnd.text,
+          wrappedEnd.selection,
+          prefix: '**',
+          suffix: '**',
+        );
+        expect(unwrappedEnd.text, '## Notes');
+        expect(unwrappedEnd.selection, (start: 8, end: 8));
+      },
+    );
+
+    test(
+      'collapsed caret on empty space inserts markers and second click unwraps',
+      () {
+        final inserted = toggleInlineFormat(
+          'a  b',
+          (start: 2, end: 2),
+          prefix: '**',
+          suffix: '**',
+        );
+        expect(inserted.text, 'a **** b');
+        expect(inserted.selection, (start: 4, end: 4));
+
+        final unwrapped = toggleInlineFormat(
+          inserted.text,
+          inserted.selection,
+          prefix: '**',
+          suffix: '**',
+        );
+        expect(unwrapped.text, 'a  b');
+        expect(unwrapped.selection, (start: 2, end: 2));
+      },
+    );
+
+    test(
+      'italic inside bold word adds third asterisk without stripping bold',
+      () {
+        final boldItalic = toggleInlineFormat(
+          '**Notes**',
+          (start: 4, end: 4),
+          prefix: '*',
+          suffix: '*',
+        );
+        expect(boldItalic.text, '***Notes***');
+        expect(boldItalic.selection, (start: 5, end: 5));
+
+        final backToBold = toggleInlineFormat(
+          boldItalic.text,
+          boldItalic.selection,
+          prefix: '*',
+          suffix: '*',
+        );
+        expect(backToBold.text, '**Notes**');
+        expect(backToBold.selection, (start: 4, end: 4));
+      },
+    );
 
     test('one-sided markers wrap instead of corrupting', () {
       final result = toggleInlineFormat(
@@ -351,6 +428,176 @@ void main() {
       expect(
         ensured?.text,
         'First block ^shared-id\n\nSecond block ^shared-id-1',
+      );
+    });
+  });
+
+  group('toggleLinePrefix', () {
+    test('prepends prefix at column 0 even when caret is mid-line', () {
+      final added = toggleLinePrefix(
+        const TextEditingValue(
+          text: 'Notes here',
+          selection: TextSelection.collapsed(offset: 5),
+        ),
+        '## ',
+        stripPrefixes: const ['# ', '## ', '### '],
+      );
+      expect(added.text, '## Notes here');
+      expect(added.selection, const TextSelection.collapsed(offset: 8));
+
+      final removed = toggleLinePrefix(
+        added,
+        '## ',
+        stripPrefixes: const ['# ', '## ', '### '],
+      );
+      expect(removed.text, 'Notes here');
+      expect(removed.selection, const TextSelection.collapsed(offset: 5));
+    });
+
+    test('switches conflicting prefix and toggles multi-line selection', () {
+      final switched = toggleLinePrefix(
+        const TextEditingValue(
+          text: '# Alpha\nBeta',
+          selection: TextSelection(baseOffset: 2, extentOffset: 10),
+        ),
+        '- [ ] ',
+        stripPrefixes: const ['# ', '## ', '### ', '- ', '- [ ] '],
+      );
+      expect(switched.text, '- [ ] Alpha\n- [ ] Beta');
+      expect(
+        switched.selection,
+        const TextSelection(baseOffset: 6, extentOffset: 20),
+      );
+
+      final toggledOff = toggleLinePrefix(
+        switched,
+        '- [ ] ',
+        stripPrefixes: const ['# ', '## ', '### ', '- ', '- [ ] '],
+      );
+      expect(toggledOff.text, 'Alpha\nBeta');
+      expect(
+        toggledOff.selection,
+        const TextSelection(baseOffset: 0, extentOffset: 8),
+      );
+    });
+  });
+
+  group('cycleHeadingLevel', () {
+    test('cycles none -> # -> ## -> ### -> none with mid-line caret', () {
+      var value = const TextEditingValue(
+        text: 'Section title',
+        selection: TextSelection.collapsed(offset: 7),
+      );
+      value = cycleHeadingLevel(value);
+      expect(value.text, '# Section title');
+      expect(value.selection, const TextSelection.collapsed(offset: 9));
+
+      value = cycleHeadingLevel(value);
+      expect(value.text, '## Section title');
+      expect(value.selection, const TextSelection.collapsed(offset: 10));
+
+      value = cycleHeadingLevel(value);
+      expect(value.text, '### Section title');
+      expect(value.selection, const TextSelection.collapsed(offset: 11));
+
+      value = cycleHeadingLevel(value);
+      expect(value.text, 'Section title');
+      expect(value.selection, const TextSelection.collapsed(offset: 7));
+    });
+
+    test('cycles multi-line selection and respects trailing newline', () {
+      final value = cycleHeadingLevel(
+        const TextEditingValue(
+          text: 'Line one\nLine two',
+          selection: TextSelection(baseOffset: 0, extentOffset: 9),
+        ),
+      );
+      expect(value.text, '# Line one\nLine two');
+    });
+  });
+
+  group('continueMarkdownListOnEnter', () {
+    test('continues bullet, star, and task items', () {
+      final bullet = continueMarkdownListOnEnter(
+        const TextEditingValue(
+          text: '- first item',
+          selection: TextSelection.collapsed(offset: 12),
+        ),
+      );
+      expect(bullet?.text, '- first item\n- ');
+      expect(bullet?.selection, const TextSelection.collapsed(offset: 15));
+
+      final star = continueMarkdownListOnEnter(
+        const TextEditingValue(
+          text: '  * nested',
+          selection: TextSelection.collapsed(offset: 10),
+        ),
+      );
+      expect(star?.text, '  * nested\n  * ');
+      expect(star?.selection, const TextSelection.collapsed(offset: 15));
+
+      final task = continueMarkdownListOnEnter(
+        const TextEditingValue(
+          text: '- [x] done task',
+          selection: TextSelection.collapsed(offset: 15),
+        ),
+      );
+      expect(task?.text, '- [x] done task\n- [ ] ');
+      expect(task?.selection, const TextSelection.collapsed(offset: 22));
+    });
+
+    test('increments numbered list items', () {
+      final numbered = continueMarkdownListOnEnter(
+        const TextEditingValue(
+          text: '1. first',
+          selection: TextSelection.collapsed(offset: 8),
+        ),
+      );
+      expect(numbered?.text, '1. first\n2. ');
+      expect(numbered?.selection, const TextSelection.collapsed(offset: 12));
+    });
+
+    test('clears empty list prefix instead of continuing', () {
+      final clearedBullet = continueMarkdownListOnEnter(
+        const TextEditingValue(
+          text: '- first\n- ',
+          selection: TextSelection.collapsed(offset: 10),
+        ),
+      );
+      expect(clearedBullet?.text, '- first\n');
+      expect(
+        clearedBullet?.selection,
+        const TextSelection.collapsed(offset: 8),
+      );
+
+      final clearedTask = continueMarkdownListOnEnter(
+        const TextEditingValue(
+          text: '- [ ] ',
+          selection: TextSelection.collapsed(offset: 6),
+        ),
+      );
+      expect(clearedTask?.text, '');
+      expect(clearedTask?.selection, const TextSelection.collapsed(offset: 0));
+    });
+
+    test('returns null on plain lines and inside fenced code', () {
+      expect(
+        continueMarkdownListOnEnter(
+          const TextEditingValue(
+            text: 'Plain paragraph',
+            selection: TextSelection.collapsed(offset: 15),
+          ),
+        ),
+        isNull,
+      );
+      expect(
+        continueMarkdownListOnEnter(
+          const TextEditingValue(
+            text: '```md\n- item',
+            selection: TextSelection.collapsed(offset: 12),
+          ),
+        ),
+        isNull,
       );
     });
   });
