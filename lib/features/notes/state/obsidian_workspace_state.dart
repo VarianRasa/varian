@@ -6,7 +6,7 @@ enum ObsidianLeftTab { files, search, bookmarks }
 
 enum ObsidianRightTab { backlinks, outgoing, outline, tags }
 
-enum ObsidianViewMode { editing, reading, split }
+enum ObsidianViewMode { editing, livePreview, reading, split }
 
 class ObsidianWorkspaceTab {
   const ObsidianWorkspaceTab({required this.id, this.noteId});
@@ -153,6 +153,7 @@ class ObsidianWorkspaceController
   bool _leftSidebarExplicit = false;
   bool _rightSidebarExplicit = false;
   bool _hasAppliedInitialSidebarDefaults = false;
+  ObsidianViewMode _lastEditViewMode = ObsidianViewMode.editing;
   int _tabSequence = 0;
 
   String _nextTabId() => 'tab-${++_tabSequence}';
@@ -469,6 +470,10 @@ class ObsidianWorkspaceController
   }
 
   void setViewMode(ObsidianViewMode mode) {
+    if (mode == ObsidianViewMode.editing ||
+        mode == ObsidianViewMode.livePreview) {
+      _lastEditViewMode = mode;
+    }
     if (state.viewMode == mode) return;
     _viewModeExplicit = true;
     state = state.copyWith(viewMode: mode);
@@ -476,8 +481,12 @@ class ObsidianWorkspaceController
 
   void toggleReadingMode() {
     _viewModeExplicit = true;
+    if (state.viewMode == ObsidianViewMode.editing ||
+        state.viewMode == ObsidianViewMode.livePreview) {
+      _lastEditViewMode = state.viewMode;
+    }
     final next = state.viewMode == ObsidianViewMode.reading
-        ? ObsidianViewMode.editing
+        ? _lastEditViewMode
         : ObsidianViewMode.reading;
     state = state.copyWith(viewMode: next);
   }
@@ -512,10 +521,14 @@ class ObsidianWorkspaceController
     _leftSidebarExplicit = false;
     _rightSidebarExplicit = false;
     _hasAppliedInitialSidebarDefaults = true;
+    final initialMode = _obsidianViewModeFromNotes(_defaults.defaultViewMode);
+    _lastEditViewMode = initialMode == ObsidianViewMode.reading
+        ? ObsidianViewMode.editing
+        : initialMode;
     state = ObsidianWorkspaceState(
       leftSidebarOpen: _defaults.startWithLeftSidebarOpen,
       rightSidebarOpen: _defaults.startWithRightSidebarOpen,
-      viewMode: _obsidianViewModeFromNotes(_defaults.defaultViewMode),
+      viewMode: initialMode,
       sortAlphabetical: _defaults.sortAlphabeticalByDefault,
     );
   }

@@ -112,4 +112,55 @@ void main() {
     expect(changed, isFalse);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('renames a property key without colliding with existing keys', (
+    tester,
+  ) async {
+    const source = '---\nstatus: Draft\nowner: Alice\n---\nBody';
+    var updated = source;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.darkTheme,
+        home: Scaffold(
+          body: SizedBox(
+            width: 520,
+            height: 560,
+            child: NotesPropertiesPanel(
+              markdown: source,
+              onMarkdownChanged: (value) => updated = value,
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('notes-property-edit-status')));
+    await tester.pumpAndSettle();
+
+    // Collision check rejects renaming onto an existing key.
+    await tester.enterText(
+      find.byKey(const ValueKey('note-property-key-input')),
+      'owner',
+    );
+    await tester.tap(find.byKey(const ValueKey('note-property-save')));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('A property with this name already exists.'),
+      findsOneWidget,
+    );
+
+    // Valid rename commits and removes old key.
+    await tester.enterText(
+      find.byKey(const ValueKey('note-property-key-input')),
+      'stage',
+    );
+    await tester.tap(find.byKey(const ValueKey('note-property-save')));
+    await tester.pumpAndSettle();
+
+    final yaml = parseNoteMarkdownMetadata(updated).yaml as Map;
+    expect(yaml.containsKey('status'), isFalse);
+    expect(yaml['stage'], 'Draft');
+    expect(yaml['owner'], 'Alice');
+    expect(tester.takeException(), isNull);
+  });
 }

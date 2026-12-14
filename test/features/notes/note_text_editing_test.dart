@@ -601,4 +601,55 @@ void main() {
       );
     });
   });
+
+  group('indentMarkdownLines, table, tags & wikilinks', () {
+    test('indents and outdents selected lines cleanly', () {
+      const initial = TextEditingValue(
+        text: '- item one\n- item two',
+        selection: TextSelection(baseOffset: 2, extentOffset: 15),
+      );
+      final indented = indentMarkdownLines(initial, outdent: false);
+      expect(indented.text, '  - item one\n  - item two');
+      final outdented = indentMarkdownLines(indented, outdent: true);
+      expect(outdented.text, '- item one\n- item two');
+    });
+
+    test('applySlashCommand strips numbered list prefixes when converting', () {
+      final result = applySlashCommand('1. /task', (
+        start: 3,
+        end: 8,
+        query: 'task',
+      ), NoteSlashCommand.taskList);
+      expect(result.text, '- [ ] ');
+    });
+
+    test('buildMarkdownTableSkeleton formats GFM tables cleanly', () {
+      expect(
+        buildMarkdownTableSkeleton(rows: 3, cols: 2),
+        '| Column 1 | Column 2 |\n| --- | --- |\n|   |   |\n|   |   |',
+      );
+    });
+
+    test('detectTagQuery triggers on whitespace/line-start # outside code', () {
+      expect(detectTagQuery('#des', 4)?.query, 'des');
+      expect(detectTagQuery('text #pro', 9)?.query, 'pro');
+      expect(detectTagQuery('## heading', 2), isNull);
+      expect(detectTagQuery('foo#bar', 7), isNull);
+      expect(detectTagQuery('`#code`', 6), isNull);
+    });
+
+    test('WikiSuggestionQuery parses heading, block, and alias syntax', () {
+      final parsed = WikiSuggestionQuery.parse('Systems#Overview|Sys');
+      expect(parsed.noteQuery, 'Systems');
+      expect(parsed.anchorQuery, 'Overview');
+      expect(parsed.aliasText, 'Sys');
+      expect(parsed.hasAnchorSeparator, isTrue);
+      expect(parsed.isBlockAnchor, isFalse);
+
+      final blockParsed = WikiSuggestionQuery.parse('#^b1');
+      expect(blockParsed.noteQuery, '');
+      expect(blockParsed.anchorQuery, 'b1');
+      expect(blockParsed.isBlockAnchor, isTrue);
+    });
+  });
 }

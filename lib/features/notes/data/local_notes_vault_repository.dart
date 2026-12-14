@@ -326,6 +326,65 @@ class LocalNotesVaultRepository implements WorkspaceNoteRepository {
   });
 
   @override
+  Future<void> deletePermanently(
+    WorkspaceNote note, {
+    required String expectedAccountId,
+  }) => _synchronized(() async {
+    final accountId = _requireAccount(expectedAccountId);
+    if (note.deletedAt == null) {
+      throw StateError('Only notes in Trash can be deleted permanently.');
+    }
+    if (note.projectId == null && note.ownerUserId != accountId) {
+      throw StateError(
+        'A private note can only be permanently deleted by its owner.',
+      );
+    }
+    final vault = await _readVault(accountId);
+    final index = vault.notes.indexWhere(
+      (item) => item.id == note.id && item.deletedAt != null,
+    );
+    if (index < 0) throw StateError('The note is unavailable.');
+    final existing = vault.notes[index];
+    if (existing.projectId == null && existing.ownerUserId != accountId) {
+      throw StateError(
+        'A private note can only be permanently deleted by its owner.',
+      );
+    }
+    vault.notes.removeAt(index);
+    vault.versions.remove(note.id);
+    vault.pinnedNoteIds.remove(note.id);
+    vault.bookmarks.removeWhere((bookmark) => bookmark.noteId == note.id);
+    await _writeVault(accountId, vault);
+  });
+
+  @override
+  Future<int> emptyTrash({required String expectedAccountId}) =>
+      _synchronized(() async {
+        final accountId = _requireAccount(expectedAccountId);
+        final vault = await _readVault(accountId);
+        final removableIds = <String>{};
+        for (final item in vault.notes) {
+          if (item.deletedAt == null) continue;
+          if (item.projectId == null && item.ownerUserId != accountId) {
+            continue;
+          }
+          removableIds.add(item.id);
+        }
+        if (removableIds.isEmpty) return 0;
+        vault.notes.removeWhere((item) => removableIds.contains(item.id));
+        for (final id in removableIds) {
+          vault.versions.remove(id);
+          vault.pinnedNoteIds.remove(id);
+        }
+        vault.bookmarks.removeWhere(
+          (bookmark) =>
+              bookmark.noteId != null && removableIds.contains(bookmark.noteId),
+        );
+        await _writeVault(accountId, vault);
+        return removableIds.length;
+      });
+
+  @override
   Future<WorkspaceNote> create({
     required String title,
     String markdownContent = '',
@@ -1077,6 +1136,20 @@ class LocalNotesVaultRepository implements WorkspaceNoteRepository {
   }) async {
     _requireAccount(expectedAccountId);
   }
+
+  @override
+  Future<List<WorkspaceNote>> listBodiesByIds(
+    List<String> noteIds, {
+    String? expectedAccountId,
+  }) => _synchronized(() async {
+    final accountId = _requireAccount(expectedAccountId);
+    final ids = noteIds.toSet();
+    if (ids.isEmpty) return const [];
+    final vault = await _readVault(accountId);
+    return vault.notes
+        .where((note) => note.deletedAt == null && ids.contains(note.id))
+        .toList(growable: false);
+  });
 }
 
 class _LocalVaultData {

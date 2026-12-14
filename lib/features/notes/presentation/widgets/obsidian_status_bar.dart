@@ -58,11 +58,13 @@ class ObsidianStatusBar extends StatelessWidget {
         : countStats(activeMarkdown);
     final modeLabel = switch (viewMode) {
       ObsidianViewMode.editing => 'Editing',
+      ObsidianViewMode.livePreview => 'Live Preview',
       ObsidianViewMode.reading => 'Reading',
       ObsidianViewMode.split => 'Split',
     };
     final modeIcon = switch (viewMode) {
       ObsidianViewMode.reading => shadcn.LucideIcons.bookOpen,
+      ObsidianViewMode.livePreview => shadcn.LucideIcons.sparkles,
       ObsidianViewMode.split => shadcn.LucideIcons.columns2,
       ObsidianViewMode.editing => shadcn.LucideIcons.pencil,
     };
@@ -149,8 +151,14 @@ class ObsidianStatusBar extends StatelessWidget {
                   ),
                   items: [
                     UiMenuAction(
+                      value: ObsidianViewMode.livePreview,
+                      label: 'Live Preview',
+                      icon: shadcn.LucideIcons.sparkles,
+                      selected: viewMode == ObsidianViewMode.livePreview,
+                    ),
+                    UiMenuAction(
                       value: ObsidianViewMode.editing,
-                      label: 'Editing (Single pane)',
+                      label: 'Source (Editing)',
                       icon: shadcn.LucideIcons.pencil,
                       selected: viewMode == ObsidianViewMode.editing,
                     ),

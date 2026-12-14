@@ -9,6 +9,7 @@ final _blockquoteLine = RegExp(r'^ {0,3}>');
 String renderWorkspaceCallouts(
   String markdown, {
   Map<int, bool> collapsedCallouts = const {},
+  int baseOffset = 0,
 }) {
   final lines = markdown.split('\n');
   final lineOffsets = <int>[];
@@ -40,13 +41,14 @@ String renderWorkspaceCallouts(
       continue;
     }
 
-    final collapsed = collapsedCallouts[lineOffset] ?? match.group(3) == '-';
+    final docOffset = baseOffset + lineOffset;
+    final collapsed = collapsedCallouts[docOffset] ?? match.group(3) == '-';
     final type = match.group(2)!.toUpperCase();
     final label = '$type ${collapsed ? '▸' : '▾'}';
     final title = match.group(4)?.trim();
     final carriageReturn = rawLine.endsWith('\r') ? '\r' : '';
     renderedLines.add(
-      '${match.group(1)}[$label](varian-callout://toggle/$lineOffset/${collapsed ? 1 : 0})'
+      '${match.group(1)}[$label](varian-callout://toggle/$docOffset/${collapsed ? 1 : 0})'
       '${title == null || title.isEmpty ? '' : ' $title'}$carriageReturn',
     );
 

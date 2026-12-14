@@ -85,6 +85,44 @@ String removeNoteMarkdownProperty(String markdown, {required String key}) {
   }
 }
 
+/// Renames [oldKey] to [newKey] and updates its typed [value] without
+/// colliding with existing top-level properties.
+String renameNoteMarkdownProperty(
+  String markdown, {
+  required String oldKey,
+  required String newKey,
+  required NotePropertyType type,
+  required Object value,
+}) {
+  _validateKey(oldKey);
+  _validateKey(newKey);
+  if (oldKey == newKey) {
+    return setNoteMarkdownProperty(
+      markdown,
+      key: newKey,
+      type: type,
+      value: value,
+    );
+  }
+  final metadata = parseNoteMarkdownMetadata(markdown);
+  if (metadata.parseError != null) {
+    throw const FormatException(
+      'Fix invalid YAML frontmatter before editing Properties.',
+    );
+  }
+  final root = metadata.yaml is Map ? metadata.yaml as Map : const {};
+  if (root.containsKey(newKey)) {
+    throw ArgumentError('A property named "$newKey" already exists.');
+  }
+  final removed = removeNoteMarkdownProperty(markdown, key: oldKey);
+  return setNoteMarkdownProperty(
+    removed,
+    key: newKey,
+    type: type,
+    value: value,
+  );
+}
+
 Object _yamlValue(NotePropertyType type, Object value) {
   switch (type) {
     case NotePropertyType.text:

@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:varian/features/notes/data/workspace_note_repository.dart';
+import 'package:varian/features/notes/domain/workspace_note_project_scope.dart';
 import 'package:varian/features/notes/domain/workspace_note_template.dart';
 import 'package:varian/features/notes/presentation/notes_templates_screen.dart';
 import 'package:varian/features/notes/state/workspace_notes_provider.dart';
@@ -23,7 +24,13 @@ class _FakeTemplateRepository extends WorkspaceNoteRepository {
 
   final templates = <WorkspaceNoteTemplate>[];
   final requestedScopes = <String?>[];
+  List<WorkspaceNoteProjectScope> projectScopes = const [];
   int _nextId = 0;
+
+  @override
+  Future<List<WorkspaceNoteProjectScope>> listEditableNoteProjectScopes({
+    String? expectedAccountId,
+  }) async => projectScopes;
 
   @override
   Future<List<WorkspaceNoteTemplate>> listTemplates({
@@ -184,4 +191,39 @@ void main() {
     expect(find.text('Shared agenda'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'allows choosing shared project scope without initial projectId and previews multi-line templates',
+    (tester) async {
+      final repository = _FakeTemplateRepository(_templateTestClient)
+        ..projectScopes = const [
+          WorkspaceNoteProjectScope(id: 'proj-alpha', name: 'Alpha Project'),
+        ];
+      final now = DateTime.utc(2026, 10, 21);
+      repository.templates.add(
+        WorkspaceNoteTemplate(
+          id: 't-multi',
+          ownerUserId: 'owner-a',
+          projectId: 'proj-alpha',
+          title: 'Sprint Review',
+          markdownContent: '---\ntags: [sprint]\n---\n# Goals\n- Ship v1',
+          createdAt: now,
+          updatedAt: now,
+        ),
+      );
+      await tester.pumpWidget(_screen(repository));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('template-scope-null')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Shared project (Alpha Project)').last);
+      await tester.pumpAndSettle();
+
+      expect(repository.requestedScopes, [null, 'proj-alpha']);
+      expect(find.text('Sprint Review'), findsOneWidget);
+      expect(find.textContaining('tags: [sprint]'), findsOneWidget);
+      expect(find.textContaining('# Goals'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

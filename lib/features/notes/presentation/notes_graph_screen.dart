@@ -13,7 +13,9 @@ import 'package:varian/features/notes/domain/workspace_notes_index.dart';
 import 'package:varian/features/notes/state/workspace_notes_provider.dart';
 
 class NotesGraphScreen extends ConsumerStatefulWidget {
-  const NotesGraphScreen({super.key});
+  const NotesGraphScreen({this.initialFocusNoteId, super.key});
+
+  final String? initialFocusNoteId;
 
   @override
   ConsumerState<NotesGraphScreen> createState() => _NotesGraphScreenState();
@@ -21,8 +23,17 @@ class NotesGraphScreen extends ConsumerStatefulWidget {
 
 class _NotesGraphScreenState extends ConsumerState<NotesGraphScreen> {
   bool includeUnlinked = true;
-  String? focusId;
+  late String? focusId = widget.initialFocusNoteId;
   String? tag;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      ref.read(workspaceNotesProvider.notifier).hydrateAllNoteBodies();
+    });
+  }
 
   Future<void> _openNote(String noteId) async {
     final state = ref.read(workspaceNotesProvider);

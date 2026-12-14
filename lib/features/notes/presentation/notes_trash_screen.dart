@@ -6,6 +6,7 @@ import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/app/workspace_timestamp.dart';
+import 'package:varian/features/notes/domain/workspace_note.dart';
 import 'package:varian/features/notes/state/workspace_notes_provider.dart';
 
 class NotesTrashScreen extends ConsumerStatefulWidget {
@@ -17,6 +18,74 @@ class NotesTrashScreen extends ConsumerStatefulWidget {
 
 class _NotesTrashScreenState extends ConsumerState<NotesTrashScreen> {
   String? _loadedAccount;
+
+  Future<void> _confirmDeletePermanently(
+    WorkspaceNote note,
+    String accountId,
+  ) async {
+    if (note.projectId == null && note.ownerUserId != accountId) return;
+    final confirmed = await showUiConfirmationDialog(
+      context: context,
+      title: 'Delete permanently?',
+      message:
+          'Permanently delete “${note.title}”? This note cannot be recovered.',
+      confirmLabel: 'Delete permanently',
+      icon: shadcn.LucideIcons.trash2,
+      destructive: true,
+    );
+    if (confirmed != true ||
+        !mounted ||
+        ref.read(workspaceNotesProvider).accountId != accountId) {
+      return;
+    }
+    final deleted = await ref
+        .read(workspaceNotesProvider.notifier)
+        .permanentlyDeleteNote(note);
+    if (!mounted || ref.read(workspaceNotesProvider).accountId != accountId) {
+      return;
+    }
+    if (!deleted) {
+      showUiToast(
+        context,
+        'Could not permanently delete this note. Try again.',
+        variant: UiToastVariant.error,
+      );
+    }
+  }
+
+  Future<void> _confirmEmptyTrash(
+    List<WorkspaceNote> trashNotes,
+    String accountId,
+  ) async {
+    if (trashNotes.isEmpty) return;
+    final confirmed = await showUiConfirmationDialog(
+      context: context,
+      title: 'Empty Trash?',
+      message:
+          'Permanently delete all ${trashNotes.length} ${trashNotes.length == 1 ? 'note' : 'notes'} in Trash? This cannot be undone.',
+      confirmLabel: 'Empty Trash',
+      icon: shadcn.LucideIcons.trash2,
+      destructive: true,
+    );
+    if (confirmed != true ||
+        !mounted ||
+        ref.read(workspaceNotesProvider).accountId != accountId) {
+      return;
+    }
+    final emptied = await ref
+        .read(workspaceNotesProvider.notifier)
+        .emptyTrash();
+    if (!mounted || ref.read(workspaceNotesProvider).accountId != accountId) {
+      return;
+    }
+    if (!emptied) {
+      showUiToast(
+        context,
+        'Could not empty Trash. Check access and retry.',
+        variant: UiToastVariant.error,
+      );
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -47,6 +116,16 @@ class _NotesTrashScreenState extends ConsumerState<NotesTrashScreen> {
         icon: shadcn.LucideIcons.chevronLeft,
       ),
       actions: [
+        if (state.trashNotes.isNotEmpty && accountId != null)
+          UiButton(
+            key: const ValueKey('notes-trash-empty-action'),
+            variant: UiButtonVariant.destructive,
+            size: UiButtonSize.sm,
+            onPressed: state.trashLoading
+                ? null
+                : () => _confirmEmptyTrash(state.trashNotes, accountId),
+            child: const Text('Empty Trash'),
+          ),
         UiButton(
           variant: UiButtonVariant.ghost,
           size: UiButtonSize.sm,
@@ -90,6 +169,10 @@ class _NotesTrashScreenState extends ConsumerState<NotesTrashScreen> {
                   itemBuilder: (context, index) {
                     final note = state.trashNotes[index];
                     final tokens = context.appTokens;
+                    final canModify =
+                        accountId != null &&
+                        (note.projectId != null ||
+                            note.ownerUserId == accountId);
                     return AppHoverListItem(
                       itemId: note.id,
                       child: AppInteractiveRow(
@@ -129,27 +212,46 @@ class _NotesTrashScreenState extends ConsumerState<NotesTrashScreen> {
                               key: ValueKey('restore-note-${note.id}'),
                               variant: UiButtonVariant.outline,
                               size: UiButtonSize.sm,
-                              onPressed: () async {
-                                final accountId = state.accountId;
-                                if (accountId == null ||
-                                    note.ownerUserId != accountId) {
-                                  return;
-                                }
-                                final restored = await ref
-                                    .read(workspaceNotesProvider.notifier)
-                                    .restoreNote(note);
-                                if (!mounted ||
-                                    !restored ||
-                                    ref
-                                            .read(workspaceNotesProvider)
-                                            .accountId !=
-                                        accountId) {
-                                  return;
-                                }
-                                if (!context.mounted) return;
-                                context.go('/notes');
-                              },
+                              onPressed: !canModify
+                                  ? null
+                                  : () async {
+                                      if (note.projectId == null &&
+                                          note.ownerUserId != accountId) {
+                                        return;
+                                      }
+                                      final restored = await ref
+                                          .read(workspaceNotesProvider.notifier)
+                                          .restoreNote(note);
+                                      if (!mounted ||
+                                          !restored ||
+                                          ref
+                                                  .read(workspaceNotesProvider)
+                                                  .accountId !=
+                                              accountId) {
+                                        return;
+                                      }
+                                      if (!context.mounted) return;
+                                      context.go('/notes');
+                                    },
                               child: const Text('Restore'),
+                            ),
+                            const SizedBox(width: AppSpacing.xs),
+                            UiButton(
+                              key: ValueKey(
+                                'delete-permanently-note-${note.id}',
+                              ),
+                              variant: UiButtonVariant.ghost,
+                              size: UiButtonSize.sm,
+                              onPressed: !canModify
+                                  ? null
+                                  : () => _confirmDeletePermanently(
+                                      note,
+                                      accountId,
+                                    ),
+                              child: Text(
+                                'Delete permanently',
+                                style: TextStyle(color: tokens.danger),
+                              ),
                             ),
                           ],
                         ),

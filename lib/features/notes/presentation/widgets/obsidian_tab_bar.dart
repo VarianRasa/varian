@@ -351,8 +351,14 @@ class ObsidianPaneSubheader extends StatelessWidget {
             icon: shadcn.LucideIcons.columns2,
             items: [
               UiMenuAction(
+                value: ObsidianViewMode.livePreview,
+                label: 'Live Preview',
+                icon: shadcn.LucideIcons.sparkles,
+                enabled: viewMode != ObsidianViewMode.livePreview,
+              ),
+              UiMenuAction(
                 value: ObsidianViewMode.editing,
-                label: 'Editing (Single pane)',
+                label: 'Source (Editing)',
                 icon: shadcn.LucideIcons.pencil,
                 enabled: viewMode != ObsidianViewMode.editing,
               ),

@@ -79,6 +79,24 @@ class _GoToTabIntent extends Intent {
   final int index;
 }
 
+class _ToggleReadingModeIntent extends Intent {
+  const _ToggleReadingModeIntent();
+}
+
+class _VaultSearchIntent extends Intent {
+  const _VaultSearchIntent();
+}
+
+class _OpenGraphIntent extends Intent {
+  const _OpenGraphIntent();
+}
+
+class _HistoryStepIntent extends Intent {
+  const _HistoryStepIntent(this.delta);
+
+  final int delta;
+}
+
 class NotesWorkspaceScreen extends ConsumerStatefulWidget {
   const NotesWorkspaceScreen({
     this.selectedNoteId,
@@ -176,6 +194,9 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
     }
     notifier.setLeftTab(tab);
     if (tab == ObsidianLeftTab.search) {
+      unawaited(
+        ref.read(workspaceNotesProvider.notifier).hydrateAllNoteBodies(),
+      );
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _searchFocusNode.requestFocus();
       });
@@ -811,21 +832,73 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
     }
   }
 
+  void _openGraphView([String? focusNoteId]) {
+    unawaited(ref.read(workspaceNotesProvider.notifier).hydrateAllNoteBodies());
+    final route = focusNoteId == null || focusNoteId.isEmpty
+        ? '/notes/graph'
+        : Uri(
+            path: '/notes/graph',
+            queryParameters: {'focus': focusNoteId},
+          ).toString();
+    context.go(route);
+  }
+
   Future<void> _exportNotes(
     List<WorkspaceNote> notes,
     List<WorkspaceNoteFolder> folders,
   ) async {
     if (notes.isEmpty) return;
     try {
-      final bytes = NotesExportService().exportZip(notes, folders);
-      final outcome = await ExportFileSaver().save(
-        fileName: 'notes-export.zip',
-        bytes: bytes,
-        mimeType: 'application/zip',
-        dialogTitle: 'Export notes',
+      await ref.read(workspaceNotesProvider.notifier).hydrateAllNoteBodies();
+      if (!mounted) return;
+      final hydratedById = {
+        for (final note in ref.read(workspaceNotesProvider).notes)
+          note.id: note,
+      };
+      final exportSource = [
+        for (final note in notes) hydratedById[note.id] ?? note,
+      ];
+      final batches = NotesExportService().exportZipBatches(
+        exportSource,
+        folders,
       );
-      if (!mounted || outcome == ExportSaveOutcome.saved) return;
-      showUiToast(context, 'Note export was canceled.');
+      final saver = ExportFileSaver();
+      if (batches.length == 1) {
+        final outcome = await saver.save(
+          fileName: 'notes-export.zip',
+          bytes: batches.single,
+          mimeType: 'application/zip',
+          dialogTitle: 'Export notes',
+        );
+        if (!mounted || outcome == ExportSaveOutcome.saved) return;
+        showUiToast(context, 'Note export was canceled.');
+        return;
+      }
+      var savedParts = 0;
+      for (var i = 0; i < batches.length; i++) {
+        final outcome = await saver.save(
+          fileName: 'notes-export-part-${i + 1}-of-${batches.length}.zip',
+          bytes: batches[i],
+          mimeType: 'application/zip',
+          dialogTitle: 'Export notes (${i + 1}/${batches.length})',
+        );
+        if (!mounted) return;
+        if (outcome != ExportSaveOutcome.saved) {
+          showUiToast(
+            context,
+            savedParts == 0
+                ? 'Note export was canceled.'
+                : 'Exported $savedParts of ${batches.length} ZIP parts before canceling.',
+          );
+          return;
+        }
+        savedParts++;
+      }
+      showUiToast(
+        context,
+        'Exported ${exportSource.length} notes across ${batches.length} ZIP archives.',
+        variant: UiToastVariant.success,
+      );
     } catch (_) {
       if (!mounted) return;
       showUiToast(
@@ -1009,6 +1082,14 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
               .setViewMode(ObsidianViewMode.split),
         ),
         ObsidianPaletteCommand(
+          id: 'view-live-preview',
+          label: 'Switch to Live Preview',
+          icon: shadcn.LucideIcons.sparkles,
+          onExecute: () => ref
+              .read(obsidianWorkspaceProvider.notifier)
+              .setViewMode(ObsidianViewMode.livePreview),
+        ),
+        ObsidianPaletteCommand(
           id: 'view-editing',
           label: 'Switch to Editing view',
           icon: shadcn.LucideIcons.pencil,
@@ -1058,7 +1139,8 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
         id: 'graph',
         label: 'Open Knowledge Graph',
         icon: shadcn.LucideIcons.hexagon,
-        onExecute: () => context.go('/notes/graph'),
+        shortcutHint: 'Ctrl+G',
+        onExecute: () => _openGraphView(selected?.id),
       ),
       if (state.accountId != null)
         ObsidianPaletteCommand(
@@ -1539,7 +1621,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
         } else if (action == 'canvas') {
           context.go(notesCanvasRoute(projectId: selectedScopeProjectId));
         } else if (action == 'graph') {
-          context.go('/notes/graph');
+          _openGraphView(selected?.id);
         } else if (action == 'trash') {
           context.go('/notes/trash');
         }
@@ -1885,7 +1967,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
                                         accountId: state.accountId!,
                                       ),
                                     ),
-                              onOpenGraph: () => context.go('/notes/graph'),
+                              onOpenGraph: () => _openGraphView(selected?.id),
                               onOpenCanvasBoards: () => context.go(
                                 notesCanvasRoute(
                                   projectId: selectedScopeProjectId,
@@ -2018,6 +2100,22 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
             _GoToTabIntent(7),
         SingleActivator(LogicalKeyboardKey.digit9, control: true):
             _GoToTabIntent(8),
+        SingleActivator(LogicalKeyboardKey.keyE, control: true):
+            _ToggleReadingModeIntent(),
+        SingleActivator(LogicalKeyboardKey.keyE, meta: true):
+            _ToggleReadingModeIntent(),
+        SingleActivator(LogicalKeyboardKey.keyF, control: true, shift: true):
+            _VaultSearchIntent(),
+        SingleActivator(LogicalKeyboardKey.keyF, meta: true, shift: true):
+            _VaultSearchIntent(),
+        SingleActivator(LogicalKeyboardKey.keyG, control: true):
+            _OpenGraphIntent(),
+        SingleActivator(LogicalKeyboardKey.keyG, meta: true):
+            _OpenGraphIntent(),
+        SingleActivator(LogicalKeyboardKey.arrowLeft, alt: true):
+            _HistoryStepIntent(-1),
+        SingleActivator(LogicalKeyboardKey.arrowRight, alt: true):
+            _HistoryStepIntent(1),
       },
       child: Actions(
         actions: <Type, Action<Intent>>{
@@ -2083,6 +2181,30 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
               obsidianCtrl.activateTabAt(intent.index);
               final activeTab = ref.read(obsidianWorkspaceProvider).activeTab;
               if (activeTab != null) unawaited(_selectTabById(activeTab.id));
+              return null;
+            },
+          ),
+          _ToggleReadingModeIntent: CallbackAction<_ToggleReadingModeIntent>(
+            onInvoke: (_) {
+              obsidianCtrl.toggleReadingMode();
+              return null;
+            },
+          ),
+          _VaultSearchIntent: CallbackAction<_VaultSearchIntent>(
+            onInvoke: (_) {
+              _selectLeftTab(ObsidianLeftTab.search);
+              return null;
+            },
+          ),
+          _OpenGraphIntent: CallbackAction<_OpenGraphIntent>(
+            onInvoke: (_) {
+              _openGraphView(selected?.id);
+              return null;
+            },
+          ),
+          _HistoryStepIntent: CallbackAction<_HistoryStepIntent>(
+            onInvoke: (intent) {
+              unawaited(_stepHistory(intent.delta));
               return null;
             },
           ),

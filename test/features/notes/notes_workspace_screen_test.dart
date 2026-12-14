@@ -1187,7 +1187,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('obsidian-right-tab-tags')));
     await tester.pumpAndSettle();
     expect(find.text('Properties'), findsWidgets);
-    expect(find.text('status'), findsOneWidget);
+    expect(find.text('status'), findsWidgets);
     expect(find.text('active'), findsWidgets);
     expect(find.text('research'), findsWidgets);
     await tester.tap(find.byKey(const ValueKey('obsidian-right-tab-outline')));
@@ -2591,6 +2591,98 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Shared project · proj-direct-123'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'workspace shortcuts: Ctrl+E toggles reading, Ctrl+Shift+F focuses search, Ctrl+G opens graph, Alt+Left/Right steps history',
+    (tester) async {
+      final router = _router(initialLocation: '/notes/note-a');
+      addTearDown(router.dispose);
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1440, 900);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final noteA = _note(id: 'note-a', title: 'Alpha note');
+      final noteB = _note(id: 'note-b', title: 'Beta note');
+      final notifier = _Notes(
+        WorkspaceNotesState(accountId: 'owner-a', notes: [noteA, noteB]),
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            workspaceNotesProvider.overrideWith((ref) => notifier),
+            activeDocumentTabControllerProvider.overrideWith(
+              (ref) => _TabController(ref),
+            ),
+          ],
+          child: MaterialApp.router(
+            theme: AppTheme.darkTheme,
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Open note-b so history has [note-a, note-b].
+      await tester.tap(find.byKey(const ValueKey('workspace-note-note-b')));
+      await tester.pumpAndSettle();
+      expect(router.routeInformationProvider.value.uri.path, '/notes/note-b');
+
+      // Alt+Left goes back to note-a.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await tester.pumpAndSettle();
+      expect(router.routeInformationProvider.value.uri.path, '/notes/note-a');
+
+      // Alt+Right goes forward to note-b.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.altLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.altLeft);
+      await tester.pumpAndSettle();
+      expect(router.routeInformationProvider.value.uri.path, '/notes/note-b');
+
+      // Ctrl+E toggles Reading mode and back.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyE);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('note-markdown-preview')),
+        findsOneWidget,
+      );
+
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyE);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('note-markdown-editor')),
+        findsOneWidget,
+      );
+
+      // Ctrl+Shift+F opens and focuses Vault Search.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('notes-workspace-search')),
+        findsOneWidget,
+      );
+
+      // Ctrl+G opens Graph View.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyG);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(router.routeInformationProvider.value.uri.path, '/notes/graph');
       expect(tester.takeException(), isNull);
     },
   );

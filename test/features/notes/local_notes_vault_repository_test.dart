@@ -476,4 +476,52 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Canvas Home'), findsOneWidget);
   });
+
+  test(
+    'LocalNotesVaultRepository permanently deletes trashed notes and empties trash',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final repo = LocalNotesVaultRepository(resolveAccountId: () => 'user-a');
+      final first = await repo.create(
+        title: 'First',
+        markdownContent: 'One',
+        expectedAccountId: 'user-a',
+      );
+      final second = await repo.create(
+        title: 'Second',
+        markdownContent: 'Two',
+        expectedAccountId: 'user-a',
+      );
+      final third = await repo.create(
+        title: 'Third',
+        markdownContent: 'Three',
+        expectedAccountId: 'user-a',
+      );
+
+      final trashedFirst = await repo.delete(
+        first,
+        expectedAccountId: 'user-a',
+      );
+      final trashedSecond = await repo.delete(
+        second,
+        expectedAccountId: 'user-a',
+      );
+      final trashedThird = await repo.delete(
+        third,
+        expectedAccountId: 'user-a',
+      );
+
+      await repo.deletePermanently(trashedFirst, expectedAccountId: 'user-a');
+      var trash = await repo.listTrash(expectedAccountId: 'user-a');
+      expect(
+        trash.map((n) => n.id),
+        unorderedEquals([trashedSecond.id, trashedThird.id]),
+      );
+
+      final emptied = await repo.emptyTrash(expectedAccountId: 'user-a');
+      expect(emptied, 2);
+      trash = await repo.listTrash(expectedAccountId: 'user-a');
+      expect(trash, isEmpty);
+    },
+  );
 }

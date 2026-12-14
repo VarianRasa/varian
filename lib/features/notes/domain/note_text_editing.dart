@@ -2,7 +2,9 @@ import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
 
+import 'note_fuzzy_match.dart';
 import 'note_markdown_metadata.dart';
+import 'workspace_note.dart';
 import 'workspace_note_links.dart';
 
 /// Result of a pure text-editing transform: the new text plus the
@@ -765,6 +767,7 @@ NoteTextEditResult applySlashCommand(
       '- [ ] ',
       '- [x] ',
       '- [X] ',
+      '1. ',
       '### ',
       '## ',
       '# ',
@@ -778,10 +781,19 @@ NoteTextEditResult applySlashCommand(
     if (strippedText.startsWith(linePrefix, lineStart)) {
       return NoteTextEditResult(strippedText, (start: start, end: start));
     }
+    final nextNl = strippedText.indexOf('\n', lineStart);
+    final currentLine = strippedText.substring(
+      lineStart,
+      nextNl < 0 ? strippedText.length : nextNl,
+    );
+    final orderedMatch = RegExp(r'^(\s*\d+[.)]\s+)').firstMatch(currentLine);
+    final effectiveStrip = orderedMatch != null
+        ? [...conflictingPrefixes, orderedMatch.group(1)!]
+        : conflictingPrefixes;
     final nextValue = toggleLinePrefix(
       value,
       linePrefix,
-      stripPrefixes: conflictingPrefixes,
+      stripPrefixes: effectiveStrip,
     );
     return NoteTextEditResult(nextValue.text, (
       start: nextValue.selection.start,
@@ -973,4 +985,303 @@ ensureBlockIdAtOffset(
     sel = (start: sel.start + delta, end: sel.end + delta);
   }
   return (blockId: uniqueId, text: uniqueText, selection: sel);
+}
+
+/// Indents or outdents every line intersecting [value.selection].
+TextEditingValue indentMarkdownLines(
+  TextEditingValue value, {
+  required bool outdent,
+  int spaces = 2,
+}) {
+  final indentUnit = ' ' * spaces.clamp(1, 8);
+  return _transformLinePrefixes(value, (line) {
+    if (!outdent) {
+      return (removed: 0, added: indentUnit);
+    }
+    if (line.startsWith('\t')) {
+      return (removed: 1, added: '');
+    }
+    var leadingSpaces = 0;
+    while (leadingSpaces < spaces &&
+        leadingSpaces < line.length &&
+        line[leadingSpaces] == ' ') {
+      leadingSpaces++;
+    }
+    return (removed: leadingSpaces, added: '');
+  });
+}
+
+/// Builds a GFM Markdown table skeleton with [cols] columns and [rows] total
+/// rows (1 header row + separator + at least 1 body row).
+String buildMarkdownTableSkeleton({required int rows, required int cols}) {
+  final safeCols = cols.clamp(1, 12);
+  final safeBodyRows = math.max(1, rows - 1).clamp(1, 20);
+  final header =
+      '| ${[for (var c = 1; c <= safeCols; c++) 'Column $c'].join(' | ')} |';
+  final separator = '| ${List.filled(safeCols, '---').join(' | ')} |';
+  final emptyRow = '| ${List.filled(safeCols, ' ').join(' | ')} |';
+  return [
+    header,
+    separator,
+    for (var r = 0; r < safeBodyRows; r++) emptyRow,
+  ].join('\n');
+}
+
+/// Inline `#tag` query detection result: the `#query` range in the text.
+typedef TagQuery = ({int start, int end, String query});
+
+/// Detects an inline `#tag` query ending at [caret] when `#` is preceded by
+/// start-of-line or whitespace, outside fenced/inline code, and not a heading.
+TagQuery? detectTagQuery(String text, int caret) {
+  if (caret <= 0 || caret > text.length) return null;
+  final before = text.substring(0, caret);
+  final lineStart = before.lastIndexOf('\n') + 1;
+  final hash = before.lastIndexOf('#');
+  if (hash < lineStart) return null;
+  if (hash > lineStart) {
+    final prevChar = before[hash - 1];
+    if (prevChar != ' ' && prevChar != '\t') return null;
+  }
+  final query = before.substring(hash + 1);
+  if (query.isNotEmpty &&
+      !RegExp(r'^[\p{L}\p{N}_/-]+$', unicode: true).hasMatch(query)) {
+    return null;
+  }
+  final codeMask = workspaceMarkdownCodeContextMask(text);
+  if (hash < codeMask.length && codeMask[hash]) return null;
+  return (start: hash, end: caret, query: query);
+}
+
+/// Collects tags across [notes] and optional [extraMarkdown] sorted by
+/// frequency and prefix/fuzzy match against [query].
+List<({String tag, int count})> rankVaultTagSuggestions({
+  required List<WorkspaceNote> notes,
+  required String query,
+  String? extraMarkdown,
+  int limit = 8,
+}) {
+  final counts = <String, int>{};
+  void addTagsFrom(String markdown) {
+    for (final tag in parseNoteMarkdownMetadata(markdown).tags) {
+      final normalized = tag.trim();
+      if (normalized.isEmpty) continue;
+      counts[normalized] = (counts[normalized] ?? 0) + 1;
+    }
+  }
+
+  for (final note in notes) {
+    if (note.deletedAt == null) addTagsFrom(note.markdownContent);
+  }
+  if (extraMarkdown != null) addTagsFrom(extraMarkdown);
+
+  final normalizedQuery = query.trim().toLowerCase();
+  final scored = <({String tag, int count, int score, bool prefix})>[];
+  for (final entry in counts.entries) {
+    final tagLower = entry.key.toLowerCase();
+    if (normalizedQuery.isEmpty) {
+      scored.add((tag: entry.key, count: entry.value, score: 0, prefix: true));
+      continue;
+    }
+    final prefix = tagLower.startsWith(normalizedQuery);
+    final score = fuzzyMatchScore(normalizedQuery, entry.key);
+    if (score != null) {
+      scored.add((
+        tag: entry.key,
+        count: entry.value,
+        score: score + (prefix ? 200 : 0),
+        prefix: prefix,
+      ));
+    }
+  }
+  scored.sort((a, b) {
+    if (a.prefix != b.prefix) return a.prefix ? -1 : 1;
+    final byScore = b.score.compareTo(a.score);
+    if (byScore != 0) return byScore;
+    final byCount = b.count.compareTo(a.count);
+    if (byCount != 0) return byCount;
+    return a.tag.toLowerCase().compareTo(b.tag.toLowerCase());
+  });
+  return scored
+      .take(limit)
+      .map((item) => (tag: item.tag, count: item.count))
+      .toList(growable: false);
+}
+
+/// Parsed `[[wikilink]]` autocomplete query supporting `Note`, `Note#Heading`,
+/// `Note#^block`, `#Heading`, and `Note|Alias` syntax.
+class WikiSuggestionQuery {
+  const WikiSuggestionQuery({
+    required this.noteQuery,
+    required this.anchorQuery,
+    required this.aliasText,
+    required this.hasAnchorSeparator,
+    required this.isBlockAnchor,
+  });
+
+  final String noteQuery;
+  final String? anchorQuery;
+  final String? aliasText;
+  final bool hasAnchorSeparator;
+  final bool isBlockAnchor;
+
+  factory WikiSuggestionQuery.parse(String raw) {
+    final pipeIdx = raw.indexOf('|');
+    final targetPart = pipeIdx < 0 ? raw : raw.substring(0, pipeIdx);
+    final aliasPart = pipeIdx < 0 ? null : raw.substring(pipeIdx + 1);
+    final hashIdx = targetPart.indexOf('#');
+    if (hashIdx < 0) {
+      return WikiSuggestionQuery(
+        noteQuery: targetPart.trim(),
+        anchorQuery: null,
+        aliasText: aliasPart,
+        hasAnchorSeparator: false,
+        isBlockAnchor: false,
+      );
+    }
+    final notePart = targetPart.substring(0, hashIdx).trim();
+    final rawAnchor = targetPart.substring(hashIdx + 1);
+    final isBlock = rawAnchor.startsWith('^');
+    return WikiSuggestionQuery(
+      noteQuery: notePart,
+      anchorQuery: (isBlock ? rawAnchor.substring(1) : rawAnchor).trim(),
+      aliasText: aliasPart,
+      hasAnchorSeparator: true,
+      isBlockAnchor: isBlock,
+    );
+  }
+}
+
+/// Ranks scoped candidate notes by title and aliases using prefix + fuzzy score.
+List<WorkspaceNote> rankWikiNoteSuggestions({
+  required WorkspaceNote source,
+  required List<WorkspaceNote> notes,
+  required String query,
+  int limit = 6,
+}) {
+  final scoped = notes.where(
+    (note) => note.deletedAt == null && notesShareLinkScope(source, note),
+  );
+  final normalized = query.trim().toLowerCase();
+  if (normalized.isEmpty) {
+    return scoped.take(limit).toList(growable: false);
+  }
+  final scored = <({WorkspaceNote note, int score, bool prefix})>[];
+  for (final note in scoped) {
+    int? bestScore;
+    var bestPrefix = false;
+    for (final name in workspaceNoteNames(note)) {
+      final candidateLower = name.trim().toLowerCase();
+      final prefix = candidateLower.startsWith(normalized);
+      final score = fuzzyMatchScore(normalized, name);
+      if (score == null) continue;
+      final weighted = score + (prefix ? 200 : 0);
+      if (bestScore == null || weighted > bestScore) {
+        bestScore = weighted;
+        bestPrefix = prefix;
+      }
+    }
+    if (bestScore != null) {
+      scored.add((note: note, score: bestScore, prefix: bestPrefix));
+    }
+  }
+  scored.sort((a, b) {
+    if (a.prefix != b.prefix) return a.prefix ? -1 : 1;
+    final byScore = b.score.compareTo(a.score);
+    if (byScore != 0) return byScore;
+    return a.note.title.toLowerCase().compareTo(b.note.title.toLowerCase());
+  });
+  return scored.take(limit).map((e) => e.note).toList(growable: false);
+}
+
+typedef WikiAnchorSuggestion = ({
+  WorkspaceNote target,
+  String fragment,
+  String label,
+  bool isBlock,
+});
+
+/// Ranks `#heading` or `^block` anchor suggestions inside [target].
+List<WikiAnchorSuggestion> rankWikiAnchorSuggestions({
+  required WorkspaceNote target,
+  required String anchorQuery,
+  required bool isBlockAnchor,
+  int limit = 8,
+}) {
+  final normalized = anchorQuery.trim().toLowerCase();
+  final candidates = <({WikiAnchorSuggestion item, int score, bool prefix})>[];
+  if (!isBlockAnchor) {
+    for (final heading in extractWorkspaceOutlineHeadings(
+      target.markdownContent,
+    )) {
+      final label = heading.title;
+      if (normalized.isEmpty) {
+        candidates.add((
+          item: (
+            target: target,
+            fragment: heading.title,
+            label: '${'#' * heading.level} $label',
+            isBlock: false,
+          ),
+          score: 0,
+          prefix: true,
+        ));
+        continue;
+      }
+      final prefix =
+          label.toLowerCase().startsWith(normalized) ||
+          heading.slug.toLowerCase().startsWith(normalized);
+      final score =
+          fuzzyMatchScore(normalized, label) ??
+          fuzzyMatchScore(normalized, heading.slug);
+      if (score != null) {
+        candidates.add((
+          item: (
+            target: target,
+            fragment: heading.title,
+            label: '${'#' * heading.level} $label',
+            isBlock: false,
+          ),
+          score: score + (prefix ? 200 : 0),
+          prefix: prefix,
+        ));
+      }
+    }
+  }
+  for (final anchor in parseWorkspaceNoteAnchors(target.markdownContent)) {
+    if (anchor.kind != WorkspaceNoteAnchorKind.block) continue;
+    if (normalized.isEmpty) {
+      candidates.add((
+        item: (
+          target: target,
+          fragment: '^${anchor.id}',
+          label: '^${anchor.id}',
+          isBlock: true,
+        ),
+        score: isBlockAnchor ? 10 : -10,
+        prefix: true,
+      ));
+      continue;
+    }
+    final prefix = anchor.id.toLowerCase().startsWith(normalized);
+    final score = fuzzyMatchScore(normalized, anchor.id);
+    if (score != null) {
+      candidates.add((
+        item: (
+          target: target,
+          fragment: '^${anchor.id}',
+          label: '^${anchor.id}',
+          isBlock: true,
+        ),
+        score: score + (prefix ? 200 : 0),
+        prefix: prefix,
+      ));
+    }
+  }
+  candidates.sort((a, b) {
+    if (a.prefix != b.prefix) return a.prefix ? -1 : 1;
+    final byScore = b.score.compareTo(a.score);
+    if (byScore != 0) return byScore;
+    return a.item.label.toLowerCase().compareTo(b.item.label.toLowerCase());
+  });
+  return candidates.take(limit).map((e) => e.item).toList(growable: false);
 }

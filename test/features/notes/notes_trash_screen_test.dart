@@ -13,6 +13,10 @@ class _TrashNotes extends WorkspaceNotesNotifier {
   }
   int loads = 0;
   bool restoreResult = true;
+  bool permanentDeleteResult = true;
+  bool emptyTrashResult = true;
+  final List<String> permanentlyDeletedIds = [];
+  int emptyTrashCalls = 0;
   @override
   Future<void> loadTrash() async {
     loads++;
@@ -25,6 +29,26 @@ class _TrashNotes extends WorkspaceNotesNotifier {
       trashNotes: [],
       notes: [note.copyWith(clearDeletedAt: true)],
     );
+    return true;
+  }
+
+  @override
+  Future<bool> permanentlyDeleteNote(WorkspaceNote note) async {
+    if (!permanentDeleteResult) return false;
+    permanentlyDeletedIds.add(note.id);
+    state = state.copyWith(
+      trashNotes: state.trashNotes
+          .where((item) => item.id != note.id)
+          .toList(growable: false),
+    );
+    return true;
+  }
+
+  @override
+  Future<bool> emptyTrash() async {
+    if (!emptyTrashResult) return false;
+    emptyTrashCalls++;
+    state = state.copyWith(trashNotes: const []);
     return true;
   }
 }
@@ -111,5 +135,73 @@ void main() {
     expect(find.text('Active Library'), findsOneWidget);
     expect(router.routeInformationProvider.value.uri.path, '/notes');
     router.dispose();
+  });
+
+  testWidgets('permanently deletes a single trashed note after confirmation', (
+    tester,
+  ) async {
+    final notifier = _TrashNotes(
+      WorkspaceNotesState(
+        accountId: 'u1',
+        trashNotes: [
+          _deleted(),
+          _deleted().copyWith(title: 'Second'),
+        ],
+      ),
+    );
+    // Keep distinct IDs.
+    final second = WorkspaceNote(
+      id: 'n2',
+      ownerUserId: 'u1',
+      title: 'Second trashed',
+      markdownContent: 'body 2',
+      createdAt: DateTime.utc(2026),
+      updatedAt: DateTime.utc(2026),
+      deletedAt: DateTime.utc(2026, 1, 3),
+    );
+    notifier.state = WorkspaceNotesState(
+      accountId: 'u1',
+      trashNotes: [_deleted(), second],
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [workspaceNotesProvider.overrideWith((ref) => notifier)],
+        child: MaterialApp(theme: AppTheme.darkTheme, home: NotesTrashScreen()),
+      ),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('delete-permanently-note-n1')));
+    await tester.pumpAndSettle();
+    expect(find.text('Delete permanently?'), findsOneWidget);
+
+    await tester.tap(find.text('Delete permanently').last);
+    await tester.pumpAndSettle();
+
+    expect(notifier.permanentlyDeletedIds, ['n1']);
+    expect(find.text('Deleted note'), findsNothing);
+    expect(find.text('Second trashed'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('empties all trashed notes after confirmation', (tester) async {
+    final notifier = _TrashNotes(
+      WorkspaceNotesState(accountId: 'u1', trashNotes: [_deleted()]),
+    );
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [workspaceNotesProvider.overrideWith((ref) => notifier)],
+        child: MaterialApp(theme: AppTheme.darkTheme, home: NotesTrashScreen()),
+      ),
+    );
+
+    await tester.tap(find.byKey(const ValueKey('notes-trash-empty-action')));
+    await tester.pumpAndSettle();
+    expect(find.text('Empty Trash?'), findsOneWidget);
+    await tester.tap(find.text('Empty Trash').last);
+    await tester.pumpAndSettle();
+
+    expect(notifier.emptyTrashCalls, 1);
+    expect(find.text('Trash is empty.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

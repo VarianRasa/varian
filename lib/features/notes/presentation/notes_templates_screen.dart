@@ -5,7 +5,10 @@ import 'package:go_router/go_router.dart';
 import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
+import 'package:varian/data/local/local_storage_service.dart';
+import 'package:varian/features/home/state/home_provider.dart';
 import 'package:varian/features/notes/data/workspace_note_repository.dart';
+import 'package:varian/features/notes/domain/workspace_note_project_scope.dart';
 import 'package:varian/features/notes/domain/workspace_note_template.dart';
 import 'package:varian/features/notes/state/workspace_notes_provider.dart';
 
@@ -20,9 +23,11 @@ class NotesTemplatesScreen extends ConsumerStatefulWidget {
 }
 
 class _NotesTemplatesScreenState extends ConsumerState<NotesTemplatesScreen> {
+  static const _privateScopeValue = '__private__';
   String? _projectId;
   String? _accountId;
   List<WorkspaceNoteTemplate> _templates = const [];
+  List<WorkspaceNoteProjectScope> _editableScopes = const [];
   bool _loading = true;
   String? _error;
   int _generation = 0;
@@ -33,6 +38,23 @@ class _NotesTemplatesScreenState extends ConsumerState<NotesTemplatesScreen> {
     _projectId = widget.projectId;
     _accountId = ref.read(workspaceNotesProvider).accountId;
     _load();
+    _loadProjectScopes();
+  }
+
+  Future<void> _loadProjectScopes() async {
+    final accountId = ref.read(workspaceNotesProvider).accountId;
+    if (accountId == null) return;
+    try {
+      final scopes = await ref
+          .read(workspaceNoteRepositoryProvider)
+          .listEditableNoteProjectScopes(expectedAccountId: accountId);
+      if (!mounted || ref.read(workspaceNotesProvider).accountId != accountId) {
+        return;
+      }
+      setState(() => _editableScopes = scopes);
+    } catch (_) {
+      // Optional scope discovery; local/fake repositories may return empty or throw.
+    }
   }
 
   Future<void> _load() async {
@@ -180,19 +202,54 @@ class _NotesTemplatesScreenState extends ConsumerState<NotesTemplatesScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final accountId = ref.watch(workspaceNotesProvider).accountId;
+    final notesState = ref.watch(workspaceNotesProvider);
+    final accountId = notesState.accountId;
     if (accountId != _accountId) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         _generation++;
         _templates = const [];
+        _editableScopes = const [];
         _loading = true;
         _error = null;
         _accountId = accountId;
-        if (accountId != null) _load();
+        if (accountId != null) {
+          _load();
+          _loadProjectScopes();
+        }
         setState(() {});
       });
     }
+    final projectLabels = <String, String>{};
+    for (final scope in _editableScopes) {
+      projectLabels[scope.id] = scope.name;
+    }
+    final homeProjects =
+        ref.watch(homeProjectsProvider).valueOrNull ??
+        const <LocalProjectMetadata>[];
+    for (final project in homeProjects) {
+      if (project.name.trim().isNotEmpty) {
+        projectLabels.putIfAbsent(project.id, () => project.name.trim());
+      }
+    }
+    for (final note in notesState.notes) {
+      final pid = note.projectId;
+      if (pid != null && pid.isNotEmpty) {
+        projectLabels.putIfAbsent(pid, () => pid);
+      }
+    }
+    if (widget.projectId != null && widget.projectId!.isNotEmpty) {
+      projectLabels[widget.projectId!] = widget.projectId!;
+    }
+    if (_projectId != null && _projectId!.isNotEmpty) {
+      projectLabels.putIfAbsent(_projectId!, () => _projectId!);
+    }
+    final sortedProjectIds = projectLabels.keys.toList()..sort();
+    final scopeItems = <String, String>{
+      'Private': _privateScopeValue,
+      for (final id in sortedProjectIds)
+        'Shared project (${projectLabels[id]})': id,
+    };
     return UiPageScaffold(
       title: const Text('Notes templates'),
       leading: UiIconButton(
@@ -229,16 +286,12 @@ class _NotesTemplatesScreenState extends ConsumerState<NotesTemplatesScreen> {
             child: UiSelect<String>(
               key: ValueKey('template-scope-${widget.projectId}'),
               label: 'Template scope',
-              value: _projectId == null ? 'private' : 'project',
-              items: {
-                'Private': 'private',
-                if (widget.projectId != null)
-                  'Shared project (${widget.projectId})': 'project',
-              },
+              value: _projectId == null ? _privateScopeValue : _projectId!,
+              items: scopeItems,
               onChanged: (value) {
                 if (value == null) return;
                 setState(() {
-                  _projectId = value == 'project' ? widget.projectId : null;
+                  _projectId = value == _privateScopeValue ? null : value;
                 });
                 _load();
               },
@@ -313,8 +366,8 @@ class _NotesTemplatesScreenState extends ConsumerState<NotesTemplatesScreen> {
                           ),
                           const SizedBox(height: AppSpacing.xxs),
                           Text(
-                            template.markdownContent.split('\n').first,
-                            maxLines: 1,
+                            _templatePreviewSnippet(template.markdownContent),
+                            maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: Theme.of(context).textTheme.bodySmall
                                 ?.copyWith(color: tokens.textMuted),
@@ -447,4 +500,14 @@ class _TemplateFormDialogState extends State<_TemplateFormDialog> {
       ),
     );
   }
+}
+
+String _templatePreviewSnippet(String markdown) {
+  final lines = markdown
+      .split('\n')
+      .map((line) => line.trim())
+      .where((line) => line.isNotEmpty && line != '---')
+      .take(2)
+      .toList(growable: false);
+  return lines.isEmpty ? 'Empty template' : lines.join(' · ');
 }
