@@ -381,8 +381,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   List<SnapGuide> _activeSnapGuides = [];
   Offset? _lastEraserWorldPos;
   List<Offset> _activeBrushStroke = [];
-  final List<({Offset worldPos, DateTime time})> _laserTrail = [];
-  Timer? _laserPruneTimer;
+  final _LaserTrailController _laserController = _LaserTrailController();
   Offset? _zoomDragStart;
   Rect? _zoomMarqueeRect;
   final Set<String> _eraserMarkedNodeIds = {};
@@ -6832,7 +6831,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   @override
   void dispose() {
-    _laserPruneTimer?.cancel();
+    _laserController.dispose();
     if (_activeDockedEditorCompleter != null &&
         !_activeDockedEditorCompleter!.isCompleted) {
       _activeDockedEditorCompleter!.complete(null);
@@ -11167,9 +11166,28 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                     .infinite,
                                                               ),
                                                             ),
-                                                            if (_laserTrail
-                                                                    .isNotEmpty ||
-                                                                _zoomMarqueeRect !=
+                                                            RepaintBoundary(
+                                                              child: IgnorePointer(
+                                                                child: CustomPaint(
+                                                                  key: const ValueKey(
+                                                                    'canvas-laser-overlay',
+                                                                  ),
+                                                                  painter: _LaserTrailPainter(
+                                                                    controller:
+                                                                        _laserController,
+                                                                    viewport:
+                                                                        viewport,
+                                                                    dangerColor:
+                                                                        const Color(
+                                                                          0xFFEF4444,
+                                                                        ),
+                                                                  ),
+                                                                  size: Size
+                                                                      .infinite,
+                                                                ),
+                                                              ),
+                                                            ),
+                                                            if (_zoomMarqueeRect !=
                                                                     null ||
                                                                 _eraserTrail
                                                                     .isNotEmpty ||
@@ -11186,10 +11204,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                     dangerColor:
                                                                         const Color(
                                                                           0xFFEF4444,
-                                                                        ),
-                                                                    laserPoints:
-                                                                        List.unmodifiable(
-                                                                          _laserTrail,
                                                                         ),
                                                                     zoomMarquee:
                                                                         _zoomMarqueeRect,
@@ -25251,28 +25265,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _appendLaserPoint(Offset worldPos) {
-    final now = DateTime.now();
-    _laserTrail.add((worldPos: worldPos, time: now));
-    _laserPruneTimer ??= Timer.periodic(const Duration(milliseconds: 16), (_) {
-      if (!mounted) {
-        _laserPruneTimer?.cancel();
-        _laserPruneTimer = null;
-        return;
-      }
-      final cutoff = DateTime.now().subtract(
-        const Duration(milliseconds: 1200),
-      );
-      final before = _laserTrail.length;
-      _laserTrail.removeWhere((p) => p.time.isBefore(cutoff));
-      if (_laserTrail.isEmpty) {
-        _laserPruneTimer?.cancel();
-        _laserPruneTimer = null;
-      }
-      if (before != _laserTrail.length || _laserTrail.isNotEmpty) {
-        setState(() {});
-      }
-    });
-    setState(() {});
+    final zoom = ref.read(viewportProvider).zoom;
+    _laserController.append(worldPos, zoom: zoom);
   }
 
   void _markAndEraseAtSegment(Offset fromWorld, Offset toWorld) {
@@ -26608,10 +26602,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
 
     if (activeTool == CanvasTool.laser) {
+      _mouseWorldPos = worldPos;
       _appendLaserPoint(worldPos);
-      setState(() {
-        _mouseWorldPos = worldPos;
-      });
       return;
     }
 
@@ -29136,11 +29128,217 @@ class _AnchoredFloatingBarDelegate extends SingleChildLayoutDelegate {
   }
 }
 
+class _LaserTrailPoint {
+  final Offset worldPos;
+  final int timeUs;
+
+  const _LaserTrailPoint(this.worldPos, this.timeUs);
+}
+
+class _LaserTrailController extends ChangeNotifier {
+  static const int lifetimeUs = 1200000;
+  static const int _maxPoints = 96;
+  static const double _minScreenStepSq = 12.25; // 3.5px squared
+
+  final List<_LaserTrailPoint> points = <_LaserTrailPoint>[];
+  Timer? _pruneTimer;
+  bool _disposed = false;
+
+  bool get hasPoints => points.isNotEmpty;
+
+  void append(Offset worldPos, {required double zoom}) {
+    if (_disposed) return;
+    final nowUs = DateTime.now().microsecondsSinceEpoch;
+    final safeZoom = zoom > 0 ? zoom : 1.0;
+    final minWorldStepSq = _minScreenStepSq / (safeZoom * safeZoom);
+    if (points.isNotEmpty) {
+      final last = points.last;
+      final dx = worldPos.dx - last.worldPos.dx;
+      final dy = worldPos.dy - last.worldPos.dy;
+      if ((dx * dx + dy * dy) < minWorldStepSq &&
+          (nowUs - last.timeUs) < 40000) {
+        return;
+      }
+    }
+    points.add(_LaserTrailPoint(worldPos, nowUs));
+    if (points.length > _maxPoints) {
+      points.removeRange(0, points.length - _maxPoints);
+    }
+    _ensureTimer();
+    notifyListeners();
+  }
+
+  void _ensureTimer() {
+    _pruneTimer ??= Timer.periodic(const Duration(milliseconds: 16), (_) {
+      if (_disposed) {
+        _pruneTimer?.cancel();
+        _pruneTimer = null;
+        return;
+      }
+      final cutoffUs = DateTime.now().microsecondsSinceEpoch - lifetimeUs;
+      var removeCount = 0;
+      while (removeCount < points.length &&
+          points[removeCount].timeUs < cutoffUs) {
+        removeCount++;
+      }
+      if (removeCount > 0) {
+        points.removeRange(0, removeCount);
+      }
+      if (points.isEmpty) {
+        _pruneTimer?.cancel();
+        _pruneTimer = null;
+      }
+      notifyListeners();
+    });
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _pruneTimer?.cancel();
+    _pruneTimer = null;
+    points.clear();
+    super.dispose();
+  }
+}
+
+class _LaserTrailPainter extends CustomPainter {
+  static const int _bucketCount = 8;
+
+  final _LaserTrailController controller;
+  final canvas_model.Viewport viewport;
+  final Color dangerColor;
+
+  final Paint _glowPaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round;
+  final Paint _corePaint = Paint()
+    ..style = PaintingStyle.stroke
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round;
+  final Paint _tipPaint = Paint();
+  final List<Path> _bucketPaths = List<Path>.generate(
+    _bucketCount,
+    (_) => Path(),
+  );
+  final List<bool> _bucketHasSegments = List<bool>.filled(_bucketCount, false);
+  final List<Offset?> _bucketLastPoint = List<Offset?>.filled(
+    _bucketCount,
+    null,
+  );
+
+  _LaserTrailPainter({
+    required this.controller,
+    required this.viewport,
+    required this.dangerColor,
+  }) : super(repaint: controller);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final points = controller.points;
+    if (points.isEmpty) return;
+
+    final nowUs = DateTime.now().microsecondsSinceEpoch;
+    final zoom = viewport.zoom;
+    final panX = viewport.x;
+    final panY = viewport.y;
+
+    for (var b = 0; b < _bucketCount; b++) {
+      _bucketHasSegments[b] = false;
+      _bucketLastPoint[b] = null;
+    }
+
+    var firstVisible = 0;
+    while (firstVisible < points.length &&
+        (nowUs - points[firstVisible].timeUs) >=
+            _LaserTrailController.lifetimeUs) {
+      firstVisible++;
+    }
+    if (firstVisible >= points.length) return;
+
+    var prevScreen = Offset(
+      points[firstVisible].worldPos.dx * zoom + panX,
+      points[firstVisible].worldPos.dy * zoom + panY,
+    );
+
+    for (var i = firstVisible + 1; i < points.length; i++) {
+      final pt = points[i];
+      final ageUs = (nowUs - pt.timeUs).clamp(
+        0,
+        _LaserTrailController.lifetimeUs,
+      );
+      final alpha = 1.0 - (ageUs / _LaserTrailController.lifetimeUs);
+      final screenPt = Offset(
+        pt.worldPos.dx * zoom + panX,
+        pt.worldPos.dy * zoom + panY,
+      );
+      if (alpha <= 0.01) {
+        prevScreen = screenPt;
+        continue;
+      }
+
+      final bucket = (alpha * _bucketCount).floor().clamp(0, _bucketCount - 1);
+      final path = _bucketPaths[bucket];
+      if (!_bucketHasSegments[bucket]) {
+        path.reset();
+        path.moveTo(prevScreen.dx, prevScreen.dy);
+        _bucketHasSegments[bucket] = true;
+      } else if (_bucketLastPoint[bucket] != prevScreen) {
+        path.moveTo(prevScreen.dx, prevScreen.dy);
+      }
+      path.lineTo(screenPt.dx, screenPt.dy);
+      _bucketLastPoint[bucket] = screenPt;
+      prevScreen = screenPt;
+    }
+
+    for (var b = 0; b < _bucketCount; b++) {
+      if (!_bucketHasSegments[b]) continue;
+      final bucketAlpha = (b + 1) / _bucketCount;
+      final path = _bucketPaths[b];
+      _glowPaint
+        ..color = dangerColor.withValues(alpha: bucketAlpha * 0.24)
+        ..strokeWidth = 6.0 + bucketAlpha * 9.0;
+      canvas.drawPath(path, _glowPaint);
+
+      _corePaint
+        ..color = dangerColor.withValues(alpha: bucketAlpha * 0.95)
+        ..strokeWidth = 2.0 + bucketAlpha * 3.0;
+      canvas.drawPath(path, _corePaint);
+    }
+
+    final tip = points.last;
+    final tipAgeUs = (nowUs - tip.timeUs).clamp(
+      0,
+      _LaserTrailController.lifetimeUs,
+    );
+    final tipAlpha = (1.0 - tipAgeUs / _LaserTrailController.lifetimeUs).clamp(
+      0.0,
+      1.0,
+    );
+    if (tipAlpha > 0.01) {
+      final tipScreen = Offset(
+        tip.worldPos.dx * zoom + panX,
+        tip.worldPos.dy * zoom + panY,
+      );
+      _tipPaint.color = dangerColor.withValues(alpha: tipAlpha * 0.30);
+      canvas.drawCircle(tipScreen, 8.5 * tipAlpha + 2.0, _tipPaint);
+      _tipPaint.color = Colors.white.withValues(alpha: tipAlpha);
+      canvas.drawCircle(tipScreen, 4.5 * tipAlpha + 1.5, _tipPaint);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _LaserTrailPainter oldDelegate) =>
+      controller.hasPoints &&
+      (oldDelegate.viewport != viewport ||
+          oldDelegate.dangerColor != dangerColor);
+}
+
 class _TldrawInteractiveOverlayPainter extends CustomPainter {
   final canvas_model.Viewport viewport;
   final Color accentColor;
   final Color dangerColor;
-  final List<({Offset worldPos, DateTime time})> laserPoints;
   final Rect? zoomMarquee;
   final List<Offset> eraserTrail;
   final List<Rect> eraserMarkedRects;
@@ -29149,7 +29347,6 @@ class _TldrawInteractiveOverlayPainter extends CustomPainter {
     required this.viewport,
     required this.accentColor,
     required this.dangerColor,
-    required this.laserPoints,
     required this.zoomMarquee,
     required this.eraserTrail,
     required this.eraserMarkedRects,
@@ -29197,46 +29394,7 @@ class _TldrawInteractiveOverlayPainter extends CustomPainter {
       }
     }
 
-    // 2. Glowing tldraw Laser Pointer trail
-    if (laserPoints.isNotEmpty) {
-      final now = DateTime.now();
-      for (var i = 0; i < laserPoints.length; i++) {
-        final pt = laserPoints[i];
-        final ageMs = now.difference(pt.time).inMilliseconds.clamp(0, 1200);
-        final alpha = (1.0 - ageMs / 1200.0).clamp(0.0, 1.0);
-        if (alpha <= 0.01) continue;
-        final screenPt = _toScreen(pt.worldPos);
-        if (i > 0) {
-          final prevScreen = _toScreen(laserPoints[i - 1].worldPos);
-          canvas.drawLine(
-            prevScreen,
-            screenPt,
-            Paint()
-              ..color = dangerColor.withValues(alpha: alpha * 0.32)
-              ..strokeWidth = 6.0 + alpha * 8.0
-              ..strokeCap = StrokeCap.round
-              ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4.0),
-          );
-          canvas.drawLine(
-            prevScreen,
-            screenPt,
-            Paint()
-              ..color = dangerColor.withValues(alpha: alpha * 0.95)
-              ..strokeWidth = 2.2 + alpha * 3.0
-              ..strokeCap = StrokeCap.round,
-          );
-        }
-        if (i == laserPoints.length - 1) {
-          canvas.drawCircle(
-            screenPt,
-            5.0 * alpha + 1.5,
-            Paint()..color = Colors.white.withValues(alpha: alpha),
-          );
-        }
-      }
-    }
-
-    // 3. Zoom marquee selection box
+    // 2. Zoom marquee selection box
     if (zoomMarquee != null) {
       final sr = _rectToScreen(zoomMarquee!);
       canvas.drawRRect(

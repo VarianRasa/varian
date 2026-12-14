@@ -279,6 +279,10 @@ void main() {
 
       container.read(activeToolProvider.notifier).setTool(CanvasTool.laser);
       await tester.pump();
+      expect(
+        find.byKey(const ValueKey('canvas-laser-overlay')),
+        findsOneWidget,
+      );
       await tester.dragFrom(
         center - const Offset(80, 40),
         const Offset(160, 80),
