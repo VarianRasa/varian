@@ -4718,6 +4718,7 @@ class ColumnPayload extends NodePayload {
 }
 
 class NestedBoardPayload extends NodePayload {
+  final bool isMoodboard;
   final String boardName;
   final String description;
   final String subCanvasId;
@@ -4735,6 +4736,7 @@ class NestedBoardPayload extends NodePayload {
   final String iconEmoji;
 
   NestedBoardPayload({
+    this.isMoodboard = false,
     this.boardName = 'Sub-Project Moodboard',
     this.description = '',
     this.subCanvasId = '',
@@ -4778,6 +4780,7 @@ class NestedBoardPayload extends NodePayload {
         (json['childNodeCount'] as num?)?.toInt() ?? parsedNodes.length;
 
     return NestedBoardPayload(
+      isMoodboard: json['isMoodboard'] == true,
       boardName: json['boardName'] as String? ?? 'Nested Board',
       description: json['description'] as String? ?? '',
       subCanvasId: json['subCanvasId'] as String? ?? '',
@@ -4806,6 +4809,7 @@ class NestedBoardPayload extends NodePayload {
 
   @override
   Map<String, dynamic> toJson() => {
+    if (isMoodboard) 'isMoodboard': true,
     'boardName': boardName,
     'description': description,
     'subCanvasId': subCanvasId,
@@ -4827,6 +4831,7 @@ class NestedBoardPayload extends NodePayload {
 
   @override
   Map<String, dynamic> toPersistenceJson() => {
+    if (isMoodboard) 'isMoodboard': true,
     'boardName': boardName,
     'description': description,
     'subCanvasId': subCanvasId,
@@ -4848,6 +4853,7 @@ class NestedBoardPayload extends NodePayload {
 
   @override
   NestedBoardPayload clone() => NestedBoardPayload(
+    isMoodboard: isMoodboard,
     boardName: boardName,
     description: description,
     subCanvasId: subCanvasId,
@@ -4890,6 +4896,7 @@ class NestedBoardPayload extends NodePayload {
   }) {
     final newSubNodes = subNodes ?? this.subNodes;
     return NestedBoardPayload(
+      isMoodboard: isMoodboard,
       boardName: boardName ?? this.boardName,
       description: description ?? this.description,
       subCanvasId: subCanvasId ?? this.subCanvasId,

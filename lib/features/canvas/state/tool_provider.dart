@@ -44,6 +44,7 @@ enum CanvasTool {
   sketchCard,
   columnContainer,
   nestedBoard,
+  moodboard,
   tableGrid,
   todoList,
   annotate,

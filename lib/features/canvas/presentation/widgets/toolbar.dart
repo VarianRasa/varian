@@ -802,6 +802,11 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
           'Column Card (U)',
         ),
         ToolItem(
+          CanvasTool.moodboard,
+          LucideIcons.galleryVerticalEnd,
+          'Moodboard',
+        ),
+        ToolItem(
           CanvasTool.nestedBoard,
           LucideIcons.folderKanban,
           'Nested Board',
@@ -922,6 +927,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
         CanvasTool.todoList,
         CanvasTool.matrix2x2,
         CanvasTool.timeline,
+        CanvasTool.moodboard,
         CanvasTool.nestedBoard,
       ],
     ),

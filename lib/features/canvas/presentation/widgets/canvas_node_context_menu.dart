@@ -40,6 +40,7 @@ enum CanvasNodeContextAction {
   toggleFrameClip,
   openDrawingStudio,
   addNextDrawingPaper,
+  exploreMoodboard,
   cropImage,
   editAnnotationPins,
   playVideo,
@@ -529,6 +530,15 @@ class _NodeContextMenuOverlayState extends State<_NodeContextMenuOverlay> {
         break;
       case NodeType.image:
         entries.add(
+          const _NodeMenuEntry(
+            action: CanvasNodeContextResult(
+              CanvasNodeContextAction.exploreMoodboard,
+            ),
+            label: 'View Image Details',
+            icon: shadcn.LucideIcons.galleryVerticalEnd,
+          ),
+        );
+        entries.add(
           _NodeMenuEntry(
             action: const CanvasNodeContextResult(
               CanvasNodeContextAction.cropImage,
@@ -725,6 +735,15 @@ class _NodeContextMenuOverlayState extends State<_NodeContextMenuOverlay> {
         );
         break;
       case NodeType.nestedBoard:
+        entries.add(
+          const _NodeMenuEntry(
+            action: CanvasNodeContextResult(
+              CanvasNodeContextAction.exploreMoodboard,
+            ),
+            label: 'Browse Moodboard',
+            icon: shadcn.LucideIcons.galleryVerticalEnd,
+          ),
+        );
         entries.addAll([
           const _NodeMenuEntry(
             action: CanvasNodeContextResult(

@@ -118,6 +118,7 @@ import 'package:varian/features/diagrams/domain/mind_map_layout_engine.dart'
 import 'package:varian/features/canvas/presentation/widgets/column_card_editor_modal.dart';
 import 'package:varian/features/canvas/presentation/widgets/desktop_document_tabs.dart';
 import 'package:varian/features/canvas/presentation/widgets/nested_board_screen.dart';
+import 'package:varian/features/canvas/presentation/widgets/moodboard_explorer.dart';
 import 'package:varian/features/canvas/presentation/widgets/component_editor_modal.dart';
 import 'package:varian/features/canvas/presentation/widgets/design_token_manager_dialog.dart';
 import 'package:varian/features/canvas/presentation/widgets/inline_file_card_widget.dart';
@@ -2641,6 +2642,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _handleCanvasPointerDown(PointerDownEvent event) {
+    _previewBoard.value = null;
     _pointerDownLocalPosition = event.localPosition;
     _lastCanvasPointerLocalPosition = null;
     _suppressNextSecondaryTapUp = false;
@@ -7826,6 +7828,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   @override
   void dispose() {
+    _previewBoard.dispose();
     _laserController.dispose();
     if (_activeDockedEditorCompleter != null &&
         !_activeDockedEditorCompleter!.isCompleted) {
@@ -8603,6 +8606,52 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       if (mounted) {
         setState(() => _isMotionExporting = false);
       }
+    }
+  }
+
+  final _previewBoard = ValueNotifier<CanvasNode?>(null);
+
+  Future<void> _exploreBoard(CanvasNode node) async {
+    _previewBoard.value = null;
+    final container = ProviderScope.containerOf(context);
+    bool editable(CanvasNode current) =>
+        mounted &&
+        _canMutateCanvas &&
+        !_stackiInspectBlocksMutation &&
+        !current.locked;
+    final edit = await showMoodboard(
+      context,
+      container: container,
+      id: node.id,
+      cache: _imageCache,
+      canEdit: editable,
+      update: (original, updated) {
+        if (!mounted) return false;
+        final current = ref
+            .read(documentNodesProvider)
+            .where((item) => item.id == original.id)
+            .firstOrNull;
+        if (current == null ||
+            !editable(current) ||
+            !identical(current.payload, original.payload)) {
+          return false;
+        }
+        ref
+            .read(documentNodesProvider.notifier)
+            .updateNode(current.copyWith(payload: updated));
+        return true;
+      },
+    );
+    if (!mounted || edit != true) return;
+    final current = ref
+        .read(documentNodesProvider)
+        .where((item) => item.id == node.id)
+        .firstOrNull;
+    if (current == null || !editable(current)) return;
+    if (current.payload is ImagePayload) {
+      await _openImageCrop(current);
+    } else {
+      _openNestedBoardEditor(current);
     }
   }
 
@@ -11396,6 +11445,21 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                   motionTimelineState,
                                                 )
                                               : laidOutNodes;
+                                          final previewBoards = displayNodes
+                                              .where(
+                                                (node) =>
+                                                    node.visible &&
+                                                    switch (node.payload) {
+                                                      NestedBoardPayload(
+                                                        isMoodboard: true,
+                                                        showGridPreview: true,
+                                                        :final subNodes,
+                                                      ) =>
+                                                        subNodes.isNotEmpty,
+                                                      _ => false,
+                                                    },
+                                              )
+                                              .toList(growable: false);
                                           final atelierStyleOverrides =
                                               isAtelierMode
                                               ? <String, StackiStyle>{
@@ -11570,6 +11634,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                       nodes,
                                                     ),
                                                 onExit: (_) {
+                                                  _previewBoard.value = null;
                                                   if (ref.read(
                                                         atelierHoveredNodeIdProvider,
                                                       ) !=
@@ -11604,6 +11669,23 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                       .toWorld(
                                                         event.localPosition,
                                                       );
+                                                  _previewBoard.value =
+                                                      activeTool ==
+                                                              CanvasTool
+                                                                  .select &&
+                                                          _dragStart == null &&
+                                                          previewBoards.any(
+                                                            (n) => n.bounds
+                                                                .contains(
+                                                                  world,
+                                                                ),
+                                                          )
+                                                      ? CanvasHitTester.hitTest(
+                                                          displayNodes,
+                                                          world,
+                                                          zoom: viewport.zoom,
+                                                        )
+                                                      : null;
                                                   final nextHoverCursor =
                                                       _computeHoverHandleCursor(
                                                         world,
@@ -12106,6 +12188,23 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                       _collaborationReadOnly,
                                                 ),
                                               ),
+                                              if (activeTool ==
+                                                      CanvasTool.select &&
+                                                  _dragStart == null &&
+                                                  previewBoards.isNotEmpty)
+                                                Positioned.fill(
+                                                  child: MoodboardPeek(
+                                                    boards: previewBoards,
+                                                    hover: _previewBoard,
+                                                    cache: _imageCache,
+                                                    toScreen: ref
+                                                        .read(
+                                                          viewportProvider
+                                                              .notifier,
+                                                        )
+                                                        .toScreen,
+                                                  ),
+                                                ),
                                               // Atelier selection tag
                                               // (merge plan, batch 6):
                                               // a screen-space widget
@@ -16523,6 +16622,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       case CanvasNodeContextAction.addNextDrawingPaper:
         _addAdjacentDrawingPaper(node, const Offset(1, 0));
         return;
+      case CanvasNodeContextAction.exploreMoodboard:
+        unawaited(_exploreBoard(node));
+        return;
       case CanvasNodeContextAction.cropImage:
         unawaited(_openImageCrop(node));
         return;
@@ -17418,6 +17520,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       'addFrame': CanvasEmptyContextAction.addFrame,
       'addTodoList': CanvasEmptyContextAction.addTodoList,
       'addTableGrid': CanvasEmptyContextAction.addTableGrid,
+      'addMoodboard': CanvasEmptyContextAction.addMoodboard,
       'addColumnContainer': CanvasEmptyContextAction.addColumnContainer,
       'addChart': CanvasEmptyContextAction.addChart,
       'addColorSwatch': CanvasEmptyContextAction.addColorSwatch,
@@ -18127,6 +18230,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       CanvasEmptyContextAction.addFrame,
       CanvasEmptyContextAction.addTodoList,
       CanvasEmptyContextAction.addTableGrid,
+      CanvasEmptyContextAction.addMoodboard,
       CanvasEmptyContextAction.addColumnContainer,
       CanvasEmptyContextAction.addChart,
       CanvasEmptyContextAction.addColorSwatch,
@@ -18274,6 +18378,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       case CanvasEmptyContextAction.addTableGrid:
         if (_collaborationReadOnly) break;
         _spawnNodeAt(CanvasTool.tableGrid, worldPos);
+        break;
+      case CanvasEmptyContextAction.addMoodboard:
+        if (_collaborationReadOnly) break;
+        _spawnNodeAt(CanvasTool.moodboard, worldPos);
         break;
       case CanvasEmptyContextAction.addColumnContainer:
         if (_collaborationReadOnly) break;
@@ -19427,6 +19535,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
 
     if (hit.type == NodeType.nestedBoard) {
+      if (hit.payload case NestedBoardPayload(isMoodboard: true)) {
+        unawaited(_exploreBoard(hit));
+        return;
+      }
       _startNestedBoardInlineEdit(hit);
       return;
     }
@@ -24844,9 +24956,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             !_collaborationReadOnly) {
           final localX = worldPos.dx - hit.x;
           final localY = worldPos.dy - hit.y;
-          if (localX >= hit.width - 68 && localY >= hit.height - 28) {
+          final moodboard = (hit.payload as NestedBoardPayload).isMoodboard;
+          if (moodboard
+              ? localY >= hit.height * .85
+              : localX >= hit.width - 68 && localY >= hit.height - 28) {
             _applyClickSelection(hit.id, extendSelection: extendSelection);
-            _openNestedBoardEditor(hit);
+            if (moodboard) {
+              unawaited(_exploreBoard(hit));
+            } else {
+              _openNestedBoardEditor(hit);
+            }
             return;
           }
         }
@@ -24937,6 +25056,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         activeTool == CanvasTool.embed ||
         activeTool == CanvasTool.sketchCard ||
         activeTool == CanvasTool.columnContainer ||
+        activeTool == CanvasTool.moodboard ||
         activeTool == CanvasTool.nestedBoard ||
         activeTool == CanvasTool.tableGrid ||
         activeTool == CanvasTool.todoList ||
@@ -26296,16 +26416,20 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           ),
         );
         break;
+      case CanvasTool.moodboard:
       case CanvasTool.nestedBoard:
         newNode = CanvasNode(
           id: id,
           type: NodeType.nestedBoard,
-          x: pos.dx - 125,
-          y: pos.dy - 80,
-          width: 250,
-          height: 160,
+          x: pos.dx - (tool == CanvasTool.moodboard ? 90 : 125),
+          y: pos.dy - (tool == CanvasTool.moodboard ? 116 : 80),
+          width: tool == CanvasTool.moodboard ? 180 : 250,
+          height: tool == CanvasTool.moodboard ? 232 : 160,
           payload: NestedBoardPayload(
-            boardName: 'Brand Strategy Board',
+            isMoodboard: tool == CanvasTool.moodboard,
+            boardName: tool == CanvasTool.moodboard
+                ? 'Moodboard'
+                : 'Brand Strategy Board',
             backgroundColor: _canvasObjectDefaults.cardBackground,
             borderColor: _canvasObjectDefaults.ink,
             accentColor: _canvasObjectDefaults.ink,
@@ -26726,6 +26850,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     return tool == CanvasTool.todoList ||
         tool == CanvasTool.tableGrid ||
         tool == CanvasTool.columnContainer ||
+        tool == CanvasTool.moodboard ||
         tool == CanvasTool.nestedBoard ||
         tool == CanvasTool.chart ||
         tool == CanvasTool.mathNode ||
@@ -26754,6 +26879,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         tool == CanvasTool.todoList ||
         tool == CanvasTool.tableGrid ||
         tool == CanvasTool.columnContainer ||
+        tool == CanvasTool.moodboard ||
         tool == CanvasTool.nestedBoard ||
         tool == CanvasTool.diagramShape ||
         tool == CanvasTool.mindMap;
@@ -29597,6 +29723,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           ),
         );
         break;
+      case CanvasTool.moodboard:
       case CanvasTool.nestedBoard:
         newNode = CanvasNode(
           id: id,
@@ -29606,7 +29733,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           width: width.clamp(180.0, 1200.0),
           height: height.clamp(120.0, 960.0),
           payload: NestedBoardPayload(
-            boardName: 'Brand Strategy Board',
+            isMoodboard: tool == CanvasTool.moodboard,
+            boardName: tool == CanvasTool.moodboard
+                ? 'Moodboard'
+                : 'Brand Strategy Board',
             backgroundColor: _canvasObjectDefaults.cardBackground,
             borderColor: _canvasObjectDefaults.ink,
             accentColor: _canvasObjectDefaults.ink,

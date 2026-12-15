@@ -75,6 +75,7 @@ class CanvasToolArtwork extends StatelessWidget {
     CanvasTool.todoList => LucideIcons.listTodo,
     CanvasTool.tableGrid => LucideIcons.table,
     CanvasTool.columnContainer => LucideIcons.columns3,
+    CanvasTool.moodboard => LucideIcons.galleryVerticalEnd,
     CanvasTool.nestedBoard => LucideIcons.folderKanban,
     CanvasTool.component => LucideIcons.component,
     CanvasTool.actionButton => LucideIcons.mousePointerClick,

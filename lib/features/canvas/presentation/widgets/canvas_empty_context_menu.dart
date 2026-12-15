@@ -24,6 +24,7 @@ enum CanvasEmptyContextAction {
   addTodoList,
   addTableGrid,
   addColumnContainer,
+  addMoodboard,
   addChart,
   addColorSwatch,
   addFileCard,
@@ -325,6 +326,12 @@ class _EmptyCanvasContextMenuOverlayState
             action: CanvasEmptyContextAction.addTableGrid,
             label: 'Table Matrix',
             icon: CanvasToolArtwork.iconFor(CanvasTool.tableGrid),
+            enabled: canEdit,
+          ),
+          _MenuEntrySpec(
+            action: CanvasEmptyContextAction.addMoodboard,
+            label: 'Moodboard',
+            icon: CanvasToolArtwork.iconFor(CanvasTool.moodboard),
             enabled: canEdit,
           ),
           _MenuEntrySpec(

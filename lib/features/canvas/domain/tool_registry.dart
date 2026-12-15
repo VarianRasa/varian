@@ -464,6 +464,15 @@ abstract final class CanvasToolRegistry {
       keywords: ['kanban', 'list', 'lane', 'stack', 'column'],
     ),
     CanvasToolDescriptor(
+      tool: CanvasTool.moodboard,
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
+      icon: LucideIcons.galleryVerticalEnd,
+      label: 'Moodboard',
+      description: 'Collect images, notes and checklists in a browsable stack.',
+      keywords: ['gallery', 'palette', 'collection', 'stack', 'inspiration'],
+    ),
+    CanvasToolDescriptor(
       tool: CanvasTool.nestedBoard,
       categoryId: 'canvas',
       categoryTitle: 'Canvas Tools',
@@ -821,6 +830,7 @@ abstract final class CanvasToolRegistry {
         CanvasTool.todoList,
         CanvasTool.matrix2x2,
         CanvasTool.timeline,
+        CanvasTool.moodboard,
         CanvasTool.nestedBoard,
         CanvasTool.mindMap,
         CanvasTool.mermaid,

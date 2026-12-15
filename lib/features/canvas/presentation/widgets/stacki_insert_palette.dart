@@ -160,6 +160,13 @@ const List<_PaletteEntry> _entries = [
     icon: Icons.pentagon_outlined,
   ),
   _PaletteEntry(
+    action: CanvasEmptyContextAction.addMoodboard,
+    label: 'Moodboard',
+    group: 'Canvas shapes',
+    icon: Icons.collections_outlined,
+    keywords: ['gallery', 'palette', 'stack', 'inspiration'],
+  ),
+  _PaletteEntry(
     action: CanvasEmptyContextAction.addColumnContainer,
     label: 'Column Card',
     group: 'Canvas shapes',

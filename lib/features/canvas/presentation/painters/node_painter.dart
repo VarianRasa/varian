@@ -275,7 +275,17 @@ class NodePainter {
         _paintColumnContainer(canvas, node, renderTokens);
         break;
       case NodeType.nestedBoard:
-        _paintNestedBoard(canvas, node, renderTokens, nestedDepth: nestedDepth);
+        final board = node.payload;
+        if (board is NestedBoardPayload && board.isMoodboard) {
+          _paintMoodboard(canvas, node, board, renderTokens, cache);
+        } else {
+          _paintNestedBoard(
+            canvas,
+            node,
+            renderTokens,
+            nestedDepth: nestedDepth,
+          );
+        }
         break;
       case NodeType.tableGrid:
         _paintTableGrid(canvas, node, renderTokens);
@@ -7012,6 +7022,93 @@ class NodePainter {
         nestedDepth: nestedDepth + 1,
       );
     }
+    canvas.restore();
+  }
+
+  static void _paintMoodboard(
+    Canvas canvas,
+    CanvasNode node,
+    NestedBoardPayload board,
+    CanvasRenderTokens tokens,
+    CanvasImageCache cache,
+  ) {
+    if (node.width <= 0 || node.height <= 0) return;
+    canvas.save();
+    canvas.scale(node.width / 180, node.height / 232);
+    const face = Rect.fromLTWH(0, 8, 160, 224);
+    final radius = Radius.circular(tokens.panelRadius);
+    final images = board.subNodes
+        .where((n) => n.visible && n.payload is ImagePayload)
+        .take(2)
+        .toList();
+    for (var i = 2; i > 0; i--) {
+      final sheet = face.shift(Offset(i * 10.0, -i * 4.0));
+      _paintShadcnCardShell(canvas, sheet, tokens, hasShadow: board.hasShadow);
+      if (images.length >= i) {
+        canvas.save();
+        canvas.clipRRect(RRect.fromRectAndRadius(sheet, radius));
+        canvas.translate(sheet.left, sheet.top);
+        _paintImage(
+          canvas,
+          images[i - 1].copyWith(width: sheet.width, height: sheet.height),
+          imageCache: cache,
+        );
+        canvas.restore();
+      }
+    }
+    _paintShadcnCardShell(canvas, face, tokens, hasShadow: board.hasShadow);
+    _paintLayersIcon(canvas, const Rect.fromLTWH(14, 23, 17, 17), tokens.text);
+    final count = board.subNodes.where((n) => n.visible).length;
+    _paintCardPillBadge(
+      canvas,
+      const Offset(38, 22),
+      label: '$count',
+      foreground: tokens.text,
+      background: tokens.cardMutedSurface,
+      borderColor: tokens.panelBorder,
+      fontSize: 10,
+      height: 18,
+      horizontalPadding: 6,
+    );
+    final title = TextPainter(
+      text: TextSpan(
+        text: board.boardName,
+        style: TextStyle(
+          color: tokens.text,
+          fontSize: 18,
+          fontWeight: FontWeight.w700,
+          height: 1.12,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 4,
+      ellipsis: '?',
+    )..layout(maxWidth: 132);
+    title.paint(canvas, Offset(14, 187 - title.height));
+    title.dispose();
+    canvas.drawLine(
+      const Offset(14, 198),
+      const Offset(146, 198),
+      Paint()..color = tokens.panelBorder,
+    );
+    final label = TextPainter(
+      text: TextSpan(
+        text: count == 0 ? 'Add content' : 'Browse',
+        style: TextStyle(
+          color: tokens.textMuted,
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    label.paint(canvas, Offset(131 - label.width, 207));
+    label.dispose();
+    _paintArrowUpRightIcon(
+      canvas,
+      const Rect.fromLTWH(136, 209, 10, 10),
+      tokens.textMuted,
+    );
     canvas.restore();
   }
 
