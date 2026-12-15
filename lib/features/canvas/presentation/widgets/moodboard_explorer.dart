@@ -596,6 +596,14 @@ class _MoodboardExplorerState extends State<MoodboardExplorer> {
         child: ListView(
           padding: const EdgeInsets.all(24),
           children: [
+            if (p is! TextPayload && p is! StickyNotePayload)
+              Text(
+                moodboardItemTitle(n),
+                style: Theme.of(context).textTheme.headlineLarge?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            const SizedBox(height: AppSpacing.xl),
             if (p is DocumentPayload)
               for (final b in p.blocks)
                 Padding(
@@ -622,15 +630,6 @@ class _MoodboardExplorerState extends State<MoodboardExplorer> {
                       ),
                     ],
                   ),
-                )
-            else if (p is TodoListPayload)
-              for (final task in p.items)
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  title: Text(task.text),
-                  value: task.isDone,
-                  onChanged: null,
                 )
             else if (p is StickyNotePayload || p is TextPayload)
               SelectableText(

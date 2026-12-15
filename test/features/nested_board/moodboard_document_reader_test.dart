@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/domain/models/node.dart';
@@ -38,6 +40,49 @@ void main() {
       expect(reparsed.blocks[1].checked, isTrue);
       final noop = toggleDocumentBlock(doc, 0);
       expect(noop.blocks[0].checked, isNull);
+    },
+  );
+
+  test(
+    'toggleDocumentBlock with a saved deltaJson encodes the flip in the delta',
+    () {
+      final savedDelta = jsonEncode([
+        {
+          'insert': 'Kitchen\n',
+          'attributes': {'header': 2},
+        },
+        {
+          'insert': 'Oak table\n',
+          'attributes': {'list': 'unchecked'},
+        },
+      ]);
+      final doc = DocumentPayload(
+        title: 'Things I need',
+        deltaJson: savedDelta,
+        blocks: [
+          RichTextBlock(
+            type: RichTextBlockType.heading,
+            headingLevel: 2,
+            spans: [RichTextSpan(text: 'Kitchen')],
+          ),
+          RichTextBlock(
+            type: RichTextBlockType.bullet,
+            checked: false,
+            spans: [RichTextSpan(text: 'Oak table')],
+          ),
+        ],
+      );
+      final toggled = toggleDocumentBlock(doc, 1);
+      expect(toggled.blocks[1].checked, isTrue);
+      expect(toggled.deltaJson, isNotNull);
+      expect(toggled.deltaJson, contains('"list":"checked"'));
+      expect(toggled.deltaJson, isNot(contains('"list":"unchecked"')));
+      final reparsed = QuillDocumentAdapter.fromQuillDocument(
+        title: toggled.title,
+        document: QuillDocumentAdapter.toQuillDocument(toggled),
+      );
+      expect(reparsed.blocks[1].checked, isTrue);
+      expect(reparsed.blocks[1].plainText, 'Oak table');
     },
   );
 
@@ -114,6 +159,7 @@ void main() {
     final payload = changed!.subNodes.single.payload as DocumentPayload;
     expect(payload.blocks[1].checked, isTrue);
     expect(payload.deltaJson, isNotNull);
+    expect(payload.deltaJson, contains('"checked"'));
     expect(changed!.subNodes.single.bounds, child.bounds);
   });
 
@@ -198,5 +244,27 @@ void main() {
       isTrue,
     );
     expect(changed!.subNodes.single.bounds, todo.bounds);
+  });
+
+  testWidgets('standalone document root renders its title', (tester) async {
+    tester.view.physicalSize = const Size(1100, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final cache = CanvasImageCache.scoped();
+    addTearDown(cache.dispose);
+    await tester.pumpWidget(
+      testApp(
+        MoodboardExplorer(root: documentChild(), cache: cache, update: null),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Things I need'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(MoodboardDocumentReader),
+        matching: find.byType(MoodboardDocumentReader),
+      ),
+      findsNothing,
+    );
   });
 }

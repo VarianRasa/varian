@@ -21,7 +21,26 @@ DocumentPayload toggleDocumentBlock(DocumentPayload p, int blockIndex) {
       else
         p.blocks[i],
   ];
-  final flipped = p.copyWith(blocks: blocks);
+  // `copyWith` preserves the saved deltaJson, and `toQuillDocument` prefers
+  // it over blocks — so rebuild from a delta-less copy of the flipped blocks
+  // (all other fields carried over explicitly) or the old delta would win.
+  final flipped = DocumentPayload(
+    title: p.title,
+    blocks: blocks,
+    paperPresetId: p.paperPresetId,
+    isLandscape: p.isLandscape,
+    customWidth: p.customWidth,
+    customHeight: p.customHeight,
+    themeId: p.themeId,
+    marginPreset: p.marginPreset,
+    backgroundColor: p.backgroundColor,
+    borderColor: p.borderColor,
+    borderWidth: p.borderWidth,
+    cornerRadius: p.cornerRadius,
+    hasShadow: p.hasShadow,
+    showHeaderBar: p.showHeaderBar,
+    stackiStyle: p.stackiStyle,
+  );
   final rebuilt = QuillDocumentAdapter.fromQuillDocument(
     title: p.title,
     document: QuillDocumentAdapter.toQuillDocument(flipped),
