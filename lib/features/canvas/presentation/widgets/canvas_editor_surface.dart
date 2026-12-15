@@ -119,6 +119,7 @@ import 'package:varian/features/canvas/presentation/widgets/column_card_editor_m
 import 'package:varian/features/canvas/presentation/widgets/desktop_document_tabs.dart';
 import 'package:varian/features/canvas/presentation/widgets/nested_board_screen.dart';
 import 'package:varian/features/canvas/presentation/widgets/moodboard_explorer.dart';
+import 'package:varian/features/canvas/presentation/widgets/moodboard_presentation.dart';
 import 'package:varian/features/canvas/presentation/widgets/component_editor_modal.dart';
 import 'package:varian/features/canvas/presentation/widgets/design_token_manager_dialog.dart';
 import 'package:varian/features/canvas/presentation/widgets/inline_file_card_widget.dart';
@@ -8611,47 +8612,93 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   final _previewBoard = ValueNotifier<CanvasNode?>(null);
 
+  bool _boardEditable(CanvasNode current) =>
+      mounted &&
+      _canMutateCanvas &&
+      !_stackiInspectBlocksMutation &&
+      !current.locked;
+
+  bool _boardUpdate(CanvasNode original, NodePayload updated) {
+    if (!mounted) return false;
+    final current = ref
+        .read(documentNodesProvider)
+        .where((item) => item.id == original.id)
+        .firstOrNull;
+    if (current == null ||
+        !_boardEditable(current) ||
+        !identical(current.payload, original.payload)) {
+      return false;
+    }
+    ref
+        .read(documentNodesProvider.notifier)
+        .updateNode(current.copyWith(payload: updated));
+    return true;
+  }
+
   Future<void> _exploreBoard(CanvasNode node) async {
     _previewBoard.value = null;
     final container = ProviderScope.containerOf(context);
-    bool editable(CanvasNode current) =>
-        mounted &&
-        _canMutateCanvas &&
-        !_stackiInspectBlocksMutation &&
-        !current.locked;
     final edit = await showMoodboard(
       context,
       container: container,
       id: node.id,
       cache: _imageCache,
-      canEdit: editable,
-      update: (original, updated) {
-        if (!mounted) return false;
-        final current = ref
-            .read(documentNodesProvider)
-            .where((item) => item.id == original.id)
-            .firstOrNull;
-        if (current == null ||
-            !editable(current) ||
-            !identical(current.payload, original.payload)) {
-          return false;
-        }
-        ref
-            .read(documentNodesProvider.notifier)
-            .updateNode(current.copyWith(payload: updated));
-        return true;
-      },
+      canEdit: _boardEditable,
+      update: _boardUpdate,
     );
     if (!mounted || edit != true) return;
     final current = ref
         .read(documentNodesProvider)
         .where((item) => item.id == node.id)
         .firstOrNull;
-    if (current == null || !editable(current)) return;
+    if (current == null || !_boardEditable(current)) return;
     if (current.payload is ImagePayload) {
       await _openImageCrop(current);
     } else {
       _openNestedBoardEditor(current);
+    }
+  }
+
+  String? _presentingBoardId;
+
+  Future<void> _presentBoard(
+    CanvasNode node, {
+    Set<String>? savedSelection,
+  }) async {
+    _previewBoard.value = null;
+    _presentingBoardId = node.id;
+    final container = ProviderScope.containerOf(context);
+    // Pre-open selection (captured by the footer before it selects the
+    // cover, spec §5.1) restored on close; context-menu opens pass the
+    // current selection.
+    final restore = savedSelection ?? ref.read(selectionProvider).toSet();
+    bool selectionTouched = false;
+    try {
+      await showMoodboardPresentation(
+        context,
+        container: container,
+        boardId: node.id,
+        cache: _imageCache,
+        canEdit: _boardEditable,
+        update: _boardUpdate,
+        onEditBoard: (boardNode) {
+          selectionTouched = true;
+          _openNestedBoardEditor(boardNode);
+        },
+      );
+    } finally {
+      _presentingBoardId = null;
+      if (mounted && !selectionTouched) {
+        // Restore pre-open selection (footer tap selected the cover).
+        final notifier = ref.read(selectionProvider.notifier);
+        if (restore.length == 1) {
+          notifier.select(restore.single);
+        } else if (restore.isEmpty) {
+          notifier.clear();
+        } else {
+          notifier.selectAll(restore.toList());
+        }
+      }
     }
   }
 
@@ -11463,6 +11510,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                           final moodboardPeek =
                                               activeTool == CanvasTool.select &&
                                                   _dragStart == null &&
+                                                  _presentingBoardId == null &&
                                                   previewBoards.isNotEmpty
                                               ? MoodboardPeek(
                                                   boards: previewBoards,
@@ -16630,7 +16678,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         _addAdjacentDrawingPaper(node, const Offset(1, 0));
         return;
       case CanvasNodeContextAction.exploreMoodboard:
-        unawaited(_exploreBoard(node));
+        if (node.payload case NestedBoardPayload(isMoodboard: true)) {
+          unawaited(_presentBoard(node));
+        } else {
+          unawaited(_exploreBoard(node));
+        }
         return;
       case CanvasNodeContextAction.cropImage:
         unawaited(_openImageCrop(node));
@@ -24967,9 +25019,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           if (moodboard
               ? localY >= NodePainter.moodboardFooterTop(hit.bounds.size)
               : localX >= hit.width - 68 && localY >= hit.height - 28) {
+            // Capture selection BEFORE the footer selects the cover so
+            // closing the presentation restores it exactly (§5.1).
+            final preOpenSelection = ref.read(selectionProvider).toSet();
             _applyClickSelection(hit.id, extendSelection: extendSelection);
             if (moodboard) {
-              unawaited(_exploreBoard(hit));
+              unawaited(_presentBoard(hit, savedSelection: preOpenSelection));
             } else {
               _openNestedBoardEditor(hit);
             }

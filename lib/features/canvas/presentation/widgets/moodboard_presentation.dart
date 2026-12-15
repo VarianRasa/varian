@@ -1,0 +1,463 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:uuid/uuid.dart';
+
+import '../../../../app/theme.dart';
+import '../../../../domain/models/node.dart';
+import '../../../../domain/models/node_payload.dart';
+import '../../../../domain/models/rich_text.dart';
+import '../../state/document_nodes_provider.dart';
+import '../../utils/canvas_image_cache.dart';
+import 'moodboard_document_reader.dart';
+import 'moodboard_explorer.dart';
+import 'moodboard_tray.dart';
+
+String _label(BuildContext context, String en, String id) =>
+    Localizations.localeOf(context).languageCode == 'id' ? id : en;
+
+/// Pushes the moodboard presentation stack (tray -> collage -> detail) for
+/// [boardId], watching `documentNodesProvider` for live collaborator data.
+/// A missing/renamed root shows the same "Item unavailable" scaffold as the
+/// explorer. Returns the edit result of the tray's Add-content action
+/// (`true` when the caller should open the board editor) — `null` otherwise.
+Future<bool?> showMoodboardPresentation(
+  BuildContext context, {
+  required ProviderContainer container,
+  required String boardId,
+  required CanvasImageCache cache,
+  required bool Function(CanvasNode) canEdit,
+  required MoodboardUpdate update,
+  required void Function(CanvasNode) onEditBoard,
+}) {
+  final duration = AppMotion.durationFor(context, AppMotion.snappy);
+  return Navigator.of(context).push<bool>(
+    PageRouteBuilder<bool>(
+      transitionDuration: duration,
+      reverseTransitionDuration: AppMotion.durationFor(
+        context,
+        AppMotion.hover,
+      ),
+      transitionsBuilder: (context, a, _, child) {
+        final progress = a.drive(CurveTween(curve: AppMotion.smoothCurve));
+        return FadeTransition(
+          opacity: progress,
+          child: ScaleTransition(
+            scale: Tween(begin: .965, end: 1.0).animate(progress),
+            child: child,
+          ),
+        );
+      },
+      pageBuilder: (context, _, _) => UncontrolledProviderScope(
+        container: container,
+        child: Consumer(
+          builder: (context, ref, _) {
+            final root = ref
+                .watch(documentNodesProvider)
+                .where((e) => e.id == boardId && e.visible)
+                .firstOrNull;
+            if (root == null ||
+                root.payload is! NestedBoardPayload ||
+                !(root.payload as NestedBoardPayload).isMoodboard) {
+              return Scaffold(
+                appBar: AppBar(),
+                body: Center(
+                  child: Text(
+                    _label(context, 'Item unavailable', 'Item tidak tersedia'),
+                  ),
+                ),
+              );
+            }
+            return MoodboardPresentation(
+              boardId: boardId,
+              cache: cache,
+              update: canEdit(root) ? update : null,
+              onEditBoard: onEditBoard,
+            );
+          },
+        ),
+      ),
+    ),
+  );
+}
+
+enum _Level { tray, collage, detail }
+
+/// Presentation stack shell: bottom tray over the dimmed live canvas, a
+/// collage level (`Browse all`), and item detail. Back pops exactly one
+/// level (Esc, system back, on-screen button).
+class MoodboardPresentation extends StatefulWidget {
+  const MoodboardPresentation({
+    super.key,
+    required this.boardId,
+    required this.cache,
+    required this.update,
+    required this.onEditBoard,
+  });
+  final String boardId;
+  final CanvasImageCache cache;
+  final MoodboardUpdate? update;
+  final void Function(CanvasNode) onEditBoard;
+  @override
+  State<MoodboardPresentation> createState() => _MoodboardPresentationState();
+}
+
+class _MoodboardPresentationState extends State<MoodboardPresentation> {
+  _Level _level = _Level.tray;
+  String? _selectedItemId;
+  final ScrollController _trayScroll = ScrollController();
+
+  @override
+  void dispose() {
+    _trayScroll.dispose();
+    super.dispose();
+  }
+
+  void _back() {
+    switch (_level) {
+      case _Level.detail:
+        setState(() {
+          _level = _Level.tray;
+          _selectedItemId = null;
+        });
+      case _Level.collage:
+        setState(() => _level = _Level.tray);
+      case _Level.tray:
+        Navigator.pop(context);
+    }
+  }
+
+  bool _save(CanvasNode original, NodePayload payload) {
+    if (widget.update?.call(original, payload) != true) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            _label(
+              context,
+              'Item changed. Reopen to edit.',
+              'Item berubah. Buka kembali untuk mengedit.',
+            ),
+          ),
+        ),
+      );
+      return false;
+    }
+    return true;
+  }
+
+  NestedBoardPayload _replaceChild(
+    NestedBoardPayload board,
+    String childId,
+    NodePayload payload,
+  ) => board.copyWith(
+    subNodes: [
+      for (final child in board.subNodes)
+        if (child.id == childId) child.copyWith(payload: payload) else child,
+    ],
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    return Consumer(
+      builder: (context, ref, _) {
+        final root = ref
+            .watch(documentNodesProvider)
+            .where((e) => e.id == widget.boardId && e.visible)
+            .firstOrNull;
+        if (root == null || root.payload is! NestedBoardPayload) {
+          return Scaffold(
+            appBar: AppBar(),
+            body: Center(
+              child: Text(
+                _label(context, 'Item unavailable', 'Item tidak tersedia'),
+              ),
+            ),
+          );
+        }
+        final board = root.payload as NestedBoardPayload;
+        final items = moodboardVisibleItems(board);
+        final editable = widget.update != null && !root.locked;
+        final canPop = _level == _Level.tray;
+        return PopScope<bool>(
+          canPop: canPop,
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) _back();
+          },
+          child: CallbackShortcuts(
+            bindings: {const SingleActivator(LogicalKeyboardKey.escape): _back},
+            child: Focus(
+              autofocus: true,
+              child: Scaffold(
+                backgroundColor: Colors.transparent,
+                body: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    // Level: tray. Positioned.fill so the tray's scrim
+                    // Stack always fills the viewport (a non-positioned
+                    // Stack child sizes to its largest intrinsic child).
+                    const Positioned.fill(child: SizedBox.shrink()),
+                    // Level: tray (canvas lives underneath, dimmed).
+                    // When a higher level covers it, keep it mounted under
+                    // ExcludeFocus so tray scroll/state survive the round
+                    // trip and focus can never land on the covered level.
+                    if (_level == _Level.tray)
+                      FocusScope(
+                        child: MoodboardTray(
+                          board: board,
+                          items: items,
+                          cache: widget.cache,
+                          scrollController: _trayScroll,
+                          onItemTap: (id) => setState(() {
+                            _selectedItemId = id;
+                            _level = _Level.detail;
+                          }),
+                          onBrowseAll: () =>
+                              setState(() => _level = _Level.collage),
+                          onClose: () => Navigator.pop(context),
+                          onAddContent: () {
+                            widget.onEditBoard(root);
+                          },
+                          canAddContent: editable,
+                        ),
+                      )
+                    else
+                      ExcludeFocus(
+                        child: MoodboardTray(
+                          board: board,
+                          items: items,
+                          cache: widget.cache,
+                          scrollController: _trayScroll,
+                          onItemTap: (_) {},
+                          onBrowseAll: () {},
+                          onClose: () {},
+                          onAddContent: () {},
+                          canAddContent: false,
+                        ),
+                      ),
+                    // Level: collage placeholder (Task 8 replaces body).
+                    if (_level == _Level.collage)
+                      Positioned.fill(
+                        child: FocusScope(
+                          child: Scaffold(
+                            appBar: AppBar(
+                              backgroundColor: Colors.transparent,
+                              scrolledUnderElevation: 0,
+                              leading: BackButton(onPressed: _back),
+                              title: Text(board.boardName),
+                            ),
+                            body: Center(child: Text(board.boardName)),
+                          ),
+                        ),
+                      ),
+                    // Level: item detail. Positioned.fill gives the
+                    // detail Scaffold the full rect (a bare Scaffold in
+                    // a StackFit.expand Stack is sized by the AppBar
+                    // title intrinsic width, squashing the photo leg).
+                    if (_level == _Level.detail)
+                      Positioned.fill(
+                        child: FocusScope(
+                          child: Scaffold(
+                            appBar: AppBar(
+                              backgroundColor: Colors.transparent,
+                              scrolledUnderElevation: 0,
+                              leading: BackButton(onPressed: _back),
+                              title: Text(
+                                _selectedItemId == null
+                                    ? ''
+                                    : (items
+                                              .where(
+                                                (n) => n.id == _selectedItemId,
+                                              )
+                                              .firstOrNull)
+                                          .letItemTitle(),
+                              ),
+                            ),
+                            body: SafeArea(
+                              child: SizedBox.expand(
+                                child: _detailBody(root, board, items),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _detailBody(
+    CanvasNode root,
+    NestedBoardPayload board,
+    List<CanvasNode> items,
+  ) {
+    final item = items.where((n) => n.id == _selectedItemId).firstOrNull;
+    if (item == null) {
+      return Center(
+        child: Text(_label(context, 'Item unavailable', 'Item tidak tersedia')),
+      );
+    }
+    final itemEditable = widget.update != null && !root.locked && !item.locked;
+    return _detail(root, board, item, itemEditable);
+  }
+
+  Widget _detail(
+    CanvasNode root,
+    NestedBoardPayload board,
+    CanvasNode n,
+    bool editable,
+  ) {
+    final p = n.payload;
+    if (p is ImagePayload) {
+      final standalone = editable && moodboardStandaloneImageGuard(n, board);
+      return BoardImage(
+        payload: p,
+        cache: widget.cache,
+        detail: true,
+        onEdit: !editable
+            ? null
+            : (value) {
+                _save(
+                  root,
+                  board.copyWith(
+                    subNodes: [
+                      for (final child in board.subNodes)
+                        if (child.id == n.id)
+                          child.copyWith(payload: value)
+                        else
+                          child,
+                    ],
+                  ),
+                );
+              },
+        onDuplicate: !standalone
+            ? null
+            : () {
+                final copy = n.copyWith(
+                  id: const Uuid().v4(),
+                  x: n.x + 24,
+                  y: n.y + 24,
+                  payload: p.clone(),
+                );
+                if (_save(
+                  root,
+                  board.copyWith(subNodes: [...board.subNodes, copy]),
+                )) {
+                  _back();
+                }
+              },
+        onDelete: !standalone
+            ? null
+            : () {
+                if (_save(
+                  root,
+                  board.copyWith(
+                    subNodes: board.subNodes
+                        .where((item) => item.id != n.id)
+                        .toList(),
+                  ),
+                )) {
+                  _back();
+                }
+              },
+      );
+    }
+    if (p is DocumentPayload || p is TodoListPayload) {
+      return Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640),
+          child: MoodboardDocumentReader(
+            node: n,
+            editable: editable,
+            onToggleBlock: (index, _) {
+              _save(
+                root,
+                _replaceChild(
+                  board,
+                  n.id,
+                  toggleDocumentBlock(p as DocumentPayload, index),
+                ),
+              );
+            },
+            onToggleTodo: (todoId, done) {
+              final payload = p as TodoListPayload;
+              final updated = payload.copyWith(
+                items: [
+                  for (final t in payload.items)
+                    if (t.id == todoId) t.copyWith(isDone: done) else t,
+                ],
+              );
+              _save(root, _replaceChild(board, n.id, updated));
+            },
+          ),
+        ),
+      );
+    }
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 640),
+        child: ListView(
+          padding: const EdgeInsets.all(24),
+          children: [
+            if (p is! TextPayload && p is! StickyNotePayload)
+              Text(
+                moodboardItemTitle(n),
+                style: Theme.of(context).textTheme.headlineLarge?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            const SizedBox(height: AppSpacing.xl),
+            if (p is DocumentPayload)
+              for (final b in p.blocks)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (b.checked != null)
+                        Icon(
+                          b.checked!
+                              ? Icons.check_box_outlined
+                              : Icons.check_box_outline_blank,
+                          size: AppIconSize.large,
+                        )
+                      else if (b.type == RichTextBlockType.bullet)
+                        const Text('•  '),
+                      Expanded(
+                        child: SelectableText(
+                          b.plainText,
+                          style: b.type == RichTextBlockType.heading
+                              ? Theme.of(context).textTheme.titleLarge
+                              : const TextStyle(height: 1.55),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+            else if (p is StickyNotePayload || p is TextPayload)
+              SelectableText(
+                p is StickyNotePayload ? p.text : (p as TextPayload).text,
+                style: Theme.of(context).textTheme.titleLarge,
+              )
+            else
+              Text(
+                _label(
+                  context,
+                  'Open the board editor to inspect this object.',
+                  'Buka editor papan untuk melihat objek ini.',
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+extension on CanvasNode? {
+  String letItemTitle() => this == null ? '' : moodboardItemTitle(this!);
+}

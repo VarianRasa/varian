@@ -41,6 +41,31 @@ String moodboardItemTitle(CanvasNode node) => switch (node.payload) {
 List<CanvasNode> moodboardVisibleItems(NestedBoardPayload p) =>
     p.subNodes.where((n) => n.visible).toList();
 
+/// Whether [n] is a detached picture that can be duplicated/removed
+/// without rewriting references. Shared by the explorer detail and the
+/// moodboard presentation stack so the guard cannot drift.
+bool moodboardStandaloneImageGuard(CanvasNode n, NestedBoardPayload board) =>
+    n.parentId == null &&
+    n.mermaidSourceId == null &&
+    n.variantOfNodeId == null &&
+    n.prototypeInteractions.isEmpty &&
+    n.pins.isEmpty &&
+    !board.subEdges.any(
+      (edge) => edge.sourceNodeId == n.id || edge.targetNodeId == n.id,
+    ) &&
+    !board.subNodes.any(
+      (other) =>
+          other.parentId == n.id ||
+          (other.payload is GroupPayload &&
+              (other.payload as GroupPayload).childNodeIds.contains(n.id)) ||
+          other.variantOfNodeId == n.id ||
+          other.payload.hotspotTargetFrameId == n.id ||
+          other.prototypeInteractions.any(
+            (action) =>
+                action.targetNodeId == n.id || action.targetFrameId == n.id,
+          ),
+    );
+
 Widget _fan(NestedBoardPayload p, CanvasImageCache cache, VoidCallback open) {
   final nodes = moodboardVisibleItems(p);
   return MoodboardFan(
@@ -478,31 +503,7 @@ class _MoodboardExplorerState extends State<MoodboardExplorer> {
     if (p is ImagePayload) {
       // Only detached pictures can be removed without rewriting references.
       final standalone =
-          editable &&
-          board != null &&
-          n.parentId == null &&
-          n.mermaidSourceId == null &&
-          n.variantOfNodeId == null &&
-          n.prototypeInteractions.isEmpty &&
-          n.pins.isEmpty &&
-          !board.subEdges.any(
-            (edge) => edge.sourceNodeId == n.id || edge.targetNodeId == n.id,
-          ) &&
-          !board.subNodes.any(
-            (other) =>
-                other.parentId == n.id ||
-                (other.payload is GroupPayload &&
-                    (other.payload as GroupPayload).childNodeIds.contains(
-                      n.id,
-                    )) ||
-                other.variantOfNodeId == n.id ||
-                other.payload.hotspotTargetFrameId == n.id ||
-                other.prototypeInteractions.any(
-                  (action) =>
-                      action.targetNodeId == n.id ||
-                      action.targetFrameId == n.id,
-                ),
-          );
+          editable && board != null && moodboardStandaloneImageGuard(n, board);
       return BoardImage(
         payload: p,
         cache: widget.cache,
