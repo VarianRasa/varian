@@ -15,6 +15,7 @@ import 'package:varian/features/canvas/domain/canvas_precision.dart';
 
 class ProjectPreview extends StatefulWidget {
   final LocalProjectMetadata project;
+  final bool deck;
   final Future<CanvasDocument?>? documentFuture;
   final DurableProjectStore? durableStore;
 
@@ -22,6 +23,7 @@ class ProjectPreview extends StatefulWidget {
     required this.project,
     this.documentFuture,
     this.durableStore,
+    this.deck = false,
     super.key,
   });
 
@@ -77,6 +79,9 @@ class _ProjectPreviewState extends State<ProjectPreview> {
                   snapshot.connectionState == ConnectionState.waiting;
               final hasNodes =
                   document?.nodes.any((node) => node.visible) == true;
+              if (widget.deck && !snapshot.hasError && !hasNodes) {
+                return SpaceCover(project: widget.project);
+              }
               return Stack(
                 fit: StackFit.expand,
                 children: [
@@ -128,21 +133,22 @@ class _ProjectPreviewState extends State<ProjectPreview> {
               );
             },
           ),
-          Positioned(
-            top: AppSpacing.sm + AppSpacing.xxs,
-            left: AppSpacing.sm + AppSpacing.xxs,
-            child: UiBadge(
-              _statusLabel(widget.project.status),
-              variant: UiBadgeVariant.secondary,
+          if (!widget.deck)
+            Positioned(
+              top: AppSpacing.sm + AppSpacing.xxs,
+              left: AppSpacing.sm + AppSpacing.xxs,
+              child: UiBadge(
+                _statusLabel(widget.project.status),
+                variant: UiBadgeVariant.secondary,
+              ),
             ),
-          ),
-          if (widget.project.isPinned)
+          if (!widget.deck && widget.project.isPinned)
             const Positioned(
               top: AppSpacing.sm + AppSpacing.xxs,
               right: AppSpacing.sm + AppSpacing.xxs,
               child: UiBadge('PINNED', variant: UiBadgeVariant.secondary),
             ),
-          if (widget.project.isCollaborationRoom)
+          if (!widget.deck && widget.project.isCollaborationRoom)
             Positioned(
               left: AppSpacing.sm + AppSpacing.xxs,
               bottom: AppSpacing.sm + AppSpacing.xxs,
@@ -161,6 +167,48 @@ class _ProjectPreviewState extends State<ProjectPreview> {
     ProjectStatus.archived => 'ARCHIVED',
     ProjectStatus.trashed => 'TRASH',
   };
+}
+
+/// Editorial cover while the preview is deferred or the canvas is still blank.
+class SpaceCover extends StatelessWidget {
+  const SpaceCover({super.key, required this.project});
+  final LocalProjectMetadata project;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final name = project.name.trim();
+    final seed = project.id.hashCode;
+    final tints = [
+      tokens.success,
+      tokens.info,
+      tokens.selection,
+      tokens.warning,
+      tokens.text,
+    ];
+    return ColoredBox(
+      color: Color.alphaBlend(
+        tints[seed % tints.length].withValues(alpha: .12),
+        tokens.panelElevated,
+      ),
+      child: Center(
+        child: ExcludeSemantics(
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              name.isEmpty ? '?' : name.characters.first.toUpperCase(),
+              style: TextStyle(
+                fontFamily: 'Playfair Display',
+                fontStyle: FontStyle.italic,
+                fontSize: 76,
+                color: tokens.text,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _EmptyCanvasPreview extends StatelessWidget {

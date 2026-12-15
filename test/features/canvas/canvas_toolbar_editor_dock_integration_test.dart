@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -138,7 +139,7 @@ void main() {
 
   // Production opens CodeBlock edits in the docked CodeBlockEditorDialog
   // (_openCodeBlockEditorDialog via _openDockedEditorPanel) from both
-  // double-tap and the Edit Code toolbar action. No inline card editor
+  // double-tap and the Edit Code context action. No inline card editor
   // (code-block-inline-editor-*) exists in lib; the toolbar's
   // isCodeBlockEditing/Cancel Code Edit affordances are never wired.
   // Assert the actual docked-editor contract instead of the missing keys.
@@ -187,7 +188,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Edit Code toolbar button opens the docked code editor', (
+  testWidgets('Edit Code context action opens the docked code editor', (
     tester,
   ) async {
     final codeNode = CanvasNode(
@@ -202,8 +203,20 @@ void main() {
     final container = await pumpCanvasSurface(tester, initialNodes: [codeNode]);
     container.read(selectionProvider.notifier).select(codeNode.id);
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Edit Code'), findsOneWidget);
-    await tester.tap(find.byTooltip('Edit Code'));
+    final mouse = await tester.createGesture(
+      kind: PointerDeviceKind.mouse,
+      buttons: kSecondaryMouseButton,
+    );
+    addTearDown(mouse.removePointer);
+    await mouse.down(
+      tester.getCenter(
+        find.byKey(ValueKey('canvas-node-layer-${codeNode.id}')),
+      ),
+    );
+    await mouse.up();
+    await tester.pumpAndSettle();
+    expect(find.text('Edit Code'), findsOneWidget);
+    await tester.tap(find.text('Edit Code'));
     await tester.pumpAndSettle();
 
     expect(find.byType(CodeBlockEditorDialog), findsOneWidget);

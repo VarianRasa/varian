@@ -28,6 +28,7 @@ import 'package:varian/features/canvas/presentation/widgets/desktop_document_tab
 import 'package:varian/features/canvas/presentation/widgets/inspector_panel.dart';
 import 'package:varian/features/canvas/presentation/widgets/layers_panel.dart';
 import 'package:varian/features/canvas/presentation/widgets/panel_visibility_toggle.dart';
+import 'package:varian/features/canvas/state/stacki_preview_provider.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
 import 'package:varian/domain/models/collaboration.dart';
@@ -46,6 +47,18 @@ void main() {
     TestWidgetsFlutterBinding.ensureInitialized();
     SharedPreferences.setMockInitialValues({});
   });
+
+  Future<void> selectStudioTab(WidgetTester tester, String name) async {
+    final tab = find.byKey(ValueKey('studio-tab-$name'));
+    if (tab.evaluate().isEmpty) {
+      await tester.tap(
+        find.byKey(const ValueKey('canvas-panel-toggle-layers')),
+      );
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(tab);
+    await tester.pumpAndSettle();
+  }
 
   Future<void> pumpCanvas(
     WidgetTester tester, {
@@ -606,20 +619,16 @@ void main() {
       );
       expect(find.descendant(of: appBar, matching: layersButton), findsNothing);
       expect(inspectorButton, findsNothing);
-      final workspaceButton = find.byKey(
-        const ValueKey('canvas-panel-toggle-workspace'),
-      );
-      expect(
-        find.descendant(of: appBar, matching: workspaceButton),
-        width >= 360 ? findsOneWidget : findsNothing,
-      );
       expect(
         find.descendant(
           of: appBar,
-          matching: find.byKey(const ValueKey('canvas-panel-toggle-ai-prompt')),
+          matching: find.byKey(const ValueKey('canvas-home-spaces-button')),
         ),
-        width >= 360 ? findsOneWidget : findsNothing,
+        findsOneWidget,
       );
+      for (final id in ['ai-prompt', 'workspace']) {
+        expect(find.byKey(ValueKey('canvas-panel-toggle-$id')), findsNothing);
+      }
       expect(find.byKey(const ValueKey('canvas-toggle-layers')), findsNothing);
       expect(
         find.byKey(const ValueKey('canvas-toggle-inspector')),
@@ -640,7 +649,7 @@ void main() {
       expect(find.byTooltip('Collapse canvas actions'), findsOneWidget);
       expect(find.byTooltip('Settings'), findsOneWidget);
       expect(find.byTooltip('Panels'), findsNothing);
-      expect(find.byTooltip('Show Layers panel'), findsOneWidget);
+      expect(find.byTooltip('Show studio panel'), findsOneWidget);
       expect(find.byTooltip('Show Inspector panel'), findsNothing);
       expect(find.byTooltip('Show AI Studio panel'), findsNothing);
       expect(
@@ -661,27 +670,51 @@ void main() {
     }
   });
 
-  testWidgets('compact panel toggle opens a hidden panel after resize', (
+  testWidgets('unified panel keeps its selected tab on compact resize', (
     tester,
   ) async {
     await pumpCanvas(tester, size: const Size(1440, 900));
-
-    await tester.tap(find.byTooltip('Show Layers panel'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Show Workspace panel'));
-    await tester.pumpAndSettle();
-    expect(find.byTooltip('Hide Layers panel'), findsOneWidget);
-    expect(find.byTooltip('Hide Workspace panel'), findsOneWidget);
-
+    await selectStudioTab(tester, 'workspace');
+    expect(find.byType(LayersPanel), findsNothing);
     tester.view.physicalSize = const Size(390, 844);
     await tester.pumpAndSettle();
-
-    expect(find.byTooltip('Show Layers panel'), findsOneWidget);
-    await tester.tap(find.byTooltip('Show Layers panel'));
-    await tester.pumpAndSettle();
-
+    expect(
+      find.byKey(const ValueKey('canvas-workspace-panel')),
+      findsOneWidget,
+    );
+    await selectStudioTab(tester, 'layers');
     expect(find.text('OBJECT TREE'), findsOneWidget);
-    expect(find.byTooltip('Hide Layers panel'), findsOneWidget);
+    expect(find.byTooltip('Hide studio panel'), findsOneWidget);
+    tester.view.physicalSize = const Size(1440, 900);
+    await tester.pump();
+    expect(find.byType(LayersPanel), findsOneWidget);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Hide studio panel'));
+    await tester.pumpAndSettle();
+    expect(find.byType(LayersPanel), findsNothing);
+    await tester.tap(find.byTooltip('Show studio panel'));
+    await tester.pumpAndSettle();
+    expect(find.byType(LayersPanel), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Atelier reserves room for the canvas beside its other rails', (
+    tester,
+  ) async {
+    await pumpCanvas(tester, size: const Size(840, 900));
+    final container = ProviderScope.containerOf(
+      tester.element(find.byType(CanvasScreen)),
+    );
+    container.read(workspaceStudioModeProvider.notifier).state =
+        WorkspaceStudioMode.atelier;
+    container.read(stackiNavigatorVisibleProvider.notifier).state = true;
+    await tester.pumpAndSettle();
+    await selectStudioTab(tester, 'layers');
+    final canvas = tester.getRect(
+      find.byKey(const ValueKey('diagram-shape-drop-target')),
+    );
+    expect(canvas.width, greaterThanOrEqualTo(420));
+    expect(tester.getRect(find.byType(LayersPanel)).overlaps(canvas), isTrue);
     expect(tester.takeException(), isNull);
   });
 
@@ -738,7 +771,7 @@ void main() {
       findsNothing,
     );
     expect(
-      find.byKey(const ValueKey('canvas-panel-toggle-workspace')),
+      find.byKey(const ValueKey('canvas-home-spaces-button')),
       findsOneWidget,
     );
     expect(
@@ -747,6 +780,7 @@ void main() {
     );
     await tester.tap(find.byKey(const ValueKey('canvas-panel-toggle-layers')));
     await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('studio-tab-ai')), findsNothing);
     expect(find.text('OBJECT TREE'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -884,7 +918,7 @@ void main() {
       if (width == 1180) {
         expect(find.byTooltip('Workspace'), findsNothing);
         expect(
-          find.byKey(const ValueKey('canvas-panel-toggle-workspace')),
+          find.byKey(const ValueKey('canvas-home-spaces-button')),
           findsOneWidget,
         );
         expect(
@@ -1268,7 +1302,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('groups canvas actions without dashboard navigation', (
+  testWidgets('groups canvas actions alongside the Spaces button', (
     tester,
   ) async {
     await pumpCanvas(tester, signedIn: true);
@@ -1276,7 +1310,7 @@ void main() {
     expect(find.byTooltip('Back to Dashboard'), findsNothing);
     expect(find.byTooltip('Workspace'), findsNothing);
     expect(
-      find.byKey(const ValueKey('canvas-panel-toggle-workspace')),
+      find.byKey(const ValueKey('canvas-home-spaces-button')),
       findsOneWidget,
     );
     expect(find.byTooltip('Search (Ctrl/Cmd+F or /)'), findsOneWidget);
@@ -1688,7 +1722,7 @@ void main() {
     await pumpCanvas(tester, size: const Size(620, 720));
 
     expect(find.byKey(const ValueKey('ai-prompt-composer')), findsNothing);
-    await tester.tap(find.byTooltip('Show AI prompt'));
+    await selectStudioTab(tester, 'ai');
     await tester.pumpAndSettle();
 
     final composer = find.byKey(const ValueKey('ai-prompt-composer'));
@@ -1751,7 +1785,7 @@ void main() {
 
   testWidgets('AI prompt grows to four lines then scrolls', (tester) async {
     await pumpCanvas(tester, size: const Size(620, 720));
-    await tester.tap(find.byTooltip('Show AI prompt'));
+    await selectStudioTab(tester, 'ai');
     await tester.pumpAndSettle();
 
     final prompt = find.byKey(const ValueKey('ai-prompt-field'));
@@ -1780,7 +1814,7 @@ void main() {
     'keeps the compact AI composer clear of zoom controls on a short mobile viewport',
     (tester) async {
       await pumpCanvas(tester, size: const Size(390, 480));
-      await tester.tap(find.byTooltip('Show AI prompt'));
+      await selectStudioTab(tester, 'ai');
       await tester.pumpAndSettle();
 
       final composerRect = tester.getRect(
@@ -1800,7 +1834,7 @@ void main() {
     'keeps the compact AI composer clear of zoom controls on a narrow portrait canvas',
     (tester) async {
       await pumpCanvas(tester, size: const Size(390, 844));
-      await tester.tap(find.byTooltip('Show AI prompt'));
+      await selectStudioTab(tester, 'ai');
       await tester.pumpAndSettle();
 
       final composerRect = tester.getRect(
@@ -1827,7 +1861,7 @@ void main() {
   testWidgets('keeps the canvas usable at mobile width', (tester) async {
     await pumpCanvas(tester, size: const Size(390, 844));
 
-    await tester.tap(find.byTooltip('Show AI prompt'));
+    await selectStudioTab(tester, 'ai');
     await tester.pumpAndSettle();
 
     final canvas = tester.getRect(
@@ -1853,18 +1887,15 @@ void main() {
     expect(compactActions, findsOneWidget);
     await tester.tap(compactActions);
     await tester.pumpAndSettle();
-    final layersToggle = find.byTooltip('Show Layers panel');
-    await tester.ensureVisible(layersToggle);
-    await tester.tap(layersToggle);
-    await tester.pumpAndSettle();
+    await selectStudioTab(tester, 'layers');
     expect(find.text('OBJECT TREE'), findsOneWidget);
-    await tester.tapAt(const Offset(200, 400));
+    await tester.tapAt(const Offset(200, 300));
     await tester.pumpAndSettle();
     expect(find.text('OBJECT TREE'), findsNothing);
-    expect(find.byTooltip('Show Layers panel'), findsOneWidget);
+    expect(find.byTooltip('Show studio panel'), findsOneWidget);
     await tester.tap(compactActions);
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Show Layers panel'), findsOneWidget);
+    expect(find.byTooltip('Show studio panel'), findsOneWidget);
     expect(find.byTooltip('Expand minimap'), findsOneWidget);
     expect(find.text('NO SELECTION'), findsNothing);
     expect(tester.takeException(), isNull);
@@ -1947,32 +1978,33 @@ void main() {
       findsNothing,
     );
     expect(find.byKey(const ValueKey('canvas-workspace-panel')), findsNothing);
-    expect(find.byTooltip('Show Workspace panel'), findsOneWidget);
     expect(find.byKey(const ValueKey('ai-prompt-composer')), findsNothing);
-    expect(find.byTooltip('Show AI prompt'), findsOneWidget);
-    await tester.tap(find.byTooltip('Show AI prompt'));
+    await selectStudioTab(tester, 'ai');
     await tester.pumpAndSettle();
     final aiPanel = find.byKey(const ValueKey('ai-panel-shell'));
     expect(aiPanel, findsOneWidget);
     expect(find.byKey(const ValueKey('ai-prompt-composer')), findsNothing);
-    expect(tester.getRect(aiPanel).top, closeTo(appBarBottom, 1));
+    expect(tester.getRect(layersButton).top, closeTo(appBarBottom, 1));
     expect(
       tester.getRect(layersButton).center.dx,
       lessThan(tester.getRect(appBar).center.dx),
     );
-    await tester.tap(layersButton);
-    await tester.pumpAndSettle();
+    await selectStudioTab(tester, 'layers');
+    expect(aiPanel, findsNothing);
     expect(find.text('OBJECT TREE'), findsOneWidget);
     expect(
       tester.getRect(find.byType(LayersPanel)).top,
-      closeTo(appBarBottom, 1),
+      closeTo(tester.getRect(layersButton).bottom, 1),
     );
     expect(find.byType(InspectorPanel), findsNothing);
 
     final canvasRect = tester.getRect(
       find.byKey(const ValueKey('diagram-shape-drop-target')),
     );
-    expect(tester.getRect(aiPanel).right, lessThan(canvasRect.left));
+    expect(
+      tester.getRect(find.byType(LayersPanel)).right,
+      closeTo(canvasRect.left, 1),
+    );
   });
 
   testWidgets(
@@ -2051,7 +2083,7 @@ void main() {
     await tester.tap(layersToggle);
     await tester.pumpAndSettle();
 
-    expect(find.byTooltip('Show Layers panel'), findsNothing);
+    expect(find.byTooltip('Show studio panel'), findsOneWidget);
     expect(find.text('OBJECT TREE'), findsNothing);
     expect(find.text('Layers'), findsOneWidget);
     expect(tester.widget<UiSwitch>(layersToggle).value, isFalse);
@@ -2059,7 +2091,7 @@ void main() {
     await tester.tap(layersToggle);
     await tester.pumpAndSettle();
 
-    expect(find.byTooltip('Show Layers panel'), findsOneWidget);
+    expect(find.byTooltip('Show studio panel'), findsOneWidget);
     expect(tester.widget<UiSwitch>(layersToggle).value, isTrue);
   });
 
@@ -2082,7 +2114,7 @@ void main() {
     await tester.ensureVisible(layersToggle);
     await tester.tap(layersToggle);
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Show Layers panel'), findsNothing);
+    expect(find.byTooltip('Show studio panel'), findsOneWidget);
     expect(tester.widget<UiSwitch>(layersToggle).value, isFalse);
 
     await tester.tap(layersToggle);
@@ -2092,6 +2124,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('canvas-panel-toggle-layers')));
     await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('studio-tab-ai')), findsNothing);
     expect(find.text('OBJECT TREE'), findsOneWidget);
   });
 
@@ -2802,7 +2835,7 @@ void main() {
   ) async {
     await pumpCanvas(tester, size: const Size(1440, 900));
 
-    await tester.tap(find.byTooltip('Show Layers panel'));
+    await tester.tap(find.byTooltip('Show studio panel'));
     await tester.pumpAndSettle();
     expect(find.text('OBJECT TREE'), findsOneWidget);
 
@@ -3031,24 +3064,21 @@ void main() {
     final prompt = find.byKey(const ValueKey('ai-prompt-field'));
     expect(prompt, findsNothing);
     expect(find.byKey(const ValueKey('canvas-workspace-panel')), findsNothing);
-    expect(find.byTooltip('Show Workspace panel'), findsOneWidget);
-    expect(find.byTooltip('Show AI prompt'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('Show AI prompt'));
+    await selectStudioTab(tester, 'ai');
     await tester.pumpAndSettle();
     expect(prompt, findsNothing);
     expect(find.byKey(const ValueKey('ai-panel-shell')), findsOneWidget);
-    expect(find.byTooltip('Hide AI prompt'), findsOneWidget);
+    expect(find.byTooltip('Hide studio panel'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    await tester.tap(find.byTooltip('Hide AI prompt'));
+    await tester.tap(find.byTooltip('Hide studio panel'));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('ai-panel-shell')), findsNothing);
     expect(
       find.byKey(const ValueKey('diagram-shape-drop-target')),
       findsOneWidget,
     );
-    expect(find.byTooltip('Show AI prompt'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -3057,20 +3087,19 @@ void main() {
   ) async {
     await pumpCanvas(tester, size: const Size(1000, 900));
 
-    await tester.tap(find.byTooltip('Show Workspace panel'));
+    await selectStudioTab(tester, 'workspace');
     await tester.pumpAndSettle();
     expect(
       find.byKey(const ValueKey('canvas-workspace-panel')),
       findsOneWidget,
     );
 
-    await tester.tap(find.byTooltip('Show AI prompt'));
+    await selectStudioTab(tester, 'ai');
     await tester.pumpAndSettle();
 
     expect(find.byKey(const ValueKey('ai-panel-shell')), findsOneWidget);
     expect(find.byKey(const ValueKey('canvas-workspace-panel')), findsNothing);
-    expect(find.byTooltip('Show Workspace panel'), findsOneWidget);
-    expect(find.byTooltip('Show Layers panel'), findsOneWidget);
+    expect(find.byTooltip('Hide studio panel'), findsOneWidget);
     expect(find.byTooltip('Show Inspector panel'), findsNothing);
     expect(tester.takeException(), isNull);
   });
@@ -3098,8 +3127,8 @@ void main() {
           find.byKey(const ValueKey('ui-page-header')),
         );
         final titleRect = tester.getRect(find.text('Untitled Project'));
-        final aiToggleRect = tester.getRect(
-          find.byKey(const ValueKey('canvas-panel-toggle-ai-prompt')),
+        final homeRect = tester.getRect(
+          find.byKey(const ValueKey('canvas-home-spaces-button')),
         );
         final searchRect = tester.getRect(
           find.byKey(const ValueKey('canvas-search')),
@@ -3134,7 +3163,7 @@ void main() {
           reason: 'scale=$scale layers toggle sits directly below AppBar',
         );
         expect(
-          layersToggleRect.overlaps(aiToggleRect),
+          layersToggleRect.overlaps(homeRect),
           isFalse,
           reason: 'scale=$scale layers toggle does not overlap AI toggle',
         );

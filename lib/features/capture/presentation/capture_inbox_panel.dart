@@ -18,7 +18,15 @@ import '../domain/capture_item.dart';
 import '../state/capture_provider.dart';
 
 class CaptureInboxPanel extends ConsumerStatefulWidget {
-  const CaptureInboxPanel({this.initiallyExpanded = true, super.key});
+  const CaptureInboxPanel({
+    this.initiallyExpanded = true,
+    this.expanded,
+    this.onExpansionChanged,
+    super.key,
+  }) : assert(expanded == null || onExpansionChanged != null);
+
+  final bool? expanded;
+  final ValueChanged<bool>? onExpansionChanged;
 
   final bool initiallyExpanded;
 
@@ -28,14 +36,22 @@ class CaptureInboxPanel extends ConsumerStatefulWidget {
 
 class _CaptureInboxPanelState extends ConsumerState<CaptureInboxPanel> {
   late final TextEditingController _inputController;
-  late bool _expanded;
+  late bool _localExpanded;
+  bool get _expanded => widget.expanded ?? _localExpanded;
+
+  void _toggleExpanded() {
+    final next = !_expanded;
+    if (widget.expanded == null) setState(() => _localExpanded = next);
+    widget.onExpansionChanged?.call(next);
+  }
+
   bool _busy = false;
 
   @override
   void initState() {
     super.initState();
     _inputController = TextEditingController();
-    _expanded = widget.initiallyExpanded;
+    _localExpanded = widget.initiallyExpanded;
   }
 
   @override
@@ -200,7 +216,7 @@ class _CaptureInboxPanelState extends ConsumerState<CaptureInboxPanel> {
                 tooltip: _expanded
                     ? 'Collapse Capture Inbox'
                     : 'Expand Capture Inbox',
-                onPressed: () => setState(() => _expanded = !_expanded),
+                onPressed: _toggleExpanded,
               ),
             ],
           ),

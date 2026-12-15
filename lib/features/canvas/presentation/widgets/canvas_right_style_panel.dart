@@ -177,6 +177,13 @@ class CanvasRightStylePanel extends ConsumerWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final viewportWidth = MediaQuery.sizeOf(context).width;
     final panelWidth = viewportWidth < 720 ? 224.0 : 244.0;
+    final header = _buildPanelHeader(context, tokens);
+    final divider = Divider(
+      height: AppBorder.thin,
+      thickness: AppBorder.thin,
+      color: tokens.panelBorder,
+    );
+    final body = _buildBody(context, ref, tokens);
 
     return Semantics(
       container: true,
@@ -197,22 +204,26 @@ class CanvasRightStylePanel extends ConsumerWidget {
           ),
           child: ClipRRect(
             borderRadius: BorderRadius.circular(AppRadius.panel),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                _buildPanelHeader(context, tokens),
-                Divider(
-                  height: AppBorder.thin,
-                  thickness: AppBorder.thin,
-                  color: tokens.panelBorder,
-                ),
-                Flexible(
-                  child: _RightStyleScrollBody(
-                    child: _buildBody(context, ref, tokens),
-                  ),
-                ),
-              ],
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                // A pinned header can consume the entire short viewport.
+                final scrollHeader = constraints.maxHeight < 110;
+                final content = Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    header,
+                    divider,
+                    if (scrollHeader)
+                      body
+                    else
+                      Flexible(child: _RightStyleScrollBody(child: body)),
+                  ],
+                );
+                return scrollHeader
+                    ? _RightStyleScrollBody(child: content)
+                    : content;
+              },
             ),
           ),
         ),

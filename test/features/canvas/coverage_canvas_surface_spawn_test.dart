@@ -387,7 +387,9 @@ void main() {
     final container = await pumpSurface(tester, [node]);
     container.read(selectionProvider.notifier).select('sel-1');
     await tester.pump();
-    await tapAt(tester, await canvasPoint(tester, const Offset(900, 700)));
+    // The right edge is covered by the style panel while a node is selected.
+    final surface = find.byKey(const ValueKey('canvas-pointer-surface'));
+    await tapAt(tester, tester.getCenter(surface));
     expect(container.read(selectionProvider), isEmpty);
     expect(tester.takeException(), isNull);
   });

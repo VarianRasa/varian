@@ -7,6 +7,7 @@ import '../../../../app/widgets/ui_primitives.dart';
 import '../../../../data/local/local_storage_service.dart';
 import '../../../../data/local/durable/durable_project_store.dart';
 import 'project_preview_gate.dart';
+import 'space_deck_card.dart';
 
 enum _ProjectCardAction {
   togglePinned,
@@ -22,6 +23,7 @@ enum _ProjectCardAction {
 
 class ProjectCard extends StatefulWidget {
   final LocalProjectMetadata project;
+  final bool deck;
   final VoidCallback onTap;
   final VoidCallback onDelete;
   final ValueChanged<String> onRename;
@@ -52,6 +54,7 @@ class ProjectCard extends StatefulWidget {
     this.cloudDeletionStatusLabel,
     this.cloudDeletionFailed = false,
     this.durableStore,
+    this.deck = false,
   });
 
   @override
@@ -66,6 +69,23 @@ class _ProjectCardState extends State<ProjectCard> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
+    if (widget.deck) {
+      return SpaceDeckCard(
+        project: project,
+        onTap: widget.onTap,
+        actions: _buildMenu(context),
+        preview: DeferredProjectPreview(
+          project: project,
+          durableStore: widget.durableStore,
+          deck: true,
+        ),
+        modified: CreativeStudioLocalizations.of(
+          context,
+        ).homeProjectModifiedLabel(_formatDate(project.updatedAt)),
+        statusLabel: widget.cloudDeletionStatusLabel,
+        failed: widget.cloudDeletionFailed,
+      );
+    }
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
@@ -119,137 +139,7 @@ class _ProjectCardState extends State<ProjectCard> {
               Positioned(
                 right: AppSpacing.sm,
                 bottom: AppSpacing.sm,
-                child: UiMenuButton<_ProjectCardAction>(
-                  tooltip: CreativeStudioLocalizations.of(
-                    context,
-                  ).homeProjectActionsTooltip,
-                  icon: LucideIcons.ellipsis,
-                  onSelected: (action) {
-                    switch (action) {
-                      case _ProjectCardAction.togglePinned:
-                        widget.onTogglePinned?.call();
-                      case _ProjectCardAction.rename:
-                        _showRenameDialog(context);
-                      case _ProjectCardAction.duplicate:
-                        widget.onDuplicate?.call();
-                      case _ProjectCardAction.restore:
-                        widget.onRestore?.call();
-                      case _ProjectCardAction.deletePermanently:
-                        widget.onPurge?.call();
-                      case _ProjectCardAction.archive:
-                        widget.onArchive?.call();
-                      case _ProjectCardAction.delete:
-                        widget.onDelete();
-                      case _ProjectCardAction.adopt:
-                        widget.onAdopt?.call();
-                      case _ProjectCardAction.deleteFromCloud:
-                        widget.onCloudDelete?.call();
-                    }
-                  },
-                  items: [
-                    if (widget.onAdopt != null)
-                      UiMenuAction(
-                        value: _ProjectCardAction.adopt,
-                        label: CreativeStudioLocalizations.of(
-                          context,
-                        ).homeProjectAdoptAction,
-                        icon: LucideIcons.cloudUpload,
-                      ),
-                    if (widget.onCloudDelete != null)
-                      UiMenuAction(
-                        value: _ProjectCardAction.deleteFromCloud,
-                        label:
-                            widget.cloudDeletionStatusLabel ??
-                            CreativeStudioLocalizations.of(
-                              context,
-                            ).homeProjectDeleteFromCloudAction,
-                        icon: LucideIcons.cloud,
-                        destructive: widget.cloudDeletionFailed,
-                      ),
-                    UiMenuAction(
-                      value: _ProjectCardAction.togglePinned,
-                      label: project.isPinned
-                          ? CreativeStudioLocalizations.of(
-                              context,
-                            ).homeProjectUnpinAction
-                          : CreativeStudioLocalizations.of(
-                              context,
-                            ).homeProjectPinAction,
-                      icon: project.isPinned
-                          ? LucideIcons.pin
-                          : LucideIcons.pin,
-                      enabled: widget.onTogglePinned != null,
-                    ),
-                    UiMenuAction(
-                      value: _ProjectCardAction.rename,
-                      label: CreativeStudioLocalizations.of(
-                        context,
-                      ).homeProjectRenameAction,
-                      icon: LucideIcons.pencil,
-                    ),
-                    UiMenuAction(
-                      value: _ProjectCardAction.duplicate,
-                      label: CreativeStudioLocalizations.of(
-                        context,
-                      ).homeProjectDuplicateAction,
-                      icon: LucideIcons.copy,
-                      enabled: widget.onDuplicate != null,
-                    ),
-                    if (project.status == ProjectStatus.trashed) ...[
-                      UiMenuAction(
-                        value: _ProjectCardAction.restore,
-                        label: CreativeStudioLocalizations.of(
-                          context,
-                        ).homeProjectRestoreAction,
-                        icon: LucideIcons.rotateCcw,
-                        enabled: widget.onRestore != null,
-                      ),
-                      UiMenuAction(
-                        value: _ProjectCardAction.deletePermanently,
-                        label: CreativeStudioLocalizations.of(
-                          context,
-                        ).homeProjectDeletePermanentlyAction,
-                        icon: LucideIcons.trash,
-                        enabled: widget.onPurge != null,
-                        destructive: true,
-                      ),
-                    ] else if (project.status == ProjectStatus.archived) ...[
-                      UiMenuAction(
-                        value: _ProjectCardAction.restore,
-                        label: CreativeStudioLocalizations.of(
-                          context,
-                        ).homeProjectRestoreAction,
-                        icon: LucideIcons.archive,
-                        enabled: widget.onRestore != null,
-                      ),
-                      UiMenuAction(
-                        value: _ProjectCardAction.delete,
-                        label: CreativeStudioLocalizations.of(
-                          context,
-                        ).homeProjectDeleteAction,
-                        icon: LucideIcons.trash2,
-                        destructive: true,
-                      ),
-                    ] else ...[
-                      UiMenuAction(
-                        value: _ProjectCardAction.archive,
-                        label: CreativeStudioLocalizations.of(
-                          context,
-                        ).homeProjectArchiveAction,
-                        icon: LucideIcons.archive,
-                        enabled: widget.onArchive != null,
-                      ),
-                      UiMenuAction(
-                        value: _ProjectCardAction.delete,
-                        label: CreativeStudioLocalizations.of(
-                          context,
-                        ).homeProjectDeleteAction,
-                        icon: LucideIcons.trash2,
-                        destructive: true,
-                      ),
-                    ],
-                  ],
-                ),
+                child: _buildMenu(context),
               ),
             ],
           ),
@@ -257,6 +147,126 @@ class _ProjectCardState extends State<ProjectCard> {
       ),
     );
   }
+
+  Widget _buildMenu(BuildContext context) => UiMenuButton<_ProjectCardAction>(
+    tooltip: CreativeStudioLocalizations.of(context).homeProjectActionsTooltip,
+    icon: LucideIcons.ellipsis,
+    onSelected: (action) {
+      switch (action) {
+        case _ProjectCardAction.togglePinned:
+          widget.onTogglePinned?.call();
+        case _ProjectCardAction.rename:
+          _showRenameDialog(context);
+        case _ProjectCardAction.duplicate:
+          widget.onDuplicate?.call();
+        case _ProjectCardAction.restore:
+          widget.onRestore?.call();
+        case _ProjectCardAction.deletePermanently:
+          widget.onPurge?.call();
+        case _ProjectCardAction.archive:
+          widget.onArchive?.call();
+        case _ProjectCardAction.delete:
+          widget.onDelete();
+        case _ProjectCardAction.adopt:
+          widget.onAdopt?.call();
+        case _ProjectCardAction.deleteFromCloud:
+          widget.onCloudDelete?.call();
+      }
+    },
+    items: [
+      if (widget.onAdopt != null)
+        UiMenuAction(
+          value: _ProjectCardAction.adopt,
+          label: CreativeStudioLocalizations.of(context).homeProjectAdoptAction,
+          icon: LucideIcons.cloudUpload,
+        ),
+      if (widget.onCloudDelete != null)
+        UiMenuAction(
+          value: _ProjectCardAction.deleteFromCloud,
+          label:
+              widget.cloudDeletionStatusLabel ??
+              CreativeStudioLocalizations.of(
+                context,
+              ).homeProjectDeleteFromCloudAction,
+          icon: LucideIcons.cloud,
+          destructive: widget.cloudDeletionFailed,
+        ),
+      UiMenuAction(
+        value: _ProjectCardAction.togglePinned,
+        label: project.isPinned
+            ? CreativeStudioLocalizations.of(context).homeProjectUnpinAction
+            : CreativeStudioLocalizations.of(context).homeProjectPinAction,
+        icon: project.isPinned ? LucideIcons.pin : LucideIcons.pin,
+        enabled: widget.onTogglePinned != null,
+      ),
+      UiMenuAction(
+        value: _ProjectCardAction.rename,
+        label: CreativeStudioLocalizations.of(context).homeProjectRenameAction,
+        icon: LucideIcons.pencil,
+      ),
+      UiMenuAction(
+        value: _ProjectCardAction.duplicate,
+        label: CreativeStudioLocalizations.of(
+          context,
+        ).homeProjectDuplicateAction,
+        icon: LucideIcons.copy,
+        enabled: widget.onDuplicate != null,
+      ),
+      if (project.status == ProjectStatus.trashed) ...[
+        UiMenuAction(
+          value: _ProjectCardAction.restore,
+          label: CreativeStudioLocalizations.of(
+            context,
+          ).homeProjectRestoreAction,
+          icon: LucideIcons.rotateCcw,
+          enabled: widget.onRestore != null,
+        ),
+        UiMenuAction(
+          value: _ProjectCardAction.deletePermanently,
+          label: CreativeStudioLocalizations.of(
+            context,
+          ).homeProjectDeletePermanentlyAction,
+          icon: LucideIcons.trash,
+          enabled: widget.onPurge != null,
+          destructive: true,
+        ),
+      ] else if (project.status == ProjectStatus.archived) ...[
+        UiMenuAction(
+          value: _ProjectCardAction.restore,
+          label: CreativeStudioLocalizations.of(
+            context,
+          ).homeProjectRestoreAction,
+          icon: LucideIcons.archive,
+          enabled: widget.onRestore != null,
+        ),
+        UiMenuAction(
+          value: _ProjectCardAction.delete,
+          label: CreativeStudioLocalizations.of(
+            context,
+          ).homeProjectDeleteAction,
+          icon: LucideIcons.trash2,
+          destructive: true,
+        ),
+      ] else ...[
+        UiMenuAction(
+          value: _ProjectCardAction.archive,
+          label: CreativeStudioLocalizations.of(
+            context,
+          ).homeProjectArchiveAction,
+          icon: LucideIcons.archive,
+          enabled: widget.onArchive != null,
+        ),
+        UiMenuAction(
+          value: _ProjectCardAction.delete,
+          label: CreativeStudioLocalizations.of(
+            context,
+          ).homeProjectDeleteAction,
+          icon: LucideIcons.trash2,
+          destructive: true,
+        ),
+      ],
+    ],
+  );
 
   Widget _buildFooter(BuildContext context) {
     final tokens = context.appTokens;

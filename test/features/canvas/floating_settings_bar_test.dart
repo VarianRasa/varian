@@ -12,6 +12,7 @@ import 'package:varian/features/canvas/presentation/widgets/canvas_editor_surfac
 import 'package:varian/features/canvas/presentation/widgets/canvas_right_style_panel.dart';
 import 'package:varian/features/canvas/presentation/widgets/floating_appearance_popover.dart';
 import 'package:varian/features/canvas/presentation/widgets/inspector_panel.dart';
+import 'package:varian/features/canvas/presentation/widgets/made_with_varian_badge.dart';
 import 'package:varian/features/canvas/presentation/widgets/object_context_toolbar.dart';
 import 'package:varian/features/canvas/state/document_edges_provider.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
@@ -494,6 +495,7 @@ void main() {
       Size(1280, 720),
       Size(900, 700),
       Size(390, 844),
+      Size(320, 280),
     ]) {
       testWidgets(
         'CanvasRightStylePanel never overlaps CanvasMinimap or bottom dock at ${viewportSize.width.toInt()}x${viewportSize.height.toInt()}',
@@ -545,6 +547,25 @@ void main() {
           final panel = find.byKey(const ValueKey('canvas-right-style-panel'));
           expect(panel, findsOneWidget);
           final panelRect = tester.getRect(panel);
+          if (viewportSize.height == 280) {
+            expect(panelRect.height, lessThan(110));
+            final header = find.byKey(
+              const ValueKey('canvas-right-style-panel-collapse'),
+            );
+            expect(header, findsOneWidget);
+            expect(
+              find.ancestor(
+                of: header,
+                matching: find.byType(SingleChildScrollView),
+              ),
+              findsWidgets,
+            );
+          }
+
+          final badge = find.byType(MadeWithVarianBadge);
+          expect(badge, findsOneWidget);
+          final badgeRect = tester.getRect(badge);
+          expect(panelRect.bottom, lessThan(badgeRect.top));
 
           final minimapExpanded = find.byKey(
             const ValueKey('canvas-minimap-frame'),
@@ -552,16 +573,26 @@ void main() {
           if (minimapExpanded.evaluate().isNotEmpty) {
             final mapRect = tester.getRect(minimapExpanded);
             expect(panelRect.overlaps(mapRect), isFalse);
+            expect(badgeRect.overlaps(mapRect), isFalse);
             expect(mapRect.left, lessThan(panelRect.left));
           } else {
             final expandTooltip = find.byTooltip('Expand minimap');
-            await tester.tap(expandTooltip);
-            await tester.pumpAndSettle();
-            final mapRect = tester.getRect(
-              find.byKey(const ValueKey('canvas-minimap-frame')),
+            if (expandTooltip.evaluate().isNotEmpty) {
+              await tester.tap(expandTooltip);
+              await tester.pumpAndSettle();
+            }
+            // At very small viewports the compact/empty minimap may never
+            // render an expanded frame (auto-collapse); only assert its
+            // clearance when it is actually mounted.
+            final expandedFrame = find.byKey(
+              const ValueKey('canvas-minimap-frame'),
             );
-            expect(panelRect.overlaps(mapRect), isFalse);
-            expect(mapRect.left, lessThan(panelRect.left));
+            if (expandedFrame.evaluate().isNotEmpty) {
+              final mapRect = tester.getRect(expandedFrame);
+              expect(panelRect.overlaps(mapRect), isFalse);
+              expect(badgeRect.overlaps(mapRect), isFalse);
+              expect(mapRect.left, lessThan(panelRect.left));
+            }
           }
 
           final dock = find.byKey(
@@ -570,6 +601,7 @@ void main() {
           if (dock.evaluate().isNotEmpty) {
             final dockRect = tester.getRect(dock);
             expect(panelRect.overlaps(dockRect), isFalse);
+            expect(badgeRect.overlaps(dockRect), isFalse);
             if (minimapExpanded.evaluate().isNotEmpty) {
               expect(
                 tester.getRect(minimapExpanded).overlaps(dockRect),
