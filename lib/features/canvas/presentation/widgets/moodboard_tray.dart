@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 
 import '../../../../app/theme.dart';
@@ -28,6 +30,7 @@ class MoodboardTray extends StatefulWidget {
     this.heroTagFor,
     this.onItemTapWithContext,
     this.focusNodes,
+    this.reduceMotion = false,
   });
 
   final NestedBoardPayload board;
@@ -56,6 +59,10 @@ class MoodboardTray extends StatefulWidget {
   /// thumb. When null each strip item owns its node locally.
   final FocusNode Function(CanvasNode)? focusNodes;
 
+  /// Reduced-motion flag captured by the presenting route so the tray
+  /// settles at its final position instantaneously.
+  final bool reduceMotion;
+
   static double sheetHeight(BuildContext context) {
     final h = MediaQuery.sizeOf(context).height * 0.35;
     return h.clamp(220.0, 420.0);
@@ -65,10 +72,19 @@ class MoodboardTray extends StatefulWidget {
   State<MoodboardTray> createState() => _MoodboardTrayState();
 }
 
-class _MoodboardTrayState extends State<MoodboardTray> {
+class _MoodboardTrayState extends State<MoodboardTray>
+    with SingleTickerProviderStateMixin {
   /// Item-owned focus nodes used only when the shell does not supply its
   /// own (unit-hosted tray). Keyed by item id, disposed with the tray.
   final Map<String, FocusNode> _ownedNodes = {};
+  late final AnimationController _entrance = AnimationController(
+    vsync: this,
+    duration: AppMotion.snappy,
+  );
+  late final Animation<Offset> _slide = Tween(
+    begin: const Offset(0, 1),
+    end: Offset.zero,
+  ).animate(CurvedAnimation(parent: _entrance, curve: AppMotion.smoothCurve));
 
   FocusNode _nodeFor(CanvasNode item) {
     final supplied = widget.focusNodes?.call(item);
@@ -77,7 +93,18 @@ class _MoodboardTrayState extends State<MoodboardTray> {
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (widget.reduceMotion || MediaQuery.disableAnimationsOf(context)) {
+      _entrance.value = 1;
+    } else if (_entrance.status == AnimationStatus.dismissed) {
+      _entrance.forward();
+    }
+  }
+
+  @override
   void dispose() {
+    _entrance.dispose();
     for (final node in _ownedNodes.values) {
       node.dispose();
     }
@@ -94,43 +121,51 @@ class _MoodboardTrayState extends State<MoodboardTray> {
         GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: widget.onClose,
-          child: ColoredBox(color: Colors.black.withValues(alpha: 0.45)),
+          child: ClipRect(
+            child: BackdropFilter(
+              filter: ui.ImageFilter.blur(sigmaX: 6, sigmaY: 6),
+              child: ColoredBox(color: Colors.black.withValues(alpha: 0.45)),
+            ),
+          ),
         ),
         Align(
           alignment: Alignment.bottomCenter,
-          child: Material(
-            color: tokens.panelElevated,
-            borderRadius: const BorderRadius.vertical(
-              top: Radius.circular(AppRadius.panel),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: SizedBox(
-              height: sheetH,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: Padding(
-                      padding: const EdgeInsets.fromLTRB(
-                        AppSpacing.lg,
-                        AppSpacing.sm,
-                        AppSpacing.lg,
-                        AppSpacing.sm,
-                      ),
-                      child: Text(
-                        widget.board.boardName.toUpperCase(),
-                        style: TextStyle(
-                          fontSize: 11,
-                          letterSpacing: 1.2,
-                          fontWeight: FontWeight.w600,
-                          color: tokens.textMuted,
+          child: SlideTransition(
+            position: _slide,
+            child: Material(
+              color: tokens.panelElevated,
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(AppRadius.panel),
+              ),
+              clipBehavior: Clip.antiAlias,
+              child: SizedBox(
+                height: sheetH,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          AppSpacing.lg,
+                          AppSpacing.sm,
+                          AppSpacing.lg,
+                          AppSpacing.sm,
+                        ),
+                        child: Text(
+                          widget.board.boardName.toUpperCase(),
+                          style: TextStyle(
+                            fontSize: 11,
+                            letterSpacing: 1.2,
+                            fontWeight: FontWeight.w600,
+                            color: tokens.textMuted,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  Expanded(child: _body(context)),
-                ],
+                    Expanded(child: _body(context)),
+                  ],
+                ),
               ),
             ),
           ),

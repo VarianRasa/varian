@@ -884,4 +884,57 @@ void main() {
     expect(find.text('Item unavailable'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'tray uses blur scrim and slides up (instant under disableAnimations)',
+    (tester) async {
+      final cache = CanvasImageCache.scoped();
+      addTearDown(cache.dispose);
+      final scroller = ScrollController();
+      addTearDown(scroller.dispose);
+      final payload = NestedBoardPayload(
+        boardName: 'Client 001',
+        isMoodboard: true,
+        subNodes: [
+          CanvasNode(
+            id: 't1',
+            type: NodeType.text,
+            x: 0,
+            y: 0,
+            width: 160,
+            height: 100,
+            payload: TextPayload(text: 'Note 1'),
+          ),
+        ],
+      );
+      await tester.pumpWidget(
+        testApp(
+          MediaQuery(
+            data: const MediaQueryData(disableAnimations: true),
+            child: MoodboardTray(
+              board: payload,
+              items: payload.subNodes,
+              cache: cache,
+              scrollController: scroller,
+              onItemTap: (_) {},
+              onBrowseAll: () {},
+              onClose: () {},
+              onAddContent: () {},
+              canAddContent: false,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.byType(BackdropFilter), findsOneWidget);
+      final slide = tester.widget<SlideTransition>(
+        find.descendant(
+          of: find.byType(MoodboardTray),
+          matching: find.byType(SlideTransition),
+        ),
+      );
+      expect(slide.position.value, Offset.zero);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

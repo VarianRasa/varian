@@ -396,6 +396,7 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
                               widget.onEditBoard(root);
                             },
                             canAddContent: editable,
+                            reduceMotion: widget.reduceMotion,
                           ),
                         ),
                       )
@@ -414,31 +415,44 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
                           onClose: () {},
                           onAddContent: () {},
                           canAddContent: false,
+                          reduceMotion: widget.reduceMotion,
                         ),
                       ),
                     // Level: collage. View-only normalized layout; taps
                     // route through _openItem (spec §5.5).
                     if (_level == _Level.collage)
                       Positioned.fill(
-                        child: FocusScope(
-                          child: ExcludeFocus(
-                            excluding: _detailPushed,
-                            child: Scaffold(
-                              appBar: AppBar(
-                                backgroundColor: Colors.transparent,
-                                scrolledUnderElevation: 0,
-                                leading: BackButton(onPressed: _back),
-                                title: Text(board.boardName),
-                              ),
-                              body: SafeArea(
-                                child: MoodboardCollage(
-                                  boardNode: root,
-                                  items: items,
-                                  cache: widget.cache,
-                                  onItemTap: (_) {},
-                                  onItemTapWithContext: _openItem,
-                                  heroTagFor: _flyingTagFor,
-                                  focusNodes: _focusNodeFor,
+                        child: TweenAnimationBuilder<double>(
+                          tween: Tween(begin: 0.0, end: 1.0),
+                          duration: _detailDuration(AppMotion.snappy),
+                          curve: AppMotion.smoothCurve,
+                          builder: (_, t, child) => Opacity(
+                            opacity: t,
+                            child: Transform.scale(
+                              scale: 0.965 + 0.035 * t,
+                              child: child,
+                            ),
+                          ),
+                          child: FocusScope(
+                            child: ExcludeFocus(
+                              excluding: _detailPushed,
+                              child: Scaffold(
+                                appBar: AppBar(
+                                  backgroundColor: Colors.transparent,
+                                  scrolledUnderElevation: 0,
+                                  leading: BackButton(onPressed: _back),
+                                  title: Text(board.boardName),
+                                ),
+                                body: SafeArea(
+                                  child: MoodboardCollage(
+                                    boardNode: root,
+                                    items: items,
+                                    cache: widget.cache,
+                                    onItemTap: (_) {},
+                                    onItemTapWithContext: _openItem,
+                                    heroTagFor: _flyingTagFor,
+                                    focusNodes: _focusNodeFor,
+                                  ),
                                 ),
                               ),
                             ),
