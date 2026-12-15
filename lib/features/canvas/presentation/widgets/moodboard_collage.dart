@@ -1,0 +1,255 @@
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+
+import '../../../../app/theme.dart';
+import '../../../../domain/models/node.dart';
+import '../../../../domain/models/node_payload.dart';
+import '../../utils/canvas_image_cache.dart';
+import 'moodboard_explorer.dart';
+
+/// Normalized collage geometry computed in the view only — browsing never
+/// writes `subNodes` coordinates (spec §5.3).
+class CollageLayout {
+  final Map<String, Rect> rects;
+  final List<String> paintOrder;
+  const CollageLayout(this.rects, this.paintOrder);
+}
+
+List<String> _paintOrder(List<CanvasNode> items) {
+  final indexed =
+      <({CanvasNode node, int index})>[
+        for (var i = 0; i < items.length; i++) (node: items[i], index: i),
+      ]..sort((a, b) {
+        final byZ = a.node.zIndex.compareTo(b.node.zIndex);
+        return byZ != 0 ? byZ : a.index.compareTo(b.index);
+      });
+  return [for (final entry in indexed) entry.node.id];
+}
+
+/// Pure layout: maps source bounds into the viewport.
+///
+/// Narrow: single column (x=16, width=viewport.width-32), each item's
+/// height = width * (item height/width) clamped to [96, 0.6*viewport),
+/// stacked in source order with a 16 gap.
+///
+/// Wide: photos (`ImagePayload`) left region `[0, 0.6*W]`, others right
+/// region `[0.6*W, W]`; per group normalize by group union bounds with
+/// padding 24, uniform-scale/contain into the region and center, so
+/// aspect is preserved. Rotation is honored by the painted widget
+/// (`Transform.rotate`), not the layout rect. `paintOrder` = items sorted
+/// by (zIndex asc, source index asc).
+CollageLayout computeCollageLayout({
+  required List<CanvasNode> items,
+  required Size viewport,
+  required bool narrow,
+}) {
+  final paintOrder = _paintOrder(items);
+  if (items.isEmpty) return CollageLayout(const {}, paintOrder);
+  if (narrow) {
+    final width = math.max(0.0, viewport.width - 32);
+    final maxHeight = viewport.height * 0.6;
+    final rects = <String, Rect>{};
+    var y = 0.0;
+    for (final item in items) {
+      final ratio = item.width > 0 ? item.height / item.width : 1.0;
+      final height = (width * ratio)
+          .clamp(96.0, math.max(96.0, maxHeight))
+          .toDouble();
+      rects[item.id] = Rect.fromLTWH(16, y, width, height);
+      y += height + 16;
+    }
+    return CollageLayout(rects, paintOrder);
+  }
+
+  final split = viewport.width * 0.6;
+  final photos = [
+    for (var i = 0; i < items.length; i++)
+      if (items[i].payload is ImagePayload) items[i],
+  ];
+  final paper = [
+    for (final item in items)
+      if (item.payload is! ImagePayload) item,
+  ];
+  final rects = <String, Rect>{};
+  void placeGroup(List<CanvasNode> group, Rect region) {
+    if (group.isEmpty) return;
+    var union = group.first.bounds;
+    for (final item in group.skip(1)) {
+      union = union.expandToInclude(item.bounds);
+    }
+    final padded = union.inflate(24);
+    final scaleX = region.width / padded.width;
+    final scaleY = region.height / padded.height;
+    final scale = math.min(scaleX, scaleY);
+    final scaledW = padded.width * scale;
+    final scaledH = padded.height * scale;
+    final originX = region.left + (region.width - scaledW) / 2;
+    final originY = region.top + (region.height - scaledH) / 2;
+    for (final item in group) {
+      final b = item.bounds;
+      rects[item.id] = Rect.fromLTWH(
+        originX + (b.left - padded.left) * scale,
+        originY + (b.top - padded.top) * scale,
+        b.width * scale,
+        b.height * scale,
+      );
+    }
+  }
+
+  placeGroup(photos, Rect.fromLTWH(0, 0, split, viewport.height));
+  placeGroup(
+    paper,
+    Rect.fromLTWH(split, 0, viewport.width - split, viewport.height),
+  );
+  return CollageLayout(rects, paintOrder);
+}
+
+const _monthNames = [
+  'JANUARY',
+  'FEBRUARY',
+  'MARCH',
+  'APRIL',
+  'MAY',
+  'JUNE',
+  'JULY',
+  'AUGUST',
+  'SEPTEMBER',
+  'OCTOBER',
+  'NOVEMBER',
+  'DECEMBER',
+];
+
+/// `CREATED ON <MONTH> <D>` from a `createdAtMillis` epoch value — fixed
+/// English month names, day without leading zero, no year (spec §5.3).
+String moodboardCreatedOnLabel(int createdAtMillis) {
+  final date = DateTime.fromMillisecondsSinceEpoch(
+    createdAtMillis,
+    isUtc: true,
+  );
+  return 'CREATED ON ${_monthNames[date.month - 1]} ${date.day}';
+}
+
+/// View-only collage page (spec §5.3): normalized bounds, photos left /
+/// paper right on wide viewports, single column when narrow (<760, the
+/// gallery split breakpoint). Footer: board name left, `CREATED ON ...`
+/// right when `boardNode.createdAtMillis != null`.
+class MoodboardCollage extends StatelessWidget {
+  const MoodboardCollage({
+    super.key,
+    required this.boardNode,
+    required this.items,
+    required this.cache,
+    required this.onItemTap,
+  });
+
+  final CanvasNode boardNode;
+  final List<CanvasNode> items;
+  final CanvasImageCache cache;
+  final ValueChanged<CanvasNode> onItemTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final boardName = (boardNode.payload as NestedBoardPayload).boardName;
+    final footerStyle = TextStyle(
+      fontSize: AppTypography.compactMetadataSize,
+      letterSpacing: AppTypography.metadataTracking,
+      fontWeight: FontWeight.w600,
+      color: tokens.textMuted,
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final viewport = constraints.biggest;
+        final narrow = constraints.maxWidth < 760;
+        final layout = computeCollageLayout(
+          items: items,
+          viewport: viewport,
+          narrow: narrow,
+        );
+        final byId = {for (final item in items) item.id: item};
+        final totalHeight = layout.rects.values.isEmpty
+            ? 0.0
+            : layout.rects.values.map((r) => r.bottom).reduce(math.max);
+        final contentHeight = narrow ? totalHeight : viewport.height;
+        return Column(
+          children: [
+            Expanded(
+              child: SingleChildScrollView(
+                child: SizedBox(
+                  width: viewport.width,
+                  height: contentHeight,
+                  child: Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      for (final id in layout.paintOrder)
+                        Positioned.fromRect(
+                          rect: layout.rects[id]!,
+                          child: _CollageItem(
+                            node: byId[id]!,
+                            cache: cache,
+                            onTap: () => onItemTap(byId[id]!),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.pageWide,
+                AppSpacing.sm,
+                AppSpacing.pageWide,
+                AppSpacing.md,
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Text(boardName.toUpperCase(), style: footerStyle),
+                  if (boardNode.createdAtMillis != null)
+                    Text(
+                      moodboardCreatedOnLabel(boardNode.createdAtMillis!),
+                      style: footerStyle,
+                    ),
+                ],
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+}
+
+/// One tappable collage piece: the shared [MoodboardThumbnail] rotated by
+/// the node's source rotation (layout rect stays axis-aligned, spec §5.3).
+class _CollageItem extends StatelessWidget {
+  const _CollageItem({
+    required this.node,
+    required this.cache,
+    required this.onTap,
+  });
+
+  final CanvasNode node;
+  final CanvasImageCache cache;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      button: true,
+      label: moodboardItemTitle(node),
+      child: Material(
+        type: MaterialType.transparency,
+        child: InkWell(
+          onTap: onTap,
+          child: Transform.rotate(
+            angle: node.rotation,
+            child: MoodboardThumbnail(node, cache),
+          ),
+        ),
+      ),
+    );
+  }
+}

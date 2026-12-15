@@ -9,12 +9,29 @@ import '../../../../domain/models/node_payload.dart';
 import '../../../../domain/models/rich_text.dart';
 import '../../state/document_nodes_provider.dart';
 import '../../utils/canvas_image_cache.dart';
+import 'moodboard_collage.dart';
 import 'moodboard_document_reader.dart';
 import 'moodboard_explorer.dart';
 import 'moodboard_tray.dart';
 
 String _label(BuildContext context, String en, String id) =>
     Localizations.localeOf(context).languageCode == 'id' ? id : en;
+
+/// Resolves [id] among top-level nodes, then recursively inside nested
+/// boards' `subNodes`. A nested board opened from the collage (spec §5.5)
+/// roots its child stack at a node that lives only inside its parent's
+/// payload, so the top-level list alone would miss it.
+CanvasNode? _findNodeById(List<CanvasNode> nodes, String id) {
+  for (final node in nodes) {
+    if (node.id == id) return node.visible ? node : null;
+    final payload = node.payload;
+    if (payload is NestedBoardPayload) {
+      final found = _findNodeById(payload.subNodes, id);
+      if (found != null) return found;
+    }
+  }
+  return null;
+}
 
 /// Pushes the moodboard presentation stack (tray -> collage -> detail) for
 /// [boardId], watching `documentNodesProvider` for live collaborator data.
@@ -52,10 +69,10 @@ Future<bool?> showMoodboardPresentation(
         container: container,
         child: Consumer(
           builder: (context, ref, _) {
-            final root = ref
-                .watch(documentNodesProvider)
-                .where((e) => e.id == boardId && e.visible)
-                .firstOrNull;
+            final root = _findNodeById(
+              ref.watch(documentNodesProvider),
+              boardId,
+            );
             if (root == null ||
                 root.payload is! NestedBoardPayload ||
                 !(root.payload as NestedBoardPayload).isMoodboard) {
@@ -104,6 +121,7 @@ class MoodboardPresentation extends StatefulWidget {
 
 class _MoodboardPresentationState extends State<MoodboardPresentation> {
   _Level _level = _Level.tray;
+  _Level _detailFrom = _Level.tray;
   String? _selectedItemId;
   final ScrollController _trayScroll = ScrollController();
 
@@ -117,7 +135,7 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
     switch (_level) {
       case _Level.detail:
         setState(() {
-          _level = _Level.tray;
+          _level = _detailFrom;
           _selectedItemId = null;
         });
       case _Level.collage:
@@ -156,14 +174,38 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
     ],
   );
 
+  /// Tap routing from tray/collage (spec §5.5 table). Everything except a
+  /// nested board opens as the hosted `_detail` page; a nested board
+  /// pushes a recursive presentation rooted at that child.
+  void _openItem(CanvasNode node) {
+    if (node.payload is NestedBoardPayload) {
+      final container = ProviderScope.containerOf(context);
+      showMoodboardPresentation(
+        context,
+        container: container,
+        boardId: node.id,
+        cache: widget.cache,
+        canEdit: (_) => widget.update != null,
+        update: widget.update ?? (_, _) => false,
+        onEditBoard: widget.onEditBoard,
+      );
+      return;
+    }
+    setState(() {
+      _detailFrom = _Level.collage;
+      _selectedItemId = node.id;
+      _level = _Level.detail;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     return Consumer(
       builder: (context, ref, _) {
-        final root = ref
-            .watch(documentNodesProvider)
-            .where((e) => e.id == widget.boardId && e.visible)
-            .firstOrNull;
+        final root = _findNodeById(
+          ref.watch(documentNodesProvider),
+          widget.boardId,
+        );
         if (root == null || root.payload is! NestedBoardPayload) {
           return Scaffold(
             appBar: AppBar(),
@@ -204,6 +246,7 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
                           cache: widget.cache,
                           scrollController: _trayScroll,
                           onItemTap: (id) => setState(() {
+                            _detailFrom = _Level.tray;
                             _selectedItemId = id;
                             _level = _Level.detail;
                           }),
@@ -230,7 +273,8 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
                           canAddContent: false,
                         ),
                       ),
-                    // Level: collage placeholder (Task 8 replaces body).
+                    // Level: collage. View-only normalized layout; taps
+                    // route through _openItem (spec §5.5).
                     if (_level == _Level.collage)
                       Positioned.fill(
                         child: FocusScope(
@@ -241,7 +285,14 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
                               leading: BackButton(onPressed: _back),
                               title: Text(board.boardName),
                             ),
-                            body: Center(child: Text(board.boardName)),
+                            body: SafeArea(
+                              child: MoodboardCollage(
+                                boardNode: root,
+                                items: items,
+                                cache: widget.cache,
+                                onItemTap: _openItem,
+                              ),
+                            ),
                           ),
                         ),
                       ),
@@ -360,6 +411,43 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
                   _back();
                 }
               },
+      );
+    }
+    final hostedPreview =
+        p is ShapePayload ||
+        switch (n.type) {
+          NodeType.vectorPath ||
+          NodeType.drawing ||
+          NodeType.colorSwatch ||
+          NodeType.tableGrid ||
+          NodeType.chart => true,
+          _ => false,
+        };
+    if (hostedPreview) {
+      // Hosted preview page (spec §5.5): the same _NodePreview backing
+      // surface as MoodboardThumbnail, at detail size.
+      return Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                moodboardItemTitle(n),
+                style: Theme.of(context).textTheme.headlineLarge?.copyWith(
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+              const SizedBox(height: AppSpacing.xl),
+              AspectRatio(
+                aspectRatio: n.width > 0 && n.height > 0
+                    ? n.width / n.height
+                    : 1,
+                child: MoodboardThumbnail(n, widget.cache),
+              ),
+            ],
+          ),
+        ),
       );
     }
     if (p is DocumentPayload || p is TodoListPayload) {
