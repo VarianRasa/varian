@@ -6,7 +6,6 @@ import 'package:uuid/uuid.dart';
 import '../../../../app/theme.dart';
 import '../../../../domain/models/node.dart';
 import '../../../../domain/models/node_payload.dart';
-import '../../../../domain/models/rich_text.dart';
 import '../../state/document_nodes_provider.dart';
 import '../../utils/canvas_image_cache.dart';
 import 'moodboard_collage.dart';
@@ -25,7 +24,9 @@ CanvasNode? _findNodeById(List<CanvasNode> nodes, String id) {
   for (final node in nodes) {
     if (node.id == id) return node.visible ? node : null;
     final payload = node.payload;
-    if (payload is NestedBoardPayload) {
+    // Never descend into an invisible ancestor board: its subtree is not
+    // browsable even when the matched descendant itself is visible.
+    if (payload is NestedBoardPayload && node.visible) {
       final found = _findNodeById(payload.subNodes, id);
       if (found != null) return found;
     }
@@ -188,6 +189,14 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
   }
 
   void _back() {
+    // The item detail is its own pushed route above this shell: pop it
+    // first and leave `_level` untouched, so the user lands back on the
+    // origin level (tray or collage) that opened it (spec §5.1 tiers).
+    // Detail duplicate/delete rely on this to return to the collage.
+    if (_detailPushed) {
+      Navigator.of(context).pop();
+      return;
+    }
     switch (_level) {
       case _Level.collage:
         setState(() => _level = _Level.tray);
@@ -374,7 +383,10 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
                             cache: widget.cache,
                             scrollController: _trayScroll,
                             onItemTap: (_) {},
-                            onItemTapWithContext: _openFromSource,
+                            // Same tap routing as the collage (spec §5.5):
+                            // nested boards recurse into a child stack,
+                            // everything else opens its detail page.
+                            onItemTapWithContext: _openItem,
                             heroTagFor: _flyingTagFor,
                             focusNodes: _focusNodeFor,
                             onBrowseAll: () =>
@@ -661,34 +673,9 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
                 ),
               ),
             const SizedBox(height: AppSpacing.xl),
-            if (p is DocumentPayload)
-              for (final b in p.blocks)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (b.checked != null)
-                        Icon(
-                          b.checked!
-                              ? Icons.check_box_outlined
-                              : Icons.check_box_outline_blank,
-                          size: AppIconSize.large,
-                        )
-                      else if (b.type == RichTextBlockType.bullet)
-                        const Text('•  '),
-                      Expanded(
-                        child: SelectableText(
-                          b.plainText,
-                          style: b.type == RichTextBlockType.heading
-                              ? Theme.of(context).textTheme.titleLarge
-                              : const TextStyle(height: 1.55),
-                        ),
-                      ),
-                    ],
-                  ),
-                )
-            else if (p is StickyNotePayload || p is TextPayload)
+            // Document/Todo payloads are handled by the reader branch
+            // above; this fallback only renders text-like payloads.
+            if (p is StickyNotePayload || p is TextPayload)
               SelectableText(
                 p is StickyNotePayload ? p.text : (p as TextPayload).text,
                 style: Theme.of(context).textTheme.titleLarge,

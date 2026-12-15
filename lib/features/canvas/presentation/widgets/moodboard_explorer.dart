@@ -38,8 +38,18 @@ String moodboardItemTitle(CanvasNode node) => switch (node.payload) {
   _ => node.name ?? node.type.name,
 };
 
-List<CanvasNode> moodboardVisibleItems(NestedBoardPayload p) =>
-    p.subNodes.where((n) => n.visible).toList();
+/// Visible child items of [p], deduped by id — first occurrence wins.
+/// Duplicate subNode ids are trivially craftable in synced JSON, and every
+/// surface keys layout, Hero tags, and focus state by id, so a duplicate
+/// id would otherwise produce duplicate Hero tags and crash tray/collage
+/// photo flights on every visit.
+List<CanvasNode> moodboardVisibleItems(NestedBoardPayload p) {
+  final seen = <String>{};
+  return [
+    for (final n in p.subNodes)
+      if (n.visible && seen.add(n.id)) n,
+  ];
+}
 
 /// Whether [n] is a detached picture that can be duplicated/removed
 /// without rewriting references. Shared by the explorer detail and the

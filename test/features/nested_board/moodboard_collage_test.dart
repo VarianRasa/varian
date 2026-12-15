@@ -229,6 +229,22 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    testWidgets('duplicate subNode ids deduped by moodboardVisibleItems', (
+      tester,
+    ) async {
+      final first = photo('dup', 0, 0, 400, 300);
+      final second = photo('dup', 500, 0, 400, 300);
+      final payload = NestedBoardPayload(
+        isMoodboard: true,
+        boardName: 'Client 001',
+        subNodes: [first, second],
+      );
+      final visible = moodboardVisibleItems(payload);
+      expect(visible, hasLength(1));
+      expect(visible.single, same(first), reason: 'first occurrence wins');
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('footer omits CREATED ON when createdAtMillis is null', (
       tester,
     ) async {

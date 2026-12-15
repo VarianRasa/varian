@@ -11,6 +11,7 @@ import 'package:varian/domain/models/rich_text.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_panel_controller.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_services.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_surface.dart';
+import 'package:varian/features/canvas/presentation/widgets/moodboard_collage.dart';
 import 'package:varian/features/canvas/presentation/widgets/moodboard_explorer.dart';
 import 'package:varian/features/canvas/presentation/widgets/moodboard_presentation.dart';
 import 'package:varian/features/canvas/presentation/widgets/moodboard_tray.dart';
@@ -635,6 +636,187 @@ void main() {
         tester.widget<CheckboxListTile>(checkbox).onChanged,
         isNull,
         reason: 'locked board checklist must be disabled',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  CanvasNode duplicateProneChild() => CanvasNode(
+    id: 'photo-dup',
+    type: NodeType.image,
+    x: 0,
+    y: 0,
+    width: 120,
+    height: 160,
+    payload: ImagePayload(localPath: 'source:photo1', caption: 'First copy'),
+  );
+
+  testWidgets(
+    'collage->photo detail->duplicate returns to the collage, copy added',
+    (tester) async {
+      final cover = seedBoard();
+      final fx = await pumpCanvas(tester, seed: cover);
+      await tapCoverBody(tester, fx, cover);
+      expect(find.byType(MoodboardTray), findsOneWidget);
+      await tester.tap(find.text('Browse all'));
+      await tester.pumpAndSettle();
+      expect(find.byType(MoodboardCollage), findsOneWidget);
+      // Tap the first photo piece in the collage.
+      await tester.tap(
+        find
+            .descendant(
+              of: find.byType(MoodboardCollage),
+              matching: find.byWidgetPredicate((w) => w is MoodboardThumbnail),
+            )
+            .first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('RESOLUTION'), findsOneWidget);
+      // Duplicate from the detail: must land back on the collage (not skip
+      // it) with the copy present in the stored board.
+      await tester.tap(find.byTooltip('Duplicate'));
+      await tester.pumpAndSettle();
+      expect(find.byType(MoodboardCollage), findsOneWidget);
+      final stored = fx.container
+          .read(documentNodesProvider)
+          .singleWhere((n) => n.id == cover.id);
+      final subNodes = (stored.payload as NestedBoardPayload).subNodes;
+      expect(
+        subNodes.where((n) => n.payload is ImagePayload).length,
+        3,
+        reason: 'the duplicate must append to the stored board',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('collage->photo detail->delete returns to the collage', (
+    tester,
+  ) async {
+    final cover = seedBoard();
+    final fx = await pumpCanvas(tester, seed: cover);
+    await tapCoverBody(tester, fx, cover);
+    await tester.tap(find.text('Browse all'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MoodboardCollage), findsOneWidget);
+    await tester.tap(
+      find
+          .descendant(
+            of: find.byType(MoodboardCollage),
+            matching: find.byWidgetPredicate((w) => w is MoodboardThumbnail),
+          )
+          .first,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('RESOLUTION'), findsOneWidget);
+    await tester.tap(find.byTooltip('Remove'));
+    await tester.pumpAndSettle();
+    // BoardImage.remove() asks for confirmation first; confirm the dialog.
+    await tester.tap(
+      find
+          .ancestor(
+            of: find.text('Remove'),
+            matching: find.byType(FilledButton),
+          )
+          .last,
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(MoodboardCollage), findsOneWidget);
+    final stored = fx.container
+        .read(documentNodesProvider)
+        .singleWhere((n) => n.id == cover.id);
+    final subNodes = (stored.payload as NestedBoardPayload).subNodes;
+    expect(
+      subNodes.where((n) => n.id == 'photo-1'),
+      isEmpty,
+      reason: 'the deleted photo must be gone from the stored board',
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'tray tap on nested-board item opens the child stack; Esc returns',
+    (tester) async {
+      final child = CanvasNode(
+        id: 'child-cover',
+        type: NodeType.nestedBoard,
+        x: 0,
+        y: 300,
+        width: 240,
+        height: 180,
+        payload: NestedBoardPayload(
+          isMoodboard: true,
+          boardName: 'Child Board',
+          subNodes: const [],
+        ),
+      );
+      final cover = seedBoard().copyWith(
+        payload: NestedBoardPayload(
+          isMoodboard: true,
+          boardName: 'Client 001',
+          subNodes: [
+            ...(seedBoard().payload as NestedBoardPayload).subNodes,
+            child,
+          ],
+        ),
+      );
+      final fx = await pumpCanvas(tester, seed: cover);
+      await tapCoverBody(tester, fx, cover);
+      expect(find.byType(MoodboardTray), findsOneWidget);
+      // Tap the nested board's tray thumb (labelled with the board name).
+      await tester.tap(
+        find
+            .ancestor(
+              of: find.text('Child Board'),
+              matching: find.byType(InkWell),
+            )
+            .first,
+      );
+      await tester.pumpAndSettle();
+      // Child stack opened: the child board's (empty) tray is visible.
+      expect(find.text('CHILD BOARD'), findsWidgets);
+      expect(find.byType(MoodboardTray), findsWidgets);
+      expect(tester.takeException(), isNull);
+      // Esc pops the child stack back to the parent tray.
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.text('CLIENT 001'), findsOneWidget);
+      expect(find.byType(MoodboardTray), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'duplicate subNode ids open tray and collage without exception',
+    (tester) async {
+      final first = duplicateProneChild();
+      final second = duplicateProneChild();
+      final cover = seedBoard().copyWith(
+        payload: NestedBoardPayload(
+          isMoodboard: true,
+          boardName: 'Client 001',
+          subNodes: [first, second],
+        ),
+      );
+      final fx = await pumpCanvas(tester, seed: cover);
+      await tapCoverBody(tester, fx, cover);
+      expect(find.byType(MoodboardTray), findsOneWidget);
+      // First occurrence wins: only one thumb for the duplicated id.
+      expect(
+        find.byWidgetPredicate((w) => w is MoodboardThumbnail),
+        findsNWidgets(1),
+      );
+      await tester.tap(find.text('Browse all'));
+      await tester.pumpAndSettle();
+      expect(find.byType(MoodboardCollage), findsOneWidget);
+      // The covered tray stays mounted underneath (no Hero endpoints),
+      // so scope the count to the active collage level.
+      expect(
+        find.descendant(
+          of: find.byType(MoodboardCollage),
+          matching: find.byWidgetPredicate((w) => w is MoodboardThumbnail),
+        ),
+        findsNWidgets(1),
       );
       expect(tester.takeException(), isNull);
     },
