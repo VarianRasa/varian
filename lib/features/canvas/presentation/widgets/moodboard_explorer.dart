@@ -17,6 +17,7 @@ import '../../state/document_nodes_provider.dart';
 import '../../utils/canvas_image_cache.dart';
 import '../painters/grid_painter.dart';
 import '../painters/node_painter.dart';
+import 'moodboard_document_reader.dart';
 import 'moodboard_fan.dart';
 
 part 'moodboard_image.dart';
@@ -456,6 +457,17 @@ class _MoodboardExplorerState extends State<MoodboardExplorer> {
     );
   }
 
+  NestedBoardPayload _replaceChild(
+    NestedBoardPayload board,
+    String childId,
+    NodePayload payload,
+  ) => board.copyWith(
+    subNodes: [
+      for (final child in board.subNodes)
+        if (child.id == childId) child.copyWith(payload: payload) else child,
+    ],
+  );
+
   Widget _detail(
     CanvasNode root,
     NestedBoardPayload? board,
@@ -547,54 +559,44 @@ class _MoodboardExplorerState extends State<MoodboardExplorer> {
               },
       );
     }
+    if ((p is DocumentPayload || p is TodoListPayload) && board != null) {
+      return Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640),
+          child: MoodboardDocumentReader(
+            node: n,
+            editable: editable,
+            onToggleBlock: (index, _) {
+              save(
+                root,
+                _replaceChild(
+                  board,
+                  n.id,
+                  toggleDocumentBlock(p as DocumentPayload, index),
+                ),
+              );
+            },
+            onToggleTodo: (todoId, done) {
+              final payload = p as TodoListPayload;
+              final updated = payload.copyWith(
+                items: [
+                  for (final t in payload.items)
+                    if (t.id == todoId) t.copyWith(isDone: done) else t,
+                ],
+              );
+              save(root, _replaceChild(board, n.id, updated));
+            },
+          ),
+        ),
+      );
+    }
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 640),
         child: ListView(
           padding: const EdgeInsets.all(24),
           children: [
-            if (p is! TextPayload && p is! StickyNotePayload)
-              Text(
-                moodboardItemTitle(n),
-                style: Theme.of(context).textTheme.headlineLarge?.copyWith(
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-            const SizedBox(height: AppSpacing.xl),
-            if (p is TodoListPayload && board != null)
-              for (final task in p.items)
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  title: Text(task.text),
-                  value: task.isDone,
-                  onChanged: !editable
-                      ? null
-                      : (value) {
-                          final updated = p.copyWith(
-                            items: [
-                              for (final t in p.items)
-                                if (t.id == task.id)
-                                  t.copyWith(isDone: value)
-                                else
-                                  t,
-                            ],
-                          );
-                          save(
-                            root,
-                            board.copyWith(
-                              subNodes: [
-                                for (final child in board.subNodes)
-                                  if (child.id == n.id)
-                                    child.copyWith(payload: updated)
-                                  else
-                                    child,
-                              ],
-                            ),
-                          );
-                        },
-                )
-            else if (p is DocumentPayload)
+            if (p is DocumentPayload)
               for (final b in p.blocks)
                 Padding(
                   padding: const EdgeInsets.only(bottom: AppSpacing.sm),
@@ -620,6 +622,15 @@ class _MoodboardExplorerState extends State<MoodboardExplorer> {
                       ),
                     ],
                   ),
+                )
+            else if (p is TodoListPayload)
+              for (final task in p.items)
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  title: Text(task.text),
+                  value: task.isDone,
+                  onChanged: null,
                 )
             else if (p is StickyNotePayload || p is TextPayload)
               SelectableText(

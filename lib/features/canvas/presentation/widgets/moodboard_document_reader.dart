@@ -1,0 +1,149 @@
+import 'package:flutter/material.dart';
+
+import '../../../../app/theme.dart';
+import '../../../../domain/models/node.dart';
+import '../../../../domain/models/node_payload.dart';
+import '../../../../domain/models/rich_text.dart';
+import '../../../document/utils/quill_document_adapter.dart';
+
+/// Flips `blocks[blockIndex].checked` and rebuilds `deltaJson` from the
+/// flipped blocks so the two representations never disagree.
+///
+/// Returns [p] unchanged when the block is not a checklist row
+/// (`checked == null`).
+DocumentPayload toggleDocumentBlock(DocumentPayload p, int blockIndex) {
+  final current = p.blocks[blockIndex].checked;
+  if (current == null) return p;
+  final blocks = [
+    for (var i = 0; i < p.blocks.length; i++)
+      if (i == blockIndex)
+        p.blocks[i].copyWith(checked: !current)
+      else
+        p.blocks[i],
+  ];
+  final flipped = p.copyWith(blocks: blocks);
+  final rebuilt = QuillDocumentAdapter.fromQuillDocument(
+    title: p.title,
+    document: QuillDocumentAdapter.toQuillDocument(flipped),
+  );
+  return p.copyWith(blocks: blocks, deltaJson: rebuilt.deltaJson);
+}
+
+/// Read-only document/todo reader used inside the moodboard explorer.
+///
+/// Renders directly from `DocumentPayload.blocks` (or `TodoListPayload.items`).
+/// Checkbox rows report through [onToggleBlock]/[onToggleTodo]; when
+/// [editable] is false they render disabled (`onChanged: null`).
+class MoodboardDocumentReader extends StatelessWidget {
+  const MoodboardDocumentReader({
+    super.key,
+    required this.node,
+    required this.editable,
+    required this.onToggleBlock,
+    required this.onToggleTodo,
+  });
+
+  final CanvasNode node;
+  final bool editable;
+  final void Function(int blockIndex, bool checked) onToggleBlock;
+  final void Function(String todoId, bool done) onToggleTodo;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = node.payload;
+    if (p is DocumentPayload) {
+      return _document(context, p);
+    }
+    if (p is TodoListPayload) {
+      return _todo(context, p);
+    }
+    return const SizedBox.shrink();
+  }
+
+  Widget _document(BuildContext context, DocumentPayload p) {
+    final titleStyle = Theme.of(
+      context,
+    ).textTheme.headlineLarge?.copyWith(fontWeight: FontWeight.w700);
+    final headingStyle = Theme.of(context).textTheme.titleLarge;
+    var firstBlock = true;
+    final children = <Widget>[
+      Text(p.title, style: titleStyle),
+      const SizedBox(height: AppSpacing.xl),
+    ];
+    for (var i = 0; i < p.blocks.length; i++) {
+      final b = p.blocks[i];
+      if (b.type == RichTextBlockType.heading) {
+        children.add(
+          Padding(
+            padding: EdgeInsets.only(
+              top: firstBlock ? 0 : AppSpacing.xl,
+              bottom: AppSpacing.sm,
+            ),
+            child: SelectableText(b.plainText, style: headingStyle),
+          ),
+        );
+        firstBlock = false;
+        continue;
+      }
+      firstBlock = false;
+      if (b.checked != null) {
+        children.add(
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: Text(b.plainText),
+            value: b.checked!,
+            onChanged: editable ? (v) => onToggleBlock(i, v!) : null,
+          ),
+        );
+      } else if (b.type == RichTextBlockType.bullet) {
+        children.add(_row('•  ', b.plainText));
+      } else {
+        children.add(_paragraph(b));
+      }
+    }
+    return ListView(
+      padding: const EdgeInsets.all(24),
+      children: [for (final child in children) child],
+    );
+  }
+
+  Widget _row(String marker, String text) => Padding(
+    padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(marker),
+        Expanded(
+          child: SelectableText(text, style: const TextStyle(height: 1.55)),
+        ),
+      ],
+    ),
+  );
+
+  Widget _paragraph(RichTextBlock b) => Padding(
+    padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+    child: SelectableText(b.plainText, style: const TextStyle(height: 1.55)),
+  );
+
+  Widget _todo(BuildContext context, TodoListPayload p) {
+    final titleStyle = Theme.of(
+      context,
+    ).textTheme.headlineLarge?.copyWith(fontWeight: FontWeight.w700);
+    return ListView(
+      padding: const EdgeInsets.all(24),
+      children: [
+        Text(p.title, style: titleStyle),
+        const SizedBox(height: AppSpacing.xl),
+        for (final task in p.items)
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: Text(task.text),
+            value: task.isDone,
+            onChanged: editable ? (v) => onToggleTodo(task.id, v!) : null,
+          ),
+      ],
+    );
+  }
+}

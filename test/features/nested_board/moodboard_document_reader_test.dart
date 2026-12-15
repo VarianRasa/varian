@@ -1,0 +1,202 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:varian/domain/models/node.dart';
+import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/domain/models/rich_text.dart';
+import 'package:varian/features/canvas/presentation/widgets/moodboard_document_reader.dart';
+import 'package:varian/features/canvas/presentation/widgets/moodboard_explorer.dart';
+import 'package:varian/features/canvas/utils/canvas_image_cache.dart';
+import 'package:varian/features/document/utils/quill_document_adapter.dart';
+
+import '../../test_app.dart';
+
+void main() {
+  test(
+    'toggleDocumentBlock flips checked and rebuilds deltaJson consistently',
+    () {
+      final doc = DocumentPayload(
+        title: 'Things I need',
+        blocks: [
+          RichTextBlock(
+            type: RichTextBlockType.heading,
+            headingLevel: 2,
+            spans: [RichTextSpan(text: 'Kitchen')],
+          ),
+          RichTextBlock(
+            type: RichTextBlockType.bullet,
+            checked: false,
+            spans: [RichTextSpan(text: 'Oak table')],
+          ),
+        ],
+      );
+      final toggled = toggleDocumentBlock(doc, 1);
+      expect(toggled.blocks[1].checked, isTrue);
+      final reparsed = QuillDocumentAdapter.fromQuillDocument(
+        title: toggled.title,
+        document: QuillDocumentAdapter.toQuillDocument(toggled),
+      );
+      expect(reparsed.blocks[1].checked, isTrue);
+      final noop = toggleDocumentBlock(doc, 0);
+      expect(noop.blocks[0].checked, isNull);
+    },
+  );
+
+  CanvasNode documentChild() => CanvasNode(
+    id: 'doc',
+    type: NodeType.document,
+    x: 11,
+    y: 23,
+    width: 200,
+    height: 250,
+    payload: DocumentPayload(
+      title: 'Things I need',
+      blocks: [
+        RichTextBlock(
+          type: RichTextBlockType.heading,
+          headingLevel: 2,
+          spans: [RichTextSpan(text: 'Kitchen')],
+        ),
+        RichTextBlock(
+          type: RichTextBlockType.bullet,
+          checked: false,
+          spans: [RichTextSpan(text: 'Oak table')],
+        ),
+        RichTextBlock(
+          type: RichTextBlockType.bullet,
+          checked: true,
+          spans: [RichTextSpan(text: 'Reading lamp')],
+        ),
+      ],
+    ),
+  );
+
+  CanvasNode boardRoot(CanvasNode child) => CanvasNode(
+    id: 'board',
+    type: NodeType.nestedBoard,
+    x: 0,
+    y: 0,
+    width: 240,
+    height: 180,
+    payload: NestedBoardPayload(
+      isMoodboard: true,
+      boardName: 'The Cottage',
+      subNodes: [child],
+    ),
+  );
+
+  testWidgets('document toggle persists blocks and deltaJson', (tester) async {
+    tester.view.physicalSize = const Size(1100, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final cache = CanvasImageCache.scoped();
+    addTearDown(cache.dispose);
+    final child = documentChild();
+    NestedBoardPayload? changed;
+    await tester.pumpWidget(
+      testApp(
+        MoodboardExplorer(
+          root: boardRoot(child),
+          cache: cache,
+          update: (original, next) {
+            changed = next as NestedBoardPayload;
+            return true;
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tapAt(
+      tester.getCenter(find.byKey(const ValueKey('moodboard-card-doc'))),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Oak table'));
+    await tester.pumpAndSettle();
+    final payload = changed!.subNodes.single.payload as DocumentPayload;
+    expect(payload.blocks[1].checked, isTrue);
+    expect(payload.deltaJson, isNotNull);
+    expect(changed!.subNodes.single.bounds, child.bounds);
+  });
+
+  testWidgets('document checkbox is disabled when not editable', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(320, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final cache = CanvasImageCache.scoped();
+    addTearDown(cache.dispose);
+    await tester.pumpWidget(
+      testApp(
+        MoodboardExplorer(
+          root: boardRoot(documentChild()),
+          cache: cache,
+          update: null,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tapAt(
+      tester.getCenter(find.byKey(const ValueKey('moodboard-card-doc'))),
+    );
+    await tester.pumpAndSettle();
+    final tile = tester.widget<CheckboxListTile>(
+      find.byType(CheckboxListTile).first,
+    );
+    expect(tile.onChanged, isNull);
+    await tester.tap(find.text('Oak table'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<CheckboxListTile>(find.byType(CheckboxListTile).first)
+          .value,
+      isFalse,
+    );
+  });
+
+  testWidgets('todo toggle reports through the reader callback', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1100, 700);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final todo = CanvasNode(
+      id: 'list',
+      type: NodeType.todoList,
+      x: 5,
+      y: 7,
+      width: 200,
+      height: 250,
+      payload: TodoListPayload(
+        title: 'Things I need',
+        items: [TodoItem(id: 'a', text: 'Sofa')],
+      ),
+    );
+    final cache = CanvasImageCache.scoped();
+    addTearDown(cache.dispose);
+    NestedBoardPayload? changed;
+    await tester.pumpWidget(
+      testApp(
+        MoodboardExplorer(
+          root: boardRoot(todo),
+          cache: cache,
+          update: (original, next) {
+            changed = next as NestedBoardPayload;
+            return true;
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tapAt(
+      tester.getCenter(find.byKey(const ValueKey('moodboard-card-list'))),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sofa'));
+    await tester.pumpAndSettle();
+    expect(
+      (changed!.subNodes.single.payload as TodoListPayload).items.single.isDone,
+      isTrue,
+    );
+    expect(changed!.subNodes.single.bounds, todo.bounds);
+  });
+}
