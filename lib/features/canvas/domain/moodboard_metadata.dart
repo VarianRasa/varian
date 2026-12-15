@@ -1,7 +1,8 @@
 import 'dart:collection';
 import 'dart:typed_data';
 
-import 'package:archive/archive.dart' show ZLibDecoder;
+import 'package:archive/archive.dart'
+    show ByteOrder, Inflate, InputMemoryStream, InputStream, OutputMemoryStream;
 
 import '../../../domain/models/node_payload.dart' show ImagePayload;
 
@@ -385,6 +386,69 @@ MoodboardImageMetadata _parsePng(Uint8List bytes) {
 /// for decompression (legit ICC profiles are far smaller).
 const int _maxIccCompressedBytes = 2 * 1024 * 1024;
 
+/// Upper bound on a PNG iCCP profile's decompressed size. The compressed
+/// cap above does not bound expansion (a few KB of zlib can decode to
+/// gigabytes), so inflate writes through [_CappedIccOutput] which aborts
+/// as soon as the cap would be exceeded.
+const int _maxIccDecompressedBytes = 2 * 1024 * 1024;
+
+/// [OutputMemoryStream] that throws once total written bytes would exceed
+/// [maxBytes], so a decompression bomb aborts instead of materializing
+/// unbounded output. Inflate's LZ77 back-references go through
+/// `writeBytes`/`subset`, literals through `writeByte`, and stored blocks
+/// through `writeStream` — all three are capped here.
+class _CappedIccOutput extends OutputMemoryStream {
+  _CappedIccOutput(this.maxBytes);
+
+  final int maxBytes;
+
+  void _checkCap(int added) {
+    if (length + added > maxBytes) {
+      throw StateError('iCCP decompressed size exceeds cap');
+    }
+  }
+
+  @override
+  void writeByte(int value) {
+    _checkCap(1);
+    super.writeByte(value);
+  }
+
+  @override
+  void writeBytes(List<int> bytes, {int? length}) {
+    _checkCap(length ?? bytes.length);
+    super.writeBytes(bytes, length: length);
+  }
+
+  @override
+  void writeStream(InputStream stream) {
+    _checkCap(stream.length);
+    super.writeStream(stream);
+  }
+}
+
+/// Decodes zlib [bytes] (the iCCP deflate payload) with output bounded to
+/// [_maxIccDecompressedBytes]; returns null instead of throwing on any
+/// structural problem or cap overflow.
+///
+/// `Inflate` itself expects a raw deflate stream, so the 2-byte zlib
+/// header is validated and consumed manually (mirroring archive's web
+/// zlib decoder): CM=8, header checksum multiple of 31, no preset
+/// dictionary. The trailing Adler-32 and any padding are ignored, as
+/// before (the previous `ZLibDecoder` call ran with `verify: false`).
+Uint8List? _decodeIccProfileBounded(List<int> bytes) {
+  final input = InputMemoryStream(bytes, byteOrder: ByteOrder.bigEndian);
+  if (input.length < 2) return null;
+  final cmf = input.readByte();
+  final flg = input.readByte();
+  if ((cmf & 0x0f) != 8) return null; // CM must be deflate (8)
+  if (((cmf << 8) | flg) % 31 != 0) return null; // FCHECK
+  if (((flg >> 5) & 1) != 0) return null; // FDICT preset dictionary
+  final output = _CappedIccOutput(_maxIccDecompressedBytes);
+  Inflate.stream(input, output: output);
+  return output.getBytes();
+}
+
 String? _pngIccDescription(_Reader r, int start, int length) {
   if (!r.inRange(start, length)) return null;
   // Profile name: Latin-1 up to the first NUL.
@@ -407,9 +471,10 @@ String? _pngIccDescription(_Reader r, int start, int length) {
     return null;
   }
   try {
-    final profile = ZLibDecoder().decodeBytes(
+    final profile = _decodeIccProfileBounded(
       r.slice(compressedStart, compressedLength),
     );
+    if (profile == null) return null;
     return _iccDescription(profile);
   } catch (_) {
     return null;

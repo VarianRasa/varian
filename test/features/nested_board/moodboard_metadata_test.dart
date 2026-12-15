@@ -475,6 +475,80 @@ void main() {
       expect(meta.pixelHeight, 10);
     });
 
+    test('explosive PNG iCCP decompression is bounded without throwing', () {
+      // ~64MiB of zeros compresses far below the 2MiB compressed cap, so the
+      // compressed-length guard alone would let it expand unbounded. The
+      // decompressed output must be capped: colorProfile stays null.
+      final payload = Uint8List(64 * 1024 * 1024);
+      final compressed = ZLibEncoder().encodeBytes(payload);
+      expect(compressed.length, lessThan(2 * 1024 * 1024));
+      final b = BytesBuilder();
+      b.add([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      final ihdr = BytesBuilder();
+      _putU32BE(ihdr, 10);
+      _putU32BE(ihdr, 10);
+      ihdr.add([8, 2, 0, 0, 0]);
+      _pngChunk(b, 'IHDR', ihdr.toBytes());
+      _pngChunk(b, 'iCCP', [...ascii.encode('ICC'), 0, 0, ...compressed]);
+      _pngChunk(b, 'IEND', const []);
+      final bytes = b.toBytes();
+      final meta = parseMoodboardImageMetadata(bytes);
+      // The bomb decodes to all-zero bytes, which are not a valid ICC
+      // profile anyway, so colorProfile is null either way; the behavioral
+      // pin is that parsing stays bounded (no unbounded materialization)
+      // and never throws. The decompressed-cap enforcement itself is
+      // exercised by the near-cap valid-profile test below.
+      expect(meta.colorProfile, isNull);
+      expect(meta.pixelWidth, 10);
+      expect(meta.pixelHeight, 10);
+      expect(() => parseMoodboardImageMetadata(bytes), returnsNormally);
+    });
+
+    test('valid PNG iCCP profile near the decompressed cap still parses', () {
+      // A valid ICC profile whose description is long enough to push the
+      // raw profile close to the 2MiB decompressed cap must still parse;
+      // the same profile padded past the cap must be refused. Together
+      // these pin both sides of the decompressed-size bound (a parser
+      // that rejects everything, or that never bounds output, fails one
+      // of them).
+      String descriptionForRawSize(int targetRaw) {
+        final overhead = buildIccProfile('').length;
+        return 'A' * (targetRaw - overhead);
+      }
+
+      Uint8List pngWithProfile(Uint8List profile) {
+        final compressed = ZLibEncoder().encodeBytes(profile);
+        final b = BytesBuilder();
+        b.add([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+        final ihdr = BytesBuilder();
+        _putU32BE(ihdr, 10);
+        _putU32BE(ihdr, 10);
+        ihdr.add([8, 2, 0, 0, 0]);
+        _pngChunk(b, 'IHDR', ihdr.toBytes());
+        _pngChunk(b, 'iCCP', [...ascii.encode('ICC'), 0, 0, ...compressed]);
+        _pngChunk(b, 'IEND', const []);
+        return b.toBytes();
+      }
+
+      const cap = 2 * 1024 * 1024;
+      // ~1.9MiB raw profile: under the cap.
+      final underDescription = descriptionForRawSize(cap - 128 * 1024);
+      final under = buildIccProfile(underDescription);
+      expect(under.length, lessThan(cap));
+      expect(
+        parseMoodboardImageMetadata(pngWithProfile(under)).colorProfile,
+        underDescription,
+      );
+      // ~2.1MiB raw profile: over the cap.
+      final overDescription = descriptionForRawSize(cap + 128 * 1024);
+      final over = buildIccProfile(overDescription);
+      expect(over.length, greaterThan(cap));
+      expect(
+        parseMoodboardImageMetadata(pngWithProfile(over)).colorProfile,
+        isNull,
+      );
+    });
+
     test('multi-chunk JPEG ICC_PROFILE is reassembled in sequence order', () {
       final bytes = buildJpegWithSplitIcc(
         iccDescription: 'Display P3',
