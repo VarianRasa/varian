@@ -23,8 +23,10 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
-    expect(find.text('STARTER TEMPLATES'), findsOneWidget);
+    expect(find.text('TEMPLATES'), findsOneWidget);
+    expect(find.text('FROM VARIAN'), findsOneWidget);
     expect(find.text('Flowchart'), findsOneWidget);
+    expect(find.text('Mind Map'), findsOneWidget);
     final cards = tester.widgetList<Ink>(
       find.byKey(const ValueKey('template-picker-card-surface')),
     );
@@ -44,10 +46,15 @@ void main() {
     expect(dialogRect.right, lessThanOrEqualTo(390));
     expect(dialogRect.top, greaterThanOrEqualTo(0));
     expect(dialogRect.bottom, lessThanOrEqualTo(844));
-    final grid = tester.widget<GridView>(find.byType(GridView));
-    final delegate =
-        grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount;
-    expect(delegate.crossAxisCount, 1);
+    // Only the visible (From Varian) grid is built at the top of the list;
+    // the Community/Yours grids mount after scrolling (asserted below).
+    final grids = tester.widgetList<GridView>(find.byType(GridView)).toList();
+    expect(grids, isNotEmpty);
+    for (final grid in grids) {
+      final delegate =
+          grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount;
+      expect(delegate.crossAxisCount, 1);
+    }
     final firstCard = tester.getRect(
       find.byKey(const ValueKey('template-picker-card-surface')).first,
     );
@@ -55,6 +62,25 @@ void main() {
     expect(firstCard.right, lessThanOrEqualTo(dialogRect.right));
     expect(firstCard.top, greaterThanOrEqualTo(dialogRect.top));
     expect(firstCard.bottom, lessThanOrEqualTo(dialogRect.bottom));
+
+    // Coming-soon sections live below the fold: scrolling the picker list
+    // brings their headers and disabled placeholder cards into view.
+    var scrollAttempts = 0;
+    while (find.text('COMMUNITY').evaluate().isEmpty && scrollAttempts < 16) {
+      await tester.drag(find.byType(ListView).first, const Offset(0, -400));
+      await tester.pumpAndSettle();
+      scrollAttempts++;
+    }
+    expect(find.text('COMMUNITY'), findsOneWidget);
+    await tester.ensureVisible(
+      find.byKey(const ValueKey('template-coming-soon-card-surface')).first,
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.byKey(const ValueKey('template-coming-soon-card-surface')),
+      findsWidgets,
+    );
+    expect(find.text('Coming soon'), findsWidgets);
   });
 
   testWidgets(
@@ -101,7 +127,7 @@ void main() {
     await tester.pumpAndSettle();
 
     final dialogRect = tester.getRect(find.byType(UiDialog).last);
-    final grid = tester.widget<GridView>(find.byType(GridView));
+    final grid = tester.widget<GridView>(find.byType(GridView).first);
     final delegate =
         grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount;
     expect(delegate.crossAxisCount, 2);
@@ -149,10 +175,64 @@ void main() {
 
       expect(selected?.id, 'flowchart');
       expect(selected?.name, 'Flowchart');
-      expect(find.text('STARTER TEMPLATES'), findsNothing);
+      expect(find.text('TEMPLATES'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('coming-soon cards do not insert and catalog groups by source', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(600, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final entries = templateCatalogEntries(
+      communityTitle: 'Community templates',
+      communityDescription: 'Shared templates',
+      yoursTitle: 'Your templates',
+      yoursDescription: 'Saved templates',
+    );
+    expect(
+      entries.where((entry) => entry.isCustom).length,
+      DiagramTemplates.listTemplates()
+          .where((template) => !template.isKit)
+          .length,
+    );
+    expect(entries.last.source, TemplateSource.yours);
+    expect(entries[entries.length - 2].source, TemplateSource.community);
+
+    DiagramTemplateMetadata? selected;
+    await tester.pumpWidget(
+      ProviderScope(
+        child: testApp(
+          _DialogLauncher(onSelected: (template) => selected = template),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open template picker'));
+    await tester.pumpAndSettle();
+
+    // Tapping a coming-soon card keeps the dialog open and selects nothing.
+    // The placeholder lives far below the fold, so scroll the list down
+    // until it mounts, then scroll it into the viewport before tapping.
+    final comingSoon = find.byKey(
+      const ValueKey('template-coming-soon-card-surface'),
+    );
+    var attempts = 0;
+    while (comingSoon.evaluate().isEmpty && attempts < 12) {
+      await tester.drag(find.byType(ListView).first, const Offset(0, -400));
+      await tester.pumpAndSettle();
+      attempts++;
+    }
+    expect(comingSoon, findsWidgets);
+    await tester.ensureVisible(comingSoon.first);
+    await tester.pumpAndSettle();
+    await tester.tap(comingSoon.first);
+    await tester.pumpAndSettle();
+    expect(selected, isNull);
+    expect(find.text('TEMPLATES'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('advanced wizard closes the picker and calls its callback', (
     tester,
@@ -174,7 +254,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(wizardCalls, 1);
-    expect(find.text('STARTER TEMPLATES'), findsNothing);
+    expect(find.text('TEMPLATES'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 }

@@ -137,6 +137,11 @@ void main() {
     expect(tester.widget<Text>(projectNameText).maxLines, isNull);
     expect(find.byType(DeleteProjectDialog), findsOneWidget);
     expect(confirmed, isFalse);
+    // shadcn footer: Cancel and MOVE TO TRASH share one row.
+    final cancelRect = tester.getRect(find.text('CANCEL'));
+    final confirmRect = tester.getRect(find.text('MOVE TO TRASH'));
+    expect((cancelRect.center.dy - confirmRect.center.dy).abs(), lessThan(2));
+    expect(cancelRect.right, lessThanOrEqualTo(confirmRect.left));
     expect(tester.takeException(), isNull);
   });
 

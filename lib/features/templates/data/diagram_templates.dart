@@ -95,6 +95,60 @@ class DiagramTemplates {
       ),
       source: _buildPitchDeckSource,
     ),
+    const _TemplateDefinition(
+      metadata: DiagramTemplateMetadata(
+        id: 'mind-map',
+        name: 'Mind Map',
+        description:
+            'A central idea with six radiating branches ready to rename.',
+      ),
+      source: _buildMindMapSource,
+    ),
+    const _TemplateDefinition(
+      metadata: DiagramTemplateMetadata(
+        id: 'roadmap',
+        name: 'Roadmap',
+        description:
+            'A three-phase timeline with milestones for your next launch.',
+      ),
+      source: _buildRoadmapSource,
+    ),
+    const _TemplateDefinition(
+      metadata: DiagramTemplateMetadata(
+        id: 'kanban-board',
+        name: 'Kanban Board',
+        description:
+            'To do, doing, and done columns seeded with starter cards.',
+      ),
+      source: _buildKanbanSource,
+    ),
+    const _TemplateDefinition(
+      metadata: DiagramTemplateMetadata(
+        id: 'swot-analysis',
+        name: 'SWOT Analysis',
+        description:
+            'Strengths, weaknesses, opportunities, and threats in one frame.',
+      ),
+      source: _buildSwotSource,
+    ),
+    const _TemplateDefinition(
+      metadata: DiagramTemplateMetadata(
+        id: 'project-brief',
+        name: 'Project Brief',
+        description:
+            'Goal, audience, scope, and next steps laid out as a brief.',
+      ),
+      source: _buildProjectBriefSource,
+    ),
+    const _TemplateDefinition(
+      metadata: DiagramTemplateMetadata(
+        id: 'brainstorm',
+        name: 'Brainstorm',
+        description:
+            'A prompt board with sticky notes for a fast divergence session.',
+      ),
+      source: _buildBrainstormSource,
+    ),
   ];
 
   /// Returns the named templates and kits available for insertion.
@@ -504,5 +558,361 @@ class DiagramTemplates {
         ),
     ];
     return (nodes: nodes, edges: const []);
+  }
+
+  static _TemplateSource _buildMindMapSource() {
+    const branches = [
+      'Research',
+      'Ideas',
+      'Plan',
+      'People',
+      'Risks',
+      'Next steps',
+    ];
+    final nodes = <CanvasNode>[
+      CanvasNode(
+        id: 'mind_center',
+        type: NodeType.ellipse,
+        x: 340,
+        y: 220,
+        width: 220,
+        height: 120,
+        payload: ShapePayload(
+          fill: const Color(0xFF2563EB),
+          label: 'Central idea',
+          labelColor: Colors.white,
+        ),
+      ),
+      for (var index = 0; index < branches.length; index++)
+        CanvasNode(
+          id: 'mind_branch_$index',
+          type: NodeType.rectangle,
+          x: index.isEven ? 0 : 680,
+          y: index * 110,
+          width: 220,
+          height: 64,
+          payload: ShapePayload(
+            fill: const Color(0xFF1E293B),
+            stroke: const Color(0xFF475569),
+            label: branches[index],
+            labelColor: Colors.white,
+          ),
+        ),
+    ];
+    final edges = [
+      for (var index = 0; index < branches.length; index++)
+        CanvasEdge(
+          id: 'mind_edge_$index',
+          sourceNodeId: 'mind_center',
+          sourceAnchor: index.isEven
+              ? AnchorPosition.left
+              : AnchorPosition.right,
+          targetNodeId: 'mind_branch_$index',
+          targetAnchor: index.isEven
+              ? AnchorPosition.right
+              : AnchorPosition.left,
+        ),
+    ];
+    return (nodes: nodes, edges: edges);
+  }
+
+  static _TemplateSource _buildRoadmapSource() {
+    const phases = [
+      ('Now', 'Ship the core loop', 'v1 launch'),
+      ('Next', 'Grow and polish', 'v1.1 release'),
+      ('Later', 'Extend the platform', 'v2 vision'),
+    ];
+    final nodes = <CanvasNode>[
+      CanvasNode(
+        id: 'roadmap_title',
+        type: NodeType.text,
+        x: 0,
+        y: 0,
+        width: 560,
+        height: 44,
+        payload: TextPayload(
+          text: 'Roadmap',
+          fontSize: 30,
+          fontWeight: FontWeight.bold,
+          color: Colors.white,
+        ),
+      ),
+      for (var index = 0; index < phases.length; index++) ...[
+        CanvasNode(
+          id: 'roadmap_phase_$index',
+          type: NodeType.frame,
+          x: index * 380,
+          y: 80,
+          width: 340,
+          height: 220,
+          payload: FramePayload(
+            name: 'Phase ${index + 1} — ${phases[index].$1}',
+            background: const Color(0xFF0F172A),
+            borderColor: const Color(0xFF2563EB),
+            cornerRadius: 16,
+            hasShadow: true,
+          ),
+        ),
+        CanvasNode(
+          id: 'roadmap_goal_$index',
+          type: NodeType.text,
+          x: index * 380 + 20,
+          y: 104,
+          width: 300,
+          height: 40,
+          payload: TextPayload(
+            text: phases[index].$2,
+            fontSize: 20,
+            fontWeight: FontWeight.bold,
+            color: Colors.white,
+          ),
+        ),
+        CanvasNode(
+          id: 'roadmap_milestone_$index',
+          type: NodeType.text,
+          x: index * 380 + 20,
+          y: 156,
+          width: 300,
+          height: 32,
+          payload: TextPayload(
+            text: 'Milestone: ${phases[index].$3}',
+            fontSize: 15,
+            color: const Color(0xFFCBD5E1),
+          ),
+        ),
+      ],
+    ];
+    final edges = [
+      for (var index = 0; index < phases.length - 1; index++)
+        CanvasEdge(
+          id: 'roadmap_edge_$index',
+          sourceNodeId: 'roadmap_phase_$index',
+          sourceAnchor: AnchorPosition.right,
+          targetNodeId: 'roadmap_phase_${index + 1}',
+          targetAnchor: AnchorPosition.left,
+        ),
+    ];
+    return (nodes: nodes, edges: edges);
+  }
+
+  static _TemplateSource _buildKanbanSource() {
+    const columns = [
+      ('To do', ['First task', 'Second task', 'Third task']),
+      ('Doing', ['Work in progress']),
+      ('Done', ['Shipped item']),
+    ];
+    const cardColors = [0xFFFEF08A, 0xFFBAE6FD, 0xFFBBF7D0];
+    final nodes = <CanvasNode>[
+      CanvasNode(
+        id: 'kanban_title',
+        type: NodeType.text,
+        x: 0,
+        y: 0,
+        width: 560,
+        height: 44,
+        payload: TextPayload(
+          text: 'Kanban Board',
+          fontSize: 30,
+          fontWeight: FontWeight.bold,
+          color: Colors.white,
+        ),
+      ),
+      for (var column = 0; column < columns.length; column++) ...[
+        CanvasNode(
+          id: 'kanban_col_$column',
+          type: NodeType.frame,
+          x: column * 300,
+          y: 70,
+          width: 270,
+          height: 460,
+          payload: FramePayload(
+            name: columns[column].$1,
+            background: const Color(0xFF0F172A),
+            borderColor: const Color(0xFF334155),
+            cornerRadius: 14,
+          ),
+        ),
+        for (var card = 0; card < columns[column].$2.length; card++)
+          CanvasNode(
+            id: 'kanban_card_${column}_$card',
+            type: NodeType.stickyNote,
+            x: column * 300 + 16,
+            y: 112 + card * 96,
+            width: 238,
+            height: 84,
+            payload: StickyNotePayload(
+              text: columns[column].$2[card],
+              backgroundColor: Color(cardColors[column]),
+            ),
+          ),
+      ],
+    ];
+    return (nodes: nodes, edges: const []);
+  }
+
+  static _TemplateSource _buildSwotSource() {
+    const cells = [
+      ('Strengths', 0xFF14532D, 'What are we great at?'),
+      ('Weaknesses', 0xFF7F1D1D, 'Where are we exposed?'),
+      ('Opportunities', 0xFF1E3A8A, 'What could we win?'),
+      ('Threats', 0xFF713F12, 'What could hurt us?'),
+    ];
+    return (
+      nodes: [
+        CanvasNode(
+          id: 'swot_title',
+          type: NodeType.text,
+          x: 0,
+          y: 0,
+          width: 560,
+          height: 44,
+          payload: TextPayload(
+            text: 'SWOT Analysis',
+            fontSize: 30,
+            fontWeight: FontWeight.bold,
+            color: Colors.white,
+          ),
+        ),
+        for (var index = 0; index < cells.length; index++) ...[
+          CanvasNode(
+            id: 'swot_cell_$index',
+            type: NodeType.frame,
+            x: (index % 2) * 360,
+            y: 70 + (index ~/ 2) * 240,
+            width: 340,
+            height: 220,
+            payload: FramePayload(
+              name: cells[index].$1,
+              background: Color(cells[index].$2),
+              borderColor: const Color(0xFF475569),
+              cornerRadius: 16,
+            ),
+          ),
+          CanvasNode(
+            id: 'swot_prompt_$index',
+            type: NodeType.text,
+            x: (index % 2) * 360 + 20,
+            y: 94 + (index ~/ 2) * 240,
+            width: 300,
+            height: 32,
+            payload: TextPayload(
+              text: cells[index].$3,
+              fontSize: 16,
+              fontWeight: FontWeight.bold,
+              color: Colors.white,
+            ),
+          ),
+        ],
+      ],
+      edges: const [],
+    );
+  }
+
+  static _TemplateSource _buildProjectBriefSource() {
+    const sections = [
+      ('Goal', 'What success looks like in one sentence.'),
+      ('Audience', 'Who this is for and what they need.'),
+      ('Scope', 'In, out, and explicitly not now.'),
+      ('Next steps', 'The first three actions and owners.'),
+    ];
+    return (
+      nodes: [
+        CanvasNode(
+          id: 'brief_title',
+          type: NodeType.text,
+          x: 0,
+          y: 0,
+          width: 700,
+          height: 48,
+          payload: TextPayload(
+            text: 'Project Brief',
+            fontSize: 32,
+            fontWeight: FontWeight.bold,
+            color: Colors.white,
+          ),
+        ),
+        for (var index = 0; index < sections.length; index++) ...[
+          CanvasNode(
+            id: 'brief_head_$index',
+            type: NodeType.text,
+            x: (index % 2) * 360,
+            y: 70 + (index ~/ 2) * 190,
+            width: 320,
+            height: 34,
+            payload: TextPayload(
+              text: sections[index].$1,
+              fontSize: 21,
+              fontWeight: FontWeight.bold,
+              color: Colors.white,
+            ),
+          ),
+          CanvasNode(
+            id: 'brief_body_$index',
+            type: NodeType.text,
+            x: (index % 2) * 360,
+            y: 112 + (index ~/ 2) * 190,
+            width: 320,
+            height: 60,
+            payload: TextPayload(
+              text: sections[index].$2,
+              fontSize: 15,
+              color: const Color(0xFFCBD5E1),
+            ),
+          ),
+        ],
+      ],
+      edges: const [],
+    );
+  }
+
+  static _TemplateSource _buildBrainstormSource() {
+    const prompts = [
+      'Wild idea 1',
+      'Wild idea 2',
+      'Wild idea 3',
+      'Wild idea 4',
+      'Wild idea 5',
+      'Wild idea 6',
+    ];
+    const colors = [
+      0xFFFEF08A,
+      0xFFFBCFE8,
+      0xFFBAE6FD,
+      0xFFBBF7D0,
+      0xFFFED7AA,
+      0xFFE9D5FF,
+    ];
+    return (
+      nodes: [
+        CanvasNode(
+          id: 'brain_title',
+          type: NodeType.text,
+          x: 0,
+          y: 0,
+          width: 700,
+          height: 44,
+          payload: TextPayload(
+            text: 'Brainstorm: state the question',
+            fontSize: 28,
+            fontWeight: FontWeight.bold,
+            color: Colors.white,
+          ),
+        ),
+        for (var index = 0; index < prompts.length; index++)
+          CanvasNode(
+            id: 'brain_note_$index',
+            type: NodeType.stickyNote,
+            x: (index % 3) * 240,
+            y: 80 + (index ~/ 3) * 170,
+            width: 220,
+            height: 150,
+            payload: StickyNotePayload(
+              text: prompts[index],
+              backgroundColor: Color(colors[index]),
+            ),
+          ),
+      ],
+      edges: const [],
+    );
   }
 }

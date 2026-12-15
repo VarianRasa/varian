@@ -87,6 +87,30 @@ class CreativeStudioLocalizations {
       ? 'Semua proyek canvas Anda di satu tempat.'
       : 'Your canvas projects, in one place.';
   String get homeTemplateAction => isIndonesian ? 'TEMPLATE' : 'TEMPLATE';
+  String get templatePickerTitle => isIndonesian ? 'Template' : 'Templates';
+  String get templatePickerSubtitle => isIndonesian
+      ? 'Pilih titik awal terstruktur. Setiap penyisipan menerima ID baru.'
+      : 'Choose a structured starting point. Every insertion receives fresh IDs.';
+  String get templateSourceCustom =>
+      isIndonesian ? 'Dari Varian' : 'From Varian';
+  String get templateSourceCommunity =>
+      isIndonesian ? 'Komunitas' : 'Community';
+  String get templateSourceYours => isIndonesian ? 'Milik Anda' : 'Yours';
+  String get templateComingSoonLabel =>
+      isIndonesian ? 'Segera hadir' : 'Coming soon';
+  String get templateCommunityTitle =>
+      isIndonesian ? 'Template komunitas' : 'Community templates';
+  String get templateCommunityDescription => isIndonesian
+      ? 'Template yang dibagikan kreator lain akan muncul di sini.'
+      : 'Templates shared by other creators will appear here.';
+  String get templateYoursTitle =>
+      isIndonesian ? 'Template Anda' : 'Your templates';
+  String get templateYoursDescription => isIndonesian
+      ? 'Simpan canvas Anda sebagai template untuk dipakai ulang di sini.'
+      : 'Save your canvases as templates to reuse them here.';
+  String get templateAdvancedWizardAction =>
+      isIndonesian ? 'Wizard lanjutan' : 'Advanced wizard';
+  String get templateUseAction => isIndonesian ? 'Gunakan' : 'Use';
   String get homeNewDocumentAction =>
       isIndonesian ? 'DOKUMEN BARU' : 'NEW DOCUMENT';
   String get homeSearchLabel =>

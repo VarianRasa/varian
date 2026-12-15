@@ -353,14 +353,23 @@ class DeleteProjectDialog extends StatelessWidget {
                       ).textTheme.bodySmall!.copyWith(color: tokens.textMuted),
                     ),
                     const SizedBox(height: AppSpacing.xl),
-                    LayoutBuilder(
-                      builder: (context, constraints) {
-                        final cancelButton = UiButton(
+                    // shadcn footer pattern (see showUiConfirmationDialog):
+                    // Cancel and the destructive confirm share ONE row,
+                    // right-aligned; the Wrap only breaks to a second line
+                    // on very narrow viewports. The old LayoutBuilder used
+                    // a 460 breakpoint inside a 440-max dialog, so Cancel
+                    // always stacked above the confirm button.
+                    Wrap(
+                      alignment: WrapAlignment.end,
+                      spacing: AppSpacing.sm,
+                      runSpacing: AppSpacing.sm,
+                      children: [
+                        UiButton(
                           onPressed: onCancel,
                           variant: UiButtonVariant.ghost,
                           child: Text(copy.cancel.toUpperCase()),
-                        );
-                        final confirmButton = UiButton(
+                        ),
+                        UiButton(
                           onPressed: onConfirm,
                           variant: UiButtonVariant.destructive,
                           prefix: Icon(
@@ -371,26 +380,8 @@ class DeleteProjectDialog extends StatelessWidget {
                                 ? copy.homeDeleteDocumentPermanentlyAction
                                 : copy.homeMoveDocumentToTrashAction,
                           ),
-                        );
-                        if (constraints.maxWidth < 460) {
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.end,
-                            children: [
-                              cancelButton,
-                              const SizedBox(height: AppSpacing.sm),
-                              confirmButton,
-                            ],
-                          );
-                        }
-                        return Row(
-                          mainAxisAlignment: MainAxisAlignment.end,
-                          children: [
-                            cancelButton,
-                            const SizedBox(width: AppSpacing.sm),
-                            confirmButton,
-                          ],
-                        );
-                      },
+                        ),
+                      ],
                     ),
                   ],
                 );

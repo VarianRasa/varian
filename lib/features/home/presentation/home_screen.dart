@@ -2191,46 +2191,77 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
   }
 
+  /// Notes in the trash that this account may permanently delete. Mirrors
+  /// the guard in `WorkspaceNotesNotifier.permanentlyDeleteNote`: shared
+  /// notes (project-scoped) or notes owned by the account.
+  List<WorkspaceNote> _deletableTrashNotes(WorkspaceNotesState state) {
+    final accountId = state.accountId;
+    if (accountId == null) return const [];
+    return state.trashNotes
+        .where(
+          (note) => note.projectId != null || note.ownerUserId == accountId,
+        )
+        .toList(growable: false);
+  }
+
   /// The single merged Empty Trash action: every trashed space (purged via
-  /// the projects notifier) and every deleted note (emptied via the notes
-  /// notifier), behind one plain confirmation — no typed-DELETE dialog.
+  /// the projects notifier) and every deletable deleted note, behind one
+  /// plain confirmation — no typed-DELETE dialog.
+  ///
+  /// Confirmation/execution scope must match exactly: the deletable set is
+  /// captured before the dialog, its sizes drive the message, and after the
+  /// dialog only those captured ids are deleted (per-note, never
+  /// `emptyTrash()`), so notes that enter the trash — or become shared —
+  /// while the dialog is open are never silently swept into this action.
   Future<void> _confirmEmptyTrashAll(
     BuildContext context,
     List<LocalProjectMetadata> trashedProjects,
     WorkspaceNotesState state,
   ) async {
     final accountId = state.accountId;
-    final noteCount = state.trashNotes.length;
-    if (trashedProjects.isEmpty && noteCount == 0) return;
+    if (accountId == null) return;
+    final confirmedSpaces = List<LocalProjectMetadata>.of(trashedProjects);
+    final confirmedNotes = _deletableTrashNotes(state);
+    if (confirmedSpaces.isEmpty && confirmedNotes.isEmpty) return;
     final copy = CreativeStudioLocalizations.of(context);
     final confirmed = await showUiConfirmationDialog(
       context: context,
       title: copy.homeEmptyTrashQuestionsTitle,
-      message: copy.homeEmptyTrashAllMessage(trashedProjects.length, noteCount),
+      message: copy.homeEmptyTrashAllMessage(
+        confirmedSpaces.length,
+        confirmedNotes.length,
+      ),
       confirmLabel: copy.homeEmptyTrashAction,
       icon: LucideIcons.trash2,
       destructive: true,
     );
     if (confirmed != true || !mounted) return;
-    if (accountId != null &&
-        ref.read(workspaceNotesProvider).accountId != accountId) {
+    if (ref.read(workspaceNotesProvider).accountId != accountId) {
       return;
     }
+    // Re-validate the captured notes against the live trash list: only
+    // notes still present AND still deletable by this account are deleted.
+    final liveState = ref.read(workspaceNotesProvider);
+    if (liveState.accountId != accountId) return;
+    final stillDeletable = {
+      for (final note in _deletableTrashNotes(liveState)) note.id,
+    };
+    final notesToDelete = confirmedNotes
+        .where((note) => stillDeletable.contains(note.id))
+        .toList(growable: false);
     var failed = false;
-    if (trashedProjects.isNotEmpty) {
+    if (confirmedSpaces.isNotEmpty) {
       try {
         await ref
             .read(homeProjectsProvider.notifier)
-            .purgeProjects(trashedProjects.map((project) => project.id));
+            .purgeProjects(confirmedSpaces.map((project) => project.id));
       } catch (_) {
         failed = true;
       }
     }
-    if (noteCount > 0) {
-      final emptied = await ref
-          .read(workspaceNotesProvider.notifier)
-          .emptyTrash();
-      if (!emptied) failed = true;
+    final notesNotifier = ref.read(workspaceNotesProvider.notifier);
+    for (final note in notesToDelete) {
+      if (!await notesNotifier.permanentlyDeleteNote(note)) failed = true;
     }
     if (!mounted) return;
     if (failed && context.mounted) {

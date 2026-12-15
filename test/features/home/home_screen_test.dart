@@ -921,7 +921,7 @@ void main() {
       await tester.tap(templateAction);
       await tester.pumpAndSettle();
 
-      expect(find.text('STARTER TEMPLATES'), findsOneWidget);
+      expect(find.text('TEMPLATES'), findsOneWidget);
       final dialog = tester.getRect(find.byType(UiDialog).last);
       expect(dialog.left, greaterThanOrEqualTo(0));
       expect(dialog.top, greaterThanOrEqualTo(0));
@@ -933,7 +933,7 @@ void main() {
       await tester.tap(find.text('Advanced wizard'));
       await tester.pumpAndSettle();
 
-      expect(find.text('STARTER TEMPLATES'), findsNothing);
+      expect(find.text('TEMPLATES'), findsNothing);
       expect(find.text('STARTER PROJECT WIZARD'), findsOneWidget);
       final wizard = tester.getRect(find.byType(UiDialog).last);
       expect(wizard.left, greaterThanOrEqualTo(0));
@@ -950,11 +950,11 @@ void main() {
 
       await tester.tap(templateAction);
       await tester.pumpAndSettle();
-      expect(find.text('STARTER TEMPLATES'), findsOneWidget);
+      expect(find.text('TEMPLATES'), findsOneWidget);
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(find.byTooltip('TEMPLATE'), findsOneWidget);
-      expect(find.text('STARTER TEMPLATES'), findsNothing);
+      expect(find.text('TEMPLATES'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
