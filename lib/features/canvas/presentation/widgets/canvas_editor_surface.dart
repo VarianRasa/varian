@@ -25055,7 +25055,26 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             }
           }
         }
+        // Cover single-tap (Task 7, spec §5.1): same tap-vs-drag and
+        // tool guards as selection itself (this branch is select-tool
+        // only; _handleTapUp never fires after a pan wins the arena).
+        // Capture the pre-tap selection BEFORE applying the new one so
+        // closing the tray restores it exactly. Locked/read-only boards
+        // may still be browsed — mutations stay gated inside via
+        // _boardEditable/canEdit. The footer sub-region returned above,
+        // so this never double-fires.
+        final isMoodboardCoverTap =
+            hit.type == NodeType.nestedBoard &&
+            hit.payload is NestedBoardPayload &&
+            (hit.payload as NestedBoardPayload).isMoodboard &&
+            _dragStart == null;
+        final preTapSelection = isMoodboardCoverTap
+            ? ref.read(selectionProvider).toSet()
+            : null;
         _applyClickSelection(hit.id, extendSelection: extendSelection);
+        if (isMoodboardCoverTap) {
+          unawaited(_presentBoard(hit, savedSelection: preTapSelection));
+        }
       } else {
         // Check if user tapped on a Smart Connector Edge
         final edges = ref.read(documentEdgesProvider);

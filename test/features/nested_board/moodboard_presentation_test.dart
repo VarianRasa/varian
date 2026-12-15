@@ -15,6 +15,7 @@ import 'package:varian/features/canvas/presentation/widgets/moodboard_explorer.d
 import 'package:varian/features/canvas/presentation/widgets/moodboard_presentation.dart';
 import 'package:varian/features/canvas/presentation/widgets/moodboard_tray.dart';
 import 'package:varian/features/canvas/presentation/widgets/nested_board_editor_host.dart';
+import 'package:varian/features/canvas/state/canvas_selection_provider.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/selection_provider.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
@@ -195,6 +196,56 @@ Future<void> tapFooterBrowse(
           );
   await tester.tapAt(bottomRightOpenTap, kind: PointerDeviceKind.mouse);
   await tester.pump(const Duration(milliseconds: 350));
+  await tester.pumpAndSettle();
+}
+
+/// Taps the cover body (not the painted footer strip, which starts at
+/// y=146 on the 240x180 seed board) with the select tool. Flushes the
+/// 400ms double-tap deadline so the tap recognizer fires.
+Future<void> tapCoverBody(
+  WidgetTester tester,
+  ({ProviderContainer container, Rect pointerSurface}) fx,
+  CanvasNode cover,
+) async {
+  final center =
+      fx.pointerSurface.topLeft +
+      fx.container
+          .read(viewportProvider.notifier)
+          .toScreen(
+            Offset(cover.x + cover.width / 2, cover.y + cover.height / 2),
+          );
+  await tester.tapAt(center, kind: PointerDeviceKind.mouse);
+  await tester.pump(const Duration(milliseconds: 400));
+  await tester.pumpAndSettle();
+}
+
+/// Double-taps the cover body (mouse), flushing the 400ms deadline so
+/// `_handleDoubleTap` resolves (mirrors the helper in
+/// `nested_board_editor_test.dart`).
+Future<void> doubleTapCoverBody(
+  WidgetTester tester,
+  ({ProviderContainer container, Rect pointerSurface}) fx,
+  CanvasNode cover,
+) async {
+  final center =
+      fx.pointerSurface.topLeft +
+      fx.container
+          .read(viewportProvider.notifier)
+          .toScreen(
+            Offset(cover.x + cover.width / 2, cover.y + cover.height / 2),
+          );
+  final first = await tester.startGesture(
+    center,
+    kind: PointerDeviceKind.mouse,
+  );
+  await first.up();
+  await tester.pump(const Duration(milliseconds: 50));
+  final second = await tester.startGesture(
+    center,
+    kind: PointerDeviceKind.mouse,
+  );
+  await second.up();
+  await tester.pump(const Duration(milliseconds: 400));
   await tester.pumpAndSettle();
 }
 
@@ -462,6 +513,141 @@ void main() {
     await tester.tap(find.text('Add content'));
     await tester.pumpAndSettle();
     expect(find.byType(NestedBoardEditorHost), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  // ---- Task 7: cover single-tap opens tray (select + open, guarded) ----
+
+  testWidgets('cover body tap selects board and opens tray; close restores '
+      'pre-tap selection', (tester) async {
+    final cover = seedBoard();
+    final fx = await pumpCanvas(tester, seed: cover);
+    // Pre-tap selection distinct from the cover.
+    final other = CanvasNode(
+      id: 'other',
+      type: NodeType.rectangle,
+      x: 400,
+      y: 400,
+      width: 80,
+      height: 80,
+      payload: ShapePayload(),
+    );
+    fx.container.read(documentNodesProvider.notifier).addNode(other);
+    fx.container.read(selectionProvider.notifier).select('other');
+    await tester.pump();
+    expect(fx.container.read(selectionProvider), {'other'});
+
+    await tapCoverBody(tester, fx, cover);
+    // Normal canvas selection preserved AND tray open.
+    expect(fx.container.read(selectionProvider), {'cover'});
+    expect(find.byType(MoodboardTray), findsOneWidget);
+
+    // Close via scrim tap (top of the dimmed canvas, above the sheet).
+    await tester.tapAt(const Offset(640, 60), kind: PointerDeviceKind.mouse);
+    await tester.pumpAndSettle();
+    expect(find.byType(MoodboardTray), findsNothing);
+    // Pre-tap selection restored.
+    expect(fx.container.read(selectionProvider), {'other'});
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('cover body tap with hand tool opens no tray', (tester) async {
+    final cover = seedBoard();
+    final fx = await pumpCanvas(tester, seed: cover);
+    fx.container.read(activeToolProvider.notifier).setTool(CanvasTool.hand);
+    await tester.pump();
+    final center =
+        fx.pointerSurface.topLeft +
+        fx.container
+            .read(viewportProvider.notifier)
+            .toScreen(
+              Offset(cover.x + cover.width / 2, cover.y + cover.height / 2),
+            );
+    await tester.tapAt(center, kind: PointerDeviceKind.mouse);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(find.byType(MoodboardTray), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('drag starting on cover body moves node and opens no tray', (
+    tester,
+  ) async {
+    final cover = seedBoard();
+    final fx = await pumpCanvas(tester, seed: cover);
+    final start =
+        fx.pointerSurface.topLeft +
+        fx.container
+            .read(viewportProvider.notifier)
+            .toScreen(
+              Offset(cover.x + cover.width / 2, cover.y + cover.height / 2),
+            );
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: start);
+    await mouse.down(start);
+    await tester.pump();
+    await mouse.moveTo(start + const Offset(80, 60));
+    await tester.pump();
+    await mouse.moveTo(start + const Offset(140, 100));
+    await tester.pump();
+    await mouse.up();
+    await tester.pumpAndSettle();
+    await mouse.removePointer();
+    expect(find.byType(MoodboardTray), findsNothing);
+    // Existing drag behavior intact: the node moved with the pointer.
+    final moved = fx.container
+        .read(documentNodesProvider)
+        .singleWhere((n) => n.id == cover.id);
+    expect(moved.x, greaterThan(cover.x));
+    expect(moved.y, greaterThan(cover.y));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'locked cover body tap opens tray read-only (checkbox disabled)',
+    (tester) async {
+      final cover = seedBoard(locked: true);
+      final fx = await pumpCanvas(tester, seed: cover);
+      // Locked nodes are only hit-testable when the user opts in
+      // (showLocked defaults false); enable it so the tap lands.
+      fx.container
+          .read(
+            canvasSelectionPreferencesProvider(
+              'moodboard-presentation-test',
+            ).notifier,
+          )
+          .setShowLocked(true);
+      await tester.pump();
+      await tapCoverBody(tester, fx, cover);
+      // Browsing a locked board is allowed (spec §5.1); only mutations gate.
+      expect(find.byType(MoodboardTray), findsOneWidget);
+      expect(fx.container.read(selectionProvider), {'cover'});
+      // Open the document item; its checklist must be disabled.
+      await tester.tap(
+        find
+            .ancestor(of: find.text('Brief'), matching: find.byType(InkWell))
+            .first,
+      );
+      await tester.pumpAndSettle();
+      final checkbox = find.byWidgetPredicate((w) => w is CheckboxListTile);
+      expect(checkbox, findsOneWidget);
+      expect(
+        tester.widget<CheckboxListTile>(checkbox).onChanged,
+        isNull,
+        reason: 'locked board checklist must be disabled',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('double-tap cover body opens explorer, tray not found', (
+    tester,
+  ) async {
+    final cover = seedBoard();
+    final fx = await pumpCanvas(tester, seed: cover);
+    await doubleTapCoverBody(tester, fx, cover);
+    expect(find.byType(MoodboardExplorer), findsOneWidget);
+    expect(find.byType(MoodboardTray), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
