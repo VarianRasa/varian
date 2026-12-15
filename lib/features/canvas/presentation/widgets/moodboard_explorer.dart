@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,6 +12,7 @@ import '../../../../domain/models/node.dart';
 import '../../../../domain/models/node_payload.dart';
 import '../../../../domain/models/rich_text.dart';
 import '../../../export/data/export_file_saver.dart';
+import '../../domain/moodboard_metadata.dart';
 import '../../state/document_nodes_provider.dart';
 import '../../utils/canvas_image_cache.dart';
 import '../painters/grid_painter.dart';

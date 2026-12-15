@@ -74,19 +74,33 @@ class BoardImage extends StatefulWidget {
     this.onEdit,
     this.onDelete,
     this.onDuplicate,
+    this.bytesLoader,
   });
   final ImagePayload payload;
   final CanvasImageCache cache;
   final bool detail;
   final ValueChanged<ImagePayload>? onEdit;
   final VoidCallback? onDelete, onDuplicate;
+
+  /// Test seam: supplies the original encoded bytes for the detail-only
+  /// metadata fetch. Null (the default) uses `cache.loadImageBytes`.
+  final Future<Uint8List?> Function(ImagePayload)? bytesLoader;
   @override
   State<BoardImage> createState() => _BoardImageState();
 }
 
 class _BoardImageState extends State<BoardImage> {
+  /// Process-wide so re-opening a photo does not refetch its bytes.
+  static final MoodboardMetadataCache _metadataCache = MoodboardMetadataCache();
+
   ui.Image? image;
   Future<List<Color>>? colors;
+
+  /// EXIF/ICC metadata parsed lazily from the original bytes (detail only).
+  MoodboardImageMetadata? _fileMeta;
+
+  /// Incremented on every [load]; stale async completions are dropped.
+  int _loadGeneration = 0;
   String? get source {
     final p = widget.payload;
     return [
@@ -145,7 +159,84 @@ class _BoardImageState extends State<BoardImage> {
         imageArtifactReference: p.imageArtifactReference,
       );
     }
+    _loadFileMeta(p);
   }
+
+  /// Detail-only lazy fetch of the original bytes for the DATE / COLOR
+  /// PROFILE rows. Cache hits are synchronous (so a language rebuild still
+  /// shows them); misses fetch off-frame and parse in an isolate. Completions
+  /// are generation-guarded so a payload swap mid-flight drops stale results;
+  /// rows simply stay absent when bytes are unavailable.
+  void _loadFileMeta(ImagePayload p) {
+    final generation = ++_loadGeneration;
+    if (!widget.detail) {
+      _fileMeta = null;
+      return;
+    }
+    final key = moodboardAssetKey(p);
+    final cached = _metadataCache.get(key);
+    if (cached != null) {
+      _fileMeta = cached;
+      return;
+    }
+    _fileMeta = null;
+    _fetchFileMeta(p, key, generation);
+  }
+
+  Future<void> _fetchFileMeta(
+    ImagePayload p,
+    String key,
+    int generation,
+  ) async {
+    try {
+      final loader = widget.bytesLoader;
+      final bytes = loader != null
+          ? await loader(p)
+          : await widget.cache.loadImageBytes(
+              storagePath: p.storagePath,
+              localPath: p.localPath,
+              url: p.url,
+              imageArtifactReference: p.imageArtifactReference,
+            );
+      if (bytes == null) return;
+      final meta = await compute(parseMoodboardImageMetadata, bytes);
+      _metadataCache.put(key, meta);
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() => _fileMeta = meta);
+    } catch (_) {
+      // Metadata is best-effort display data: never surface fetch/parse
+      // failures beyond omitting the rows.
+    }
+  }
+
+  /// Formats a byte length for the SIZE row: MB (whole units at >=10 MB,
+  /// one decimal below) at >=1 MB, KB with one decimal otherwise.
+  static String _formatSize(int bytes) {
+    if (bytes >= 1024 * 1024) {
+      return '${(bytes / 1048576).toStringAsFixed(bytes >= 10 * 1048576 ? 0 : 1)} MB';
+    }
+    return '${(bytes / 1024).toStringAsFixed(1)} KB';
+  }
+
+  static const _monthAbbr = [
+    'JAN',
+    'FEB',
+    'MAR',
+    'APR',
+    'MAY',
+    'JUN',
+    'JUL',
+    'AUG',
+    'SEP',
+    'OCT',
+    'NOV',
+    'DEC',
+  ];
+
+  /// Formats a capture date as `15 AUG 2025`. Metadata values are data, not
+  /// localized copy, so month names are fixed English abbreviations.
+  static String _formatMetaDate(DateTime date) =>
+      '${date.day} ${_monthAbbr[date.month - 1]} ${date.year}';
 
   Future<void> edit() async {
     final original = widget.payload;
@@ -262,6 +353,8 @@ class _BoardImageState extends State<BoardImage> {
   Widget build(BuildContext context) {
     final p = widget.payload;
     final value = image;
+    final fileMeta = _fileMeta;
+    final effectiveByteLength = p.byteLength ?? fileMeta?.byteLength;
     if (value == null) {
       return Center(
         child: IconButton(
@@ -292,12 +385,22 @@ class _BoardImageState extends State<BoardImage> {
             '${value.width} × ${value.height}',
             style: TextStyle(color: context.appTokens.text),
           ),
-          if (p.byteLength != null) ...[
+          if (effectiveByteLength != null) ...[
             const SizedBox(height: AppSpacing.lg),
             Text(_label(context, 'SIZE', 'UKURAN')),
-            Text('${(p.byteLength! / 1024).toStringAsFixed(1)} KB'),
+            Text(_formatSize(effectiveByteLength)),
           ],
           if (p.mimeType != null) Text(p.mimeType!),
+          if (fileMeta?.date != null) ...[
+            const SizedBox(height: AppSpacing.lg),
+            Text(_label(context, 'DATE', 'TANGGAL')),
+            Text(_formatMetaDate(fileMeta!.date!)),
+          ],
+          if (fileMeta?.colorProfile != null) ...[
+            const SizedBox(height: AppSpacing.lg),
+            Text(_label(context, 'COLOR PROFILE', 'PROFIL WARNA')),
+            Text(fileMeta!.colorProfile!),
+          ],
           const SizedBox(height: AppSpacing.lg),
           Text(_label(context, 'COLOR SPACE', 'RUANG WARNA')),
           Text(value.colorSpace.name),
