@@ -43,6 +43,8 @@ import 'widgets/trash_deck_card.dart';
 
 enum ProjectSort { lastModified, name, created }
 
+enum NoteSort { lastModified, name, created }
+
 enum _LibraryView {
   everything('Everything'),
   spaces('Spaces'),
@@ -165,6 +167,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   String _query = '';
   ProjectSort _sort = ProjectSort.lastModified;
+  NoteSort _noteSort = NoteSort.lastModified;
   bool _firstFrameReady = false;
   String? _cloudDeletionStatusAccountId;
   final Map<String, CloudProjectDeletionResult> _cloudDeletionStatuses = {};
@@ -505,6 +508,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   ),
                   if (_view == _LibraryView.notes)
                     const SizedBox(height: AppSpacing.md),
+                  if (_showFilters && _view != _LibraryView.spaces) ...[
+                    _buildToolbar(context, compact),
+                    const SizedBox(height: AppSpacing.md),
+                  ],
                   switch (_view) {
                     _LibraryView.everything => _buildEverything(
                       context,
@@ -539,9 +546,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  /// Everything: one combined deck stream of spaces + notes — no capture,
-  /// quick-entry, search/sort, or status chrome (those live on their own
-  /// tabs now). Search still narrows the stream when a query is active.
+  /// Everything: one combined deck stream of spaces + notes. It uses the
+  /// same search toggle and filter drawer pattern as Spaces, adapted to
+  /// search both space names and note title/content.
   Widget _buildEverything(
     BuildContext context,
     List<LocalProjectMetadata> projects,
@@ -552,16 +559,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
     final state = ref.watch(workspaceNotesProvider);
     final query = _query.trim().toLowerCase();
-    final notes =
-        state.notes
-            .where(
-              (note) =>
-                  note.deletedAt == null &&
-                  !state.accessPausedNoteIds.contains(note.id) &&
-                  (query.isEmpty || note.title.toLowerCase().contains(query)),
-            )
-            .toList()
-          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    final notes = _filterAndSortNotes(
+      state.notes
+          .where(
+            (note) =>
+                note.deletedAt == null &&
+                !state.accessPausedNoteIds.contains(note.id),
+          )
+          .toList(),
+    );
 
     final copy = CreativeStudioLocalizations.of(context);
     if (spaces.isEmpty && notes.isEmpty) {
@@ -731,15 +737,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Widget _buildNotesTab(BuildContext context, User? user) {
     final state = ref.watch(workspaceNotesProvider);
     final copy = CreativeStudioLocalizations.of(context);
-    final notes =
-        state.notes
-            .where(
-              (note) =>
-                  note.deletedAt == null &&
-                  !state.accessPausedNoteIds.contains(note.id),
-            )
-            .toList()
-          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    final allNotes = state.notes
+        .where(
+          (note) =>
+              note.deletedAt == null &&
+              !state.accessPausedNoteIds.contains(note.id),
+        )
+        .toList();
+    final notes = _filterAndSortNotes(allNotes);
+    final query = _query.trim().toLowerCase();
     final ordered = _shuffledNotes(notes, _noteSeed);
     if (state.loading && notes.isEmpty) {
       return const Center(child: UiLoadingState());
@@ -765,7 +771,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       children: [
         _buildNotesQuickEntryRow(context),
         const SizedBox(height: AppSpacing.md),
-        if (notes.isEmpty)
+        if (notes.isEmpty && query.isNotEmpty)
+          LibraryEmptyState(
+            title: copy.homeNothingMatchesTitle(_query.trim()),
+            message: copy.homeNotesNothingMatchesMessage,
+            icon: LucideIcons.search,
+            actions: [
+              UiButton(
+                onPressed: _clearSearch,
+                variant: UiButtonVariant.outline,
+                prefix: const Icon(LucideIcons.x),
+                child: Text(copy.homeClearSearchAction),
+              ),
+            ],
+          )
+        else if (notes.isEmpty)
           LibraryEmptyState(
             title: copy.homeNoNotesYetTitle,
             message: copy.homeNoNotesYetMessage,
@@ -905,9 +925,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final trashedProjects = projects
         .where((project) => project.status == ProjectStatus.trashed)
         .toList(growable: false);
+    final visibleEntries = _filterAndSortTrashEntries(entries, projects, state);
+    final visibleEntryKeys = <String>{
+      for (final entry in visibleEntries)
+        _trashSelectionKey(entry.id, entry.isNote),
+    };
+    if (!_trashSelection.every(entryKeys.contains)) {
+      _trashSelection.removeWhere((key) => !entryKeys.contains(key));
+    }
     final allSelected =
-        entries.isNotEmpty &&
-        entries.every(
+        visibleEntries.isNotEmpty &&
+        visibleEntries.every(
           (entry) => _trashSelection.contains(
             _trashSelectionKey(entry.id, entry.isNote),
           ),
@@ -933,11 +961,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                   value: allSelected,
                   onChange: (checked) => setState(() {
                     if (checked) {
-                      _trashSelection
-                        ..clear()
-                        ..addAll(entryKeys);
+                      // Select all covers the visible (filtered) entries;
+                      // any prior selection outside the filter is kept.
+                      _trashSelection.addAll(visibleEntryKeys);
                     } else {
-                      _trashSelection.clear();
+                      _trashSelection.removeAll(visibleEntryKeys);
                     }
                   }),
                   semanticsLabel: copy.homeSelectAllAction,
@@ -1010,113 +1038,131 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ],
         ),
         const SizedBox(height: AppSpacing.md),
-        LayoutBuilder(
-          builder: (context, constraints) {
-            final availableWidth = constraints.maxWidth;
-            if (!hasUsableProjectGridWidth(availableWidth)) {
-              return const SizedBox.shrink();
-            }
-            final columns = switch (availableWidth) {
-              >= 900 => 5,
-              >= 580 => 3,
-              >= 370 => 2,
-              _ => 1,
-            };
-            final cardHeight = (availableWidth / columns * .68 + 42).clamp(
-              166.0,
-              240.0,
-            );
-            return GridView.builder(
-              key: const ValueKey('trash-deck-grid'),
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              padding: const EdgeInsets.only(
-                top: AppSpacing.sm,
-                bottom: AppSpacing.pageWide,
+        if (visibleEntries.isEmpty)
+          LibraryEmptyState(
+            title: copy.homeNothingMatchesTitle(_query.trim()),
+            message: copy.homeTrashNothingMatchesMessage,
+            icon: LucideIcons.search,
+            actions: [
+              UiButton(
+                onPressed: _clearSearch,
+                variant: UiButtonVariant.outline,
+                prefix: const Icon(LucideIcons.x),
+                child: Text(copy.homeClearSearchAction),
               ),
-              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: columns,
-                mainAxisExtent: cardHeight,
-                mainAxisSpacing: AppSpacing.md,
-                crossAxisSpacing: AppSpacing.md,
-              ),
-              itemCount: entries.length,
-              itemBuilder: (context, index) {
-                final entry = entries[index];
-                final accountId = state.accountId;
-                WorkspaceNote? foundTrashNote;
-                var canModifyNote = false;
-                if (entry.isNote) {
-                  for (final candidate in state.trashNotes) {
-                    if (candidate.id == entry.id) {
-                      foundTrashNote = candidate;
-                      break;
+            ],
+          )
+        else
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final availableWidth = constraints.maxWidth;
+              if (!hasUsableProjectGridWidth(availableWidth)) {
+                return const SizedBox.shrink();
+              }
+              final columns = switch (availableWidth) {
+                >= 900 => 5,
+                >= 580 => 3,
+                >= 370 => 2,
+                _ => 1,
+              };
+              final cardHeight = (availableWidth / columns * .68 + 42).clamp(
+                166.0,
+                240.0,
+              );
+              return GridView.builder(
+                key: const ValueKey('trash-deck-grid'),
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                padding: const EdgeInsets.only(
+                  top: AppSpacing.sm,
+                  bottom: AppSpacing.pageWide,
+                ),
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: columns,
+                  mainAxisExtent: cardHeight,
+                  mainAxisSpacing: AppSpacing.md,
+                  crossAxisSpacing: AppSpacing.md,
+                ),
+                itemCount: visibleEntries.length,
+                itemBuilder: (context, index) {
+                  final entry = visibleEntries[index];
+                  final accountId = state.accountId;
+                  WorkspaceNote? foundTrashNote;
+                  var canModifyNote = false;
+                  if (entry.isNote) {
+                    for (final candidate in state.trashNotes) {
+                      if (candidate.id == entry.id) {
+                        foundTrashNote = candidate;
+                        break;
+                      }
                     }
+                    canModifyNote =
+                        foundTrashNote != null &&
+                        accountId != null &&
+                        (foundTrashNote.projectId != null ||
+                            foundTrashNote.ownerUserId == accountId);
                   }
-                  canModifyNote =
-                      foundTrashNote != null &&
-                      accountId != null &&
-                      (foundTrashNote.projectId != null ||
-                          foundTrashNote.ownerUserId == accountId);
-                }
-                final trashNote = foundTrashNote;
-                final selectionKey = _trashSelectionKey(entry.id, entry.isNote);
-                return TrashDeckCard(
-                  key: ValueKey('trash-${entry.id}'),
-                  title: entry.title,
-                  subtitle: entry.subtitle,
-                  isNote: entry.isNote,
-                  selected: _trashSelection.contains(selectionKey),
-                  onSelectionChanged: (checked) => setState(() {
-                    if (checked) {
-                      _trashSelection.add(selectionKey);
-                    } else {
-                      _trashSelection.remove(selectionKey);
-                    }
-                  }),
-                  canRestore: entry.isNote ? canModifyNote : true,
-                  canDeleteForever: entry.isNote ? canModifyNote : true,
-                  onRestore: entry.isNote
-                      ? (trashNote == null || !canModifyNote
-                            ? () {}
-                            : () async {
-                                final restored = await ref
-                                    .read(workspaceNotesProvider.notifier)
-                                    .restoreNote(trashNote);
-                                if (!context.mounted) return;
-                                if (!restored) {
-                                  showUiToast(
-                                    context,
-                                    copy.homeNoteActionFailedToast,
-                                    variant: UiToastVariant.error,
-                                  );
-                                }
-                              })
-                      : () => _runProjectAction(
-                          context,
-                          () => notifier.restoreProject(entry.id),
-                          successMessage: CreativeStudioLocalizations.of(
+                  final trashNote = foundTrashNote;
+                  final selectionKey = _trashSelectionKey(
+                    entry.id,
+                    entry.isNote,
+                  );
+                  return TrashDeckCard(
+                    key: ValueKey('trash-${entry.id}'),
+                    title: entry.title,
+                    subtitle: entry.subtitle,
+                    isNote: entry.isNote,
+                    selected: _trashSelection.contains(selectionKey),
+                    onSelectionChanged: (checked) => setState(() {
+                      if (checked) {
+                        _trashSelection.add(selectionKey);
+                      } else {
+                        _trashSelection.remove(selectionKey);
+                      }
+                    }),
+                    canRestore: entry.isNote ? canModifyNote : true,
+                    canDeleteForever: entry.isNote ? canModifyNote : true,
+                    onRestore: entry.isNote
+                        ? (trashNote == null || !canModifyNote
+                              ? () {}
+                              : () async {
+                                  final restored = await ref
+                                      .read(workspaceNotesProvider.notifier)
+                                      .restoreNote(trashNote);
+                                  if (!context.mounted) return;
+                                  if (!restored) {
+                                    showUiToast(
+                                      context,
+                                      copy.homeNoteActionFailedToast,
+                                      variant: UiToastVariant.error,
+                                    );
+                                  }
+                                })
+                        : () => _runProjectAction(
                             context,
-                          ).homeDocumentRestoredSuccess,
-                        ),
-                  onDeleteForever: entry.isNote
-                      ? (trashNote == null || !canModifyNote
-                            ? () {}
-                            : () => _confirmDeleteTrashNote(
-                                context,
-                                trashNote,
-                                accountId!,
-                              ))
-                      : () => _confirmDelete(
-                          context,
-                          projects.firstWhere((p) => p.id == entry.id),
-                          permanent: true,
-                        ),
-                );
-              },
-            );
-          },
-        ),
+                            () => notifier.restoreProject(entry.id),
+                            successMessage: CreativeStudioLocalizations.of(
+                              context,
+                            ).homeDocumentRestoredSuccess,
+                          ),
+                    onDeleteForever: entry.isNote
+                        ? (trashNote == null || !canModifyNote
+                              ? () {}
+                              : () => _confirmDeleteTrashNote(
+                                  context,
+                                  trashNote,
+                                  accountId!,
+                                ))
+                        : () => _confirmDelete(
+                            context,
+                            projects.firstWhere((p) => p.id == entry.id),
+                            permanent: true,
+                          ),
+                  );
+                },
+              );
+            },
+          ),
       ],
     );
   }
@@ -1213,9 +1259,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         color: tokens.text,
       ),
     );
-    if (_view == _LibraryView.notes || _view == _LibraryView.trash) {
-      return title;
-    }
     final actions = Wrap(
       spacing: AppSpacing.xs,
       runSpacing: AppSpacing.xs,
@@ -1224,6 +1267,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         if (_view == _LibraryView.spaces) ...[
           if (!_showFilters)
             UiMenuButton<ProjectStatus>(
+              buttonKey: const ValueKey('home-status-menu'),
               tooltip: _statusLabel(selected),
               trigger: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -1260,6 +1304,56 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             key: const ValueKey('home-search-toggle'),
             icon: LucideIcons.search,
             tooltip: copy.homeSearchLabel,
+            selected: _showFilters || _hasFilters,
+            onPressed: () => setState(() => _showFilters = !_showFilters),
+          ),
+        ],
+        if (_view == _LibraryView.everything ||
+            _view == _LibraryView.notes ||
+            _view == _LibraryView.trash) ...[
+          if (!_showFilters)
+            UiMenuButton<NoteSort>(
+              buttonKey: ValueKey('home-${_view.name}-sort-menu'),
+              tooltip: _noteSortLabelText,
+              trigger: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    '$_noteSortLabelText (${_visibleCountForView(projects)})',
+                    style:
+                        AppTypography.bodySmall(
+                          context,
+                          color: tokens.textMuted,
+                        ).copyWith(
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                  ),
+                  Icon(
+                    LucideIcons.chevronDown,
+                    size: AppIconSize.compact,
+                    color: tokens.textMuted,
+                  ),
+                ],
+              ),
+              onSelected: (value) => setState(() => _noteSort = value),
+              items: [
+                for (final sort in NoteSort.values)
+                  UiMenuAction(
+                    value: sort,
+                    label: _noteSortOptionLabel(sort),
+                    icon: _noteSortIcon(sort),
+                  ),
+              ],
+            ),
+          UiIconButton(
+            key: ValueKey('home-${_view.name}-search-toggle'),
+            icon: LucideIcons.search,
+            tooltip: switch (_view) {
+              _LibraryView.everything => copy.homeSearchAllLabel,
+              _LibraryView.notes => copy.homeSearchNotesLabel,
+              _LibraryView.trash => copy.homeSearchTrashLabel,
+              _LibraryView.spaces => copy.homeSearchLabel,
+            },
             selected: _showFilters || _hasFilters,
             onPressed: () => setState(() => _showFilters = !_showFilters),
           ),
@@ -1365,32 +1459,67 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   Widget _buildToolbar(BuildContext context, bool compact) {
+    final copy = CreativeStudioLocalizations.of(context);
+    final isSpaces = _view == _LibraryView.spaces;
     final search = UiTextField(
-      key: const ValueKey('project-search-field'),
+      key: ValueKey(
+        isSpaces ? 'project-search-field' : '${_view.name}-search-field',
+      ),
       controller: _searchController,
-      label: CreativeStudioLocalizations.of(context).homeSearchLabel,
-      hint: CreativeStudioLocalizations.of(context).homeSearchHint,
+      label: switch (_view) {
+        _LibraryView.everything => copy.homeSearchAllLabel,
+        _LibraryView.notes => copy.homeSearchNotesLabel,
+        _LibraryView.trash => copy.homeSearchTrashLabel,
+        _LibraryView.spaces => copy.homeSearchLabel,
+      },
+      hint: switch (_view) {
+        _LibraryView.everything => copy.homeSearchAllHint,
+        _LibraryView.notes => copy.homeSearchNotesHint,
+        _LibraryView.trash => copy.homeSearchTrashHint,
+        _LibraryView.spaces => copy.homeSearchHint,
+      },
       prefix: const Icon(LucideIcons.search),
       clearable: true,
       onChanged: (value) => setState(() => _query = value),
     );
-    final sort = UiSelect<ProjectSort>(
-      key: const ValueKey('project-sort-select'),
-      items: {
-        CreativeStudioLocalizations.of(context).homeSortLastModified:
-            ProjectSort.lastModified,
-        CreativeStudioLocalizations.of(context).homeSortName: ProjectSort.name,
-        CreativeStudioLocalizations.of(context).homeSortCreated:
-            ProjectSort.created,
-      },
-      value: _sort,
-      label: CreativeStudioLocalizations.of(context).homeSortLabel,
-      onChanged: (value) {
-        if (value != null) setState(() => _sort = value);
-      },
-    );
+    final sort = isSpaces
+        ? UiSelect<ProjectSort>(
+            key: const ValueKey('project-sort-select'),
+            items: {
+              copy.homeSortLastModified: ProjectSort.lastModified,
+              copy.homeSortName: ProjectSort.name,
+              copy.homeSortCreated: ProjectSort.created,
+            },
+            value: _sort,
+            label: copy.homeSortLabel,
+            onChanged: (value) {
+              if (value != null) setState(() => _sort = value);
+            },
+          )
+        : UiSelect<NoteSort>(
+            key: ValueKey('${_view.name}-sort-select'),
+            items: {
+              copy.homeSortLastModified: NoteSort.lastModified,
+              copy.homeSortName: NoteSort.name,
+              copy.homeSortCreated: NoteSort.created,
+            },
+            value: _noteSort,
+            label: switch (_view) {
+              _LibraryView.everything => copy.homeLibrarySortLabel,
+              _LibraryView.notes => copy.homeNotesSortLabel,
+              _LibraryView.trash => copy.homeTrashSortLabel,
+              _LibraryView.spaces => copy.homeSortLabel,
+            },
+            onChanged: (value) {
+              if (value != null) setState(() => _noteSort = value);
+            },
+          );
     final clear = UiButton(
-      key: const ValueKey('clear-project-filters'),
+      key: ValueKey(
+        _view == _LibraryView.spaces
+            ? 'clear-project-filters'
+            : 'clear-${_view.name}-filters',
+      ),
       onPressed: _clearFilters,
       variant: UiButtonVariant.ghost,
       size: UiButtonSize.sm,
@@ -1997,8 +2126,17 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     return visible;
   }
 
-  bool get _hasFilters =>
-      _query.trim().isNotEmpty || _sort != ProjectSort.lastModified;
+  /// Whether the current tab has an active search or non-default sort.
+  /// Spaces use [_sort]; the notes-bearing tabs share [_noteSort].
+  bool get _hasFilters {
+    if (_query.trim().isNotEmpty) return true;
+    return switch (_view) {
+      _LibraryView.spaces => _sort != ProjectSort.lastModified,
+      _LibraryView.everything ||
+      _LibraryView.notes ||
+      _LibraryView.trash => _noteSort != NoteSort.lastModified,
+    };
+  }
 
   void _clearSearch() {
     _searchController.clear();
@@ -2010,7 +2148,168 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     setState(() {
       _query = '';
       _sort = ProjectSort.lastModified;
+      _noteSort = NoteSort.lastModified;
     });
+  }
+
+  String get _noteSortLabelText {
+    final copy = CreativeStudioLocalizations.of(context);
+    return switch (_view) {
+      _LibraryView.everything => copy.homeLibrarySortLabel,
+      _LibraryView.notes => copy.homeNotesSortLabel,
+      _LibraryView.trash => copy.homeTrashSortLabel,
+      _LibraryView.spaces => copy.homeSortLabel,
+    };
+  }
+
+  String _noteSortOptionLabel(NoteSort sort) {
+    final copy = CreativeStudioLocalizations.of(context);
+    return switch (sort) {
+      NoteSort.lastModified => copy.homeSortLastModified,
+      NoteSort.name => copy.homeSortName,
+      NoteSort.created => copy.homeSortCreated,
+    };
+  }
+
+  IconData _noteSortIcon(NoteSort sort) => switch (sort) {
+    NoteSort.lastModified => LucideIcons.clock,
+    NoteSort.name => LucideIcons.arrowDownAZ,
+    NoteSort.created => LucideIcons.calendarDays,
+  };
+
+  bool _matchesNoteQuery(WorkspaceNote note, String query) {
+    if (query.isEmpty) return true;
+    return note.title.toLowerCase().contains(query) ||
+        note.markdownContent.toLowerCase().contains(query);
+  }
+
+  List<WorkspaceNote> _filterAndSortNotes(List<WorkspaceNote> notes) {
+    final query = _query.trim().toLowerCase();
+    final visible = notes
+        .where((note) => _matchesNoteQuery(note, query))
+        .toList();
+    visible.sort((a, b) {
+      final byTitle = _noteTitleOf(
+        a,
+      ).toLowerCase().compareTo(_noteTitleOf(b).toLowerCase());
+      return switch (_noteSort) {
+        NoteSort.name =>
+          byTitle != 0 ? byTitle : b.updatedAt.compareTo(a.updatedAt),
+        NoteSort.created => b.createdAt.compareTo(a.createdAt),
+        NoteSort.lastModified => b.updatedAt.compareTo(a.updatedAt),
+      };
+    });
+    return visible;
+  }
+
+  String _noteTitleOf(WorkspaceNote note) {
+    final title = note.title.trim();
+    return title.isEmpty
+        ? CreativeStudioLocalizations.of(context).homeUntitledNoteLabel
+        : title;
+  }
+
+  int _visibleCountForView(List<LocalProjectMetadata> projects) {
+    return switch (_view) {
+      _LibraryView.everything =>
+        _filterAndSort(
+              projects.where((p) => p.status == ProjectStatus.active).toList(),
+            ).length +
+            _filterAndSortNotes(
+              ref
+                  .read(workspaceNotesProvider)
+                  .notes
+                  .where(
+                    (note) =>
+                        note.deletedAt == null &&
+                        !ref
+                            .read(workspaceNotesProvider)
+                            .accessPausedNoteIds
+                            .contains(note.id),
+                  )
+                  .toList(),
+            ).length,
+      _LibraryView.notes => _filterAndSortNotes(
+        ref
+            .read(workspaceNotesProvider)
+            .notes
+            .where(
+              (note) =>
+                  note.deletedAt == null &&
+                  !ref
+                      .read(workspaceNotesProvider)
+                      .accessPausedNoteIds
+                      .contains(note.id),
+            )
+            .toList(),
+      ).length,
+      _LibraryView.trash => _filterAndSortTrashEntries(
+        trashEntriesOf(
+          notes: ref.read(workspaceNotesProvider).trashNotes,
+          projects: projects,
+        ),
+        projects,
+        ref.read(workspaceNotesProvider),
+      ).length,
+      _LibraryView.spaces => _countFor(projects, ProjectStatus.active),
+    };
+  }
+
+  List<({String title, String subtitle, bool isNote, String id})>
+  _filterAndSortTrashEntries(
+    List<({String title, String subtitle, bool isNote, String id})> entries,
+    List<LocalProjectMetadata> projects,
+    WorkspaceNotesState state,
+  ) {
+    final query = _query.trim().toLowerCase();
+    final visible = entries.where((entry) {
+      if (query.isEmpty) return true;
+      if (entry.isNote) {
+        for (final note in state.trashNotes) {
+          if (note.id == entry.id) return _matchesNoteQuery(note, query);
+        }
+        return entry.title.toLowerCase().contains(query) ||
+            entry.subtitle.toLowerCase().contains(query);
+      }
+      return entry.title.toLowerCase().contains(query) ||
+          entry.subtitle.toLowerCase().contains(query);
+    }).toList();
+
+    DateTime entryTime(
+      ({String title, String subtitle, bool isNote, String id}) entry,
+    ) {
+      if (entry.isNote) {
+        for (final note in state.trashNotes) {
+          if (note.id == entry.id) {
+            return switch (_noteSort) {
+              NoteSort.created => note.createdAt,
+              NoteSort.name => note.deletedAt ?? note.updatedAt,
+              NoteSort.lastModified => note.deletedAt ?? note.updatedAt,
+            };
+          }
+        }
+        return DateTime.fromMillisecondsSinceEpoch(0);
+      }
+      for (final project in projects) {
+        if (project.id == entry.id) {
+          return switch (_noteSort) {
+            NoteSort.created => project.createdAt,
+            NoteSort.name => project.trashedAt ?? project.updatedAt,
+            NoteSort.lastModified => project.trashedAt ?? project.updatedAt,
+          };
+        }
+      }
+      return DateTime.fromMillisecondsSinceEpoch(0);
+    }
+
+    visible.sort((a, b) {
+      if (_noteSort == NoteSort.name) {
+        final byTitle = a.title.toLowerCase().compareTo(b.title.toLowerCase());
+        if (byTitle != 0) return byTitle;
+      }
+      return entryTime(b).compareTo(entryTime(a));
+    });
+    return visible;
   }
 
   void _setStatus(ProjectStatus status) {

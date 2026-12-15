@@ -1248,6 +1248,161 @@ void main() {
     }
   });
 
+  testWidgets('Notes search filters by title and body and clears', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 860);
+    addTearDown(tester.view.reset);
+    final now = DateTime(2026, 12, 15, 12);
+    WorkspaceNote note(String id, String title, String body, int hours) =>
+        WorkspaceNote(
+          id: id,
+          ownerUserId: 'local-user',
+          title: title,
+          markdownContent: body,
+          createdAt: now.subtract(Duration(hours: hours + 2)),
+          updatedAt: now.subtract(Duration(hours: hours)),
+        );
+    await pumpHome(
+      tester,
+      [project('active', 'Current brief')],
+      providerOverrides: [
+        workspaceNotesProvider.overrideWith(
+          (ref) => _HomeNotesNotifier([
+            note('n0', 'Morning notes', 'plain body', 0),
+            note('n1', 'Evening notes', 'contains harvest details', 1),
+          ]),
+        ),
+      ],
+    );
+
+    await switchView(tester, 'Notes');
+    expect(find.byType(NoteDeckCard), findsNWidgets(2));
+    final toggle = find.byKey(const ValueKey('home-notes-search-toggle'));
+    await tester.ensureVisible(toggle);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    final field = find.byKey(const ValueKey('notes-search-field'));
+    expect(field, findsOneWidget);
+    await tester.ensureVisible(field);
+    await tester.enterText(field, 'harvest');
+    await tester.pumpAndSettle();
+
+    expect(find.byType(NoteDeckCard), findsOneWidget);
+    expect(find.text('Morning notes'), findsNothing);
+    expect(find.text('Evening notes'), findsWidgets);
+
+    await tester.tap(find.byKey(const ValueKey('clear-notes-filters')));
+    await tester.pumpAndSettle();
+    expect(find.byType(NoteDeckCard), findsNWidgets(2));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Everything search narrows spaces and notes together', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 860);
+    addTearDown(tester.view.reset);
+    final now = DateTime(2026, 12, 15, 12);
+    await pumpHome(
+      tester,
+      [project('active', 'Harbor plan'), project('other', 'Quiet sketch')],
+      providerOverrides: [
+        workspaceNotesProvider.overrideWith(
+          (ref) => _HomeNotesNotifier([
+            WorkspaceNote(
+              id: 'n0',
+              ownerUserId: 'local-user',
+              title: 'Harbor notes',
+              markdownContent: 'body',
+              createdAt: now,
+              updatedAt: now,
+            ),
+            WorkspaceNote(
+              id: 'n1',
+              ownerUserId: 'local-user',
+              title: 'Quiet notes',
+              markdownContent: 'body',
+              createdAt: now,
+              updatedAt: now,
+            ),
+          ]),
+        ),
+      ],
+    );
+
+    await switchView(tester, 'Everything');
+    expect(find.byType(SpaceDeckCard), findsNWidgets(2));
+    expect(find.byType(NoteDeckCard), findsNWidgets(2));
+    final toggle = find.byKey(const ValueKey('home-everything-search-toggle'));
+    await tester.ensureVisible(toggle);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    final field = find.byKey(const ValueKey('everything-search-field'));
+    expect(field, findsOneWidget);
+    await tester.ensureVisible(field);
+    await tester.enterText(field, 'harbor');
+    await tester.pumpAndSettle();
+
+    expect(find.byType(SpaceDeckCard), findsOneWidget);
+    expect(find.byType(NoteDeckCard), findsOneWidget);
+    expect(find.text('Quiet sketch'), findsNothing);
+    expect(find.text('Quiet notes'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Trash search filters entries without narrowing global actions', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 860);
+    addTearDown(tester.view.reset);
+    final deletedAt = DateTime(2026, 12, 14, 9);
+    final trashedNote = WorkspaceNote(
+      id: 'note-trashed',
+      ownerUserId: 'local-user',
+      title: 'Old note',
+      markdownContent: 'Old note body',
+      createdAt: deletedAt.subtract(const Duration(days: 2)),
+      updatedAt: deletedAt,
+      deletedAt: deletedAt,
+    );
+    await pumpHome(
+      tester,
+      [
+        project('active', 'Current brief'),
+        project('trashed', 'Discarded draft', status: ProjectStatus.trashed),
+      ],
+      providerOverrides: [
+        workspaceNotesProvider.overrideWith(
+          (ref) => _HomeTrashNotesNotifier([trashedNote]),
+        ),
+      ],
+    );
+
+    await switchView(tester, 'Trash');
+    expect(find.byType(TrashDeckCard), findsNWidgets(2));
+    final toggle = find.byKey(const ValueKey('home-trash-search-toggle'));
+    await tester.ensureVisible(toggle);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    final field = find.byKey(const ValueKey('trash-search-field'));
+    expect(field, findsOneWidget);
+    await tester.ensureVisible(field);
+    await tester.enterText(field, 'discarded');
+    await tester.pumpAndSettle();
+
+    expect(find.byType(TrashDeckCard), findsOneWidget);
+    expect(find.text('Discarded draft'), findsWidgets);
+    expect(find.text('Old note'), findsNothing);
+    // Empty Trash remains the single global action, visible with a filter.
+    expect(find.byKey(const ValueKey('empty-trash-button')), findsOneWidget);
+    expect(find.byKey(const ValueKey('trash-select-all')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
     'quick-entry pills navigate to Notes Vault, Daily Note, Graph, and Canvas',
     (tester) async {

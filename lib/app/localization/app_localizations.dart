@@ -221,12 +221,40 @@ class CreativeStudioLocalizations {
   String get homeTrashLoadFailedMessage =>
       isIndonesian ? 'Coba muat ulang.' : 'Try reloading deleted notes.';
   String get homeRetryAction => isIndonesian ? 'Coba lagi' : 'Retry';
+  String get homeSearchNotesLabel =>
+      isIndonesian ? 'Cari catatan' : 'Search notes';
+  String get homeSearchNotesHint => isIndonesian
+      ? 'Cari berdasarkan judul atau isi catatan'
+      : 'Search by note title or content';
+  String get homeSearchAllLabel =>
+      isIndonesian ? 'Cari ruang dan catatan' : 'Search spaces and notes';
+  String get homeSearchAllHint => isIndonesian
+      ? 'Cari berdasarkan nama ruang atau judul/isi catatan'
+      : 'Search by space name or note title/content';
+  String get homeSearchTrashLabel =>
+      isIndonesian ? 'Cari di Sampah' : 'Search Trash';
+  String get homeSearchTrashHint => isIndonesian
+      ? 'Cari berdasarkan nama ruang atau judul/isi catatan yang dihapus'
+      : 'Search by deleted space name or note title/content';
+  String get homeSortUpdated => homeSortLastModified;
+  String get homeLibrarySortLabel =>
+      isIndonesian ? 'Urutkan pustaka' : 'Sort library';
+  String get homeNotesSortLabel =>
+      isIndonesian ? 'Urutkan catatan' : 'Sort notes';
+  String get homeTrashSortLabel =>
+      isIndonesian ? 'Urutkan Sampah' : 'Sort Trash';
   String homeNothingMatchesTitle(String query) => isIndonesian
       ? 'Tidak ada yang cocok dengan “$query”'
       : 'Nothing matches “$query”';
   String get homeNothingMatchesMessage => isIndonesian
-      ? 'Tidak ada ruang atau catatan dengan nama itu. Hapus pencarian untuk melihat semuanya lagi.'
-      : 'No space or note carries that name yet. Clear the search to see everything again.';
+      ? 'Tidak ada ruang aktif atau catatan dengan nama/isi itu. Hapus pencarian untuk melihat semuanya lagi.'
+      : 'No active space or note matches that name/content yet. Clear the search to see everything again.';
+  String get homeNotesNothingMatchesMessage => isIndonesian
+      ? 'Tidak ada catatan aktif yang cocok dengan pencarian itu. Hapus pencarian untuk melihat seluruh dek catatan.'
+      : 'No active note matches that search. Clear the search to see the whole notes deck.';
+  String get homeTrashNothingMatchesMessage => isIndonesian
+      ? 'Tidak ada item Sampah yang cocok dengan pencarian itu. Hapus pencarian untuk melihat seluruh Sampah.'
+      : 'No Trash item matches that search. Clear the search to see all of Trash.';
   String homeRestoreTrashSemantics(String title) =>
       isIndonesian ? 'Pulihkan $title' : 'Restore $title';
   String homeDeleteTrashSemantics(String title) =>
