@@ -157,6 +157,33 @@ bool _isNoLengthMarker(int m) =>
 /// (0xda) ends header scanning.
 const int _kSos = 0xda;
 
+/// JPEG APP2 ICC signature: ASCII `ICC_PROFILE` plus a NUL terminator.
+const List<int> _iccProfileSignature = [
+  0x49,
+  0x43,
+  0x43,
+  0x5f,
+  0x50,
+  0x52,
+  0x4f,
+  0x46,
+  0x49,
+  0x4c,
+  0x45,
+  0x00,
+];
+
+bool _hasIccProfileSignature(_Reader r, int start, int length) {
+  if (length < _iccProfileSignature.length ||
+      !r.inRange(start, _iccProfileSignature.length)) {
+    return false;
+  }
+  for (var i = 0; i < _iccProfileSignature.length; i++) {
+    if (r.u8(start + i) != _iccProfileSignature[i]) return false;
+  }
+  return true;
+}
+
 MoodboardImageMetadata _parseJpeg(Uint8List bytes) {
   final r = _Reader(bytes);
   DateTime? date;
@@ -261,23 +288,7 @@ void _collectIccChunk(
   // "ICC_PROFILE\0" (12 bytes) then seq(1) total(1) then data.
   const headerLen = 12 + 2;
   if (length < headerLen || !r.inRange(start, headerLen)) return;
-  const sig = [
-    0x49,
-    0x43,
-    0x43,
-    0x5f,
-    0x50,
-    0x52,
-    0x4f,
-    0x46,
-    0x49,
-    0x4c,
-    0x45,
-    0x00,
-  ]; // ICC_PROFILE\0
-  for (var i = 0; i < 12; i++) {
-    if (r.u8(start + i) != sig[i]) return;
-  }
+  if (!_hasIccProfileSignature(r, start, length)) return;
   final seq = r.u8(start + 12);
   if (seq == 0) return;
   chunks[seq] = r.slice(start + headerLen, length - headerLen);
@@ -286,6 +297,9 @@ void _collectIccChunk(
 int? _iccChunkTotal(_Reader r, int start, int length) {
   const headerLen = 12 + 2;
   if (length < headerLen || !r.inRange(start, headerLen)) return null;
+  // Gate on the same signature as chunk collection: a non-ICC APP2 segment
+  // must not poison the expected chunk count.
+  if (!_hasIccProfileSignature(r, start, length)) return null;
   final total = r.u8(start + 13);
   return total == 0 ? null : total;
 }
@@ -642,14 +656,21 @@ String? _iccMlucFirst(_Reader r, int offset, int size) {
   final recordCount = r.u32(offset + 8, le: false);
   final recordSize = r.u32(offset + 12, le: false);
   if (recordCount < 1 || recordSize < 12) return null;
+  // Bound every read to the tag's own span ([offset, offset + size)) rather
+  // than the whole buffer: a record or string pointing outside the tag is
+  // treated as absent.
+  final tagEnd = offset + size;
   final recStart = offset + 16;
-  if (!r.inRange(recStart, recordSize)) return null;
+  if (recStart > tagEnd - recordSize || !r.inRange(recStart, recordSize)) {
+    return null;
+  }
   final strLen = r.u32(recStart + 4, le: false);
   final strOffset = r.u32(recStart + 8, le: false);
   if (strLen == 0 || strLen > 65536) return null;
   final abs = offset + strOffset;
-  // strLen is in bytes of UTF-16BE data.
-  if (!r.inRange(abs, strLen)) return null;
+  // strLen and strOffset must stay inside the tag span. strOffset == 0 would
+  // point back at the 'mluc' signature, so reject it as well.
+  if (strOffset < 16 || abs < offset || abs > tagEnd - strLen) return null;
   final buf = StringBuffer();
   for (var i = 0; i + 1 < strLen; i += 2) {
     final unit = (r.u8(abs + i) << 8) | r.u8(abs + i + 1);

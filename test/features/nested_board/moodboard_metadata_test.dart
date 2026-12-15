@@ -11,6 +11,22 @@ import 'package:varian/features/canvas/domain/moodboard_metadata.dart';
 // Byte-fixture builders
 // ---------------------------------------------------------------------------
 
+int _indexOfAscii(Uint8List bytes, String needle) {
+  final needleBytes = ascii.encode(needle);
+  if (needleBytes.isEmpty || needleBytes.length > bytes.length) return -1;
+  for (var i = 0; i <= bytes.length - needleBytes.length; i++) {
+    var matched = true;
+    for (var j = 0; j < needleBytes.length; j++) {
+      if (bytes[i + j] != needleBytes[j]) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return i;
+  }
+  return -1;
+}
+
 void _putU16LE(BytesBuilder b, int v) {
   b
     ..addByte(v & 0xff)
@@ -39,25 +55,25 @@ void _putU32BE(BytesBuilder b, int v) {
     ..addByte(v & 0xff);
 }
 
-/// Builds a minimal little-endian TIFF blob carrying an EXIF date.
+/// Builds a minimal little-endian TIFF blob carrying EXIF dates.
 ///
-/// Layout: header (II, 42, IFD0 offset 8), IFD0 with a single ExifIFD-pointer
-/// entry (or a DateTime entry when [directDate] is set), then the ExifIFD
-/// (offset 26) holding the requested date entry (tag 0x9003 or 0x9004), then
-/// the ASCII string data at offset 44. Pass [directDate] to place a 0x0132
-/// DateTime in IFD0 instead (string data at offset 26).
+/// Layout: header (`II`, 42, IFD0 offset 8), IFD0 with a single ExifIFD
+/// pointer (offset 26), then ExifIFD. Every non-null date parameter becomes
+/// an entry — `dateTimeOriginal` as 0x9003 and `createDate` as 0x9004 — so
+/// passing both emits a genuinely two-entry ExifIFD whose precedence the
+/// parser must resolve. String payloads follow the IFD. Pass [directDate]
+/// instead to place a single 0x0132 DateTime entry in IFD0 (string at 26).
 Uint8List buildTiff({
   String? dateTimeOriginal,
   String? createDate,
   String? directDate,
 }) {
-  final useOriginal = dateTimeOriginal != null;
   final useDirect = directDate != null;
-  final dateTag = useOriginal ? 0x9003 : 0x9004;
-  final dateString = useDirect
-      ? null
-      : (useOriginal ? dateTimeOriginal : createDate);
-  final directString = useDirect ? directDate : null;
+  final exifDates = <({int tag, String value})>[
+    if (dateTimeOriginal != null) (tag: 0x9003, value: dateTimeOriginal),
+    if (createDate != null) (tag: 0x9004, value: createDate),
+  ];
+  final directString = directDate;
 
   final b = BytesBuilder();
   // TIFF header: 'II', magic 42, IFD0 at offset 8.
@@ -79,15 +95,22 @@ Uint8List buildTiff({
   }
   _putU32LE(b, 0); // next IFD offset
   if (!useDirect) {
-    // ExifIFD at offset 26: one entry (date).
-    _putU16LE(b, 1);
-    _putU16LE(b, dateTag);
-    _putU16LE(b, 2); // ASCII
-    _putU32LE(b, dateString!.length + 1);
-    _putU32LE(b, 44); // offset of string data (header 8 + IFD0 18 + ExifIFD 18)
+    // ExifIFD at offset 26: one 12-byte entry per requested date, with the
+    // string data laid out immediately after the IFD (26 + 2 + 12*n + 4).
+    _putU16LE(b, exifDates.length);
+    var stringOffset = 32 + exifDates.length * 12;
+    for (final entry in exifDates) {
+      _putU16LE(b, entry.tag);
+      _putU16LE(b, 2); // ASCII
+      _putU32LE(b, entry.value.length + 1);
+      _putU32LE(b, stringOffset);
+      stringOffset += entry.value.length + 1;
+    }
     _putU32LE(b, 0); // next IFD offset
-    b.add(ascii.encode(dateString));
-    b.addByte(0);
+    for (final entry in exifDates) {
+      b.add(ascii.encode(entry.value));
+      b.addByte(0);
+    }
   } else {
     // String data immediately after IFD0 (header 8 + IFD 18 = offset 26).
     b.add(ascii.encode(directString!));
@@ -98,6 +121,49 @@ Uint8List buildTiff({
 
 /// Builds a minimal ICC profile with an `acsp` signature and a `desc` tag of
 /// type `desc` (ASCII count + string).
+/// Builds a minimal ICC profile whose `desc` tag is an `mluc` (multi-localized
+/// unicode) value: signature + reserved + recordCount(1) + recordSize(12),
+/// one record (language `en`, country `US`) pointing at a UTF-16BE string
+/// immediately after the record. This is the common ICC-v4 representation.
+Uint8List buildIccProfileMluc(String description) {
+  final utf16 = <int>[];
+  for (final unit in description.codeUnits) {
+    utf16
+      ..add((unit >> 8) & 0xff)
+      ..add(unit & 0xff);
+  }
+  // mluc value: sig(4) reserved(4) count(4) recordSize(4) record(12) string.
+  final recordSize = 12;
+  final stringOffset = 16 + recordSize; // relative to the tag value start
+  final mlucValue = <int>[
+    ...ascii.encode('mluc'),
+    0,
+    0,
+    0,
+    0,
+    ..._be32(1), // record count
+    ..._be32(recordSize),
+    ...ascii.encode('enUS'),
+    ..._be32(utf16.length), // string length in bytes
+    ..._be32(stringOffset), // offset from tag value start
+    ...utf16,
+  ];
+  final tagCount = 1;
+  final tagEntryOffset = 128; // first entry after the fixed profile header
+  // Value starts after: header(128) + count(4) + one 12-byte entry = 144.
+  final tagDataOffset = tagEntryOffset + 4 + tagCount * 12;
+  final b = BytesBuilder();
+  final header = Uint8List(128);
+  header.setAll(36, ascii.encode('acsp'));
+  b.add(header);
+  _putU32BE(b, tagCount);
+  b.add(ascii.encode('desc'));
+  _putU32BE(b, tagDataOffset);
+  _putU32BE(b, mlucValue.length);
+  b.add(mlucValue);
+  return b.toBytes();
+}
+
 Uint8List buildIccProfile(String description) {
   final descBytes = ascii.encode(description);
   // desc tag value: signature + reserved(4) + asciiCount(4) + ascii...
@@ -149,6 +215,7 @@ Uint8List buildJpegWithExifAndIcc({
   String? createDate,
   String? directDate,
   String iccDescription = 'RGB IEC61966-2.1',
+  bool iccAsMluc = false,
   int width = 1332,
   int height = 1788,
 }) {
@@ -157,7 +224,9 @@ Uint8List buildJpegWithExifAndIcc({
     createDate: createDate,
     directDate: directDate,
   );
-  final icc = buildIccProfile(iccDescription);
+  final icc = iccAsMluc
+      ? buildIccProfileMluc(iccDescription)
+      : buildIccProfile(iccDescription);
 
   final b = BytesBuilder();
   b.add([0xff, 0xd8]); // SOI
@@ -192,6 +261,7 @@ Uint8List buildPngWithExifAndIcc({
   String? createDate,
   String? directDate,
   String iccDescription = 'RGB IEC61966-2.1',
+  bool iccAsMluc = false,
   int width = 1332,
   int height = 1788,
 }) {
@@ -200,7 +270,9 @@ Uint8List buildPngWithExifAndIcc({
     createDate: createDate,
     directDate: directDate,
   );
-  final icc = buildIccProfile(iccDescription);
+  final icc = iccAsMluc
+      ? buildIccProfileMluc(iccDescription)
+      : buildIccProfile(iccDescription);
   final compressed = ZLibEncoder().encodeBytes(icc);
 
   final b = BytesBuilder();
@@ -268,17 +340,25 @@ void main() {
     });
 
     test('DateTimeOriginal wins over CreateDate when both are present', () {
-      // buildTiff emits only the original when both are given; here we craft
-      // a tag set via directDate fallback sanity through the JPEG builder with
-      // createDate only (covered above) and original only (covered above).
-      // This case pins that an original present is preferred: builder with
-      // dateTimeOriginal set ignores createDate.
+      // buildTiff emits BOTH entries (0x9003 and 0x9004) in a two-entry
+      // ExifIFD when both parameters are given, so this genuinely pins the
+      // parser's precedence: a parser preferring CreateDate would return
+      // 2024-01-02 here and fail.
       final bytes = buildJpegWithExifAndIcc(
         dateTimeOriginal: '2025:08:15 10:30:00',
         createDate: '2024:01:02 03:04:05',
       );
       expect(
         parseMoodboardImageMetadata(bytes).date,
+        DateTime(2025, 8, 15, 10, 30),
+      );
+
+      final pngBytes = buildPngWithExifAndIcc(
+        dateTimeOriginal: '2025:08:15 10:30:00',
+        createDate: '2024:01:02 03:04:05',
+      );
+      expect(
+        parseMoodboardImageMetadata(pngBytes).date,
         DateTime(2025, 8, 15, 10, 30),
       );
     });
@@ -320,6 +400,52 @@ void main() {
       expect(meta.pixelWidth, isNull);
       expect(meta.pixelHeight, isNull);
       expect(meta.byteLength, bytes.length);
+    });
+
+    test('mluc desc tag is used as the ICC profile description', () {
+      final jpeg = buildJpegWithExifAndIcc(
+        dateTimeOriginal: '2025:08:15 10:30:00',
+        iccDescription: 'Display P3',
+        iccAsMluc: true,
+      );
+      expect(parseMoodboardImageMetadata(jpeg).colorProfile, 'Display P3');
+
+      final png = buildPngWithExifAndIcc(
+        dateTimeOriginal: '2025:08:15 10:30:00',
+        iccDescription: 'sRGB IEC61966-2.1',
+        iccAsMluc: true,
+      );
+      expect(
+        parseMoodboardImageMetadata(png).colorProfile,
+        'sRGB IEC61966-2.1',
+      );
+    });
+
+    test('mluc string pointing outside the tag span is rejected', () {
+      // Take a valid mluc JPEG and corrupt the record's string offset so
+      // it points well beyond the profile: the parser must return null
+      // rather than reading buffer bytes outside the tag.
+      final bytes = buildJpegWithExifAndIcc(
+        dateTimeOriginal: '2025:08:15 10:30:00',
+        iccDescription: 'Display P3',
+        iccAsMluc: true,
+      );
+      final corrupted = Uint8List.fromList(bytes);
+      // Locate the mluc record's offset field: find 'mluc' signature.
+      final mlucAt = _indexOfAscii(corrupted, 'mluc');
+      expect(mlucAt, greaterThanOrEqualTo(0));
+      // Record starts at mlucAt+16; its offset field is at +8 within it:
+      // language(2)+country(2)+length(4) then offset(4) -> mlucAt+24.
+      final offsetFieldAt = mlucAt + 24;
+      corrupted.setRange(offsetFieldAt, offsetFieldAt + 4, [
+        0xff,
+        0xff,
+        0xff,
+        0xff,
+      ]);
+      final meta = parseMoodboardImageMetadata(corrupted);
+      expect(meta.colorProfile, isNull);
+      expect(() => parseMoodboardImageMetadata(corrupted), returnsNormally);
     });
 
     test('multi-chunk JPEG ICC_PROFILE is reassembled in sequence order', () {
