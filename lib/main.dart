@@ -15,6 +15,7 @@ import 'package:flutter_web_plugins/url_strategy.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'app/boot_snapshot_persist.dart';
 import 'app/boot_snapshot_writer.dart';
+import 'app/document_title.dart';
 import 'app/error_reporting.dart';
 import 'app/media_kit_hot_restart_guard.dart';
 import 'app/platform/desktop_window_manager.dart';
@@ -42,7 +43,9 @@ import 'features/canvas/presentation/guest_canvas_route_screen.dart';
 import 'features/canvas/presentation/secure_share_screen.dart';
 import 'features/canvas/state/autosave_controller.dart';
 import 'features/collaboration/presentation/join_room_screen.dart';
+import 'features/canvas/state/open_document_tabs_provider.dart';
 import 'features/home/presentation/home_screen.dart';
+import 'features/home/state/home_provider.dart';
 import 'features/home/presentation/project_route_screen.dart';
 import 'features/landing/presentation/docs_screen.dart';
 import 'features/landing/presentation/landing_screen.dart';
@@ -591,6 +594,17 @@ class CreativeCanvasApp extends ConsumerWidget {
     );
     final accessibility = ref.watch(accessibilitySettingsProvider);
     final callback = ref.watch(authCallbackCoordinatorProvider);
+    // Browser tab title follows the open workspace: the projects list is the
+    // canonical name source (renames update it immediately), and the active
+    // tab only supplies the notes-branch name. Watching both rebuilds this
+    // app with a fresh onGenerateTitle closure whenever either changes.
+    final projects = ref.watch(homeProjectsProvider).asData?.value;
+    final activeTab = ref.watch(activeDocumentTabProvider);
+    final projectNamesById = <String, String>{
+      if (projects != null)
+        for (final project in projects)
+          if (project.status != ProjectStatus.trashed) project.id: project.name,
+    };
     ref.listen(authUserProvider, (_, _) => _routerRefresh.value++);
     _routeAuthCallback(callback);
     final supportedLocales = <Locale>{
@@ -598,7 +612,7 @@ class CreativeCanvasApp extends ConsumerWidget {
       ...CreativeStudioLocalizations.supportedLocales,
     }.toList(growable: false);
     return shadcn.ShadcnApp.router(
-      title: 'Creative Canvas Studio',
+      title: defaultDocumentTitle,
       debugShowCheckedModeBanner: false,
       theme: lightShadcnTheme,
       darkTheme: darkShadcnTheme,
@@ -614,8 +628,11 @@ class CreativeCanvasApp extends ConsumerWidget {
         CreativeStudioLocalizations.delegate,
       ],
       supportedLocales: supportedLocales,
-      onGenerateTitle: (context) =>
-          CreativeStudioLocalizations.of(context).appTitle,
+      onGenerateTitle: (_) => documentTitleFor(
+        uri: _router.routerDelegate.currentConfiguration.uri,
+        projectNamesById: projectNamesById,
+        activeNoteName: activeTab?.isNote == true ? activeTab!.name : null,
+      ),
       builder: (context, child) {
         final brightness = _resolveActiveBrightness(
           effectiveThemeMode,

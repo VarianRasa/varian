@@ -333,6 +333,10 @@ class _ProjectRouteScreenState extends ConsumerState<ProjectRouteScreen> {
         _loadingCloudAccountId = null;
         _loading = false;
       });
+      // Keep the canonical projects list fresh so the document title (and
+      // other name consumers) resolve this workspace's name on cold deep
+      // links/refreshes instead of waiting for a Home/auth flow to load it.
+      unawaited(ref.read(homeProjectsProvider.notifier).loadProjects());
     } on _ProjectMembershipRequiredException catch (error) {
       if (!mounted || generation != _loadGeneration) return;
       setState(() {

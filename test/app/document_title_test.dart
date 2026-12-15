@@ -1,0 +1,175 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart' show Navigator;
+import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:varian/app/document_title.dart';
+import 'package:varian/data/local/local_storage_service.dart';
+import 'package:varian/features/home/state/home_provider.dart';
+import 'package:varian/main.dart';
+
+void main() {
+  const names = <String, String>{
+    'known': 'Audit Sample Canvas',
+    'blank': '   ',
+    'padded': '  My\n Workspace  ',
+    'self': 'Varian',
+    'timestamp': '2026-12-15 12:49',
+    'emoji': '🚀 Rilis Sprint',
+  };
+
+  group('documentTitleFor', () {
+    String titleFor(String location, {String? activeNoteName}) =>
+        documentTitleFor(
+          uri: Uri.parse(location),
+          projectNamesById: names,
+          activeNoteName: activeNoteName,
+        );
+
+    test('non-workspace routes fall back to the app name', () {
+      for (final location in [
+        '/',
+        '/plus',
+        '/library',
+        '/docs',
+        '/auth',
+        '/settings',
+        '/capture',
+        '/unknown-route',
+      ]) {
+        expect(titleFor(location), 'Varian', reason: location);
+      }
+    });
+
+    test('project route uses the stored workspace name', () {
+      expect(titleFor('/project/known'), 'Audit Sample Canvas — Varian');
+      expect(titleFor('/project/timestamp'), '2026-12-15 12:49 — Varian');
+    });
+
+    test('unknown, blank, and self-named projects fall back', () {
+      expect(titleFor('/project/missing'), 'Varian');
+      expect(titleFor('/project/blank'), 'Varian');
+      expect(titleFor('/project/self'), 'Varian');
+      expect(titleFor('/project'), 'Varian');
+    });
+
+    test('share, meeting, and notes-canvas resolve by project id', () {
+      expect(titleFor('/share/known'), 'Audit Sample Canvas — Varian');
+      expect(
+        titleFor('/meeting/room-1?projectId=known'),
+        'Audit Sample Canvas — Varian',
+      );
+      expect(
+        titleFor('/notes/canvas?projectId=known'),
+        'Audit Sample Canvas — Varian',
+      );
+      expect(titleFor('/meeting/room-1'), 'Varian');
+      expect(titleFor('/notes/canvas'), 'Varian');
+    });
+
+    test('notes routes use the active note name', () {
+      expect(
+        titleFor('/notes/note-1', activeNoteName: 'Sprint Notes'),
+        'Sprint Notes — Varian',
+      );
+      expect(titleFor('/notes/note-1'), 'Varian');
+      expect(
+        titleFor('/notes', activeNoteName: 'Sprint Notes'),
+        'Sprint Notes — Varian',
+      );
+    });
+
+    test('names are sanitized: collapsed whitespace, capped length', () {
+      expect(titleFor('/project/padded'), 'My Workspace — Varian');
+      final longName = 'a' * 200;
+      expect(
+        documentTitleFor(
+          uri: Uri.parse('/project/long'),
+          projectNamesById: {'long': longName},
+        ),
+        '${'a' * maxDocumentTitleNameLength} — Varian',
+      );
+    });
+
+    test('unicode and emoji names are preserved intact', () {
+      expect(titleFor('/project/emoji'), '🚀 Rilis Sprint — Varian');
+    });
+  });
+
+  group('CreativeCanvasApp document title', () {
+    TestWidgetsFlutterBinding.ensureInitialized();
+
+    setUp(() => SharedPreferences.setMockInitialValues({}));
+
+    Future<void> pumpBounded(WidgetTester tester) async {
+      for (var i = 0; i < 20; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+    }
+
+    Future<ProviderContainer> pumpApp(WidgetTester tester) async {
+      final now = DateTime.utc(2026, 12, 15, 12, 49);
+      final seeded = LocalProjectMetadata(
+        id: 'seeded-local-project',
+        name: 'Audit Sample Canvas',
+        createdAt: now,
+        updatedAt: now,
+      );
+      SharedPreferences.setMockInitialValues({
+        'ccs_local_projects_list': jsonEncode([seeded.toJson()]),
+      });
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const CreativeCanvasApp(),
+        ),
+      );
+      await pumpBounded(tester);
+      return container;
+    }
+
+    String generatedTitle(WidgetTester tester) {
+      final app = tester.widget<shadcn.ShadcnApp>(
+        find.byType(shadcn.ShadcnApp),
+      );
+      return app.onGenerateTitle!(
+        tester.element(find.byType(CreativeCanvasApp)),
+      );
+    }
+
+    GoRouter appRouter(WidgetTester tester) {
+      final navigationHost = find.byType(Navigator).first;
+      expect(navigationHost, findsOneWidget);
+      return GoRouter.of(tester.element(navigationHost));
+    }
+
+    testWidgets('tab title follows the open workspace and renames', (
+      tester,
+    ) async {
+      final container = await pumpApp(tester);
+      final router = appRouter(tester);
+
+      expect(generatedTitle(tester), 'Varian');
+
+      router.go('/project/seeded-local-project');
+      await pumpBounded(tester);
+      expect(generatedTitle(tester), 'Audit Sample Canvas — Varian');
+
+      await container
+          .read(homeProjectsProvider.notifier)
+          .renameProject('seeded-local-project', 'Renamed Workspace');
+      await pumpBounded(tester);
+      expect(generatedTitle(tester), 'Renamed Workspace — Varian');
+
+      router.go('/library');
+      await pumpBounded(tester);
+      expect(generatedTitle(tester), 'Varian');
+      expect(tester.takeException(), isNull);
+    });
+  });
+}
