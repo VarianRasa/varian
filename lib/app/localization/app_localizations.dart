@@ -226,6 +226,34 @@ class CreativeStudioLocalizations {
       : 'Could not complete the note action. Try again.';
   String get homeQueryActiveLabel =>
       isIndonesian ? 'Pencarian aktif' : 'Search active';
+  String get homeSelectAllAction => isIndonesian ? 'Pilih semua' : 'Select all';
+  String homeSelectedTrashCount(int count) =>
+      isIndonesian ? '$count terpilih' : '$count selected';
+  String get homeRestoreSelectedAction =>
+      isIndonesian ? 'Pulihkan terpilih' : 'Restore selected';
+  String get homeDeleteSelectedAction =>
+      isIndonesian ? 'Hapus terpilih' : 'Delete selected';
+  String homeSelectTrashItemSemantics(String title) =>
+      isIndonesian ? 'Pilih $title' : 'Select $title';
+  String homeDeleteSelectedTrashMessage(int count) => isIndonesian
+      ? 'Hapus permanen $count item di Sampah? Ini tidak dapat dibatalkan.'
+      : 'Permanently delete $count selected ${count == 1 ? 'item' : 'items'} in Trash? This cannot be undone.';
+  String homeEmptyTrashAllMessage(int spaces, int notes) {
+    final parts = <String>[
+      if (spaces > 0)
+        isIndonesian
+            ? '$spaces ruang'
+            : '$spaces ${spaces == 1 ? 'space' : 'spaces'}',
+      if (notes > 0)
+        isIndonesian
+            ? '$notes catatan'
+            : '$notes ${notes == 1 ? 'note' : 'notes'}',
+    ];
+    final joined = parts.join(isIndonesian ? ' dan ' : ' and ');
+    return isIndonesian
+        ? 'Hapus permanen semua isi Sampah ($joined)? Ini tidak dapat dibatalkan.'
+        : 'Permanently delete everything in Trash ($joined)? This cannot be undone.';
+  }
 
   String get homeDeleteForeverAction =>
       isIndonesian ? 'Hapus selamanya' : 'Delete forever';

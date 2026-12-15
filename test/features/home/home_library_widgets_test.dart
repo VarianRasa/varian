@@ -50,29 +50,28 @@ void main() {
     },
   );
 
-  testWidgets('bulk permanent-delete confirmation stays disabled initially', (
+  testWidgets('bulk permanent-delete uses a plain confirmation dialog', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(320, 480);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
-    var confirmed = false;
+    bool? confirmed;
 
     await tester.pumpWidget(
       ProviderScope(
         child: testApp(
           Builder(
             builder: (context) => UiButton(
-              onPressed: () => showUiDialog<void>(
-                context: context,
-                builder: (_) => BulkProjectActionDialog(
-                  status: ProjectStatus.trashed,
-                  count: 2,
-                  permanent: true,
-                  onCancel: () => Navigator.pop(context),
-                  onConfirm: () => confirmed = true,
-                ),
-              ),
+              onPressed: () async {
+                confirmed = await showUiConfirmationDialog(
+                  context: context,
+                  title: 'Delete all permanently?',
+                  message: 'This permanently removes 2 local documents.',
+                  confirmLabel: 'DELETE ALL PERMANENTLY',
+                  destructive: true,
+                );
+              },
               child: const Text('Open bulk delete'),
             ),
           ),
@@ -82,12 +81,15 @@ void main() {
     await tester.tap(find.text('Open bulk delete'));
     await tester.pumpAndSettle();
 
-    expect(find.byType(BulkProjectActionDialog), findsOneWidget);
-    final confirmation = tester.widget<UiTextField>(
+    // No typed-DELETE field: the confirm action is available immediately.
+    expect(
       find.byKey(const ValueKey('bulk-delete-confirmation')),
+      findsNothing,
     );
-    expect(confirmation.controller?.text, isEmpty);
-    expect(confirmed, isFalse);
+    expect(find.text('Delete all permanently?'), findsOneWidget);
+    await tester.tap(find.text('DELETE ALL PERMANENTLY'));
+    await tester.pumpAndSettle();
+    expect(confirmed, isTrue);
     expect(tester.takeException(), isNull);
   });
 

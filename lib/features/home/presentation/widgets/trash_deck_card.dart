@@ -21,6 +21,8 @@ class TrashDeckCard extends StatefulWidget {
     required this.onDeleteForever,
     this.canRestore = true,
     this.canDeleteForever = true,
+    this.selected = false,
+    this.onSelectionChanged,
   });
 
   /// Project name or note title.
@@ -34,6 +36,12 @@ class TrashDeckCard extends StatefulWidget {
   final VoidCallback onDeleteForever;
   final bool canRestore;
   final bool canDeleteForever;
+
+  /// Bulk-selection state. The checkbox sits at the top-start corner of the
+  /// card face; it is always visible (empty when unselected) so selection is
+  /// discoverable without hover, and checked carries a filled accent.
+  final bool selected;
+  final ValueChanged<bool>? onSelectionChanged;
 
   @override
   State<TrashDeckCard> createState() => _TrashDeckCardState();
@@ -94,7 +102,7 @@ class _TrashDeckCardState extends State<TrashDeckCard> {
                               context,
                               background: tokens.panelElevated,
                               width: .88,
-                              height: .82,
+                              height: .88,
                               turns: lifted
                                   ? 0
                                   : seed.isEven
@@ -143,9 +151,27 @@ class _TrashDeckCardState extends State<TrashDeckCard> {
                   ),
                 ],
               ),
+              // Selection checkbox: always visible at the top-start corner
+              // of the card face (empty box when unselected).
               Positioned(
-                bottom: 0,
-                right: 0,
+                top: AppSpacing.sm,
+                left: AppSpacing.sm,
+                child: UiCheckbox(
+                  key: ValueKey('trash-select-${widget.title}'),
+                  value: widget.selected,
+                  onChange: widget.onSelectionChanged,
+                  semanticsLabel: copy.homeSelectTrashItemSemantics(
+                    widget.title,
+                  ),
+                  hitTargetSize: AppControlSize.touch,
+                ),
+              ),
+              // Per-item actions float at the top-end corner — clear of the
+              // bottom label row — and fade in on hover/focus (always
+              // visible on touch layouts).
+              Positioned(
+                top: AppSpacing.xs,
+                right: AppSpacing.xs,
                 child: AnimatedOpacity(
                   opacity: lifted ? 1 : 0,
                   duration: AppMotion.durationFor(context, AppMotion.hover),
@@ -189,26 +215,44 @@ class _TrashDeckCardState extends State<TrashDeckCard> {
   Widget _face(BuildContext context, Color muted) {
     final tokens = context.appTokens;
     return Padding(
-      padding: const EdgeInsets.all(14),
+      // Top padding clears the floating checkbox glyph (top-start) and the
+      // restore/delete actions (top-end) so the content row sits below both.
+      // The type glyph shares the title row to keep the fixed height inside
+      // the smallest card without overflowing.
+      padding: const EdgeInsets.fromLTRB(12, 30, 12, 12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(
-            widget.isNote ? LucideIcons.notebookPen : LucideIcons.layoutGrid,
-            size: 16,
-            color: muted,
-          ),
-          const SizedBox(height: AppSpacing.sm),
-          Text(
-            widget.title,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontFamily: 'Playfair Display',
-              fontStyle: FontStyle.italic,
-              fontSize: 16,
-              color: tokens.textMuted,
-            ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Padding(
+                // Align the small type glyph with the first title line.
+                padding: const EdgeInsets.only(top: 2),
+                child: Icon(
+                  widget.isNote
+                      ? LucideIcons.notebookPen
+                      : LucideIcons.layoutGrid,
+                  size: 14,
+                  color: muted,
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Flexible(
+                child: Text(
+                  widget.title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontFamily: 'Playfair Display',
+                    fontStyle: FontStyle.italic,
+                    fontSize: 16,
+                    height: 1.2,
+                    color: tokens.textMuted,
+                  ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: AppSpacing.xs),
           Expanded(

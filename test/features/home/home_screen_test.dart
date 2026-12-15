@@ -514,6 +514,107 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'Trash merges empty-trash into one action, selects via checkboxes, and deletes selected permanently',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1200, 850);
+      addTearDown(tester.view.reset);
+      final deletedAt = DateTime(2026, 12, 14, 9);
+      final trashedNote = WorkspaceNote(
+        id: 'note-trashed',
+        ownerUserId: 'local-user',
+        title: 'Old note',
+        markdownContent: 'Old note body',
+        createdAt: deletedAt.subtract(const Duration(days: 2)),
+        updatedAt: deletedAt,
+        deletedAt: deletedAt,
+      );
+      final notifier = _HomeTrashNotesNotifier([trashedNote]);
+      await pumpHome(
+        tester,
+        [
+          project('active', 'Current brief'),
+          project('trashed', 'Discarded draft', status: ProjectStatus.trashed),
+        ],
+        providerOverrides: [
+          workspaceNotesProvider.overrideWith((ref) => notifier),
+        ],
+      );
+
+      await switchView(tester, 'Trash');
+      expect(find.byType(TrashDeckCard), findsNWidgets(2));
+      // Exactly one merged Empty Trash action covers spaces + notes.
+      expect(find.byKey(const ValueKey('empty-trash-button')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('empty-trash-notes-button')),
+        findsNothing,
+      );
+      // Empty checkboxes on every card (space + note) plus Select all.
+      expect(
+        find.byKey(const ValueKey('trash-select-Discarded draft')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('trash-select-Old note')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('trash-select-all')), findsOneWidget);
+      // Bulk actions start disabled with nothing selected.
+      expect(
+        tester
+            .widget<UiButton>(
+              find.byKey(const ValueKey('trash-delete-selected-button')),
+            )
+            .onPressed,
+        isNull,
+      );
+
+      // Select all checks both cards and enables the bulk actions.
+      await tester.tap(find.byKey(const ValueKey('trash-select-all')));
+      await tester.pumpAndSettle();
+      expect(find.text('· 2 selected'), findsOneWidget);
+      expect(
+        tester
+            .widget<UiButton>(
+              find.byKey(const ValueKey('trash-delete-selected-button')),
+            )
+            .onPressed,
+        isNotNull,
+      );
+      expect(
+        tester
+            .widget<UiCheckbox>(find.byKey(const ValueKey('trash-select-all')))
+            .value,
+        isTrue,
+      );
+
+      // Delete selected -> one plain confirmation (no typed DELETE field)
+      // -> note permanently deleted and space purged.
+      await tester.tap(
+        find.byKey(const ValueKey('trash-delete-selected-button')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('bulk-delete-confirmation')),
+        findsNothing,
+      );
+      expect(find.text('Delete permanently'), findsWidgets);
+      await tester.tap(find.text('Delete permanently').last);
+      await tester.pumpAndSettle();
+
+      expect(notifier.permanentlyDeletedIds, ['note-trashed']);
+      final remaining = await LocalStorageService().getProjects();
+      expect(
+        remaining.map((candidate) => candidate.id),
+        isNot(contains('trashed')),
+      );
+      expect(find.byType(TrashDeckCard), findsNothing);
+      expect(find.text('Trash is empty'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   testWidgets('does not move a document until delete is confirmed', (
     tester,
   ) async {
@@ -1228,6 +1329,45 @@ class _HomeNotesNotifier extends WorkspaceNotesNotifier {
 
   @override
   Future<void> loadTrash() async {}
+}
+
+/// Fake notes notifier for the Trash tab: carries trashed notes and records
+/// bulk calls so the merged Empty Trash / delete-selected paths can be
+/// asserted without a backend.
+class _HomeTrashNotesNotifier extends WorkspaceNotesNotifier {
+  _HomeTrashNotesNotifier(List<WorkspaceNote> trashNotes) : super(null, null) {
+    state = WorkspaceNotesState(
+      accountId: 'local-user',
+      trashNotes: trashNotes,
+    );
+  }
+
+  final List<String> permanentlyDeletedIds = [];
+  int emptyTrashCalls = 0;
+
+  @override
+  Future<void> load() async {}
+
+  @override
+  Future<void> loadTrash() async {}
+
+  @override
+  Future<bool> permanentlyDeleteNote(WorkspaceNote note) async {
+    permanentlyDeletedIds.add(note.id);
+    state = state.copyWith(
+      trashNotes: state.trashNotes
+          .where((candidate) => candidate.id != note.id)
+          .toList(),
+    );
+    return true;
+  }
+
+  @override
+  Future<bool> emptyTrash() async {
+    emptyTrashCalls++;
+    state = state.copyWith(trashNotes: const []);
+    return true;
+  }
 }
 
 class _FailedHomeProjectsNotifier extends HomeProjectsNotifier {

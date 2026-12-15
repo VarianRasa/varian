@@ -127,6 +127,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   String? _trashLoadedAccountId;
   String? _hydratedAccountId;
 
+  /// Selected trash ids for bulk restore/delete. Keyed as `space:<id>` /
+  /// `note:<id>` so a space and a note can never collide. Pruned whenever
+  /// the trash contents change underneath (restore/delete/refresh).
+  final Set<String> _trashSelection = {};
+
   void _ensureTrashLoaded() {
     final accountId = ref.read(workspaceNotesProvider).accountId;
     if (accountId == null || _trashLoadedAccountId == accountId) return;
@@ -854,6 +859,14 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final state = ref.watch(workspaceNotesProvider);
     final copy = CreativeStudioLocalizations.of(context);
     final entries = trashEntriesOf(notes: state.trashNotes, projects: projects);
+    // Prune selection ids whose items have left the trash (restored,
+    // permanently deleted, or refreshed away) so counts never go stale.
+    final entryKeys = <String>{
+      for (final entry in entries) _trashSelectionKey(entry.id, entry.isNote),
+    };
+    if (!_trashSelection.every(entryKeys.contains)) {
+      _trashSelection.removeWhere((key) => !entryKeys.contains(key));
+    }
     if (state.trashLoading && entries.isEmpty) {
       return const Center(child: UiLoadingState());
     }
@@ -892,44 +905,111 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final trashedProjects = projects
         .where((project) => project.status == ProjectStatus.trashed)
         .toList(growable: false);
+    final allSelected =
+        entries.isNotEmpty &&
+        entries.every(
+          (entry) => _trashSelection.contains(
+            _trashSelectionKey(entry.id, entry.isNote),
+          ),
+        );
+    final tokens = context.appTokens;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (trashedProjects.isNotEmpty || state.trashNotes.isNotEmpty) ...[
-          Align(
-            alignment: Alignment.centerRight,
-            child: Wrap(
-              spacing: AppSpacing.sm,
+        // One bulk toolbar for the whole trash: Select all + selected count
+        // on the start side, restore/delete-selected and the single
+        // (merged) Empty Trash action on the end side.
+        Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          spacing: AppSpacing.md,
+          runSpacing: AppSpacing.sm,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                if (state.trashNotes.isNotEmpty)
-                  UiButton(
-                    key: const ValueKey('empty-trash-notes-button'),
-                    onPressed: state.trashLoading
-                        ? null
-                        : () => _confirmEmptyTrashNotes(context, state),
-                    variant: UiButtonVariant.destructive,
-                    size: UiButtonSize.sm,
-                    prefix: const Icon(LucideIcons.trash),
-                    child: Text(copy.homeEmptyTrashAction),
+                UiCheckbox(
+                  key: const ValueKey('trash-select-all'),
+                  value: allSelected,
+                  onChange: (checked) => setState(() {
+                    if (checked) {
+                      _trashSelection
+                        ..clear()
+                        ..addAll(entryKeys);
+                    } else {
+                      _trashSelection.clear();
+                    }
+                  }),
+                  semanticsLabel: copy.homeSelectAllAction,
+                  hitTargetSize: AppControlSize.touch,
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                Text(
+                  copy.homeSelectAllAction,
+                  style: AppTypography.bodySmall(
+                    context,
+                    color: tokens.textMuted,
                   ),
-                if (trashedProjects.isNotEmpty)
-                  UiButton(
-                    key: const ValueKey('empty-trash-button'),
-                    onPressed: () => _confirmBulkAction(
+                ),
+                if (_trashSelection.isNotEmpty) ...[
+                  const SizedBox(width: AppSpacing.sm),
+                  Text(
+                    '· ${copy.homeSelectedTrashCount(_trashSelection.length)}',
+                    style: AppTypography.bodySmall(
                       context,
-                      trashedProjects,
-                      permanent: true,
+                      color: tokens.textMuted,
                     ),
-                    variant: UiButtonVariant.destructive,
-                    size: UiButtonSize.sm,
-                    prefix: const Icon(LucideIcons.trash),
-                    child: Text(copy.homeEmptyTrashAction),
                   ),
+                ],
               ],
             ),
-          ),
-          const SizedBox(height: AppSpacing.md),
-        ],
+            Wrap(
+              spacing: AppSpacing.sm,
+              runSpacing: AppSpacing.sm,
+              children: [
+                UiButton(
+                  key: const ValueKey('trash-restore-selected-button'),
+                  onPressed: _trashSelection.isEmpty || state.trashLoading
+                      ? null
+                      : () => _restoreSelectedTrash(context, projects, state),
+                  variant: UiButtonVariant.outline,
+                  size: UiButtonSize.sm,
+                  prefix: const Icon(LucideIcons.rotateCcw),
+                  child: Text(copy.homeRestoreSelectedAction),
+                ),
+                UiButton(
+                  key: const ValueKey('trash-delete-selected-button'),
+                  onPressed: _trashSelection.isEmpty || state.trashLoading
+                      ? null
+                      : () => _confirmDeleteSelectedTrash(
+                          context,
+                          projects,
+                          state,
+                        ),
+                  variant: UiButtonVariant.destructive,
+                  size: UiButtonSize.sm,
+                  prefix: const Icon(LucideIcons.trash),
+                  child: Text(copy.homeDeleteSelectedAction),
+                ),
+                UiButton(
+                  key: const ValueKey('empty-trash-button'),
+                  onPressed: state.trashLoading
+                      ? null
+                      : () => _confirmEmptyTrashAll(
+                          context,
+                          trashedProjects,
+                          state,
+                        ),
+                  variant: UiButtonVariant.destructive,
+                  size: UiButtonSize.sm,
+                  prefix: const Icon(LucideIcons.trash),
+                  child: Text(copy.homeEmptyTrashAction),
+                ),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.md),
         LayoutBuilder(
           builder: (context, constraints) {
             final availableWidth = constraints.maxWidth;
@@ -980,11 +1060,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                           foundTrashNote.ownerUserId == accountId);
                 }
                 final trashNote = foundTrashNote;
+                final selectionKey = _trashSelectionKey(entry.id, entry.isNote);
                 return TrashDeckCard(
                   key: ValueKey('trash-${entry.id}'),
                   title: entry.title,
                   subtitle: entry.subtitle,
                   isNote: entry.isNote,
+                  selected: _trashSelection.contains(selectionKey),
+                  onSelectionChanged: (checked) => setState(() {
+                    if (checked) {
+                      _trashSelection.add(selectionKey);
+                    } else {
+                      _trashSelection.remove(selectionKey);
+                    }
+                  }),
                   canRestore: entry.isNote ? canModifyNote : true,
                   canDeleteForever: entry.isNote ? canModifyNote : true,
                   onRestore: entry.isNote
@@ -1392,22 +1481,34 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
+  /// Bulk project action from the Spaces filter drawer. Uses the plain
+  /// confirmation dialog (no typed-DELETE field), matching the Trash tab's
+  /// merged Empty Trash / delete-selected confirmations.
   Future<void> _confirmBulkAction(
     BuildContext context,
     List<LocalProjectMetadata> projects, {
     required bool permanent,
   }) async {
     if (projects.isEmpty) return;
-    final status = projects.first.status;
-    final confirmed = await showUiDialog<bool>(
+    final copy = CreativeStudioLocalizations.of(context);
+    final statusLabel = switch (projects.first.status) {
+      ProjectStatus.active => copy.homeStatusActive.toLowerCase(),
+      ProjectStatus.archived => copy.homeStatusArchived.toLowerCase(),
+      ProjectStatus.trashed => copy.homeStatusTrash.toLowerCase(),
+    };
+    final confirmed = await showUiConfirmationDialog(
       context: context,
-      builder: (dialogContext) => BulkProjectActionDialog(
-        status: status,
-        count: projects.length,
-        permanent: permanent,
-        onCancel: () => Navigator.of(dialogContext).pop(false),
-        onConfirm: () => Navigator.of(dialogContext).pop(true),
-      ),
+      title: permanent
+          ? copy.homeDeleteAllPermanentlyTitle
+          : copy.homeMoveAllToTrashTitle,
+      message: permanent
+          ? copy.homeDeleteAllPermanentlyDescription(projects.length)
+          : copy.homeMoveAllToTrashDescription(projects.length, statusLabel),
+      confirmLabel: permanent
+          ? copy.homeDeleteAllPermanentlyAction
+          : copy.homeMoveAllToTrashConfirmAction,
+      icon: permanent ? LucideIcons.trash : LucideIcons.trash2,
+      destructive: true,
     );
     if (!context.mounted || confirmed != true) return;
 
@@ -1971,18 +2072,93 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
   }
 
-  Future<void> _confirmEmptyTrashNotes(
+  String _trashSelectionKey(String id, bool isNote) =>
+      isNote ? 'note:$id' : 'space:$id';
+
+  /// Splits the current selection into the spaces / notes it covers.
+  /// Notes the account may not modify are excluded from bulk actions so a
+  /// shared-note selection never silently deletes beyond its permission.
+  ({List<LocalProjectMetadata> spaces, List<WorkspaceNote> notes})
+  _selectedTrashItems(
+    List<LocalProjectMetadata> projects,
+    WorkspaceNotesState state,
+  ) {
+    final accountId = state.accountId;
+    final spaces = <LocalProjectMetadata>[];
+    final notes = <WorkspaceNote>[];
+    for (final key in _trashSelection) {
+      if (key.startsWith('space:')) {
+        final id = key.substring('space:'.length);
+        for (final project in projects) {
+          if (project.id == id && project.status == ProjectStatus.trashed) {
+            spaces.add(project);
+            break;
+          }
+        }
+      } else if (key.startsWith('note:') && accountId != null) {
+        final id = key.substring('note:'.length);
+        for (final note in state.trashNotes) {
+          if (note.id == id &&
+              (note.projectId != null || note.ownerUserId == accountId)) {
+            notes.add(note);
+            break;
+          }
+        }
+      }
+    }
+    return (spaces: spaces, notes: notes);
+  }
+
+  Future<void> _restoreSelectedTrash(
     BuildContext context,
+    List<LocalProjectMetadata> projects,
+    WorkspaceNotesState state,
+  ) async {
+    final selected = _selectedTrashItems(projects, state);
+    if (selected.spaces.isEmpty && selected.notes.isEmpty) return;
+    final copy = CreativeStudioLocalizations.of(context);
+    final notesNotifier = ref.read(workspaceNotesProvider.notifier);
+    final projectsNotifier = ref.read(homeProjectsProvider.notifier);
+    var failed = false;
+    for (final note in selected.notes) {
+      if (!await notesNotifier.restoreNote(note)) failed = true;
+    }
+    for (final space in selected.spaces) {
+      try {
+        await projectsNotifier.restoreProject(space.id);
+      } catch (_) {
+        failed = true;
+      }
+    }
+    if (!context.mounted) return;
+    if (failed) {
+      showUiToast(
+        context,
+        copy.homeNoteActionFailedToast,
+        variant: UiToastVariant.error,
+      );
+    }
+  }
+
+  /// Permanent delete for the checkbox-selected items. The user asked for a
+  /// single plain confirmation (no typed-DELETE dialog) for these bulk
+  /// trash actions — [showUiConfirmationDialog] matches the notes flow.
+  Future<void> _confirmDeleteSelectedTrash(
+    BuildContext context,
+    List<LocalProjectMetadata> projects,
     WorkspaceNotesState state,
   ) async {
     final accountId = state.accountId;
-    if (accountId == null || state.trashNotes.isEmpty) return;
+    if (accountId == null) return;
+    final selected = _selectedTrashItems(projects, state);
+    final count = selected.spaces.length + selected.notes.length;
+    if (count == 0) return;
     final copy = CreativeStudioLocalizations.of(context);
     final confirmed = await showUiConfirmationDialog(
       context: context,
-      title: copy.homeEmptyTrashQuestionsTitle,
-      message: copy.homeEmptyTrashNotesMessage(state.trashNotes.length),
-      confirmLabel: copy.homeEmptyTrashAction,
+      title: copy.homeDeletePermanentlyAction,
+      message: copy.homeDeleteSelectedTrashMessage(count),
+      confirmLabel: copy.homeDeletePermanentlyAction,
       icon: LucideIcons.trash2,
       destructive: true,
     );
@@ -1991,13 +2167,73 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         ref.read(workspaceNotesProvider).accountId != accountId) {
       return;
     }
-    final emptied = await ref
-        .read(workspaceNotesProvider.notifier)
-        .emptyTrash();
+    final notesNotifier = ref.read(workspaceNotesProvider.notifier);
+    var failed = false;
+    for (final note in selected.notes) {
+      if (!await notesNotifier.permanentlyDeleteNote(note)) failed = true;
+    }
+    try {
+      await ref
+          .read(homeProjectsProvider.notifier)
+          .purgeProjects(selected.spaces.map((space) => space.id));
+    } catch (_) {
+      failed = true;
+    }
     if (!mounted || ref.read(workspaceNotesProvider).accountId != accountId) {
       return;
     }
-    if (!emptied && context.mounted) {
+    if (failed && context.mounted) {
+      showUiToast(
+        context,
+        copy.homeNoteActionFailedToast,
+        variant: UiToastVariant.error,
+      );
+    }
+  }
+
+  /// The single merged Empty Trash action: every trashed space (purged via
+  /// the projects notifier) and every deleted note (emptied via the notes
+  /// notifier), behind one plain confirmation — no typed-DELETE dialog.
+  Future<void> _confirmEmptyTrashAll(
+    BuildContext context,
+    List<LocalProjectMetadata> trashedProjects,
+    WorkspaceNotesState state,
+  ) async {
+    final accountId = state.accountId;
+    final noteCount = state.trashNotes.length;
+    if (trashedProjects.isEmpty && noteCount == 0) return;
+    final copy = CreativeStudioLocalizations.of(context);
+    final confirmed = await showUiConfirmationDialog(
+      context: context,
+      title: copy.homeEmptyTrashQuestionsTitle,
+      message: copy.homeEmptyTrashAllMessage(trashedProjects.length, noteCount),
+      confirmLabel: copy.homeEmptyTrashAction,
+      icon: LucideIcons.trash2,
+      destructive: true,
+    );
+    if (confirmed != true || !mounted) return;
+    if (accountId != null &&
+        ref.read(workspaceNotesProvider).accountId != accountId) {
+      return;
+    }
+    var failed = false;
+    if (trashedProjects.isNotEmpty) {
+      try {
+        await ref
+            .read(homeProjectsProvider.notifier)
+            .purgeProjects(trashedProjects.map((project) => project.id));
+      } catch (_) {
+        failed = true;
+      }
+    }
+    if (noteCount > 0) {
+      final emptied = await ref
+          .read(workspaceNotesProvider.notifier)
+          .emptyTrash();
+      if (!emptied) failed = true;
+    }
+    if (!mounted) return;
+    if (failed && context.mounted) {
       showUiToast(
         context,
         copy.homeNoteActionFailedToast,

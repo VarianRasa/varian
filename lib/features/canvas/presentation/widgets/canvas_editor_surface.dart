@@ -210,7 +210,7 @@ import 'package:varian/features/history/snapshot_manager.dart';
 import 'package:varian/features/history/presentation/version_diff_dialog.dart';
 import 'package:varian/features/home/presentation/widgets/backend_settings_dialog.dart';
 import 'package:varian/features/home/presentation/widgets/home_library_widgets.dart'
-    show BulkProjectActionDialog, DeleteProjectDialog, WorkspaceHelpButton;
+    show DeleteProjectDialog, WorkspaceHelpButton;
 import 'package:varian/features/home/presentation/widgets/collaboration_profile_dialog.dart';
 import 'package:varian/features/home/state/home_provider.dart';
 import 'package:varian/features/import/import_merge_planner.dart';
@@ -5475,15 +5475,29 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         const <LocalProjectMetadata>[];
     if (projects.isEmpty) return;
     final permanent = _workspaceProjectStatus == ProjectStatus.trashed;
-    final confirmed = await showUiDialog<bool>(
+    // Plain confirmation, consistent with the library: no typed-DELETE
+    // field for bulk canvas actions either.
+    final copy = CreativeStudioLocalizations.of(context);
+    final confirmed = await showUiConfirmationDialog(
       context: context,
-      builder: (dialogContext) => BulkProjectActionDialog(
-        status: _workspaceProjectStatus,
-        count: projects.length,
-        permanent: permanent,
-        onCancel: () => Navigator.of(dialogContext).pop(false),
-        onConfirm: () => Navigator.of(dialogContext).pop(true),
-      ),
+      title: permanent
+          ? copy.homeDeleteAllPermanentlyTitle
+          : copy.homeMoveAllToTrashTitle,
+      message: permanent
+          ? copy.homeDeleteAllPermanentlyDescription(projects.length)
+          : copy.homeMoveAllToTrashDescription(
+              projects.length,
+              switch (_workspaceProjectStatus) {
+                ProjectStatus.active => copy.homeStatusActive.toLowerCase(),
+                ProjectStatus.archived => copy.homeStatusArchived.toLowerCase(),
+                ProjectStatus.trashed => copy.homeStatusTrash.toLowerCase(),
+              },
+            ),
+      confirmLabel: permanent
+          ? copy.homeDeleteAllPermanentlyAction
+          : copy.homeMoveAllToTrashConfirmAction,
+      icon: permanent ? LucideIcons.trash : LucideIcons.trash2,
+      destructive: true,
     );
     if (!context.mounted || confirmed != true) return;
     final notifier = ref.read(homeProjectsProvider.notifier);
