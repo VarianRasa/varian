@@ -327,6 +327,10 @@ void main() {
         initialLocation: '/project/workspace-panel-project',
         routes: [
           GoRoute(
+            path: '/library',
+            builder: (_, _) => const Scaffold(body: Text('Library route')),
+          ),
+          GoRoute(
             path: '/project/:id',
             builder: (context, state) => Scaffold(body: buildSurface()),
           ),
@@ -379,7 +383,10 @@ void main() {
 
     expect(find.text('Sign in to your canvas'), findsOneWidget);
     expect(find.byTooltip('Back to canvas'), findsNothing);
-    expect(find.byKey(const ValueKey('workspace-panel-close')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('canvas-panel-toggle-layers')),
+      findsOneWidget,
+    );
     expect(find.text('Continue with Google'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
@@ -406,6 +413,13 @@ void main() {
 
     await tester.pumpWidget(const SizedBox.shrink());
   }
+
+  testWidgets('Home opens the library from the canvas header', (tester) async {
+    await pumpWorkspace(tester, useRouter: true, initialShowWorkspace: false);
+    await tester.tap(find.byKey(const ValueKey('canvas-home-spaces-button')));
+    await tester.pumpAndSettle();
+    expect(find.text('Library route'), findsOneWidget);
+  });
 
   testWidgets('lists saved Canvas and opens the compact Workspace panel', (
     tester,

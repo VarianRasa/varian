@@ -19,11 +19,13 @@ bool shouldDeferProjectPreview({
 /// parsing out of the initial layout pass and serializes the work across cards.
 class DeferredProjectPreview extends StatefulWidget {
   final LocalProjectMetadata project;
+  final bool deck;
   final DurableProjectStore? durableStore;
 
   const DeferredProjectPreview({
     required this.project,
     this.durableStore,
+    this.deck = false,
     super.key,
   });
 
@@ -78,6 +80,7 @@ class _DeferredProjectPreviewState extends State<DeferredProjectPreview> {
     if (!_deferForPlatform) {
       return ProjectPreview(
         project: widget.project,
+        deck: widget.deck,
         durableStore: widget.durableStore,
       );
     }
@@ -85,10 +88,12 @@ class _DeferredProjectPreviewState extends State<DeferredProjectPreview> {
       future: _ready,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
+          if (widget.deck) return SpaceCover(project: widget.project);
           return const ColoredBox(color: Colors.transparent);
         }
         return ProjectPreview(
           project: widget.project,
+          deck: widget.deck,
           documentFuture: _ready,
           durableStore: widget.durableStore,
         );

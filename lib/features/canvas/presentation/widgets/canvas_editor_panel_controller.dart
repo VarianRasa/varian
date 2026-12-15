@@ -1,38 +1,48 @@
 import 'package:flutter/foundation.dart';
 
-/// Coordinates visibility of panels owned by an embedded canvas surface.
+enum StudioPanelTab { layers, workspace, ai }
+
+/// Coordinates the single left studio and the independent inspector.
 class CanvasEditorPanelController extends ChangeNotifier {
   CanvasEditorPanelController({
     bool initialShowLayers = false,
     bool initialShowInspector = true,
     bool initialShowWorkspace = false,
-  }) : _showLayers = initialShowLayers,
-       _showInspector = initialShowInspector,
-       _showWorkspace = initialShowWorkspace;
+  }) : _leftTab = initialShowWorkspace
+           ? StudioPanelTab.workspace
+           : initialShowLayers
+           ? StudioPanelTab.layers
+           : null,
+       _showInspector = initialShowInspector;
 
-  bool _showLayers;
+  StudioPanelTab? _leftTab;
   bool _showInspector;
-  bool _showWorkspace;
-
-  bool get showLayers => _showLayers;
+  StudioPanelTab? get leftTab => _leftTab;
+  bool get showLayers => _leftTab == StudioPanelTab.layers;
   bool get showInspector => _showInspector;
-  bool get showWorkspace => _showWorkspace;
+  bool get showWorkspace => _leftTab == StudioPanelTab.workspace;
 
-  void toggleLayers() => setLayers(!_showLayers);
+  void toggleLayers() => setLayers(!showLayers);
 
   void toggleInspector() => setInspector(!_showInspector);
 
-  void toggleWorkspace() => setWorkspace(!_showWorkspace);
+  void toggleWorkspace() => setWorkspace(!showWorkspace);
 
   void setWorkspace(bool value) {
-    if (_showWorkspace == value) return;
-    _showWorkspace = value;
-    notifyListeners();
+    if (value || showWorkspace) {
+      selectLeftTab(value ? StudioPanelTab.workspace : null);
+    }
   }
 
   void setLayers(bool value) {
-    if (_showLayers == value) return;
-    _showLayers = value;
+    if (value || showLayers) {
+      selectLeftTab(value ? StudioPanelTab.layers : null);
+    }
+  }
+
+  void selectLeftTab(StudioPanelTab? tab) {
+    if (_leftTab == tab) return;
+    _leftTab = tab;
     notifyListeners();
   }
 

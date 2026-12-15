@@ -1,3 +1,5 @@
+import 'package:flutter/services.dart';
+import 'package:varian/features/home/presentation/widgets/space_deck_card.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:convert';
 
@@ -114,9 +116,20 @@ void main() {
   testWidgets(
     'default Blueprint project library matches its visual baseline',
     (tester) async {
-      await tester.binding.setSurfaceSize(const Size(1280, 900));
-      addTearDown(() => tester.binding.setSurfaceSize(null));
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 900);
+      addTearDown(tester.view.reset);
       await loadVarianGoldenAssets(tester);
+      await (FontLoader('packages/shadcn_flutter/LucideIcons')..addFont(
+            rootBundle.load(
+              'packages/shadcn_flutter/lib/icons/LucideIcons.ttf',
+            ),
+          ))
+          .load();
+      await (FontLoader('Playfair Display')..addFont(
+            rootBundle.load('assets/fonts/PlayfairDisplay-Italic-Variable.ttf'),
+          ))
+          .load();
       const key = ValueKey('home-library-blueprint-baseline');
 
       await pumpHome(
@@ -128,8 +141,8 @@ void main() {
 
       expect(find.text('Product Studio'), findsOneWidget);
       expect(
-        tester.widget<Text>(find.text('Saved locally')).style?.fontFamily,
-        AppTypography.primaryFamily,
+        tester.widget<Text>(find.text('All Spaces')).style?.fontFamily,
+        'Playfair Display',
       );
       expect(tester.takeException(), isNull);
       await expectLater(
@@ -138,6 +151,136 @@ void main() {
       );
     },
     tags: ['golden'],
+  );
+
+  Future<void> switchView(WidgetTester tester, String view) async {
+    await tester.tap(find.text(view));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+    'Spaces uses five desktop columns, Everything exposes inbox, and recall rotates active spaces',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1200, 800);
+      addTearDown(tester.view.reset);
+      await pumpHome(tester, [
+        for (var i = 0; i < 6; i++) project('p$i', 'Space $i'),
+        project('archived', 'Old campaign', status: ProjectStatus.archived),
+      ]);
+      expect(find.text('All Spaces'), findsOneWidget);
+      expect(find.text('CREATE A NEW SPACE'), findsOneWidget);
+      final decks = find.byType(SpaceDeckCard);
+      expect(decks, findsNWidgets(6));
+      expect(tester.getTopLeft(find.text('Spaces')).dy, lessThan(56));
+      expect(
+        tester.getTopLeft(decks.at(4)).dy,
+        tester.getTopLeft(decks.first).dy,
+      );
+      expect(
+        tester.getTopLeft(decks.last).dy,
+        greaterThan(tester.getTopLeft(decks.first).dy),
+      );
+      await switchView(tester, 'Everything');
+      expect(find.text('Saved locally'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('home-notes-quick-entry')),
+        findsOneWidget,
+      );
+      await switchView(tester, 'Serendipity');
+      expect(decks, findsOneWidget);
+      expect(find.text('Space 0'), findsOneWidget);
+      await switchView(tester, 'Shuffle');
+      expect(find.text('Space 0'), findsNothing);
+      expect(decks, findsOneWidget);
+      expect(tester.getCenter(decks).dx, closeTo(600, 1));
+      expect(find.text('Old campaign'), findsNothing);
+      await switchView(tester, 'Spaces');
+      expect(decks, findsNWidgets(6));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('Create a new space stores the project and opens its canvas', (
+    tester,
+  ) async {
+    final store = DurableProjectStore(
+      database: ProjectDurableDatabase(NativeDatabase.memory()),
+    );
+    addTearDown(store.close);
+    final router = GoRouter(
+      initialLocation: '/library',
+      routes: [
+        GoRoute(path: '/library', builder: (_, _) => const HomeScreen()),
+        GoRoute(
+          path: '/project/:id',
+          builder: (_, state) =>
+              Scaffold(body: Text(state.pathParameters['id']!)),
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [durableProjectStoreProvider.overrideWithValue(store)],
+        child: MaterialApp.router(
+          theme: AppTheme.lightTheme,
+          routerConfig: router,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('CREATE A NEW SPACE'));
+    await tester.pumpAndSettle();
+    final projects = await LocalStorageService().getProjects();
+    expect(projects, hasLength(1));
+    expect(find.text(projects.single.id), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'Capture Inbox opens from Spaces and returns to the input after scrolling Everything',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1100, 660);
+      addTearDown(tester.view.reset);
+      await pumpHome(tester, [
+        for (var i = 0; i < 15; i++) project('p$i', 'Project $i'),
+      ]);
+      final inbox = find.byTooltip('Capture Inbox');
+      final input = find.byKey(const ValueKey('capture-inbox-input'));
+      await tester.tap(inbox);
+      await tester.pumpAndSettle();
+      expect(input.hitTestable(), findsOneWidget);
+      await tester.enterText(input, 'Unsent capture');
+      // Opening the inbox scrolls the library, which can push the view tabs
+      // above the viewport; bring the tab back into view before tapping it.
+      await tester.ensureVisible(find.text('Spaces'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Spaces'));
+      await tester.pumpAndSettle();
+      // The panel is preserved (maintainState -> Offstage) across tabs so
+      // unsent text survives; while Spaces is active it is offstage, so the
+      // default (skipOffstage) finder must not see the input at all.
+      expect(find.byKey(const ValueKey('capture-inbox-input')), findsNothing);
+      await tester.tap(find.text('Everything'));
+      await tester.pumpAndSettle();
+      expect(find.text('Unsent capture'), findsOneWidget);
+      await tester.tap(find.byTooltip('Collapse Capture Inbox'));
+      await tester.pumpAndSettle();
+      await tester.dragFrom(const Offset(550, 540), const Offset(0, -750));
+      await tester.pumpAndSettle();
+      expect(
+        find.byTooltip('Expand Capture Inbox').hitTestable(),
+        findsNothing,
+      );
+      await tester.tap(inbox);
+      await tester.pumpAndSettle();
+      expect(input.hitTestable(), findsOneWidget);
+      expect(find.text('Unsent capture'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
   );
 
   testWidgets('legacy default project titles use their creation timestamp', (
@@ -293,6 +436,7 @@ void main() {
       project('archived', 'Old campaign', status: ProjectStatus.archived),
     ]);
 
+    await switchView(tester, 'Everything');
     expect(find.byKey(const ValueKey('project-status-tabs')), findsOneWidget);
     expect(find.text('Active'), findsOneWidget);
     expect(find.text('Archived'), findsOneWidget);
@@ -550,7 +694,8 @@ void main() {
       project('permanent', 'Old document', status: ProjectStatus.trashed),
     ]);
 
-    await tester.tap(find.text('Trash'));
+    await switchView(tester, 'Active (0)');
+    await tester.tap(find.text('Trash (1)'));
     await tester.pumpAndSettle();
     final actions = find.byTooltip('Project actions');
     await tester.ensureVisible(actions);
@@ -577,6 +722,8 @@ void main() {
       project('board', 'Moodboard'),
     ]);
 
+    await tester.tap(find.byKey(const ValueKey('home-search-toggle')));
+    await tester.pumpAndSettle();
     await tester.enterText(
       find.byKey(const ValueKey('project-search-field')),
       'campaign',
@@ -603,7 +750,7 @@ void main() {
 
       await pumpHome(tester, []);
 
-      final templateAction = find.text('TEMPLATE');
+      final templateAction = find.byTooltip('TEMPLATE');
       expect(templateAction, findsOneWidget);
       await tester.tap(templateAction);
       await tester.pumpAndSettle();
@@ -632,7 +779,7 @@ void main() {
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
       expect(find.text('STARTER PROJECT WIZARD'), findsNothing);
-      expect(find.text('TEMPLATE'), findsOneWidget);
+      expect(find.byTooltip('TEMPLATE'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
       await tester.tap(templateAction);
@@ -640,7 +787,7 @@ void main() {
       expect(find.text('STARTER TEMPLATES'), findsOneWidget);
       await tester.tap(find.text('Cancel'));
       await tester.pumpAndSettle();
-      expect(find.text('TEMPLATE'), findsOneWidget);
+      expect(find.byTooltip('TEMPLATE'), findsOneWidget);
       expect(find.text('STARTER TEMPLATES'), findsNothing);
       expect(tester.takeException(), isNull);
     },
@@ -653,6 +800,7 @@ void main() {
       project('brief', 'Campaign brief'),
     ], locale: const Locale('id'));
 
+    await switchView(tester, 'Everything');
     expect(find.byKey(const ValueKey('project-search-field')), findsOneWidget);
     expect(find.text('Aktif'), findsOneWidget);
     expect(find.text('Arsip'), findsOneWidget);
@@ -824,6 +972,7 @@ void main() {
       tester.view.devicePixelRatio = 1;
       await pumpHome(tester, []);
 
+      await switchView(tester, 'Everything');
       final search = tester.getRect(
         find.byKey(const ValueKey('project-search-field')),
       );
@@ -861,6 +1010,7 @@ void main() {
       try {
         final fixture = project('grid-${viewport.width}', 'Grid fixture');
         await pumpHome(tester, [fixture], durableStore: store);
+        await switchView(tester, 'Everything');
         final card = find.byKey(ValueKey(fixture.id));
         await tester.ensureVisible(card);
         final rect = tester.getRect(card);
@@ -954,6 +1104,7 @@ void main() {
         await tester.pumpAndSettle();
 
         Future<void> verifyPill(String key, String expectedText) async {
+          await switchView(tester, 'Everything');
           await tester.tap(find.byKey(ValueKey(key)));
           await tester.pumpAndSettle();
           expect(find.text(expectedText), findsOneWidget);

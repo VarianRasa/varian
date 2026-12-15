@@ -20,6 +20,7 @@ import 'atelier_heading_settings.dart';
 import 'atelier_link_settings.dart';
 import 'canvas_node_context_menu.dart';
 import 'canvas_right_style_panel.dart';
+import 'made_with_varian_badge.dart';
 import 'package:uuid/uuid.dart';
 import 'package:varian/app/responsive.dart';
 import 'package:varian/app/runtime_bootstrap.dart';
@@ -266,6 +267,7 @@ import 'package:varian/features/canvas/presentation/painters/stacki_style_painte
 import 'package:varian/features/canvas/domain/stacki_layout_engine.dart';
 import 'package:varian/domain/models/stacki_style.dart';
 import 'package:varian/features/canvas/presentation/widgets/layers_panel.dart';
+import 'package:varian/features/canvas/presentation/widgets/unified_left_studio_panel.dart';
 import 'package:varian/features/auth/presentation/auth_screen.dart';
 import 'package:varian/features/auth/state/auth_provider.dart';
 import 'package:varian/features/notes/data/local_notes_vault_repository.dart';
@@ -485,7 +487,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     debugLabel: 'Canvas editor shortcuts',
   );
   final FocusNode _aiPromptFocusNode = FocusNode();
-  bool _showAiComposer = false;
+  bool get _showAiComposer => _panelController.leftTab == StudioPanelTab.ai;
+  StudioPanelTab _lastStudioTab = StudioPanelTab.layers;
   bool _showFacilitationBar = false;
   StreamSubscription<Map<String, dynamic>>? _facilitationEventsSub;
   FacilitationNotifier? _facilitationNotifier;
@@ -3168,56 +3171,22 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         .setWorkspaceButtonEnabled,
   );
 
-  bool _usesCompactEditorLayout(BuildContext context) =>
-      MediaQuery.sizeOf(context).width < AppBreakpoints.expanded;
-
-  bool _aiPanelWouldCollapseVisiblePanels(BuildContext context) {
-    final preferences = ref.read(canvasPanelPreferencesProvider);
-    final visiblePanelWidth =
-        (_showLayers && preferences.showLayersButton ? 250.0 : 0.0) +
-        (_showWorkspace &&
-                preferences.showWorkspaceButton &&
-                widget.services.showProjectHeader
-            ? 280.0
-            : 0.0);
-    return MediaQuery.sizeOf(context).width < visiblePanelWidth + 340 + 420;
-  }
-
-  void _toggleLayersPanel(BuildContext context, {required bool isVisible}) {
-    if (!_usesCompactEditorLayout(context)) {
-      _panelController.toggleLayers();
+  void _selectStudioTab(StudioPanelTab tab) {
+    if (tab == StudioPanelTab.ai) {
+      _focusAiComposer();
       return;
     }
-    final next = !isVisible;
-    if (next) {
-      _closeAiComposerForCompactPanelSwitch();
-      _panelController.setWorkspace(false);
-    }
-    _panelController.setLayers(next);
-  }
-
-  void _openWorkspacePanel(BuildContext context) {
-    if (_usesCompactEditorLayout(context)) {
-      _closeAiComposerForCompactPanelSwitch();
-    }
-    _panelController.setWorkspace(true);
-    if (_usesCompactEditorLayout(context)) {
-      _panelController.setLayers(false);
+    if (_showAiComposer) _aiPromptFocusNode.unfocus();
+    if (MediaQuery.sizeOf(context).width < AppBreakpoints.expanded) {
       _panelController.setInspector(false);
     }
+    _panelController.selectLeftTab(tab);
   }
 
-  void _closeWorkspacePanel(BuildContext context) {
-    _panelController.setWorkspace(false);
-    if (_usesCompactEditorLayout(context)) {
-      _panelController.setLayers(true);
-    }
-  }
-
-  void _closeAiComposerForCompactPanelSwitch() {
-    if (!_showAiComposer) return;
-    _aiPromptFocusNode.unfocus();
-    setState(() => _showAiComposer = false);
+  void _collapseStudioPanel() {
+    if (_showAiComposer) _aiPromptFocusNode.unfocus();
+    _lastStudioTab = _panelController.leftTab ?? _lastStudioTab;
+    _panelController.selectLeftTab(null);
   }
 
   Future<void> _createCanvasFromWorkspace(BuildContext context) async {
@@ -3536,20 +3505,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          SizedBox(
-            height: 48,
-            child: Padding(
+          if (signedIn || _showEmbeddedWorkspaceAuth)
+            Padding(
               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
               child: Row(
+                mainAxisAlignment: MainAxisAlignment.end,
                 children: [
-                  Expanded(
-                    child: Text(
-                      'Workspace',
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                  ),
                   if (_showEmbeddedWorkspaceAuth && !signedIn)
                     UiIconButton(
                       key: const ValueKey('workspace-auth-back'),
@@ -3569,17 +3530,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       icon: LucideIcons.logOut,
                       iconSize: 18,
                     ),
-                  UiIconButton(
-                    key: const ValueKey('workspace-panel-close'),
-                    tooltip: 'Hide Workspace',
-                    onPressed: () => _closeWorkspacePanel(context),
-                    icon: LucideIcons.x,
-                    iconSize: 18,
-                  ),
                 ],
               ),
             ),
-          ),
           Divider(height: 1, color: tokens.panelBorder),
           if (!signedIn && (!notesLocalOnly || _showEmbeddedWorkspaceAuth))
             Expanded(
@@ -3597,7 +3550,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   if (_showEmbeddedWorkspaceAuth) {
                     setState(() => _showEmbeddedWorkspaceAuth = false);
                   } else {
-                    _closeWorkspacePanel(context);
+                    _collapseStudioPanel();
                   }
                 },
               ),
@@ -5693,38 +5646,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       if (_activeDockedEditor != null) {
         _closeDockedEditorPanel();
       }
-      if (_usesCompactEditorLayout(context) ||
-          _aiPanelWouldCollapseVisiblePanels(context)) {
-        _panelController.setLayers(false);
+      if (MediaQuery.sizeOf(context).width < AppBreakpoints.expanded) {
         _panelController.setInspector(false);
-        _panelController.setWorkspace(false);
       }
-      setState(() => _showAiComposer = true);
+      _panelController.selectLeftTab(StudioPanelTab.ai);
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _showAiComposer) _aiPromptFocusNode.requestFocus();
       });
       return;
     }
     _aiPromptFocusNode.requestFocus();
-  }
-
-  void _toggleAiComposer() {
-    // Closing is always allowed (security review, Batch 5 round 2):
-    // an open composer must remain dismissible even after inspect
-    // activates, so the close branch runs BEFORE the gate.
-    if (_showAiComposer) {
-      _aiPromptFocusNode.unfocus();
-      setState(() => _showAiComposer = false);
-      return;
-    }
-    // Same inspect gate as [_focusAiComposer] (security review,
-    // Batch 5 follow-up) so the toolbar toggle cannot bypass it.
-    if (_collaborationReadOnly ||
-        _stackiInspectBlocksMutation ||
-        !widget.services.enableAiStudio) {
-      return;
-    }
-    _focusAiComposer();
   }
 
   /// Builds the Stacki style panel widget (batch 9 completion):
@@ -5838,18 +5769,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _closeCompactPanels() {
-    _panelController.setLayers(false);
+    _collapseStudioPanel();
     _panelController.setInspector(false);
-    _panelController.setWorkspace(false);
     // Narrow-screen Stacki sheet (batch 9 completion): scrim tap /
     // close-all also closes the sheet and its shared open flag.
     final sheetOpen = ref.read(stackiPanelSheetOpenProvider);
     if (sheetOpen) {
       ref.read(stackiPanelSheetOpenProvider.notifier).state = false;
-    }
-    if (_showAiComposer) {
-      _aiPromptFocusNode.unfocus();
-      setState(() => _showAiComposer = false);
     }
   }
 
@@ -9998,20 +9924,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final tokens = context.appTokens;
     final designTokens = ref.watch(designTokenSetProvider);
     final focusMode = _navigationState.focusMode;
-    final showAiPromptPanelToggle =
-        widget.services.showProjectHeader &&
-        !focusMode &&
-        widget.services.enableAiStudio &&
-        !_collaborationReadOnly &&
-        // Security review (Batch 5 round 2): inspect hides the AI
-        // entry entirely (visibility parity with the gate).
-        !_stackiInspectBlocksMutation;
-    final showWorkspacePanelToggle =
-        widget.services.showProjectHeader &&
-        !focusMode &&
-        panelPreferences.showWorkspaceButton;
-    final headerLeadingActionCount =
-        (showAiPromptPanelToggle ? 1 : 0) + (showWorkspacePanelToggle ? 1 : 0);
+    final showHomeButton = widget.services.showProjectHeader && !focusMode;
     final compactHeader = AppResponsive.isNarrow(context);
     final expandedHeader =
         MediaQuery.sizeOf(context).width >= AppBreakpoints.expanded;
@@ -10033,12 +9946,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       ),
     );
     final compactActionKeys = <Key>{
-      if (headerWidth >= AppBreakpoints.compactPanelActions) ...[
-        if (showAiPromptPanelToggle)
-          const ValueKey('canvas-panel-toggle-ai-prompt'),
-        if (showWorkspacePanelToggle)
-          const ValueKey('canvas-panel-toggle-workspace'),
-      ],
+      if (showHomeButton) const ValueKey('canvas-home-spaces-button'),
       const ValueKey('canvas-search'),
       if (!_collaborationReadOnly &&
           headerWidth >= AppBreakpoints.compactStatusTabs) ...[
@@ -10083,12 +9991,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               : null,
           compactActionKeys: compactActionKeys,
           leadingPadding: EdgeInsets.zero,
-          leadingWidth:
-              headerWidth >= AppBreakpoints.compactPanelActions &&
-                  headerLeadingActionCount > 0
-              ? (headerLeadingActionCount * AppControlSize.minimumHitTarget) +
-                    ((headerLeadingActionCount - 1) * AppSpacing.xxs)
-              : null,
           leading: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -10099,52 +10001,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   !focusMode &&
                   MediaQuery.sizeOf(context).width < 720)
                 _stackiPanelSheetToggle(),
-              if (showAiPromptPanelToggle)
+              if (showHomeButton)
                 UiIconButton(
-                  key: const ValueKey('canvas-panel-toggle-ai-prompt'),
-                  icon: LucideIcons.messageCircle,
-                  iconWidget: SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: Stack(
-                      children: [
-                        const Center(
-                          child: Icon(LucideIcons.messageCircle, size: 16),
-                        ),
-                        const Positioned(
-                          top: 0,
-                          right: 0,
-                          child: ExcludeSemantics(
-                            child: Icon(LucideIcons.sparkles, size: 8),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  tooltip: _showAiComposer
-                      ? 'Hide AI prompt'
-                      : 'Show AI prompt',
-                  selected: _showAiComposer,
-                  onPressed: _toggleAiComposer,
-                ),
-              if (showAiPromptPanelToggle && showWorkspacePanelToggle)
-                const SizedBox(width: AppSpacing.xxs),
-              if (showWorkspacePanelToggle)
-                UiIconButton(
-                  key: const ValueKey('canvas-panel-toggle-workspace'),
-                  icon: LucideIcons.folderOpen,
-                  iconWidget: SidebarPanelToggleIcon(
-                    side: SidebarPanelSide.left,
-                    expanded: _showWorkspace,
-                    cue: LucideIcons.grip,
-                  ),
-                  tooltip: _showWorkspace
-                      ? 'Hide Workspace panel'
-                      : 'Show Workspace panel',
-                  selected: _showWorkspace,
-                  onPressed: () => _showWorkspace
-                      ? _closeWorkspacePanel(context)
-                      : _openWorkspacePanel(context),
+                  key: const ValueKey('canvas-home-spaces-button'),
+                  icon: LucideIcons.house,
+                  tooltip: 'Home / Spaces',
+                  onPressed: () => context.go('/library'),
                 ),
             ],
           ),
@@ -10820,17 +10682,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   : nodes
                         .where((node) => node.id == selectedIds.first)
                         .firstOrNull;
-              final layersVisible =
-                  !focusMode &&
-                  _showLayers &&
-                  panelPreferences.showLayersButton;
-              final workspaceVisible =
-                  !focusMode &&
-                  _showWorkspace &&
-                  panelPreferences.showWorkspaceButton &&
-                  widget.services.showProjectHeader;
-              final isNarrowViewport =
-                  editorConstraints.maxWidth < AppBreakpoints.compact;
               final canUseAiComposer =
                   widget.services.enableAiStudio &&
                   !_collaborationReadOnly &&
@@ -10840,38 +10691,40 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   !_stackiInspectBlocksMutation;
               if (!canUseAiComposer && _showAiComposer) {
                 WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (mounted) setState(() => _showAiComposer = false);
+                  if (mounted && _showAiComposer) _collapseStudioPanel();
                 });
               }
-              final aiPanelVisible =
-                  !focusMode && canUseAiComposer && _showAiComposer;
-              const aiPanelWidth = 340.0;
-              final workspaceInCompactDialog =
-                  workspaceVisible && isNarrowViewport;
-              final workspaceInRail =
-                  workspaceVisible && !workspaceInCompactDialog;
-              final panelColumnsWidth =
-                  (layersVisible ? 250.0 : 0) +
-                  (workspaceInRail ? 280.0 : 0) +
-                  (aiPanelVisible && !isNarrowViewport ? aiPanelWidth : 0);
+              final tabs = [
+                if (panelPreferences.showLayersButton) StudioPanelTab.layers,
+                if (widget.services.showProjectHeader &&
+                    panelPreferences.showWorkspaceButton)
+                  StudioPanelTab.workspace,
+                if (canUseAiComposer) StudioPanelTab.ai,
+              ];
+              final selectedTab =
+                  !focusMode && tabs.contains(_panelController.leftTab)
+                  ? _panelController.leftTab
+                  : null;
+              final studioVisible = selectedTab != null && !stackiSheetOpen;
+              final studioWidth = widget.services.showProjectHeader
+                  ? 340.0
+                  : 250.0;
+              const navigatorWidth = 260.0;
+              const devRailWidth = 280.0;
+              const stackiRailWidth = 322.0;
+              final otherRailWidth =
+                  (stackiNavigatorVisible ? navigatorWidth : 0.0) +
+                  (showDevRightRail ? devRailWidth : 0.0) +
+                  (showStackiRightRail ? stackiRailWidth : 0.0);
+              final useStudioSheet =
+                  editorConstraints.maxWidth <
+                  studioWidth + otherRailWidth + 420;
               final compactPanels =
-                  editorConstraints.maxWidth < panelColumnsWidth + 420 &&
-                  (layersVisible ||
-                      workspaceVisible ||
-                      aiPanelVisible ||
-                      stackiNavigatorVisible ||
-                      stackiSheetOpen);
+                  stackiSheetOpen || (studioVisible && useStudioSheet);
               final aiInCompactPanel =
-                  aiPanelVisible && (isNarrowViewport || compactPanels);
-              final aiInLeftRail = aiPanelVisible && !aiInCompactPanel;
-              final narrowStack =
-                  widget.services.stackPanelsOnCompact &&
-                  editorConstraints.maxWidth < AppBreakpoints.compact;
-              final layersPanelHasHeader =
-                  _showLayers &&
-                  layersVisible &&
-                  !aiInCompactPanel &&
-                  !workspaceInCompactDialog;
+                  compactPanels &&
+                  studioVisible &&
+                  selectedTab == StudioPanelTab.ai;
               final panelInset =
                   editorConstraints.maxWidth < AppBreakpoints.compact
                   ? AppSpacing.sm
@@ -10904,32 +10757,34 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                             AppSpacing.md +
                             AppSpacing.sm
                       : 0.0);
-              final showLayersPanelToggle =
-                  widget.services.showProjectHeader &&
-                  !focusMode &&
-                  panelPreferences.showLayersButton;
               final leftPanelContentTopInset = panelHeaderInset;
-              final layersPanelToggle = showLayersPanelToggle
-                  ? UiIconButton(
-                      key: const ValueKey('canvas-panel-toggle-layers'),
-                      icon: LucideIcons.layers,
-                      iconWidget: SidebarPanelToggleIcon(
-                        side: SidebarPanelSide.left,
-                        expanded: _showLayers,
-                      ),
-                      tooltip: layersPanelHasHeader
-                          ? 'Hide Layers panel'
-                          : 'Show Layers panel',
-                      selected: layersPanelHasHeader,
-                      onPressed: () => _toggleLayersPanel(
-                        context,
-                        isVisible: layersPanelHasHeader,
-                      ),
-                    )
-                  : null;
-              final narrowPanelWidth = narrowStack
-                  ? math.max(0.0, editorConstraints.maxWidth)
-                  : 250.0;
+              final studioToggle = UiIconButton(
+                key: const ValueKey('canvas-panel-toggle-layers'),
+                icon: LucideIcons.layers,
+                iconWidget: SidebarPanelToggleIcon(
+                  side: SidebarPanelSide.left,
+                  expanded: studioVisible,
+                ),
+                tooltip: studioVisible
+                    ? 'Hide studio panel'
+                    : 'Show studio panel',
+                selected: studioVisible,
+                onPressed: studioVisible
+                    ? _collapseStudioPanel
+                    : () {
+                        if (stackiSheetOpen) {
+                          ref
+                                  .read(stackiPanelSheetOpenProvider.notifier)
+                                  .state =
+                              false;
+                        }
+                        _selectStudioTab(
+                          tabs.contains(_lastStudioTab)
+                              ? _lastStudioTab
+                              : tabs.first,
+                        );
+                      },
+              );
               final compactPanelWidth = math.min(
                 420.0,
                 math.max(0.0, editorConstraints.maxWidth - panelInset * 2),
@@ -11211,45 +11066,51 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   onAtelierOpenFullLibrary: _openAssetLibrary,
                 ),
               );
-              final Widget? compactPanelContent = aiInCompactPanel
-                  ? AIPanel(
-                      compact: true,
-                      projectId: widget.projectId,
-                      onNodeCreated: _focusCreatedAiNode,
-                      // Security review (Batch 5 round 2): live
-                      // inspect check at submit time, not just the
-                      // visibility gate.
-                      // Batch 12 round 5: combined predicate so the
-                      // declared-role veto + verified membership apply
-                      // to AI-driven mutations identically.
-                      canEditCanvas: () =>
-                          mounted &&
-                          _canMutateCanvas &&
-                          !_stackiInspectBlocksMutation,
-                      promptFocusNode: _aiPromptFocusNode,
-                      onClose: _toggleAiComposer,
-                    )
-                  : stackiSheetMode
+              Widget buildStudioPanel({required bool compact}) {
+                final width = compact ? compactPanelWidth : studioWidth;
+                final child = switch (selectedTab) {
+                  StudioPanelTab.ai => AIPanel(
+                    compact: compact,
+                    projectId: widget.projectId,
+                    onNodeCreated: _focusCreatedAiNode,
+                    // Recheck authorization and inspect at submit time.
+                    canEditCanvas: () =>
+                        mounted &&
+                        _canMutateCanvas &&
+                        !_stackiInspectBlocksMutation,
+                    borderOnRight: !compact,
+                    promptFocusNode: _aiPromptFocusNode,
+                  ),
+                  StudioPanelTab.workspace => Builder(
+                    builder: (panelContext) =>
+                        _buildWorkspacePanel(panelContext, width: width),
+                  ),
+                  StudioPanelTab.layers => LayersPanel(
+                    readOnly: _collaborationReadOnly,
+                    projectId: widget.projectId,
+                    width: width,
+                  ),
+                  null => const SizedBox.shrink(),
+                };
+                if (!widget.services.showProjectHeader || selectedTab == null) {
+                  return child;
+                }
+                return UnifiedLeftStudioPanel(
+                  tabs: tabs,
+                  selected: selectedTab,
+                  onSelected: _selectStudioTab,
+                  toggle: studioToggle,
+                  child: child,
+                );
+              }
+
+              final Widget? compactPanelContent = stackiSheetOpen
                   ? _buildStackiPanelSheetHost(
                       open: stackiSheetOpen,
                       child: _buildStackiStylePanel(stackiSelectedNode),
                     )
-                  : workspaceInCompactDialog
-                  ? Builder(
-                      builder: (panelContext) => _buildWorkspacePanel(
-                        panelContext,
-                        width: compactPanelWidth,
-                      ),
-                    )
-                  : layersVisible
-                  ? LayersPanel(
-                      readOnly: _collaborationReadOnly,
-                      projectId: widget.projectId,
-                      width: compactPanelWidth,
-                      headerAction: layersPanelHasHeader
-                          ? layersPanelToggle
-                          : null,
-                    )
+                  : compactPanels && studioVisible
+                  ? buildStudioPanel(compact: true)
                   : null;
               final Widget? compactPanel = compactPanelContent == null
                   ? null
@@ -11258,57 +11119,21 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       child: compactPanelContent,
                     );
               final compactPanelIsVisible =
-                  (compactPanels || aiInCompactPanel || stackiSheetOpen) &&
-                  compactPanel != null &&
-                  _activeDockedEditor == null;
-              final Key? compactPanelTransitionKey = compactPanelContent == null
-                  ? null
-                  : ValueKey<Type>(compactPanelContent.runtimeType);
-              final leftPanelRailWidth = compactPanels
-                  ? 0.0
-                  : (aiInLeftRail ? aiPanelWidth : 0.0) +
-                        (workspaceInRail ? 280.0 : 0.0) +
-                        (layersVisible
-                            ? (narrowStack ? narrowPanelWidth : 250.0)
-                            : 0.0);
-              final leftPanelToggleCount =
-                  layersPanelToggle != null && !layersPanelHasHeader ? 1 : 0;
-              final leftPanelToggleWidth = leftPanelToggleCount == 0
-                  ? 0.0
-                  : leftPanelToggleCount * AppControlSize.minimumHitTarget;
-              final defaultLeftPanelToggleLeft = leftPanelRailWidth > 0
-                  ? math
-                        .max(
-                          panelInset,
-                          leftPanelRailWidth -
-                              leftPanelToggleWidth -
-                              panelInset,
-                        )
-                        .toDouble()
-                  : panelInset;
-              final layerToggleAfterLeftRail =
-                  (aiInLeftRail || workspaceInRail) &&
-                  !compactPanels &&
-                  layersPanelToggle != null &&
-                  !layersPanelHasHeader &&
-                  leftPanelToggleCount == 1;
-              final leftPanelToggleLeft = layerToggleAfterLeftRail
-                  ? leftPanelRailWidth + panelInset
-                  : defaultLeftPanelToggleLeft;
-              final leftPanelToggleButtons = <Widget>[
-                if (layersPanelToggle != null && !layersPanelHasHeader)
-                  layersPanelToggle,
-              ];
-              final canvasNoticeLeftInset = math
-                  .max(
-                    leftPanelRailWidth + panelInset,
-                    leftPanelToggleButtons.isNotEmpty
-                        ? leftPanelToggleLeft +
-                              leftPanelToggleWidth +
-                              AppSpacing.sm
-                        : 0.0,
-                  )
-                  .toDouble();
+                  compactPanel != null && _activeDockedEditor == null;
+              final compactPanelTransitionKey = ValueKey<Type?>(
+                compactPanelContent?.runtimeType,
+              );
+              final leftPanelRailWidth = studioVisible && !compactPanels
+                  ? studioWidth
+                  : 0.0;
+              final showFloatingToggle =
+                  !studioVisible &&
+                  tabs.isNotEmpty &&
+                  widget.services.showProjectHeader &&
+                  !focusMode;
+              final canvasNoticeLeftInset = showFloatingToggle
+                  ? panelInset + AppControlSize.minimumHitTarget + AppSpacing.sm
+                  : leftPanelRailWidth + panelInset;
               final canvasNoticeRightInset = panelInset.toDouble();
 
               return Stack(
@@ -11321,9 +11146,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                           child: Row(
                             children: [
                               _AnimatedEditorPanelRail(
-                                visible: aiInLeftRail,
+                                visible: studioVisible && !compactPanels,
                                 collapseImmediately: compactPanels,
-                                width: aiPanelWidth,
+                                width: studioWidth,
                                 alignment: AlignmentDirectional.centerStart,
                                 child: Padding(
                                   padding: EdgeInsets.only(
@@ -11331,42 +11156,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                   ),
                                   child: Theme(
                                     data: blueprintChromeTheme,
-                                    child: AIPanel(
-                                      projectId: widget.projectId,
-                                      onNodeCreated: _focusCreatedAiNode,
-                                      // Batch 12 round 6: combined
-                                      // predicate (this instance was
-                                      // missed by the round-5 pass due
-                                      // to deeper indentation).
-                                      canEditCanvas: () =>
-                                          mounted &&
-                                          _canMutateCanvas &&
-                                          !_stackiInspectBlocksMutation,
-                                      borderOnRight: true,
-                                      promptFocusNode: _aiPromptFocusNode,
-                                      onClose: _toggleAiComposer,
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              _AnimatedEditorPanelRail(
-                                visible: workspaceInRail && !compactPanels,
-                                collapseImmediately: compactPanels,
-                                width: 280,
-                                alignment: AlignmentDirectional.centerStart,
-                                child: Padding(
-                                  padding: EdgeInsets.only(
-                                    top: leftPanelContentTopInset,
-                                  ),
-                                  child: Theme(
-                                    data: blueprintChromeTheme,
-                                    child: Builder(
-                                      builder: (panelContext) =>
-                                          _buildWorkspacePanel(
-                                            panelContext,
-                                            width: 280,
-                                          ),
-                                    ),
+                                    child: buildStudioPanel(compact: false),
                                   ),
                                 ),
                               ),
@@ -11374,7 +11164,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                 visible:
                                     stackiNavigatorVisible && !compactPanels,
                                 collapseImmediately: compactPanels,
-                                width: 260,
+                                width: navigatorWidth,
                                 alignment: AlignmentDirectional.centerStart,
                                 child: Padding(
                                   padding: EdgeInsets.only(
@@ -11441,30 +11231,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                   ),
                                 ),
                               ),
-                              _AnimatedEditorPanelRail(
-                                visible: layersVisible && !compactPanels,
-                                collapseImmediately: compactPanels,
-                                width: narrowStack ? narrowPanelWidth : 250,
-                                alignment: AlignmentDirectional.centerStart,
-                                child: Padding(
-                                  padding: EdgeInsets.only(
-                                    top: leftPanelContentTopInset,
-                                  ),
-                                  child: Theme(
-                                    data: blueprintChromeTheme,
-                                    child: LayersPanel(
-                                      readOnly: _collaborationReadOnly,
-                                      projectId: widget.projectId,
-                                      width: narrowStack
-                                          ? narrowPanelWidth
-                                          : 250,
-                                      headerAction: layersPanelHasHeader
-                                          ? layersPanelToggle
-                                          : null,
-                                    ),
-                                  ),
-                                ),
-                              ),
                               Expanded(
                                 child: DragTarget<Object>(
                                   key: const ValueKey(
@@ -11521,6 +11287,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                               );
                                           final compactCanvas =
                                               canvasSize.width < 760;
+                                          final badgeBottom = _badgeBottomInset(
+                                            canvasSize.width,
+                                            canvasEdgeInsets,
+                                            safeBottomInset,
+                                          );
                                           final facilitationState = ref.watch(
                                             facilitationProvider(
                                               widget.projectId,
@@ -13605,6 +13376,23 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                     ),
                                                   ),
                                                 ),
+                                              if (_activeDockedEditor == null &&
+                                                  !focusMode &&
+                                                  canvasSize.width >=
+                                                      MadeWithVarianBadge
+                                                              .width +
+                                                          canvasEdgeInsets
+                                                              .horizontal &&
+                                                  canvasSize.height >=
+                                                      badgeBottom +
+                                                          MadeWithVarianBadge
+                                                              .height)
+                                                Positioned(
+                                                  right: canvasEdgeInsets.right,
+                                                  bottom: badgeBottom,
+                                                  child:
+                                                      const MadeWithVarianBadge(),
+                                                ),
                                               if (!_collaborationReadOnly &&
                                                   !(isAtelierMode &&
                                                       (atelierPanelOpen ||
@@ -13659,9 +13447,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                         ? compactMinimapHeight +
                                                               AppSpacing.sm
                                                         : 0.0;
-                                                    return baseBottom +
-                                                        dockClearance +
-                                                        narrowCrossClearance;
+                                                    return math.max(
+                                                      baseBottom +
+                                                          dockClearance +
+                                                          narrowCrossClearance,
+                                                      focusMode
+                                                          ? 0.0
+                                                          : badgeBottom +
+                                                                MadeWithVarianBadge
+                                                                    .height +
+                                                                AppSpacing.md,
+                                                    );
                                                   }(),
                                                   hiddenByRightRail:
                                                       showDevRightRail ||
@@ -13710,7 +13506,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                               _AnimatedEditorPanelRail(
                                 visible: showDevRightRail,
                                 collapseImmediately: compactPanels,
-                                width: 280,
+                                width: devRailWidth,
                                 alignment: AlignmentDirectional.centerEnd,
                                 child: Padding(
                                   padding: EdgeInsets.only(
@@ -13738,7 +13534,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                               _AnimatedEditorPanelRail(
                                 visible: showStackiRightRail,
                                 collapseImmediately: compactPanels,
-                                width: 322,
+                                width: stackiRailWidth,
                                 alignment: AlignmentDirectional.centerEnd,
                                 child: Padding(
                                   padding: EdgeInsets.only(
@@ -13878,6 +13674,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       child: IgnorePointer(
                         ignoring: !compactPanelIsVisible,
                         child: AnimatedSwitcher(
+                          // Drop the outgoing sheet immediately when moving
+                          // its focus nodes and controls back into the rail.
+                          key: ValueKey(useStudioSheet),
                           duration: AppMotion.durationFor(
                             context,
                             AppMotion.settle,
@@ -13916,21 +13715,21 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       ),
                     ),
                   ),
-                  if (leftPanelToggleButtons.isNotEmpty)
+                  if (showFloatingToggle)
                     AnimatedPositioned(
                       duration: AppMotion.durationFor(
                         context,
                         AppMotion.settle,
                       ),
                       curve: AppMotion.settleCurve,
-                      left: leftPanelToggleLeft,
+                      left: panelInset,
                       top: leftPanelContentTopInset,
                       child: Row(
                         key: const ValueKey(
                           'canvas-floating-panel-controls-left',
                         ),
                         mainAxisSize: MainAxisSize.min,
-                        children: leftPanelToggleButtons,
+                        children: [studioToggle],
                       ),
                     ),
                   RuntimeBootstrapNoticeOverlay(
@@ -15338,6 +15137,28 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     );
   }
 
+  double _badgeBottomInset(double width, EdgeInsets insets, double safeBottom) {
+    // Match the centered dock allowance used by the minimap and style panel.
+    final dockMargin = (width - 680.0) / 2;
+    final requiredMargin =
+        insets.right + MadeWithVarianBadge.width + AppSpacing.md;
+    final lift = !_collaborationReadOnly && dockMargin < requiredMargin
+        ? AppControlSize.minimumHitTarget + AppSpacing.md
+        : 0.0;
+    // The expanded compact minimap is 170 x 128 and also sits over the dock.
+    final aboveMap =
+        width - insets.horizontal <
+        170 + AppSpacing.md + MadeWithVarianBadge.width;
+    return insets.bottom +
+        safeBottom +
+        (aboveMap
+            ? AppControlSize.minimumHitTarget +
+                  AppSpacing.md +
+                  128 +
+                  AppSpacing.md
+            : lift);
+  }
+
   List<Widget> _buildRightStylePanelOverlay(
     Size canvasSize, {
     required double topInset,
@@ -15374,10 +15195,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
     final maxPanelBottom = math.min(
       bottomReserve,
-      math.max(0.0, canvasSize.height - topInset - 140.0),
+      math.max(
+        0.0,
+        canvasSize.height - topInset - AppControlSize.minimumHitTarget,
+      ),
     );
     final availableHeight = math.max(
-      140.0,
+      AppControlSize.minimumHitTarget,
       canvasSize.height - topInset - maxPanelBottom,
     );
 
