@@ -624,6 +624,14 @@ class _BoardImageState extends State<BoardImage> {
                         tooltip: _label(context, 'Copy HEX', 'Salin HEX'),
                         icon: const Icon(Icons.color_lens_outlined),
                       ),
+                      // Spec §5.4 pill order: edit / copy-HEX / download /
+                      // duplicate / delete.
+                      IconButton(
+                        color: context.appTokens.panel,
+                        onPressed: download,
+                        tooltip: _label(context, 'Download PNG', 'Unduh PNG'),
+                        icon: const Icon(Icons.arrow_downward),
+                      ),
                       if (widget.onDuplicate != null)
                         IconButton(
                           color: context.appTokens.panel,
@@ -631,12 +639,6 @@ class _BoardImageState extends State<BoardImage> {
                           tooltip: _label(context, 'Duplicate', 'Duplikat'),
                           icon: const Icon(Icons.copy_outlined),
                         ),
-                      IconButton(
-                        color: context.appTokens.panel,
-                        onPressed: download,
-                        tooltip: _label(context, 'Download PNG', 'Unduh PNG'),
-                        icon: const Icon(Icons.arrow_downward),
-                      ),
                       if (widget.onDelete != null)
                         IconButton(
                           color: context.appTokens.panel,

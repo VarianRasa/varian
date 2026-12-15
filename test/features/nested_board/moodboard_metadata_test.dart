@@ -448,6 +448,38 @@ void main() {
       expect(() => parseMoodboardImageMetadata(corrupted), returnsNormally);
     });
 
+    test('oversized PNG iCCP payload is rejected without decompression', () {
+      // A valid ICC profile compressed, then padded past the 2MB cap:
+      // the parser must refuse it (colorProfile null) rather than expand
+      // attacker-sized zlib on photo-detail open.
+      final icc = buildIccProfile('RGB IEC61966-2.1');
+      final compressed = ZLibEncoder().encodeBytes(icc);
+      final padded = Uint8List.fromList([
+        ...compressed,
+        ...List<int>.filled(2 * 1024 * 1024, 0),
+      ]);
+      final b = BytesBuilder();
+      b.add([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+      final ihdr = BytesBuilder();
+      _putU32BE(ihdr, 10);
+      _putU32BE(ihdr, 10);
+      ihdr.add([8, 2, 0, 0, 0]);
+      _pngChunk(b, 'IHDR', ihdr.toBytes());
+      _pngChunk(b, 'iCCP', [
+        ...ascii.encode('ICC'),
+        0,
+        0,
+        ...padded,
+      ]);
+      _pngChunk(b, 'IEND', const []);
+      final bytes = b.toBytes();
+      final meta = parseMoodboardImageMetadata(bytes);
+      expect(meta.colorProfile, isNull);
+      expect(() => parseMoodboardImageMetadata(bytes), returnsNormally);
+      expect(meta.pixelWidth, 10);
+      expect(meta.pixelHeight, 10);
+    });
+
     test('multi-chunk JPEG ICC_PROFILE is reassembled in sequence order', () {
       final bytes = buildJpegWithSplitIcc(
         iccDescription: 'Display P3',

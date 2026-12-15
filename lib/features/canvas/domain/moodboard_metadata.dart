@@ -381,6 +381,10 @@ MoodboardImageMetadata _parsePng(Uint8List bytes) {
   );
 }
 
+/// Upper bound on a PNG iCCP chunk's compressed profile bytes accepted
+/// for decompression (legit ICC profiles are far smaller).
+const int _maxIccCompressedBytes = 2 * 1024 * 1024;
+
 String? _pngIccDescription(_Reader r, int start, int length) {
   if (!r.inRange(start, length)) return null;
   // Profile name: Latin-1 up to the first NUL.
@@ -396,7 +400,12 @@ String? _pngIccDescription(_Reader r, int start, int length) {
   if (r.u8(compressionAt) != 0) return null; // only method 0 (deflate) defined
   final compressedStart = compressionAt + 1;
   final compressedLength = start + length - compressedStart;
-  if (compressedLength <= 0) return null;
+  // Decompression-bomb guard: legit ICC profiles compress to far less
+  // than this; a few MB of collaborator-supplied zlib can otherwise
+  // expand to gigabytes and OOM on photo-detail open.
+  if (compressedLength <= 0 || compressedLength > _maxIccCompressedBytes) {
+    return null;
+  }
   try {
     final profile = ZLibDecoder().decodeBytes(
       r.slice(compressedStart, compressedLength),
