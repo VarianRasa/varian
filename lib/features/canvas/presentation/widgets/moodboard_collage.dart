@@ -122,11 +122,11 @@ const _monthNames = [
 
 /// `CREATED ON <MONTH> <D>` from a `createdAtMillis` epoch value — fixed
 /// English month names, day without leading zero, no year (spec §5.3).
+/// `createdAtMillis` is stamped from local `DateTime.now()`, so the local
+/// calendar day is the honest display (a UTC conversion would shift the
+/// day for creations near local midnight).
 String moodboardCreatedOnLabel(int createdAtMillis) {
-  final date = DateTime.fromMillisecondsSinceEpoch(
-    createdAtMillis,
-    isUtc: true,
-  );
+  final date = DateTime.fromMillisecondsSinceEpoch(createdAtMillis);
   return 'CREATED ON ${_monthNames[date.month - 1]} ${date.day}';
 }
 

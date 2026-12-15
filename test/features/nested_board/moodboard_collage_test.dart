@@ -209,7 +209,7 @@ void main() {
       tester,
     ) async {
       final tapped = <CanvasNode>[];
-      final created = DateTime.utc(2026, 8, 17).millisecondsSinceEpoch;
+      final created = DateTime(2026, 8, 17).millisecondsSinceEpoch;
       await pumpCollage(
         tester,
         boardNode: collageBoard(createdAtMillis: created),
@@ -255,7 +255,7 @@ void main() {
           .read(documentNodesProvider.notifier)
           .addNode(
             collageBoard(
-              createdAtMillis: DateTime.utc(2026, 8, 17).millisecondsSinceEpoch,
+              createdAtMillis: DateTime(2026, 8, 17).millisecondsSinceEpoch,
             ).copyWith(
               payload: NestedBoardPayload(
                 isMoodboard: true,
