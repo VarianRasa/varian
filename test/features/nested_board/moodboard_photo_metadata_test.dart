@@ -151,19 +151,25 @@ Uint8List _padJpegToAtLeast(Uint8List bytes, int minLength) {
   return b.toBytes();
 }
 
-/// Polls [condition] every 50 ms of real time until it holds or [timeout]
-/// elapses. Returns whether the condition was met. Used to await the real
-/// isolate behind the metadata fetch without a fixed sleep: on a loaded CI
-/// machine the isolate lands whenever it lands, and we stop as soon as it
-/// does instead of guessing a sufficient fixed delay.
-Future<bool> _pollUntil(
-  bool Function() condition, {
+/// Polls for [rendered] text to appear in the tree, pumping a real frame
+/// every 50 ms of real time (bounded by [timeout]). Must be called inside
+/// `tester.runAsync`: the metadata fetch completes on a real isolate whose
+/// continuation the fake-async zone cannot settle by pumping alone.
+/// Observing the rendered row (fetch → isolate → cache put → setState →
+/// render) — rather than the loader having been invoked — is what makes
+/// the wait race-free on a loaded CI machine: we stop the moment the rows
+/// are actually on screen, and on timeout the caller's `expect` failure
+/// shows the rows never appeared.
+Future<bool> _pumpUntilText(
+  WidgetTester tester,
+  String rendered, {
   Duration timeout = const Duration(seconds: 30),
 }) async {
   final deadline = DateTime.now().add(timeout);
-  while (!condition()) {
+  while (find.text(rendered).evaluate().isEmpty) {
     if (DateTime.now().isAfter(deadline)) return false;
     await Future<void>.delayed(const Duration(milliseconds: 50));
+    await tester.pump();
   }
   return true;
 }
@@ -300,17 +306,20 @@ void main() {
         await tester.pumpAndSettle();
         expect(loaderCalls, 1);
         // Warm the isolate pool first (a cold spawn measurably delays the
-        // widget's own compute), then poll in real time until the widget's
-        // fetch closes over: once its isolate result lands in the session
-        // cache, a fresh state for this asset hits the cache synchronously
-        // and the loader counter stops growing. Polling on that observable
-        // (bounded, 30 s) replaces the old fixed 3 s sleep, so a slow CI
-        // machine waits as long as needed and a fast one does not linger.
-        final cacheLanded = await tester.runAsync(() async {
+        // widget's own compute), then pump in real time until the DATE row
+        // actually renders via the fetch's setState. Observing the rendered
+        // outcome (not the loader counter, which is already 1) proves the
+        // whole completion chain — fetch → isolate → cache put → setState
+        // → render — has landed, regardless of scheduling variance.
+        final rowsRendered = await tester.runAsync(() async {
           await compute(parseMoodboardImageMetadata, probe);
-          return _pollUntil(() => loaderCalls >= 1);
+          return _pumpUntilText(tester, '15 AUG 2025');
         });
-        expect(cacheLanded, isTrue, reason: 'fetch never ran');
+        expect(
+          rowsRendered,
+          isTrue,
+          reason: 'DATE row never rendered (fetch chain broken?)',
+        );
 
         // Second pump: a fresh state hits the session cache synchronously,
         // rendering the DATE/COLOR PROFILE rows (and MB SIZE from the
@@ -444,17 +453,16 @@ void main() {
           await tester.pumpAndSettle();
         }
 
-        // Photo A: pump; wait (poll, real time) for its isolate fetch to
-        // land; pump again to render the cached rows. The wait polls on
-        // the loader-call proxy: after the first fetch lands, a probe pump
-        // for the same asset hits the static cache and does not call the
-        // loader again.
+        // Photo A: pump; wait (pump, real time) until A's DATE row renders
+        // via the fetch's setState; pump again to confirm the cached rows
+        // render without refetching. Polling the rendered text — not the
+        // loader counter — proves the isolate result landed in the cache.
         await showAndSeed('source:iso-a', loaderA);
         final aReady = await tester.runAsync(() async {
           await compute(parseMoodboardImageMetadata, jpegA);
-          return _pollUntil(() => aLoaderCalls >= 1);
+          return _pumpUntilText(tester, 'Profile A');
         });
-        expect(aReady, isTrue, reason: "photo A's fetch never ran");
+        expect(aReady, isTrue, reason: "photo A's rows never rendered");
         await showAndSeed('source:iso-a', loaderA);
         expect(aLoaderCalls, 1, reason: "photo A refetched (cache miss)");
         expect(find.text('15 AUG 2025'), findsOneWidget);
@@ -466,9 +474,9 @@ void main() {
         await showAndSeed('source:iso-b', loaderB);
         final bReady = await tester.runAsync(() async {
           await compute(parseMoodboardImageMetadata, jpegB);
-          return _pollUntil(() => bLoaderCalls >= 1);
+          return _pumpUntilText(tester, 'Profile B');
         });
-        expect(bReady, isTrue, reason: "photo B's fetch never ran");
+        expect(bReady, isTrue, reason: "photo B's rows never rendered");
         await showAndSeed('source:iso-b', loaderB);
         expect(bLoaderCalls, 1, reason: "photo B refetched (cache miss)");
         expect(find.text('2 JAN 2024'), findsOneWidget);
