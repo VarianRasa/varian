@@ -367,6 +367,64 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('tray lays out shape-preview items without exception', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final cache = CanvasImageCache.scoped();
+    addTearDown(cache.dispose);
+    // A shape item exercises MoodboardThumbnail's preview branch, whose
+    // SizedBox.expand needs the tray's bounded width (AspectRatio).
+    final shape = CanvasNode(
+      id: 'shape-1',
+      type: NodeType.rectangle,
+      x: 0,
+      y: 0,
+      width: 140,
+      height: 90,
+      payload: ShapePayload(),
+    );
+    final text = CanvasNode(
+      id: 'text-1',
+      type: NodeType.text,
+      x: 160,
+      y: 0,
+      width: 180,
+      height: 120,
+      payload: TextPayload(text: 'A note'),
+    );
+    final board = NestedBoardPayload(
+      isMoodboard: true,
+      boardName: 'Client 001',
+      subNodes: [shape, text],
+    );
+    await tester.pumpWidget(
+      testApp(
+        MoodboardTray(
+          board: board,
+          items: [shape, text],
+          cache: cache,
+          scrollController: ScrollController(),
+          onItemTap: (_) {},
+          onBrowseAll: () {},
+          onClose: () {},
+          onAddContent: () {},
+          canAddContent: false,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(MoodboardTray), findsOneWidget);
+    expect(
+      find.byWidgetPredicate((w) => w is MoodboardThumbnail),
+      findsNWidgets(2),
+    );
+    expect(find.text('A note'), findsWidgets);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('empty board tray: Add content present when editable', (
     tester,
   ) async {

@@ -155,10 +155,18 @@ class MoodboardTray extends StatelessWidget {
                       borderRadius: BorderRadius.circular(AppRadius.control),
                       child: SizedBox(
                         height: 132,
-                        child: MoodboardThumbnail(
-                          item,
-                          cache,
-                          stripHeight: 132,
+                        // Width-constrain the strip item: the thumbnail's
+                        // preview branch expands (SizedBox.expand), which
+                        // is infinite inside a horizontal ListView without
+                        // a bounded ratio. Kept in sync with the 132
+                        // stripHeight sizing in MoodboardThumbnail.
+                        child: AspectRatio(
+                          aspectRatio: 200 / 265,
+                          child: MoodboardThumbnail(
+                            item,
+                            cache,
+                            stripHeight: 132,
+                          ),
                         ),
                       ),
                     ),
