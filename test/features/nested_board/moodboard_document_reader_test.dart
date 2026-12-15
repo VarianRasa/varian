@@ -86,6 +86,98 @@ void main() {
     },
   );
 
+  test(
+    'toggleDocumentBlock keeps image/video embeds in the saved delta intact',
+    () {
+      final embedOp = <String, dynamic>{
+        'insert': {'image': 'https://example.test/photo.png'},
+      };
+      final videoOp = <String, dynamic>{
+        'insert': {'video': 'https://example.test/clip.mp4'},
+      };
+      final savedDelta = jsonEncode([
+        embedOp,
+        {'insert': '\n'},
+        videoOp,
+        {'insert': '\n'},
+        {
+          'insert': 'Oak table\n',
+          'attributes': {'list': 'unchecked'},
+        },
+      ]);
+      // Blocks carry embeds only as [Image]/[Video] label spans; the saved
+      // delta is the faithful copy that must survive a checklist toggle.
+      final doc = DocumentPayload(
+        title: 'Things I need',
+        deltaJson: savedDelta,
+        blocks: [
+          const RichTextBlock(spans: [RichTextSpan(text: '[Image]')]),
+          const RichTextBlock(spans: [RichTextSpan(text: '[Video]')]),
+          RichTextBlock(
+            type: RichTextBlockType.bullet,
+            checked: false,
+            spans: const [RichTextSpan(text: 'Oak table')],
+          ),
+        ],
+      );
+      final toggled = toggleDocumentBlock(doc, 2);
+      expect(toggled.blocks[2].checked, isTrue);
+      expect(toggled.deltaJson, contains('"image":"https://example.test/photo.png"'));
+      expect(toggled.deltaJson, contains('"video":"https://example.test/clip.mp4"'));
+      expect(toggled.deltaJson, contains('"list":"checked"'));
+      expect(toggled.deltaJson, isNot(contains('"list":"unchecked"')));
+      final ops = jsonDecode(toggled.deltaJson!) as List<dynamic>;
+      expect(ops[0], embedOp, reason: 'image embed op must survive verbatim');
+      expect(ops[2], videoOp, reason: 'video embed op must survive verbatim');
+      final reparsed = QuillDocumentAdapter.fromQuillDocument(
+        title: toggled.title,
+        document: QuillDocumentAdapter.toQuillDocument(toggled),
+      );
+      expect(reparsed.blocks[2].checked, isTrue);
+      expect(reparsed.blocks[2].plainText, 'Oak table');
+    },
+  );
+
+  test('toggleDocumentBlock out-of-range index returns payload unchanged', () {
+    final doc = DocumentPayload(
+      title: 'Things I need',
+      blocks: [
+        RichTextBlock(
+          type: RichTextBlockType.bullet,
+          checked: false,
+          spans: const [RichTextSpan(text: 'Oak table')],
+        ),
+      ],
+    );
+    expect(toggleDocumentBlock(doc, -1), same(doc));
+    expect(toggleDocumentBlock(doc, 1), same(doc));
+    expect(toggleDocumentBlock(doc, 99), same(doc));
+  });
+
+  test('toggleDocumentBlock fails closed when the delta cannot be mapped', () {
+    // Delta has fewer blocks than blocks[]: rebuilding from blocks would
+    // destroy the embed, so the payload must come back untouched.
+    final savedDelta = jsonEncode([
+      {
+        'insert': {'image': 'https://example.test/photo.png'},
+      },
+      {'insert': '\n'},
+    ]);
+    final doc = DocumentPayload(
+      title: 'Things I need',
+      deltaJson: savedDelta,
+      blocks: [
+        const RichTextBlock(spans: [RichTextSpan(text: '[Image]')]),
+        RichTextBlock(
+          type: RichTextBlockType.bullet,
+          checked: false,
+          spans: const [RichTextSpan(text: 'Oak table')],
+        ),
+      ],
+    );
+    expect(toggleDocumentBlock(doc, 1), same(doc));
+  });
+
   CanvasNode documentChild() => CanvasNode(
     id: 'doc',
     type: NodeType.document,

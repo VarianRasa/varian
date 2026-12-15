@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import '../../../../app/theme.dart';
@@ -6,12 +8,21 @@ import '../../../../domain/models/node_payload.dart';
 import '../../../../domain/models/rich_text.dart';
 import '../../../document/utils/quill_document_adapter.dart';
 
-/// Flips `blocks[blockIndex].checked` and rebuilds `deltaJson` from the
-/// flipped blocks so the two representations never disagree.
+/// Flips `blocks[blockIndex].checked` and keeps `deltaJson` in sync so the
+/// two representations never disagree.
 ///
-/// Returns [p] unchanged when the block is not a checklist row
-/// (`checked == null`).
+/// When [DocumentPayload.deltaJson] holds a valid delta, the list
+/// attribute is patched in place (every other op — including image/video
+/// embeds, which the blocks expose only as `[Image]`/`[Video]` label
+/// spans — survives verbatim); if the target block cannot be located in
+/// the saved delta the payload is returned unchanged rather than rebuilt
+/// from blocks, which would silently destroy embeds. Only a payload with
+/// no valid delta rebuilds its delta from the flipped blocks.
+///
+/// Returns [p] unchanged when [blockIndex] is out of range or the block is
+/// not a checklist row (`checked == null`).
 DocumentPayload toggleDocumentBlock(DocumentPayload p, int blockIndex) {
+  if (blockIndex < 0 || blockIndex >= p.blocks.length) return p;
   final current = p.blocks[blockIndex].checked;
   if (current == null) return p;
   final blocks = [
@@ -21,9 +32,19 @@ DocumentPayload toggleDocumentBlock(DocumentPayload p, int blockIndex) {
       else
         p.blocks[i],
   ];
-  // `copyWith` preserves the saved deltaJson, and `toQuillDocument` prefers
-  // it over blocks — so rebuild from a delta-less copy of the flipped blocks
-  // (all other fields carried over explicitly) or the old delta would win.
+  final savedDelta = _patchedDeltaJson(p.deltaJson, blockIndex, !current);
+  if (savedDelta != null) {
+    return p.copyWith(blocks: blocks, deltaJson: savedDelta);
+  }
+  if (p.deltaJson != null) {
+    // A delta exists but could not be mapped to the checklist row: fail
+    // closed. Rebuilding it from blocks would destroy embed ops the blocks
+    // only carry as label spans.
+    return p;
+  }
+  // No saved delta to lose: rebuild it from a delta-less copy of the
+  // flipped blocks (all other fields carried over explicitly) — blocks
+  // are the only representation, so nothing is lost.
   final flipped = DocumentPayload(
     title: p.title,
     blocks: blocks,
@@ -46,6 +67,58 @@ DocumentPayload toggleDocumentBlock(DocumentPayload p, int blockIndex) {
     document: QuillDocumentAdapter.toQuillDocument(flipped),
   );
   return p.copyWith(blocks: blocks, deltaJson: rebuilt.deltaJson);
+}
+
+/// Returns [deltaJson] with the `list` attribute of the newline-terminated
+/// op ending block [blockIndex] set to `checked`/`unchecked` (matching
+/// [checked]), preserving every other op byte-for-byte at the op level
+/// (embeds included). Returns null when the delta is not a decodable op
+/// list, has fewer newline terminators than [blockIndex], or has no
+/// checklist attribute on that block's terminator.
+String? _patchedDeltaJson(String? deltaJson, int blockIndex, bool checked) {
+  if (deltaJson == null) return null;
+  final List<dynamic> ops;
+  try {
+    final decoded = jsonDecode(deltaJson);
+    if (decoded is! List) return null;
+    ops = decoded;
+  } on FormatException {
+    return null;
+  }
+  var terminators = -1;
+  for (var i = 0; i < ops.length; i++) {
+    final op = ops[i];
+    if (op is! Map) return null;
+    final insert = op['insert'];
+    if (insert is! String) continue; // embed op: never a block terminator
+    if (!insert.contains('\n')) continue;
+    terminators++;
+    if (terminators < blockIndex) continue;
+    if (terminators > blockIndex) return null;
+    // The op carrying the blockIndex-th newline terminator ends that
+    // block; a trailing '\n' (or a trailing segment after the newline
+    // inside one insert string) both map to the same block, matching
+    // `fromQuillDocument`'s finishBlock-per-newline split.
+    final attributes = op['attributes'];
+    if (attributes is! Map) return null;
+    final list = attributes['list'];
+    if (list != 'checked' && list != 'unchecked') return null;
+    final patched = [
+      for (var j = 0; j < ops.length; j++)
+        if (j == i)
+          <String, dynamic>{
+            ...Map<String, dynamic>.from(op),
+            'attributes': <String, dynamic>{
+              ...Map<String, dynamic>.from(attributes),
+              'list': checked ? 'checked' : 'unchecked',
+            },
+          }
+        else
+          ops[j],
+    ];
+    return jsonEncode(patched);
+  }
+  return null;
 }
 
 /// Read-only document/todo reader used inside the moodboard explorer.
