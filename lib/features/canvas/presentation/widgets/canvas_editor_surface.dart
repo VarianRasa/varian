@@ -2813,6 +2813,18 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (selectedIds.isEmpty) return null;
     final nodes = ref.read(documentNodesProvider);
     final zoom = ref.read(viewportProvider).zoom;
+    final edges = ref.read(documentEdgesProvider);
+    final nodeMap = {for (final n in nodes) n.id: n};
+    final controlHit = CanvasHitTester.hitTestConnectorControl(
+      edges,
+      nodeMap,
+      selectedIds,
+      worldPos,
+      zoom: zoom,
+    );
+    if (controlHit != null) {
+      return SystemMouseCursors.grab;
+    }
     final handleHit = CanvasHitTester.hitTestHandle(
       nodes,
       selectedIds,
@@ -2820,14 +2832,25 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       zoom,
       additionalHitTest: _hitTestTextPathLabel,
     );
-    if (handleHit == null) return null;
-    final targetNode = nodes
-        .where((candidate) => candidate.id == handleHit.$1)
-        .firstOrNull;
-    return CanvasHitTester.cursorForResizeHandle(
-      handleHit.$2,
-      rotationRadians: targetNode?.rotation ?? 0.0,
+    if (handleHit != null) {
+      final targetNode = nodes
+          .where((candidate) => candidate.id == handleHit.$1)
+          .firstOrNull;
+      return CanvasHitTester.cursorForResizeHandle(
+        handleHit.$2,
+        rotationRadians: targetNode?.rotation ?? 0.0,
+      );
+    }
+    final edgeHit = CanvasHitTester.hitTestEdge(
+      edges,
+      nodeMap,
+      worldPos,
+      tolerance: 10.0 / zoom,
     );
+    if (edgeHit != null && selectedIds.contains(edgeHit.id)) {
+      return SystemMouseCursors.move;
+    }
+    return null;
   }
 
   void _handleCanvasPointerSignal(PointerSignalEvent pointerSignal) {
@@ -27684,6 +27707,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                 .firstOrNull;
 
       if (hit != null) {
+        final effectiveSelection = selectedIds.contains(hit.id)
+            ? selectedIds
+            : <String>{hit.id};
         if (!selectedIds.contains(hit.id)) {
           ref.read(selectionProvider.notifier).select(hit.id);
         }
@@ -27702,24 +27728,68 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         ref
             .read(documentNodesProvider.notifier)
             .beginTransaction(name: 'Move selection');
+        final selectedEdgeIds = [
+          for (final edge in ref.read(documentEdgesProvider))
+            if (effectiveSelection.contains(edge.id)) edge.id,
+        ];
+        final movingNodeIds = {
+          for (final n in nodes)
+            if (effectiveSelection.contains(n.id) && !_isProtectedBodyRoot(n))
+              n.id,
+        };
+        ref
+            .read(documentNodesProvider.notifier)
+            .detachSelectedEdgesForMove(
+              edgeIds: selectedEdgeIds,
+              movingNodeIds: movingNodeIds,
+            );
         _dragOriginBounds = hit.bounds;
         _dragAccum = Offset.zero;
         return;
       }
 
-      // 3. Hit-test connector edges
+      // 3. Hit-test connector edges (allow whole-arrow dragging cleanly)
       final edges = ref.read(documentEdgesProvider);
       final nodeMap = {for (final n in nodes) n.id: n};
       final edgeHit = CanvasHitTester.hitTestEdge(
         edges,
         nodeMap,
         worldPos,
-        tolerance: 10.0 / zoom,
+        tolerance: 12.0 / zoom,
       );
 
       if (edgeHit != null) {
-        ref.read(selectionProvider.notifier).select(edgeHit.id);
-        _isDraggingNodes = false;
+        final effectiveSelection = selectedIds.contains(edgeHit.id)
+            ? selectedIds
+            : <String>{edgeHit.id};
+        if (!selectedIds.contains(edgeHit.id)) {
+          ref.read(selectionProvider.notifier).select(edgeHit.id);
+        }
+        if (_collaborationReadOnly) {
+          _isDraggingNodes = false;
+          return;
+        }
+        final selectedEdgeIds = [
+          for (final edge in edges)
+            if (effectiveSelection.contains(edge.id)) edge.id,
+        ];
+        final movingNodeIds = {
+          for (final n in nodes)
+            if (effectiveSelection.contains(n.id) && !_isProtectedBodyRoot(n))
+              n.id,
+        };
+        ref
+            .read(documentNodesProvider.notifier)
+            .beginTransaction(name: 'Move selection');
+        ref
+            .read(documentNodesProvider.notifier)
+            .detachSelectedEdgesForMove(
+              edgeIds: selectedEdgeIds,
+              movingNodeIds: movingNodeIds,
+            );
+        _isDraggingNodes = true;
+        _dragOriginBounds = null;
+        _dragAccum = Offset.zero;
       } else {
         ref.read(selectionProvider.notifier).clear();
         _isDraggingNodes = false;
@@ -28546,13 +28616,18 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         final zoom = ref.read(viewportProvider).zoom;
         final selectedIds = ref.read(selectionProvider).toList();
         final nodes = ref.read(documentNodesProvider);
+        final edges = ref.read(documentEdgesProvider);
         final movableIds = [
           for (final n in nodes)
             if (selectedIds.contains(n.id) && !_isProtectedBodyRoot(n)) n.id,
         ];
-        if (movableIds.isEmpty) return;
+        final movableEdgeIds = [
+          for (final e in edges)
+            if (selectedIds.contains(e.id)) e.id,
+        ];
+        if (movableIds.isEmpty && movableEdgeIds.isEmpty) return;
 
-        if (movableIds.length == 1) {
+        if (movableIds.length == 1 && movableEdgeIds.isEmpty) {
           final singleNode = nodes.firstWhere((n) => n.id == movableIds.first);
           final otherNodes = nodes.where((n) => n.id != singleNode.id).toList();
           final origin = _dragOriginBounds;
@@ -28626,17 +28701,20 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           _activeMeasurements = [];
           ref
               .read(documentNodesProvider.notifier)
-              .moveNodes(
-                movableIds,
-                details.delta.dx / zoom,
-                details.delta.dy / zoom,
+              .moveSelection(
+                nodeIds: movableIds,
+                edgeIds: movableEdgeIds,
+                dx: details.delta.dx / zoom,
+                dy: details.delta.dy / zoom,
               );
         }
-        final nextDropZone = AutoLayoutEngine.resolveDropZone(
-          dragWorldCenter: worldPos,
-          allNodes: ref.read(documentNodesProvider),
-          draggingNodeIds: movableIds.toSet(),
-        );
+        final nextDropZone = movableIds.isEmpty
+            ? null
+            : AutoLayoutEngine.resolveDropZone(
+                dragWorldCenter: worldPos,
+                allNodes: ref.read(documentNodesProvider),
+                draggingNodeIds: movableIds.toSet(),
+              );
         if (nextDropZone != _activeDropZone) {
           setState(() {
             _activeDropZone = nextDropZone;
@@ -28926,13 +29004,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
 
     if (_selectionMarquee != null) {
-      final hits = CanvasHitTester.hitTestMarquee(
-        ref.read(documentNodesProvider),
-        _selectionMarquee!,
-      );
-      ref
-          .read(selectionProvider.notifier)
-          .selectAll(hits.map((node) => node.id).toList());
+      final nodes = ref.read(documentNodesProvider);
+      final edges = ref.read(documentEdgesProvider);
+      final hits = CanvasHitTester.hitTestMarquee(nodes, _selectionMarquee!);
+      final edgeHits = CanvasHitTester.hitTestMarqueeEdges(edges, {
+        for (final node in nodes) node.id: node,
+      }, _selectionMarquee!);
+      ref.read(selectionProvider.notifier).selectAll([
+        ...hits.map((node) => node.id),
+        ...edgeHits.map((edge) => edge.id),
+      ]);
     }
 
     setState(() {

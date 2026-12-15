@@ -11,6 +11,7 @@ import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/selection_provider.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
 import 'package:varian/features/canvas/utils/connector_router.dart';
+import 'package:varian/features/canvas/utils/hit_tester.dart';
 
 import '../../test_app.dart';
 
@@ -482,6 +483,135 @@ void main() {
             Offset.lerp(const Offset(380, 300), textNode.bounds.center, 0.5),
           ),
         );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    test(
+      'CanvasHitTester.hitTestMarqueeEdges matches curved edges intersecting marquee',
+      () {
+        const curved = CanvasEdge(
+          id: 'curved-1',
+          sourcePoint: Offset(100, 100),
+          targetPoint: Offset(100, 340),
+          waypoints: [Offset(260, 160), Offset(140, 240)],
+          routing: ConnectorRouting.curved,
+        );
+        const distant = CanvasEdge(
+          id: 'distant-1',
+          sourcePoint: Offset(800, 800),
+          targetPoint: Offset(900, 900),
+          routing: ConnectorRouting.straight,
+        );
+        final hits = CanvasHitTester.hitTestMarqueeEdges(
+          const [curved, distant],
+          const {},
+          const Rect.fromLTWH(80, 80, 240, 280),
+        );
+        expect(hits.map((e) => e.id), ['curved-1']);
+
+        // Empty corner inside U/zig-zag curve's bounding box does not false-positive.
+        final miss = CanvasHitTester.hitTestMarqueeEdges(
+          const [curved],
+          const {},
+          const Rect.fromLTWH(102, 260, 12, 12),
+        );
+        expect(miss, isEmpty);
+      },
+    );
+
+    testWidgets(
+      'Marquee drag selects curved multi-point CanvasEdge and dragging shaft moves whole arrow',
+      (tester) async {
+        tester.view.physicalSize = const Size(1400, 1000);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        const zigZag = CanvasEdge(
+          id: 'zigzag-1',
+          sourcePoint: Offset(360, 220),
+          targetPoint: Offset(380, 440),
+          waypoints: [Offset(520, 260), Offset(360, 320), Offset(520, 380)],
+          routing: ConnectorRouting.curved,
+          endMarker: LineMarker.arrow,
+        );
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        container.read(documentEdgesProvider.notifier).setEdges([zigZag]);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: testApp(
+              const CanvasEditorSurface(
+                projectId: 'edge-marquee-and-move-test',
+                services: CanvasEditorServices.embedded,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        final pointerSurface = find.byKey(
+          const ValueKey('canvas-pointer-surface'),
+        );
+        final topLeft = tester.getTopLeft(pointerSurface);
+
+        // 1. Marquee drag surrounding the entire curved zig-zag arrow
+        final marqueeDrag = await tester.startGesture(
+          topLeft + const Offset(300, 180),
+        );
+        await tester.pump();
+        await marqueeDrag.moveBy(const Offset(40, 40));
+        await tester.pump();
+        await marqueeDrag.moveTo(topLeft + const Offset(580, 480));
+        await tester.pump();
+        await marqueeDrag.up();
+        await tester.pumpAndSettle();
+
+        expect(container.read(selectionProvider), contains('zigzag-1'));
+
+        // 2. Drag the selected arrow shaft directly (away from endpoint/waypoint handles)
+        final shaftPoint = ConnectorRouter.pointOnPath(
+          ConnectorRouter.clippedPathForEdge(zigZag, const {})!,
+          0.12,
+        )!;
+        final moveDrag = await tester.startGesture(topLeft + shaftPoint);
+        await tester.pump();
+        await moveDrag.moveBy(const Offset(24, 0));
+        await tester.pump();
+        await moveDrag.moveBy(const Offset(60, 40));
+        await tester.pump();
+        await moveDrag.moveBy(const Offset(10, 5));
+        await tester.pump();
+        await moveDrag.up();
+        await tester.pumpAndSettle();
+
+        final moved = container.read(documentEdgesProvider).single;
+        expect(moved.sourcePoint!.dx, greaterThan(zigZag.sourcePoint!.dx + 40));
+        expect(moved.sourcePoint!.dy, greaterThan(zigZag.sourcePoint!.dy + 20));
+        expect(moved.targetPoint!.dx, greaterThan(zigZag.targetPoint!.dx + 40));
+        expect(moved.targetPoint!.dy, greaterThan(zigZag.targetPoint!.dy + 20));
+        for (var i = 0; i < moved.waypoints.length; i++) {
+          expect(
+            moved.waypoints[i].dx - zigZag.waypoints[i].dx,
+            closeTo(moved.sourcePoint!.dx - zigZag.sourcePoint!.dx, 0.5),
+          );
+          expect(
+            moved.waypoints[i].dy - zigZag.waypoints[i].dy,
+            closeTo(moved.sourcePoint!.dy - zigZag.sourcePoint!.dy, 0.5),
+          );
+        }
+
+        // 3. Undo restores original coordinates cleanly in one step
+        container.read(documentNodesProvider.notifier).undo();
+        await tester.pump();
+        final restored = container.read(documentEdgesProvider).single;
+        expect(restored.sourcePoint, zigZag.sourcePoint);
+        expect(restored.targetPoint, zigZag.targetPoint);
+        expect(restored.waypoints, zigZag.waypoints);
         expect(tester.takeException(), isNull);
       },
     );

@@ -284,10 +284,16 @@ class ReassignParentCommand extends EditorCommand {
 
 class MoveNodeCommand extends EditorCommand {
   final List<String> nodeIds;
+  final List<String> edgeIds;
   final double dx;
   final double dy;
 
-  MoveNodeCommand({required this.nodeIds, required this.dx, required this.dy});
+  MoveNodeCommand({
+    required this.nodeIds,
+    this.edgeIds = const [],
+    required this.dx,
+    required this.dy,
+  });
 
   @override
   String get name => 'Move Node(s)';
@@ -320,6 +326,7 @@ class MoveNodeCommand extends EditorCommand {
         currentEdges,
         nodeIds.toSet(),
         Offset(dx, dy),
+        selectedEdgeIds: edgeIds.toSet(),
       );
 
   @override
@@ -328,25 +335,32 @@ class MoveNodeCommand extends EditorCommand {
         currentEdges,
         nodeIds.toSet(),
         Offset(-dx, -dy),
+        selectedEdgeIds: edgeIds.toSet(),
       );
 }
 
 List<CanvasEdge> _translateAttachedEdgePoints(
   List<CanvasEdge> edges,
   Set<String> movedNodeIds,
-  Offset delta,
-) {
+  Offset delta, {
+  Set<String> selectedEdgeIds = const {},
+}) {
   return edges
       .map((edge) {
+        final isEdgeSelected = selectedEdgeIds.contains(edge.id);
         final moveSource =
-            edge.sourceNodeId != null &&
-            movedNodeIds.contains(edge.sourceNodeId);
+            isEdgeSelected ||
+            (edge.sourceNodeId != null &&
+                movedNodeIds.contains(edge.sourceNodeId));
         final moveTarget =
-            edge.targetNodeId != null &&
-            movedNodeIds.contains(edge.targetNodeId);
+            isEdgeSelected ||
+            (edge.targetNodeId != null &&
+                movedNodeIds.contains(edge.targetNodeId));
         if (!moveSource && !moveTarget) return edge;
 
-        final moveRoute = moveSource && moveTarget && edge.waypoints.isNotEmpty;
+        final moveRoute =
+            edge.waypoints.isNotEmpty &&
+            (isEdgeSelected || (moveSource && moveTarget));
         return edge.copyWith(
           sourcePoint: moveSource && edge.sourcePoint != null
               ? edge.sourcePoint! + delta

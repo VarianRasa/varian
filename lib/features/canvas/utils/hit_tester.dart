@@ -280,6 +280,73 @@ class CanvasHitTester {
     }).toList();
   }
 
+  /// Returns all visible [CanvasEdge]s whose rendered curve/segments or label
+  /// intersect or lie inside [worldRect].
+  static List<CanvasEdge> hitTestMarqueeEdges(
+    List<CanvasEdge> edges,
+    Map<String, CanvasNode> nodeMap,
+    Rect worldRect,
+  ) {
+    final normalizedRect = Rect.fromLTRB(
+      min(worldRect.left, worldRect.right),
+      min(worldRect.top, worldRect.bottom),
+      max(worldRect.left, worldRect.right),
+      max(worldRect.top, worldRect.bottom),
+    );
+    final minExtent = min(normalizedRect.width, normalizedRect.height);
+    final sampleStep = minExtent > 0
+        ? min(6.0, max(1.0, minExtent * 0.5))
+        : 4.0;
+    final hits = <CanvasEdge>[];
+
+    for (final edge in edges) {
+      final source = edge.sourceNodeId == null
+          ? null
+          : nodeMap[edge.sourceNodeId];
+      final target = edge.targetNodeId == null
+          ? null
+          : nodeMap[edge.targetNodeId];
+      if (source != null && !source.visible) continue;
+      if (target != null && !target.visible) continue;
+
+      final labelBounds = ConnectorRouter.labelBoundsForEdge(edge, nodeMap);
+      if (labelBounds != null && labelBounds.overlaps(normalizedRect)) {
+        hits.add(edge);
+        continue;
+      }
+
+      final path = ConnectorRouter.clippedPathForEdge(edge, nodeMap);
+      if (path == null) continue;
+      if (!path.getBounds().inflate(1.0).overlaps(normalizedRect)) {
+        continue;
+      }
+
+      var matched = false;
+      for (final metric in path.computeMetrics()) {
+        final length = metric.length;
+        for (double d = 0; d <= length; d += sampleStep) {
+          final tangent = metric.getTangentForOffset(d);
+          if (tangent != null && normalizedRect.contains(tangent.position)) {
+            matched = true;
+            break;
+          }
+        }
+        if (!matched) {
+          final endTangent = metric.getTangentForOffset(length);
+          if (endTangent != null &&
+              normalizedRect.contains(endTangent.position)) {
+            matched = true;
+          }
+        }
+        if (matched) break;
+      }
+      if (matched) {
+        hits.add(edge);
+      }
+    }
+    return hits;
+  }
+
   static (String, ResizeHandle)? hitTestHandle(
     List<CanvasNode> nodes,
     Set<String> selectedIds,

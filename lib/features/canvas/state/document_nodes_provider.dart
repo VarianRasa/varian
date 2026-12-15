@@ -19,6 +19,7 @@ import '../commands/editor_commands.dart';
 import '../commands/command_replay.dart';
 import '../utils/align_engine.dart';
 import '../utils/auto_layout_engine.dart';
+import '../utils/connector_router.dart';
 import '../utils/hit_tester.dart';
 import '../utils/transform_engine.dart';
 import '../domain/canvas_precision.dart';
@@ -1752,16 +1753,84 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
     );
   }
 
+  /// Detaches any endpoint of a selected edge whose bound node is not included
+  /// in [movingNodeIds], turning it into a world coordinate so the entire arrow
+  /// can be dragged freely without remaining pinned to unselected nodes.
+  void detachSelectedEdgesForMove({
+    required List<String> edgeIds,
+    required Set<String> movingNodeIds,
+  }) {
+    if (edgeIds.isEmpty) return;
+    final selectedEdgeSet = edgeIds.toSet();
+    final expandedMovingNodes = _expandWithDescendants(
+      movingNodeIds.toList(growable: false),
+    ).toSet();
+    final nodeMap = {for (final node in state) node.id: node};
+    final edges = _ref.read(documentEdgesProvider);
+    for (final edge in edges) {
+      if (!selectedEdgeSet.contains(edge.id)) continue;
+      final detachSource =
+          edge.sourceNodeId != null &&
+          !expandedMovingNodes.contains(edge.sourceNodeId);
+      final detachTarget =
+          edge.targetNodeId != null &&
+          !expandedMovingNodes.contains(edge.targetNodeId);
+      if (!detachSource && !detachTarget) continue;
+      final geom = ConnectorRouter.resolvedGeometry(edge, nodeMap);
+      if (geom == null) continue;
+      final updated = edge.copyWith(
+        sourceNodeId: detachSource ? null : edge.sourceNodeId,
+        sourceNormalizedAnchor: detachSource
+            ? null
+            : edge.sourceNormalizedAnchor,
+        sourcePoint: detachSource ? geom.clippedStart : edge.sourcePoint,
+        targetNodeId: detachTarget ? null : edge.targetNodeId,
+        targetNormalizedAnchor: detachTarget
+            ? null
+            : edge.targetNormalizedAnchor,
+        targetPoint: detachTarget ? geom.clippedEnd : edge.targetPoint,
+      );
+      updateEdge(updated);
+    }
+  }
+
   void moveNodes(List<String> ids, double dx, double dy) {
+    moveSelection(nodeIds: ids, dx: dx, dy: dy);
+  }
+
+  void moveSelection({
+    List<String> nodeIds = const [],
+    List<String> edgeIds = const [],
+    required double dx,
+    required double dy,
+  }) {
     if (dx == 0 && dy == 0) return;
     final pinnedIds = state
         .where((node) => node.isPinnedFileCard)
         .map((node) => node.id)
         .toSet();
-    final movableIds = ids.where((id) => !pinnedIds.contains(id)).toList();
-    if (movableIds.isEmpty) return;
-    final idsWithChildren = _expandWithDescendants(movableIds);
-    executeCommand(MoveNodeCommand(nodeIds: idsWithChildren, dx: dx, dy: dy));
+    final movableIds = nodeIds
+        .where((id) => !pinnedIds.contains(id))
+        .toList(growable: false);
+    final edgeIdSet = _ref
+        .read(documentEdgesProvider)
+        .map((edge) => edge.id)
+        .toSet();
+    final movableEdgeIds = edgeIds
+        .where(edgeIdSet.contains)
+        .toList(growable: false);
+    if (movableIds.isEmpty && movableEdgeIds.isEmpty) return;
+    final idsWithChildren = movableIds.isEmpty
+        ? const <String>[]
+        : _expandWithDescendants(movableIds);
+    executeCommand(
+      MoveNodeCommand(
+        nodeIds: idsWithChildren,
+        edgeIds: movableEdgeIds,
+        dx: dx,
+        dy: dy,
+      ),
+    );
   }
 
   void nudgeNodes(
@@ -1770,8 +1839,35 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
     double dy = 0,
     double step = 1,
   }) {
-    if (dx == 0 && dy == 0) return;
-    moveNodes(ids, dx * step, dy * step);
+    if (dx == 0 && dy == 0 || ids.isEmpty) return;
+    final idSet = ids.toSet();
+    final nodeIds = state
+        .where((node) => idSet.contains(node.id) && !node.isPinnedFileCard)
+        .map((node) => node.id)
+        .toList(growable: false);
+    final edgeIds = _ref
+        .read(documentEdgesProvider)
+        .where((edge) => idSet.contains(edge.id))
+        .map((edge) => edge.id)
+        .toList(growable: false);
+    if (nodeIds.isEmpty && edgeIds.isEmpty) return;
+    final ownsTransaction = !hasActiveTransaction && edgeIds.isNotEmpty;
+    if (ownsTransaction) {
+      beginTransaction(name: 'Nudge selection');
+    }
+    detachSelectedEdgesForMove(
+      edgeIds: edgeIds,
+      movingNodeIds: nodeIds.toSet(),
+    );
+    moveSelection(
+      nodeIds: nodeIds,
+      edgeIds: edgeIds,
+      dx: dx * step,
+      dy: dy * step,
+    );
+    if (ownsTransaction) {
+      commitTransaction();
+    }
   }
 
   void resizeNodeFromHandle(

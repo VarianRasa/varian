@@ -120,4 +120,32 @@ void main() {
     notifier.redo();
     expect(container.read(documentEdgesProvider), [after]);
   });
+
+  test(
+    'MoveNodeCommand translates selected multi-point standalone CanvasEdge with undo/redo',
+    () {
+      const edge = CanvasEdge(
+        id: 'standalone-curve',
+        sourcePoint: Offset(100, 100),
+        targetPoint: Offset(260, 220),
+        waypoints: [Offset(180, 120), Offset(140, 200)],
+        routing: ConnectorRouting.curved,
+      );
+      final command = MoveNodeCommand(
+        nodeIds: const [],
+        edgeIds: const ['standalone-curve'],
+        dx: 25,
+        dy: -15,
+      );
+      final moved = command.executeEdges([edge]).single;
+      expect(moved.sourcePoint, const Offset(125, 85));
+      expect(moved.targetPoint, const Offset(285, 205));
+      expect(moved.waypoints, const [Offset(205, 105), Offset(165, 185)]);
+
+      final undone = command.undoEdges([moved]).single;
+      expect(undone.sourcePoint, edge.sourcePoint);
+      expect(undone.targetPoint, edge.targetPoint);
+      expect(undone.waypoints, edge.waypoints);
+    },
+  );
 }
