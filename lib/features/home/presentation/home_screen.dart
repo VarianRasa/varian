@@ -30,19 +30,24 @@ import '../../auth/state/auth_provider.dart';
 import '../../auth/state/auth_recovery.dart';
 import '../../canvas/state/autosave_controller.dart';
 import '../../capture/presentation/capture_inbox_panel.dart';
+import '../../notes/domain/workspace_note.dart';
 import '../../notes/state/workspace_notes_provider.dart';
 import '../state/home_provider.dart';
 import 'widgets/cloud_project_deletion_dialog.dart';
 import 'widgets/home_library_widgets.dart';
+import 'widgets/library_empty_state.dart';
+import 'widgets/note_deck_card.dart';
 import 'widgets/project_card.dart';
 import 'widgets/project_grid_layout.dart';
+import 'widgets/trash_deck_card.dart';
 
 enum ProjectSort { lastModified, name, created }
 
 enum _LibraryView {
   everything('Everything'),
   spaces('Spaces'),
-  serendipity('Serendipity');
+  notes('Notes'),
+  trash('Trash');
 
   const _LibraryView(this.label);
   final String label;
@@ -64,9 +69,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   void _showInbox() {
     setState(() {
-      _view = _LibraryView.everything;
+      _view = _LibraryView.notes;
       _inboxExpanded = true;
     });
+    _ensureTrashLoaded();
+    _ensureNoteBodiesHydrated();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final panel = _inboxKey.currentContext;
       if (panel != null) {
@@ -81,11 +88,75 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     });
   }
 
-  int _recallIndex = 0;
-  int _noteIndex = 0;
+  int _noteSeed = 0;
 
-  int _differentIndex(int index, int count) =>
-      count < 2 ? 0 : (index + 1 + Random().nextInt(count - 1)) % count;
+  /// Stable shuffle for the notes deck: seed 0 keeps the newest-first
+  /// order; each shuffle advances the seed and re-rolls deterministically.
+  List<WorkspaceNote> _shuffledNotes(List<WorkspaceNote> notes, int seed) {
+    if (seed <= 0 || notes.length < 2) return notes;
+    // Membership-stable seed: based on ids (not list length) so adding or
+    // removing a note does not silently re-roll the existing deck.
+    var membership = 0;
+    for (final note in notes) {
+      membership = (membership * 31 + note.id.hashCode) & 0x7fffffff;
+    }
+    var attempt = seed;
+    List<WorkspaceNote> shuffled;
+    do {
+      shuffled = List<WorkspaceNote>.of(notes);
+      final random = Random(attempt * 7919 + membership);
+      for (var i = shuffled.length - 1; i > 0; i--) {
+        final j = random.nextInt(i + 1);
+        final tmp = shuffled[i];
+        shuffled[i] = shuffled[j];
+        shuffled[j] = tmp;
+      }
+      attempt++;
+    } while (_sameNoteOrder(shuffled, notes) && attempt < seed + 64);
+    return shuffled;
+  }
+
+  static bool _sameNoteOrder(List<WorkspaceNote> a, List<WorkspaceNote> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].id != b[i].id) return false;
+    }
+    return true;
+  }
+
+  String? _trashLoadedAccountId;
+  String? _hydratedAccountId;
+
+  void _ensureTrashLoaded() {
+    final accountId = ref.read(workspaceNotesProvider).accountId;
+    if (accountId == null || _trashLoadedAccountId == accountId) return;
+    _trashLoadedAccountId = accountId;
+    unawaited(ref.read(workspaceNotesProvider.notifier).loadTrash());
+    // Also pick up deletes made elsewhere in this session.
+    unawaited(
+      ref.read(workspaceNotesProvider.notifier).load().then((_) {
+        if (mounted) {
+          unawaited(ref.read(workspaceNotesProvider.notifier).loadTrash());
+        }
+      }),
+    );
+  }
+
+  void _ensureNoteBodiesHydrated() {
+    final state = ref.read(workspaceNotesProvider);
+    final accountId = state.accountId;
+    if (accountId == null || state.notes.isEmpty) return;
+    if (_hydratedAccountId == accountId) return;
+    final needsBody = state.notes.any(
+      (note) => note.deletedAt == null && !note.hasMarkdownContent,
+    );
+    if (!needsBody) {
+      _hydratedAccountId = accountId;
+      return;
+    }
+    _hydratedAccountId = accountId;
+    unawaited(ref.read(workspaceNotesProvider.notifier).hydrateAllNoteBodies());
+  }
 
   String _query = '';
   ProjectSort _sort = ProjectSort.lastModified;
@@ -420,39 +491,40 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     color: context.appTokens.panelBorder,
                     height: AppSpacing.xl,
                   ),
-                  // Preserve an unfinished capture across library tab changes.
-                  // maintainState keeps the draft/controller alive, but the
-                  // hidden panel must not occupy space, paint, or receive
-                  // hits while another library view is active.
+                  // The capture panel lives at library level so its draft
+                  // survives tab switches; it is only visible on Notes.
                   Visibility(
-                    visible: _view == _LibraryView.everything,
+                    visible: _view == _LibraryView.notes,
                     maintainState: true,
-                    child: CaptureInboxPanel(
-                      key: _inboxKey,
-                      expanded: _inboxExpanded,
-                      onExpansionChanged: (value) =>
-                          setState(() => _inboxExpanded = value),
-                    ),
+                    child: _buildCapturePanel(),
                   ),
-                  if (_view == _LibraryView.everything) ...[
+                  if (_view == _LibraryView.notes)
                     const SizedBox(height: AppSpacing.md),
-                    _buildNotesQuickEntryRow(context),
-                    const SizedBox(height: AppSpacing.md),
-                  ],
-                  if (_view == _LibraryView.serendipity)
-                    _buildRecall(context, projects, user)
-                  else if (_view == _LibraryView.everything ||
-                      _showFilters) ...[
-                    _buildToolbar(context, compact),
-                    const SizedBox(height: AppSpacing.sm),
-                    _buildStatusTabs(context, projects, selectedStatus, user),
-                  ] else
-                    _buildProjectCollection(
+                  switch (_view) {
+                    _LibraryView.everything => _buildEverything(
                       context,
                       projects,
-                      selectedStatus,
                       user,
                     ),
+                    _LibraryView.spaces =>
+                      _showFilters
+                          ? Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                _buildToolbar(context, compact),
+                                const SizedBox(height: AppSpacing.sm),
+                                _buildStatusTabs(context, projects, user),
+                              ],
+                            )
+                          : _buildProjectCollection(
+                              context,
+                              projects,
+                              selectedStatus,
+                              user,
+                            ),
+                    _LibraryView.notes => _buildNotesTab(context, user),
+                    _LibraryView.trash => _buildTrashTab(context, projects),
+                  },
                 ],
               ),
             ),
@@ -460,6 +532,522 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         );
       },
     );
+  }
+
+  /// Everything: one combined deck stream of spaces + notes — no capture,
+  /// quick-entry, search/sort, or status chrome (those live on their own
+  /// tabs now). Search still narrows the stream when a query is active.
+  Widget _buildEverything(
+    BuildContext context,
+    List<LocalProjectMetadata> projects,
+    User? user,
+  ) {
+    final spaces = _filterAndSort(
+      projects.where((p) => p.status == ProjectStatus.active).toList(),
+    );
+    final state = ref.watch(workspaceNotesProvider);
+    final query = _query.trim().toLowerCase();
+    final notes =
+        state.notes
+            .where(
+              (note) =>
+                  note.deletedAt == null &&
+                  !state.accessPausedNoteIds.contains(note.id) &&
+                  (query.isEmpty || note.title.toLowerCase().contains(query)),
+            )
+            .toList()
+          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+
+    final copy = CreativeStudioLocalizations.of(context);
+    if (spaces.isEmpty && notes.isEmpty) {
+      if (query.isNotEmpty) {
+        return LibraryEmptyState(
+          title: copy.homeNothingMatchesTitle(query),
+          message: copy.homeNothingMatchesMessage,
+          icon: LucideIcons.search,
+          actions: [
+            UiButton(
+              onPressed: _clearSearch,
+              variant: UiButtonVariant.outline,
+              prefix: const Icon(LucideIcons.x),
+              child: Text(copy.homeClearSearchAction),
+            ),
+          ],
+        );
+      }
+      return LibraryEmptyState(
+        title: copy.homeQuietBeginningTitle,
+        message: copy.homeQuietBeginningMessage,
+        icon: LucideIcons.layoutGrid,
+        actions: [
+          UiButton(
+            onPressed: () => _createNewProject(context),
+            prefix: const Icon(LucideIcons.plus),
+            child: Text(copy.homeCreateSpaceAction),
+          ),
+          UiButton(
+            onPressed: () => GoRouter.maybeOf(context)?.go('/notes'),
+            variant: UiButtonVariant.outline,
+            prefix: const Icon(LucideIcons.notebookPen),
+            child: Text(copy.homeOpenNotesAction),
+          ),
+        ],
+      );
+    }
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final availableWidth = constraints.maxWidth;
+        if (!hasUsableProjectGridWidth(availableWidth)) {
+          return const SizedBox.shrink();
+        }
+        final columns = switch (availableWidth) {
+          >= 900 => 5,
+          >= 580 => 3,
+          >= 370 => 2,
+          _ => 1,
+        };
+        final cardHeight = (availableWidth / columns * .68 + 42).clamp(
+          166.0,
+          240.0,
+        );
+        final durableStore = ref.watch(durableProjectStoreProvider);
+        final total = spaces.length + notes.length;
+        final grid = GridView.builder(
+          key: const ValueKey('everything-deck-grid'),
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          padding: const EdgeInsets.only(
+            top: AppSpacing.sm,
+            bottom: AppSpacing.pageWide,
+          ),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: columns,
+            mainAxisExtent: cardHeight,
+            mainAxisSpacing: AppSpacing.md,
+            crossAxisSpacing: AppSpacing.md,
+          ),
+          itemCount: total,
+          itemBuilder: (context, index) {
+            if (index < spaces.length) {
+              final project = spaces[index];
+              return ProjectCard(
+                key: ValueKey(project.id),
+                deck: true,
+                project: project,
+                durableStore: durableStore,
+                onTap: () => _openProject(context, project.id, project.name),
+                onDelete: () => _confirmDelete(context, project),
+                onRename: (newName) => _runProjectAction(
+                  context,
+                  () => ref
+                      .read(homeProjectsProvider.notifier)
+                      .renameProject(project.id, newName),
+                  successMessage: CreativeStudioLocalizations.of(
+                    context,
+                  ).homeDocumentRenamedSuccess,
+                ),
+                onTogglePinned: () => _runProjectAction(
+                  context,
+                  () => ref
+                      .read(homeProjectsProvider.notifier)
+                      .togglePinned(project.id),
+                  successMessage: project.isPinned
+                      ? CreativeStudioLocalizations.of(
+                          context,
+                        ).homeDocumentUnpinnedSuccess
+                      : CreativeStudioLocalizations.of(
+                          context,
+                        ).homeDocumentPinnedSuccess,
+                ),
+                onArchive: () => _runProjectAction(
+                  context,
+                  () => ref
+                      .read(homeProjectsProvider.notifier)
+                      .archiveProject(project.id),
+                  successMessage: CreativeStudioLocalizations.of(
+                    context,
+                  ).homeDocumentArchivedSuccess,
+                ),
+                onDuplicate: () => _runProjectAction(
+                  context,
+                  () => ref
+                      .read(homeProjectsProvider.notifier)
+                      .duplicateProject(project.id),
+                  successMessage: CreativeStudioLocalizations.of(
+                    context,
+                  ).homeDocumentDuplicatedSuccess,
+                ),
+              );
+            }
+            final note = notes[index - spaces.length];
+            return NoteDeckCard(
+              key: ValueKey('note-${note.id}'),
+              note: note,
+              onTap: () => context.go('/notes/${Uri.encodeComponent(note.id)}'),
+            );
+          },
+        );
+        if (query.isEmpty) return grid;
+        final copy = CreativeStudioLocalizations.of(context);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Align(
+              alignment: Alignment.centerLeft,
+              child: UiButton(
+                key: const ValueKey('everything-clear-query'),
+                size: UiButtonSize.sm,
+                variant: UiButtonVariant.outline,
+                prefix: const Icon(LucideIcons.search, size: 14),
+                onPressed: _clearSearch,
+                child: Text('${copy.homeQueryActiveLabel}: “${_query.trim()}”'),
+              ),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            grid,
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildCapturePanel() {
+    return CaptureInboxPanel(
+      key: _inboxKey,
+      expanded: _inboxExpanded,
+      onExpansionChanged: (value) => setState(() => _inboxExpanded = value),
+    );
+  }
+
+  /// Notes: capture inbox + quick entries on top, then the deck of note
+  /// cards (paper-collage character of their own). Shuffle re-rolls the
+  /// deck order for a serendipitous revisit.
+  Widget _buildNotesTab(BuildContext context, User? user) {
+    final state = ref.watch(workspaceNotesProvider);
+    final copy = CreativeStudioLocalizations.of(context);
+    final notes =
+        state.notes
+            .where(
+              (note) =>
+                  note.deletedAt == null &&
+                  !state.accessPausedNoteIds.contains(note.id),
+            )
+            .toList()
+          ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    final ordered = _shuffledNotes(notes, _noteSeed);
+    if (state.loading && notes.isEmpty) {
+      return const Center(child: UiLoadingState());
+    }
+    if (state.error != null && notes.isEmpty) {
+      return LibraryEmptyState(
+        title: copy.homeNotesLoadFailedTitle,
+        message: copy.homeTrashLoadFailedMessage,
+        icon: LucideIcons.circleAlert,
+        actions: [
+          UiButton(
+            variant: UiButtonVariant.outline,
+            onPressed: () =>
+                unawaited(ref.read(workspaceNotesProvider.notifier).load()),
+            child: Text(copy.homeRetryAction),
+          ),
+        ],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildNotesQuickEntryRow(context),
+        const SizedBox(height: AppSpacing.md),
+        if (notes.isEmpty)
+          LibraryEmptyState(
+            title: copy.homeNoNotesYetTitle,
+            message: copy.homeNoNotesYetMessage,
+            icon: LucideIcons.notebookPen,
+            actions: [
+              UiButton(
+                key: const ValueKey('home-empty-open-vault'),
+                onPressed: () => GoRouter.maybeOf(context)?.go('/notes'),
+                prefix: const Icon(LucideIcons.notebookPen),
+                child: Text(copy.homeOpenNotesVaultAction),
+              ),
+              UiButton(
+                key: const ValueKey('home-empty-daily-note'),
+                onPressed: () =>
+                    GoRouter.maybeOf(context)?.go('/notes?daily=1'),
+                variant: UiButtonVariant.outline,
+                prefix: const Icon(LucideIcons.calendarDays),
+                child: Text(copy.homeTodaysDailyNoteAction),
+              ),
+            ],
+          )
+        else ...[
+          Align(
+            alignment: Alignment.centerRight,
+            child: UiButton(
+              key: const ValueKey('home-notes-shuffle'),
+              prefix: const Icon(Icons.shuffle),
+              variant: UiButtonVariant.outline,
+              size: UiButtonSize.sm,
+              onPressed: notes.length < 2
+                  ? null
+                  : () => setState(() => _noteSeed++),
+              child: Text(copy.homeShuffleDeckAction),
+            ),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final availableWidth = constraints.maxWidth;
+              if (!hasUsableProjectGridWidth(availableWidth)) {
+                return const SizedBox.shrink();
+              }
+              final columns = switch (availableWidth) {
+                >= 900 => 5,
+                >= 580 => 3,
+                >= 370 => 2,
+                _ => 1,
+              };
+              final cardHeight = (availableWidth / columns * .68 + 42).clamp(
+                166.0,
+                240.0,
+              );
+              return GridView.builder(
+                key: const ValueKey('notes-deck-grid'),
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                padding: const EdgeInsets.only(
+                  top: AppSpacing.sm,
+                  bottom: AppSpacing.pageWide,
+                ),
+                gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: columns,
+                  mainAxisExtent: cardHeight,
+                  mainAxisSpacing: AppSpacing.md,
+                  crossAxisSpacing: AppSpacing.md,
+                ),
+                itemCount: ordered.length,
+                itemBuilder: (context, index) {
+                  final note = ordered[index];
+                  return NoteDeckCard(
+                    key: ValueKey('note-${note.id}'),
+                    note: note,
+                    onTap: () =>
+                        context.go('/notes/${Uri.encodeComponent(note.id)}'),
+                  );
+                },
+              );
+            },
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// Trash: trashed spaces + deleted notes in their own quiet deck —
+  /// desaturated dashed sheets with Restore / Delete-forever actions.
+  Widget _buildTrashTab(
+    BuildContext context,
+    List<LocalProjectMetadata> projects,
+  ) {
+    final state = ref.watch(workspaceNotesProvider);
+    final copy = CreativeStudioLocalizations.of(context);
+    final entries = trashEntriesOf(notes: state.trashNotes, projects: projects);
+    if (state.trashLoading && entries.isEmpty) {
+      return const Center(child: UiLoadingState());
+    }
+    if (state.trashError != null && entries.isEmpty) {
+      return LibraryEmptyState(
+        title: copy.homeTrashLoadFailedTitle,
+        message: copy.homeTrashLoadFailedMessage,
+        icon: LucideIcons.circleAlert,
+        actions: [
+          UiButton(
+            variant: UiButtonVariant.outline,
+            onPressed: () => unawaited(
+              ref.read(workspaceNotesProvider.notifier).loadTrash(),
+            ),
+            child: Text(copy.homeRetryAction),
+          ),
+        ],
+      );
+    }
+    if (entries.isEmpty) {
+      return LibraryEmptyState(
+        title: copy.homeTrashEmptyTitleNew,
+        message: copy.homeTrashEmptyMessageNew,
+        icon: LucideIcons.trash2,
+        actions: [
+          UiButton(
+            onPressed: () => setState(() => _view = _LibraryView.spaces),
+            variant: UiButtonVariant.outline,
+            prefix: const Icon(LucideIcons.layoutGrid),
+            child: Text(copy.homeBackToSpacesAction),
+          ),
+        ],
+      );
+    }
+    final notifier = ref.read(homeProjectsProvider.notifier);
+    final trashedProjects = projects
+        .where((project) => project.status == ProjectStatus.trashed)
+        .toList(growable: false);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (trashedProjects.isNotEmpty || state.trashNotes.isNotEmpty) ...[
+          Align(
+            alignment: Alignment.centerRight,
+            child: Wrap(
+              spacing: AppSpacing.sm,
+              children: [
+                if (state.trashNotes.isNotEmpty)
+                  UiButton(
+                    key: const ValueKey('empty-trash-notes-button'),
+                    onPressed: state.trashLoading
+                        ? null
+                        : () => _confirmEmptyTrashNotes(context, state),
+                    variant: UiButtonVariant.destructive,
+                    size: UiButtonSize.sm,
+                    prefix: const Icon(LucideIcons.trash),
+                    child: Text(copy.homeEmptyTrashAction),
+                  ),
+                if (trashedProjects.isNotEmpty)
+                  UiButton(
+                    key: const ValueKey('empty-trash-button'),
+                    onPressed: () => _confirmBulkAction(
+                      context,
+                      trashedProjects,
+                      permanent: true,
+                    ),
+                    variant: UiButtonVariant.destructive,
+                    size: UiButtonSize.sm,
+                    prefix: const Icon(LucideIcons.trash),
+                    child: Text(copy.homeEmptyTrashAction),
+                  ),
+              ],
+            ),
+          ),
+          const SizedBox(height: AppSpacing.md),
+        ],
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final availableWidth = constraints.maxWidth;
+            if (!hasUsableProjectGridWidth(availableWidth)) {
+              return const SizedBox.shrink();
+            }
+            final columns = switch (availableWidth) {
+              >= 900 => 5,
+              >= 580 => 3,
+              >= 370 => 2,
+              _ => 1,
+            };
+            final cardHeight = (availableWidth / columns * .68 + 42).clamp(
+              166.0,
+              240.0,
+            );
+            return GridView.builder(
+              key: const ValueKey('trash-deck-grid'),
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              padding: const EdgeInsets.only(
+                top: AppSpacing.sm,
+                bottom: AppSpacing.pageWide,
+              ),
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: columns,
+                mainAxisExtent: cardHeight,
+                mainAxisSpacing: AppSpacing.md,
+                crossAxisSpacing: AppSpacing.md,
+              ),
+              itemCount: entries.length,
+              itemBuilder: (context, index) {
+                final entry = entries[index];
+                final accountId = state.accountId;
+                WorkspaceNote? foundTrashNote;
+                var canModifyNote = false;
+                if (entry.isNote) {
+                  for (final candidate in state.trashNotes) {
+                    if (candidate.id == entry.id) {
+                      foundTrashNote = candidate;
+                      break;
+                    }
+                  }
+                  canModifyNote =
+                      foundTrashNote != null &&
+                      accountId != null &&
+                      (foundTrashNote.projectId != null ||
+                          foundTrashNote.ownerUserId == accountId);
+                }
+                final trashNote = foundTrashNote;
+                return TrashDeckCard(
+                  key: ValueKey('trash-${entry.id}'),
+                  title: entry.title,
+                  subtitle: entry.subtitle,
+                  isNote: entry.isNote,
+                  canRestore: entry.isNote ? canModifyNote : true,
+                  canDeleteForever: entry.isNote ? canModifyNote : true,
+                  onRestore: entry.isNote
+                      ? (trashNote == null || !canModifyNote
+                            ? () {}
+                            : () async {
+                                final restored = await ref
+                                    .read(workspaceNotesProvider.notifier)
+                                    .restoreNote(trashNote);
+                                if (!context.mounted) return;
+                                if (!restored) {
+                                  showUiToast(
+                                    context,
+                                    copy.homeNoteActionFailedToast,
+                                    variant: UiToastVariant.error,
+                                  );
+                                }
+                              })
+                      : () => _runProjectAction(
+                          context,
+                          () => notifier.restoreProject(entry.id),
+                          successMessage: CreativeStudioLocalizations.of(
+                            context,
+                          ).homeDocumentRestoredSuccess,
+                        ),
+                  onDeleteForever: entry.isNote
+                      ? (trashNote == null || !canModifyNote
+                            ? () {}
+                            : () => _confirmDeleteTrashNote(
+                                context,
+                                trashNote,
+                                accountId!,
+                              ))
+                      : () => _confirmDelete(
+                          context,
+                          projects.firstWhere((p) => p.id == entry.id),
+                          permanent: true,
+                        ),
+                );
+              },
+            );
+          },
+        ),
+      ],
+    );
+  }
+
+  String _viewLabel(_LibraryView view) {
+    final copy = CreativeStudioLocalizations.of(context);
+    return switch (view) {
+      _LibraryView.everything => copy.homeLibraryEverythingTitle,
+      _LibraryView.spaces => copy.homeLibrarySpacesTitle,
+      _LibraryView.notes => copy.homeLibraryNotesTitle,
+      _LibraryView.trash => copy.homeLibraryTrashTitle,
+    };
+  }
+
+  void _selectView(_LibraryView view) {
+    setState(() => _view = view);
+    if (view == _LibraryView.trash) _ensureTrashLoaded();
+    if (view == _LibraryView.notes || view == _LibraryView.everything) {
+      _ensureNoteBodiesHydrated();
+    }
   }
 
   Widget _buildViewTabs(BuildContext context) {
@@ -473,7 +1061,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             Semantics(
               selected: _view == view,
               child: TextButton(
-                onPressed: () => setState(() => _view = view),
+                onPressed: () => _selectView(view),
                 style: TextButton.styleFrom(
                   minimumSize: const Size(0, AppControlSize.touch),
                   padding: const EdgeInsets.symmetric(
@@ -497,7 +1085,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                       vertical: AppSpacing.sm,
                     ),
                     child: Text(
-                      view.label,
+                      _viewLabel(view),
                       style: TextStyle(
                         fontWeight: _view == view
                             ? FontWeight.w600
@@ -525,7 +1113,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       switch (_view) {
         _LibraryView.spaces => 'All Spaces',
         _LibraryView.everything => copy.homeProjectLibraryTitle,
-        _LibraryView.serendipity => 'Rediscover',
+        _LibraryView.notes => copy.homeLibraryNotesTitle,
+        _LibraryView.trash => copy.homeLibraryTrashTitle,
       },
       style: TextStyle(
         fontFamily: 'Playfair Display',
@@ -535,7 +1124,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         color: tokens.text,
       ),
     );
-    if (_view == _LibraryView.serendipity) return title;
+    if (_view == _LibraryView.notes || _view == _LibraryView.trash) {
+      return title;
+    }
     final actions = Wrap(
       spacing: AppSpacing.xs,
       runSpacing: AppSpacing.xs,
@@ -635,69 +1226,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
-  Widget _buildRecall(
-    BuildContext context,
-    List<LocalProjectMetadata> projects,
-    User? user,
-  ) {
-    final active = projects
-        .where((project) => project.status == ProjectStatus.active)
-        .toList();
-    final state = ref.watch(workspaceNotesProvider);
-    final notes = state.notes
-        .where(
-          (note) =>
-              note.deletedAt == null &&
-              !state.accessPausedNoteIds.contains(note.id),
-        )
-        .toList();
-    final note = notes.isEmpty ? null : notes[_noteIndex % notes.length];
-    return Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 420),
-        child: Column(
-          children: [
-            UiButton(
-              prefix: const Icon(Icons.shuffle),
-              onPressed: active.length < 2 && notes.length < 2
-                  ? null
-                  : () => setState(() {
-                      _recallIndex = _differentIndex(
-                        _recallIndex,
-                        active.length,
-                      );
-                      _noteIndex = _differentIndex(_noteIndex, notes.length);
-                    }),
-              child: const Text('Shuffle'),
-            ),
-            if (active.isNotEmpty)
-              _buildProjectCollection(
-                context,
-                [active[_recallIndex % active.length]],
-                ProjectStatus.active,
-                user,
-              )
-            else
-              _buildStatusEmptyState(context, ProjectStatus.active),
-            if (note != null)
-              ListTile(
-                leading: const Icon(LucideIcons.notebookPen),
-                title: Text(
-                  note.title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                onTap: () =>
-                    context.go('/notes/${Uri.encodeComponent(note.id)}'),
-              )
-            else
-              _buildNotesQuickEntryRow(context),
-          ],
-        ),
-      ),
-    );
-  }
-
   Widget _buildNotesQuickEntryRow(BuildContext context) {
     final tokens = context.appTokens;
     return Wrap(
@@ -707,7 +1235,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
         Text(
-          'Notes',
+          CreativeStudioLocalizations.of(context).homeLibraryNotesTitle,
           style: AppTypography.bodySmall(context, color: tokens.textMuted),
         ),
         const SizedBox(width: AppSpacing.xs),
@@ -810,38 +1338,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     );
   }
 
+  /// Filter drawer for the Spaces tab (search/sort via [_buildToolbar] plus
+  /// the bulk bar). Status switching now lives in the header menu and the
+  /// top-level Trash tab, so this no longer renders nested status tabs.
   Widget _buildStatusTabs(
     BuildContext context,
     List<LocalProjectMetadata> projects,
-    ProjectStatus selectedStatus,
     User? user,
   ) {
-    final compact =
-        MediaQuery.sizeOf(context).width < AppBreakpoints.compactStatusTabs;
+    final selectedStatus = ref.watch(homeProjectStatusProvider);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         _buildBulkActionBar(context, projects, selectedStatus),
         const SizedBox(height: AppSpacing.md),
-        UiTabs(
-          key: const ValueKey('project-status-tabs'),
-          index: ProjectStatus.values.indexOf(selectedStatus),
-          onChanged: (index) =>
-              ref.read(homeProjectStatusProvider.notifier).state =
-                  ProjectStatus.values[index],
-          scrollable: true,
-          tabs: [
-            for (final status in ProjectStatus.values)
-              UiTabEntry(
-                label: ProjectStatusTabLabel(
-                  label: _statusLabel(status),
-                  count: _countFor(projects, status),
-                  compact: compact,
-                ),
-                child: _buildProjectCollection(context, projects, status, user),
-              ),
-          ],
-        ),
+        _buildProjectCollection(context, projects, selectedStatus, user),
       ],
     );
   }
@@ -1159,21 +1670,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final statusProjects = projects
         .where((project) => project.status == status)
         .toList(growable: false);
-    final visibleProjects = _view == _LibraryView.serendipity
-        ? statusProjects
-        : _filterAndSort(statusProjects);
+    final visibleProjects = _filterAndSort(statusProjects);
 
     if (visibleProjects.isEmpty) {
       if (statusProjects.isNotEmpty && _query.trim().isNotEmpty) {
-        return ConstrainedBox(
-          constraints: const BoxConstraints(minHeight: 260),
-          child: UiEmptyState(
-            icon: LucideIcons.search,
-            title: CreativeStudioLocalizations.of(context).homeNoMatchesTitle,
-            message: CreativeStudioLocalizations.of(
-              context,
-            ).homeNoMatchesMessage(_query.trim()),
-            action: UiButton(
+        return LibraryEmptyState(
+          title: CreativeStudioLocalizations.of(context).homeNoMatchesTitle,
+          message: CreativeStudioLocalizations.of(
+            context,
+          ).homeNoMatchesMessage(_query.trim()),
+          icon: LucideIcons.search,
+          actions: [
+            UiButton(
               onPressed: _clearSearch,
               variant: UiButtonVariant.outline,
               prefix: const Icon(LucideIcons.x),
@@ -1181,13 +1689,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 CreativeStudioLocalizations.of(context).homeClearSearch,
               ),
             ),
-          ),
+          ],
         );
       }
-      return ConstrainedBox(
-        constraints: const BoxConstraints(minHeight: 260),
-        child: _buildStatusEmptyState(context, status),
-      );
+      return _buildStatusEmptyState(context, status);
     }
 
     return LayoutBuilder(
@@ -1196,24 +1701,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         if (!hasUsableProjectGridWidth(availableWidth)) {
           return const SizedBox.shrink();
         }
-        final deck = _view != _LibraryView.everything;
-        final columns = _view == _LibraryView.serendipity
-            ? 1
-            : switch (availableWidth) {
-                >= 900 => 5,
-                >= 580 => 3,
-                >= 370 => 2,
-                _ => 1,
-              };
-        final baseCardHeight = availableWidth < AppBreakpoints.compact
-            ? 196.0
-            : 214.0;
+        final columns = switch (availableWidth) {
+          >= 900 => 5,
+          >= 580 => 3,
+          >= 370 => 2,
+          _ => 1,
+        };
         final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
         final scaledTextExtra = textScale > 1 ? (textScale - 1) * 60 : 0.0;
         final cardHeight =
-            (deck
-                ? (availableWidth / columns * .68 + 42).clamp(166.0, 240.0)
-                : baseCardHeight) +
+            (availableWidth / columns * .68 + 42).clamp(166.0, 240.0) +
             scaledTextExtra;
         return GridView.builder(
           key: ValueKey('project-grid-${status.name}'),
@@ -1223,19 +1720,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             top: AppSpacing.sm,
             bottom: AppSpacing.pageWide,
           ),
-          gridDelegate: deck
-              ? SliverGridDelegateWithFixedCrossAxisCount(
-                  crossAxisCount: columns,
-                  mainAxisExtent: cardHeight,
-                  mainAxisSpacing: AppSpacing.md,
-                  crossAxisSpacing: AppSpacing.md,
-                )
-              : SliverGridDelegateWithMaxCrossAxisExtent(
-                  maxCrossAxisExtent: 320,
-                  mainAxisExtent: cardHeight,
-                  mainAxisSpacing: AppSpacing.md,
-                  crossAxisSpacing: AppSpacing.md,
-                ),
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: columns,
+            mainAxisExtent: cardHeight,
+            mainAxisSpacing: AppSpacing.md,
+            crossAxisSpacing: AppSpacing.md,
+          ),
           itemCount: visibleProjects.length,
           itemBuilder: (context, index) {
             final project = visibleProjects[index];
@@ -1248,7 +1738,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             final cloudDeletionStatus = _cloudDeletionStatuses[project.id];
             return ProjectCard(
               key: ValueKey(project.id),
-              deck: deck,
+              deck: true,
               project: project,
               durableStore: durableStore,
               onTap: () => _openProject(context, project.id, project.name),
@@ -1331,59 +1821,55 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   Widget _buildStatusEmptyState(BuildContext context, ProjectStatus status) {
-    final Widget action;
-    switch (status) {
-      case ProjectStatus.active:
-        action = Wrap(
-          alignment: WrapAlignment.center,
-          spacing: AppSpacing.sm,
-          runSpacing: AppSpacing.sm,
-          children: [
-            UiButton(
-              onPressed: () => _createNewProject(context),
-              prefix: const Icon(LucideIcons.plus),
-              child: Text(
-                CreativeStudioLocalizations.of(context).homeNewDocumentAction,
-              ),
-            ),
-            UiButton(
-              onPressed: () => _createFlowchartProject(context),
-              variant: UiButtonVariant.outline,
-              prefix: const Icon(LucideIcons.gitBranch),
-              child: Text(
-                CreativeStudioLocalizations.of(context).homeUseTemplateAction,
-              ),
-            ),
-          ],
-        );
-      case ProjectStatus.archived:
-        action = UiButton(
-          onPressed: () => _setStatus(ProjectStatus.active),
-          variant: UiButtonVariant.outline,
-          prefix: const Icon(LucideIcons.folderOpen),
-          child: Text(
-            CreativeStudioLocalizations.of(
-              context,
-            ).homeViewActiveDocumentsAction,
+    final copy = CreativeStudioLocalizations.of(context);
+    return switch (status) {
+      ProjectStatus.active => LibraryEmptyState(
+        title: copy.homeNoSpacesYetTitle,
+        message: copy.homeNoSpacesYetMessage,
+        icon: LucideIcons.layoutGrid,
+        actions: [
+          UiButton(
+            key: const ValueKey('home-empty-new-document'),
+            onPressed: () => _createNewProject(context),
+            prefix: const Icon(LucideIcons.plus),
+            child: Text(copy.homeNewDocumentAction),
           ),
-        );
-      case ProjectStatus.trashed:
-        action = UiButton(
-          onPressed: () => _setStatus(ProjectStatus.active),
-          variant: UiButtonVariant.outline,
-          prefix: const Icon(LucideIcons.chevronLeft),
-          child: Text(
-            CreativeStudioLocalizations.of(context).homeBackToLibraryAction,
+          UiButton(
+            key: const ValueKey('home-empty-use-template'),
+            onPressed: () => _createFlowchartProject(context),
+            variant: UiButtonVariant.outline,
+            prefix: const Icon(LucideIcons.gitBranch),
+            child: Text(copy.homeUseTemplateAction),
           ),
-        );
-    }
-
-    return UiEmptyState(
-      icon: _statusIcon(status),
-      title: _emptyTitle(status),
-      message: _emptyMessage(status),
-      action: action,
-    );
+        ],
+      ),
+      ProjectStatus.archived => LibraryEmptyState(
+        title: copy.homeArchiveQuietTitle,
+        message: copy.homeArchivedDocumentsMessage,
+        icon: LucideIcons.folderOpen,
+        actions: [
+          UiButton(
+            onPressed: () => _setStatus(ProjectStatus.active),
+            variant: UiButtonVariant.outline,
+            prefix: const Icon(LucideIcons.folderOpen),
+            child: Text(copy.homeViewActiveDocumentsAction),
+          ),
+        ],
+      ),
+      ProjectStatus.trashed => LibraryEmptyState(
+        title: copy.homeTrashEmptyTitleNew,
+        message: copy.homeTrashedDocumentsMessage,
+        icon: LucideIcons.trash2,
+        actions: [
+          UiButton(
+            onPressed: () => _setStatus(ProjectStatus.active),
+            variant: UiButtonVariant.outline,
+            prefix: const Icon(LucideIcons.chevronLeft),
+            child: Text(copy.homeBackToLibraryAction),
+          ),
+        ],
+      ),
+    };
   }
 
   List<LocalProjectMetadata> _filterAndSort(
@@ -1448,22 +1934,76 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     ProjectStatus.trashed => LucideIcons.trash2,
   };
 
-  String _emptyTitle(ProjectStatus status) {
+  Future<void> _confirmDeleteTrashNote(
+    BuildContext context,
+    WorkspaceNote note,
+    String accountId,
+  ) async {
+    if (note.projectId == null && note.ownerUserId != accountId) return;
     final copy = CreativeStudioLocalizations.of(context);
-    return switch (status) {
-      ProjectStatus.active => copy.homeNoActiveDocumentsTitle,
-      ProjectStatus.archived => copy.homeArchiveEmptyTitle,
-      ProjectStatus.trashed => copy.homeTrashEmptyTitle,
-    };
+    final confirmed = await showUiConfirmationDialog(
+      context: context,
+      title: copy.homeDeleteNotePermanentlyTitle,
+      message: copy.homeDeleteNotePermanentlyMessage(
+        note.title.trim().isEmpty ? copy.homeUntitledNoteLabel : note.title,
+      ),
+      confirmLabel: copy.homeDeletePermanentlyAction,
+      icon: LucideIcons.trash2,
+      destructive: true,
+    );
+    if (confirmed != true ||
+        !mounted ||
+        ref.read(workspaceNotesProvider).accountId != accountId) {
+      return;
+    }
+    final deleted = await ref
+        .read(workspaceNotesProvider.notifier)
+        .permanentlyDeleteNote(note);
+    if (!mounted || ref.read(workspaceNotesProvider).accountId != accountId) {
+      return;
+    }
+    if (!deleted && context.mounted) {
+      showUiToast(
+        context,
+        copy.homeNoteActionFailedToast,
+        variant: UiToastVariant.error,
+      );
+    }
   }
 
-  String _emptyMessage(ProjectStatus status) {
+  Future<void> _confirmEmptyTrashNotes(
+    BuildContext context,
+    WorkspaceNotesState state,
+  ) async {
+    final accountId = state.accountId;
+    if (accountId == null || state.trashNotes.isEmpty) return;
     final copy = CreativeStudioLocalizations.of(context);
-    return switch (status) {
-      ProjectStatus.active => copy.homeNoActiveDocumentsMessage,
-      ProjectStatus.archived => copy.homeArchivedDocumentsMessage,
-      ProjectStatus.trashed => copy.homeTrashedDocumentsMessage,
-    };
+    final confirmed = await showUiConfirmationDialog(
+      context: context,
+      title: copy.homeEmptyTrashQuestionsTitle,
+      message: copy.homeEmptyTrashNotesMessage(state.trashNotes.length),
+      confirmLabel: copy.homeEmptyTrashAction,
+      icon: LucideIcons.trash2,
+      destructive: true,
+    );
+    if (confirmed != true ||
+        !mounted ||
+        ref.read(workspaceNotesProvider).accountId != accountId) {
+      return;
+    }
+    final emptied = await ref
+        .read(workspaceNotesProvider.notifier)
+        .emptyTrash();
+    if (!mounted || ref.read(workspaceNotesProvider).accountId != accountId) {
+      return;
+    }
+    if (!emptied && context.mounted) {
+      showUiToast(
+        context,
+        copy.homeNoteActionFailedToast,
+        variant: UiToastVariant.error,
+      );
+    }
   }
 
   Future<void> _runProjectAction(

@@ -1,5 +1,9 @@
 import 'package:flutter/services.dart';
+import 'package:varian/features/home/presentation/widgets/note_deck_card.dart';
 import 'package:varian/features/home/presentation/widgets/space_deck_card.dart';
+import 'package:varian/features/home/presentation/widgets/trash_deck_card.dart';
+import 'package:varian/features/notes/domain/workspace_note.dart';
+import 'package:varian/features/notes/state/workspace_notes_provider.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:convert';
 
@@ -159,15 +163,35 @@ void main() {
   }
 
   testWidgets(
-    'Spaces uses five desktop columns, Everything exposes inbox, and recall rotates active spaces',
+    'Spaces uses five desktop columns, Everything combines spaces, and Notes shuffles its deck',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(1200, 800);
       addTearDown(tester.view.reset);
-      await pumpHome(tester, [
-        for (var i = 0; i < 6; i++) project('p$i', 'Space $i'),
-        project('archived', 'Old campaign', status: ProjectStatus.archived),
-      ]);
+      final now = DateTime(2026, 12, 15, 12, 49);
+      WorkspaceNote note(String id, String title, int hour) => WorkspaceNote(
+        id: id,
+        ownerUserId: 'local-user',
+        title: title,
+        markdownContent: 'Serendipity body for $title',
+        createdAt: now.subtract(Duration(hours: hour + 2)),
+        updatedAt: now.subtract(Duration(hours: hour)),
+      );
+      await pumpHome(
+        tester,
+        [
+          for (var i = 0; i < 6; i++) project('p$i', 'Space $i'),
+          project('archived', 'Old campaign', status: ProjectStatus.archived),
+        ],
+        providerOverrides: [
+          workspaceNotesProvider.overrideWith(
+            (ref) => _HomeNotesNotifier([
+              note('n0', 'Morning notes', 0),
+              note('n1', 'Evening notes', 1),
+            ]),
+          ),
+        ],
+      );
       expect(find.text('All Spaces'), findsOneWidget);
       expect(find.text('CREATE A NEW SPACE'), findsOneWidget);
       final decks = find.byType(SpaceDeckCard);
@@ -181,20 +205,37 @@ void main() {
         tester.getTopLeft(decks.last).dy,
         greaterThan(tester.getTopLeft(decks.first).dy),
       );
+
       await switchView(tester, 'Everything');
+      expect(
+        find.byKey(const ValueKey('everything-deck-grid')),
+        findsOneWidget,
+      );
+      expect(find.byType(SpaceDeckCard), findsNWidgets(6));
+      expect(find.byType(NoteDeckCard), findsNWidgets(2));
+      expect(find.text('Saved locally'), findsNothing);
+      expect(find.byKey(const ValueKey('project-search-field')), findsNothing);
+      expect(find.text('Old campaign'), findsNothing);
+
+      await switchView(tester, 'Notes');
       expect(find.text('Saved locally'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('home-notes-quick-entry')),
         findsOneWidget,
       );
-      await switchView(tester, 'Serendipity');
-      expect(decks, findsOneWidget);
-      expect(find.text('Space 0'), findsOneWidget);
-      await switchView(tester, 'Shuffle');
-      expect(find.text('Space 0'), findsNothing);
-      expect(decks, findsOneWidget);
-      expect(tester.getCenter(decks).dx, closeTo(600, 1));
+      expect(find.byKey(const ValueKey('notes-deck-grid')), findsOneWidget);
+      expect(find.byType(NoteDeckCard), findsNWidgets(2));
+      expect(find.text('Morning notes'), findsWidgets);
+      final firstTitle = tester
+          .widgetList<Text>(find.text('Morning notes'))
+          .first
+          .data;
+      expect(firstTitle, 'Morning notes');
+      await tester.tap(find.byKey(const ValueKey('home-notes-shuffle')));
+      await tester.pumpAndSettle();
+      expect(find.byType(NoteDeckCard), findsNWidgets(2));
       expect(find.text('Old campaign'), findsNothing);
+
       await switchView(tester, 'Spaces');
       expect(decks, findsNWidgets(6));
       expect(tester.takeException(), isNull);
@@ -240,7 +281,7 @@ void main() {
   });
 
   testWidgets(
-    'Capture Inbox opens from Spaces and returns to the input after scrolling Everything',
+    'Capture Inbox opens from Spaces and returns to the input after scrolling Notes',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(1100, 660);
@@ -264,21 +305,26 @@ void main() {
       // unsent text survives; while Spaces is active it is offstage, so the
       // default (skipOffstage) finder must not see the input at all.
       expect(find.byKey(const ValueKey('capture-inbox-input')), findsNothing);
-      await tester.tap(find.text('Everything'));
+      await tester.ensureVisible(find.text('Notes'));
       await tester.pumpAndSettle();
-      expect(find.text('Unsent capture'), findsOneWidget);
+      await tester.tap(find.text('Notes'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(input);
+      await tester.pumpAndSettle();
+      final restoredField = tester.widget<UiTextField>(input);
+      expect(restoredField.controller?.text, 'Unsent capture');
       await tester.tap(find.byTooltip('Collapse Capture Inbox'));
       await tester.pumpAndSettle();
-      await tester.dragFrom(const Offset(550, 540), const Offset(0, -750));
-      await tester.pumpAndSettle();
-      expect(
-        find.byTooltip('Expand Capture Inbox').hitTestable(),
-        findsNothing,
+      expect(find.byTooltip('Expand Capture Inbox'), findsOneWidget);
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('capture-inbox-toggle')),
       );
-      await tester.tap(inbox);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Expand Capture Inbox'));
       await tester.pumpAndSettle();
       expect(input.hitTestable(), findsOneWidget);
-      expect(find.text('Unsent capture'), findsOneWidget);
+      final reopenedField = tester.widget<UiTextField>(input);
+      expect(reopenedField.controller?.text, 'Unsent capture');
       expect(tester.takeException(), isNull);
     },
   );
@@ -428,7 +474,7 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
-  testWidgets('keeps archived documents discoverable in the status tabs', (
+  testWidgets('keeps archived documents discoverable through Spaces status', (
     tester,
   ) async {
     await pumpHome(tester, [
@@ -436,17 +482,36 @@ void main() {
       project('archived', 'Old campaign', status: ProjectStatus.archived),
     ]);
 
-    await switchView(tester, 'Everything');
-    expect(find.byKey(const ValueKey('project-status-tabs')), findsOneWidget);
-    expect(find.text('Active'), findsOneWidget);
-    expect(find.text('Archived'), findsOneWidget);
-    expect(find.text('Trash'), findsOneWidget);
+    expect(find.text('Active (1)'), findsOneWidget);
+    expect(find.text('Current brief'), findsOneWidget);
+    expect(find.text('Old campaign'), findsNothing);
 
-    await tester.tap(find.text('Archived'));
+    await tester.tap(find.text('Active (1)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Archived (1)'));
     await tester.pumpAndSettle();
 
     expect(find.text('Old campaign'), findsOneWidget);
-    expect(find.text('ARCHIVE EMPTY'), findsNothing);
+    expect(find.text('Archive is quiet'), findsNothing);
+  });
+
+  testWidgets('Trash tab shows trashed spaces in its own deck', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1100, 760);
+    addTearDown(tester.view.reset);
+    await pumpHome(tester, [
+      project('active', 'Current brief'),
+      project('trashed', 'Discarded draft', status: ProjectStatus.trashed),
+    ]);
+
+    await switchView(tester, 'Trash');
+    expect(find.text('Trash'), findsWidgets);
+    expect(find.byKey(const ValueKey('trash-deck-grid')), findsOneWidget);
+    expect(find.byType(TrashDeckCard), findsOneWidget);
+    expect(find.text('Discarded draft'), findsWidgets);
+    expect(find.byKey(const ValueKey('empty-trash-button')), findsOneWidget);
+    expect(find.text('Current brief'), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('does not move a document until delete is confirmed', (
@@ -800,11 +865,27 @@ void main() {
       project('brief', 'Campaign brief'),
     ], locale: const Locale('id'));
 
-    await switchView(tester, 'Everything');
+    expect(find.text('Semua yang lain'), findsNothing);
+    expect(find.text('Aktif (1)'), findsOneWidget);
+    await tester.tap(find.text('Aktif (1)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Arsip (0)'), findsOneWidget);
+    expect(find.text('Sampah (0)'), findsOneWidget);
+
+    final searchToggle = find.byKey(const ValueKey('home-search-toggle'));
+    await tester.ensureVisible(searchToggle);
+    await tester.pumpAndSettle();
+    await tester.tap(searchToggle);
+    await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('project-search-field')), findsOneWidget);
-    expect(find.text('Aktif'), findsOneWidget);
-    expect(find.text('Arsip'), findsOneWidget);
-    expect(find.text('Sampah'), findsOneWidget);
+    await tester.enterText(
+      find.byKey(const ValueKey('project-search-field')),
+      'Campaign',
+    );
+    await tester.pumpAndSettle();
+    await switchView(tester, 'Semua');
+    expect(find.text('Semua'), findsWidgets);
+    expect(find.text('Everything'), findsNothing);
     expect(find.text('Pustaka proyek'), findsOneWidget);
     expect(find.text('Campaign brief'), findsOneWidget);
   });
@@ -970,9 +1051,14 @@ void main() {
     Future<void> verifyLayout(Size viewport, {required bool compact}) async {
       tester.view.physicalSize = viewport;
       tester.view.devicePixelRatio = 1;
+      await tester.pumpWidget(const SizedBox.shrink());
       await pumpHome(tester, []);
 
-      await switchView(tester, 'Everything');
+      final searchToggle = find.byKey(const ValueKey('home-search-toggle'));
+      await tester.ensureVisible(searchToggle);
+      await tester.pumpAndSettle();
+      await tester.tap(searchToggle);
+      await tester.pumpAndSettle();
       final search = tester.getRect(
         find.byKey(const ValueKey('project-search-field')),
       );
@@ -996,12 +1082,16 @@ void main() {
     await verifyLayout(const Size(839, 900), compact: true);
     await verifyLayout(const Size(840, 900), compact: false);
   });
-  testWidgets('project cards preserve explicit compact and wide grid bounds', (
+  testWidgets('project deck cards preserve responsive grid bounds', (
     tester,
   ) async {
     addTearDown(tester.view.reset);
 
-    Future<void> verifyCard(Size viewport, double expectedHeight) async {
+    Future<void> verifyCard(
+      Size viewport,
+      double expectedHeight, {
+      required String tab,
+    }) async {
       tester.view.physicalSize = viewport;
       tester.view.devicePixelRatio = 1;
       final store = DurableProjectStore(
@@ -1010,7 +1100,7 @@ void main() {
       try {
         final fixture = project('grid-${viewport.width}', 'Grid fixture');
         await pumpHome(tester, [fixture], durableStore: store);
-        await switchView(tester, 'Everything');
+        if (tab != 'Spaces') await switchView(tester, tab);
         final card = find.byKey(ValueKey(fixture.id));
         await tester.ensureVisible(card);
         final rect = tester.getRect(card);
@@ -1026,8 +1116,11 @@ void main() {
       }
     }
 
-    await verifyCard(const Size(360, 900), 196);
-    await verifyCard(const Size(1024, 900), 214);
+    // Deck height is width-derived and clamped to 240 at wide widths; at
+    // 360px with one column it resolves to the same 240 clamp because the
+    // card spans nearly the full viewport width.
+    await verifyCard(const Size(360, 900), 240, tab: 'Spaces');
+    await verifyCard(const Size(1024, 900), 240, tab: 'Everything');
   });
   testWidgets('project grid keeps the shared 16 px card gap', (tester) async {
     tester.view.physicalSize = const Size(690, 900);
@@ -1104,7 +1197,7 @@ void main() {
         await tester.pumpAndSettle();
 
         Future<void> verifyPill(String key, String expectedText) async {
-          await switchView(tester, 'Everything');
+          await switchView(tester, 'Notes');
           await tester.tap(find.byKey(ValueKey(key)));
           await tester.pumpAndSettle();
           expect(find.text(expectedText), findsOneWidget);
@@ -1123,6 +1216,18 @@ void main() {
       }
     },
   );
+}
+
+class _HomeNotesNotifier extends WorkspaceNotesNotifier {
+  _HomeNotesNotifier(List<WorkspaceNote> notes) : super(null, null) {
+    state = WorkspaceNotesState(accountId: 'local-user', notes: notes);
+  }
+
+  @override
+  Future<void> load() async {}
+
+  @override
+  Future<void> loadTrash() async {}
 }
 
 class _FailedHomeProjectsNotifier extends HomeProjectsNotifier {

@@ -136,6 +136,99 @@ class CreativeStudioLocalizations {
       isIndonesian ? 'LIHAT DOKUMEN AKTIF' : 'VIEW ACTIVE DOCUMENTS';
   String get homeBackToLibraryAction =>
       isIndonesian ? 'KEMBALI KE PUSTAKA' : 'BACK TO LIBRARY';
+  String get homeRestoreAction => isIndonesian ? 'Pulihkan' : 'Restore';
+  String get homeLibraryNotesTitle => isIndonesian ? 'Catatan' : 'Notes';
+  String get homeLibraryTrashTitle => isIndonesian ? 'Sampah' : 'Trash';
+  String get homeLibraryEverythingTitle =>
+      isIndonesian ? 'Semua' : 'Everything';
+  String get homeLibrarySpacesTitle => isIndonesian ? 'Ruang' : 'Spaces';
+  String get homeShuffleDeckAction =>
+      isIndonesian ? 'Acak dek' : 'Shuffle deck';
+  String get homeNoNotesYetTitle =>
+      isIndonesian ? 'Belum ada catatan' : 'No notes yet';
+  String get homeNoNotesYetMessage => isIndonesian
+      ? 'Tangkap pikiran di atas, atau buka brankas untuk menulis catatan pertama. Catatan berkumpul di sini sebagai dek kertas yang tenang.'
+      : 'Capture a thought above, or open the vault to write your first note. Notes gather here as a quiet deck of paper.';
+  String get homeOpenNotesVaultAction =>
+      isIndonesian ? 'Buka Brankas Catatan' : 'Open Notes Vault';
+  String get homeTodaysDailyNoteAction =>
+      isIndonesian ? 'Catatan Harian Hari Ini' : "Today's Daily Note";
+  String get homeTrashEmptyTitleNew =>
+      isIndonesian ? 'Sampah kosong' : 'Trash is empty';
+  String get homeTrashEmptyMessageNew => isIndonesian
+      ? 'Tidak ada apa-apa di sini — ruang dan catatan yang dihapus beristirahat di sini sejenak, lalu hilang selamanya.'
+      : 'Nothing here — deleted spaces and notes rest here for a while, then disappear for good.';
+  String get homeBackToSpacesAction =>
+      isIndonesian ? 'Kembali ke Ruang' : 'Back to Spaces';
+  String get homeCreateSpaceAction =>
+      isIndonesian ? 'Buat ruang' : 'Create a space';
+  String get homeOpenNotesAction =>
+      isIndonesian ? 'Buka catatan' : 'Open notes';
+  String get homeQuietBeginningTitle =>
+      isIndonesian ? 'Awal yang tenang' : 'A quiet beginning';
+  String get homeQuietBeginningMessage => isIndonesian
+      ? 'Ruang dan catatan Anda akan berkumpul di sini berdampingan. Buat ruang untuk menata kanvas, atau buka catatan untuk mulai menulis.'
+      : 'Your spaces and notes will gather here side by side. Create a space to lay out a canvas, or open a note to start writing.';
+  String get homeNoSpacesYetTitle =>
+      isIndonesian ? 'Belum ada ruang' : 'No spaces yet';
+  String get homeNoSpacesYetMessage => isIndonesian
+      ? 'Kanvas pertama Anda tinggal satu lembar kosong yang berani. Mulai ruang dari nol, atau bentuk dari templat.'
+      : 'Your first canvas is one brave blank sheet away. Start a space from scratch, or shape one from a template.';
+  String get homeArchiveQuietTitle =>
+      isIndonesian ? 'Arsip tenang' : 'Archive is quiet';
+  String get homeClearSearchAction =>
+      isIndonesian ? 'Hapus pencarian' : 'Clear search';
+  String get homeUntitledNoteLabel =>
+      isIndonesian ? 'Catatan tanpa judul' : 'Untitled note';
+  String get homeBlankNoteExcerpt => isIndonesian
+      ? 'Catatan ini masih kosong — buka untuk mulai menulis.'
+      : 'This note is still blank — open it to begin writing.';
+  String get homeNoteBodyUnavailableExcerpt => isIndonesian
+      ? 'Pratinjau catatan belum dimuat — buka catatan untuk membacanya.'
+      : 'Note preview not loaded yet — open the note to read it.';
+  String get homeNotesLoadingLabel =>
+      isIndonesian ? 'Memuat catatan…' : 'Loading notes…';
+  String get homeTrashLoadingLabel =>
+      isIndonesian ? 'Memuat sampah…' : 'Loading trash…';
+  String get homeNotesLoadFailedTitle =>
+      isIndonesian ? 'Tidak dapat memuat catatan' : 'Could not load notes';
+  String get homeTrashLoadFailedTitle =>
+      isIndonesian ? 'Tidak dapat memuat sampah.' : 'Could not load Trash.';
+  String get homeTrashLoadFailedMessage =>
+      isIndonesian ? 'Coba muat ulang.' : 'Try reloading deleted notes.';
+  String get homeRetryAction => isIndonesian ? 'Coba lagi' : 'Retry';
+  String homeNothingMatchesTitle(String query) => isIndonesian
+      ? 'Tidak ada yang cocok dengan “$query”'
+      : 'Nothing matches “$query”';
+  String get homeNothingMatchesMessage => isIndonesian
+      ? 'Tidak ada ruang atau catatan dengan nama itu. Hapus pencarian untuk melihat semuanya lagi.'
+      : 'No space or note carries that name yet. Clear the search to see everything again.';
+  String homeRestoreTrashSemantics(String title) =>
+      isIndonesian ? 'Pulihkan $title' : 'Restore $title';
+  String homeDeleteTrashSemantics(String title) =>
+      isIndonesian ? 'Hapus selamanya $title' : 'Delete forever $title';
+  String homeTrashItemSemantics(String title, String subtitle) =>
+      isIndonesian ? '$title. $subtitle' : '$title. $subtitle';
+  String get homeDeleteNotePermanentlyTitle =>
+      isIndonesian ? 'Hapus permanen?' : 'Delete permanently?';
+  String homeDeleteNotePermanentlyMessage(String title) => isIndonesian
+      ? 'Hapus permanen “$title”? Catatan ini tidak dapat dipulihkan.'
+      : 'Permanently delete “$title”? This note cannot be recovered.';
+  String get homeDeletePermanentlyAction =>
+      isIndonesian ? 'Hapus permanen' : 'Delete permanently';
+  String get homeEmptyTrashQuestionsTitle =>
+      isIndonesian ? 'Kosongkan Sampah?' : 'Empty Trash?';
+  String homeEmptyTrashNotesMessage(int count) => isIndonesian
+      ? 'Hapus permanen $count catatan di Sampah? Ini tidak dapat dibatalkan.'
+      : 'Permanently delete all $count ${count == 1 ? 'note' : 'notes'} in Trash? This cannot be undone.';
+  String get homeNoteActionFailedToast => isIndonesian
+      ? 'Tidak dapat menyelesaikan tindakan catatan. Coba lagi.'
+      : 'Could not complete the note action. Try again.';
+  String get homeQueryActiveLabel =>
+      isIndonesian ? 'Pencarian aktif' : 'Search active';
+
+  String get homeDeleteForeverAction =>
+      isIndonesian ? 'Hapus selamanya' : 'Delete forever';
   String get homeRefreshTooltip => homeRefreshProjects;
   String homeStatusSemanticsLabel(String status, int count) =>
       isIndonesian ? '$status, $count dokumen' : '$status, $count documents';
