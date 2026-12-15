@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:varian/app/theme.dart';
+import 'package:varian/domain/models/connector_edge.dart';
 import 'package:varian/domain/models/drawing_payload.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/diagrams/domain/diagram_shape_catalog.dart';
@@ -253,3 +254,93 @@ final activeChartTypeProvider = StateProvider<ChartType>(
 /// When enabled, finishing a freehand brush stroke automatically snaps
 /// recognizable straight lines, ovals/circles, and boxes into editable shapes.
 final drawAutoSnapShapeProvider = StateProvider<bool>((ref) => false);
+
+/// Active default style values configured from the right-side Tool & Style
+/// panel when no object is selected, applied to newly created shapes, arrows,
+/// text blocks, and sticky notes.
+@immutable
+class CanvasToolDefaults {
+  final Color? fillColor;
+  final Color? strokeColor;
+  final double strokeWidth;
+  final StrokeStyle strokeStyle;
+  final bool patternFill;
+  final double cornerRadius;
+  final bool hasShadow;
+  final double opacity;
+  final ConnectorRouting? edgeRouting;
+  final LineMarker startMarker;
+  final LineMarker endMarker;
+  final String fontFamily;
+  final double fontSize;
+  final TextAlign textAlign;
+  final Color? stickyBackground;
+
+  const CanvasToolDefaults({
+    this.fillColor,
+    this.strokeColor,
+    this.strokeWidth = 2.0,
+    this.strokeStyle = StrokeStyle.solid,
+    this.patternFill = false,
+    this.cornerRadius = 8.0,
+    this.hasShadow = false,
+    this.opacity = 1.0,
+    this.edgeRouting,
+    this.startMarker = LineMarker.none,
+    this.endMarker = LineMarker.arrow,
+    this.fontFamily = 'Inter',
+    this.fontSize = 16.0,
+    this.textAlign = TextAlign.left,
+    this.stickyBackground,
+  });
+
+  static const Object _unset = Object();
+
+  CanvasToolDefaults copyWith({
+    Object? fillColor = _unset,
+    Object? strokeColor = _unset,
+    double? strokeWidth,
+    StrokeStyle? strokeStyle,
+    bool? patternFill,
+    double? cornerRadius,
+    bool? hasShadow,
+    double? opacity,
+    Object? edgeRouting = _unset,
+    LineMarker? startMarker,
+    LineMarker? endMarker,
+    String? fontFamily,
+    double? fontSize,
+    TextAlign? textAlign,
+    Object? stickyBackground = _unset,
+  }) {
+    return CanvasToolDefaults(
+      fillColor: identical(fillColor, _unset)
+          ? this.fillColor
+          : fillColor as Color?,
+      strokeColor: identical(strokeColor, _unset)
+          ? this.strokeColor
+          : strokeColor as Color?,
+      strokeWidth: strokeWidth ?? this.strokeWidth,
+      strokeStyle: strokeStyle ?? this.strokeStyle,
+      patternFill: patternFill ?? this.patternFill,
+      cornerRadius: cornerRadius ?? this.cornerRadius,
+      hasShadow: hasShadow ?? this.hasShadow,
+      opacity: opacity ?? this.opacity,
+      edgeRouting: identical(edgeRouting, _unset)
+          ? this.edgeRouting
+          : edgeRouting as ConnectorRouting?,
+      startMarker: startMarker ?? this.startMarker,
+      endMarker: endMarker ?? this.endMarker,
+      fontFamily: fontFamily ?? this.fontFamily,
+      fontSize: fontSize ?? this.fontSize,
+      textAlign: textAlign ?? this.textAlign,
+      stickyBackground: identical(stickyBackground, _unset)
+          ? this.stickyBackground
+          : stickyBackground as Color?,
+    );
+  }
+}
+
+final canvasToolDefaultsProvider = StateProvider<CanvasToolDefaults>(
+  (ref) => const CanvasToolDefaults(),
+);

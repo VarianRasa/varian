@@ -21,10 +21,10 @@ import 'package:varian/features/canvas/utils/align_engine.dart';
 /// Unified capability adapter so the Figma-style Appearance popover edits
 /// fills, strokes, corners, shadows, typography, and flips consistently across
 /// all card/shape/media payloads without per-widget switch duplication.
-class _NodeAppearanceAdapter {
+class NodeAppearanceAdapter {
   final CanvasNode node;
 
-  const _NodeAppearanceAdapter(this.node);
+  const NodeAppearanceAdapter(this.node);
 
   Color? get fillColor {
     final p = node.payload;
@@ -78,6 +78,11 @@ class _NodeAppearanceAdapter {
     if (p is DocumentPayload) return p.borderColor;
     return null;
   }
+
+  bool get supportsFill => fillColor != null;
+  bool get supportsStroke => strokeColor != null;
+  bool get supportsStrokeWidth => strokeWidth != null;
+  bool get supportsCornerRadius => cornerRadius != null;
 
   double? get strokeWidth {
     final p = node.payload;
@@ -578,7 +583,7 @@ class _FigmaAppearancePopoverState
     final tokens = context.appTokens;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final node = widget.node;
-    final adapter = _NodeAppearanceAdapter(node);
+    final adapter = NodeAppearanceAdapter(node);
     final payload = node.payload;
     final nodesNotifier = ref.read(documentNodesProvider.notifier);
 
@@ -2240,7 +2245,7 @@ class CanvasMultiSelectionContextToolbar extends ConsumerWidget {
                               ),
                               onTap: () => notifier.updateNodes([
                                 for (final n in nodes)
-                                  _NodeAppearanceAdapter(
+                                  NodeAppearanceAdapter(
                                     n,
                                   ).withFillColor(swatch),
                               ], historyName: 'Batch fill'),

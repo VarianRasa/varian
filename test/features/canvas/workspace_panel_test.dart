@@ -1176,8 +1176,10 @@ void main() {
       workspace.container.read(selectionProvider.notifier).select(docNode.id);
       await tester.pumpAndSettle();
       final openVaultBtn = find.byKey(
-        const ValueKey('context-bar-document-open-note'),
+        const ValueKey('right-style-document-open-note'),
       );
+      await tester.ensureVisible(openVaultBtn);
+      await tester.pumpAndSettle();
       expect(openVaultBtn, findsOneWidget);
       await tester.tap(openVaultBtn);
       await tester.pumpAndSettle();

@@ -459,22 +459,19 @@ void main() {
         final firstId = nodes.first.id;
         expect(container.read(selectionProvider), {firstId});
 
-        // ObjectContextToolbar exposes Pattern Fill toggle & cycles to Draw dash
+        // Right Style Panel exposes Pattern Hatch Fill toggle & Draw dash style
         final patternButton = find.byKey(
-          const ValueKey('context-bar-shape-pattern'),
+          const ValueKey('right-style-shape-pattern'),
         );
         expect(patternButton, findsOneWidget);
+        await tester.ensureVisible(patternButton);
         await tester.tap(patternButton);
         await tester.pump();
-        final styleButton = find.byKey(
-          const ValueKey('context-bar-shape-style'),
+        final drawStyleButton = find.byKey(
+          const ValueKey('right-style-shape-style-draw'),
         );
-        // Solid -> Dashed -> Dotted -> Draw
-        await tester.tap(styleButton);
-        await tester.pump();
-        await tester.tap(styleButton);
-        await tester.pump();
-        await tester.tap(styleButton);
+        await tester.ensureVisible(drawStyleButton);
+        await tester.tap(drawStyleButton);
         await tester.pumpAndSettle();
 
         final afterContext =
@@ -489,15 +486,15 @@ void main() {
         });
         await tester.pumpAndSettle();
 
-        // Right-hand Inspector sidebar is removed; Tool & Advanced Settings live in anchored popover
+        // Right-hand Inspector sidebar stays hidden; All Properties opens anchored popover
         expect(find.byType(InspectorPanel), findsNothing);
         await tester.tap(
-          find.byKey(const ValueKey('context-bar-all-properties-trigger')),
+          find.byKey(const ValueKey('right-style-all-properties-trigger')),
         );
         await tester.pumpAndSettle();
 
         final popover = find.byKey(
-          const ValueKey('context-bar-all-properties-popover'),
+          const ValueKey('right-style-all-properties-popover'),
         );
         expect(popover, findsOneWidget);
         expect(

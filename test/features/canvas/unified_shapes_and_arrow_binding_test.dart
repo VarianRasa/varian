@@ -178,7 +178,7 @@ void main() {
         await tester.pumpAndSettle();
 
         final morphTrigger = find.byKey(
-          const ValueKey('context-bar-shape-type-trigger'),
+          const ValueKey('right-style-shape-type-trigger'),
         );
         expect(morphTrigger, findsOneWidget);
         await tester.tap(morphTrigger);
@@ -288,9 +288,13 @@ void main() {
         expect(boundEdge.sourceNormalizedAnchor, const Offset(0.5, 0.5));
         expect(boundEdge.targetNormalizedAnchor, const Offset(0.5, 0.5));
 
-        // Bound edge is selected cleanly and shows CanvasEdgeContextToolbar.
+        // Bound edge is selected cleanly and shows Right Style Panel for Arrows.
         expect(
-          find.byKey(ValueKey('canvas-edge-context-bar-${boundEdge.id}')),
+          find.byKey(const ValueKey('canvas-right-style-panel')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('right-style-edge-routing')),
           findsOneWidget,
         );
 

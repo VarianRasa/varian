@@ -1156,7 +1156,7 @@ class CanvasObjectContextToolbar extends StatelessWidget {
           UiIconButton(
             key: const ValueKey('context-bar-line-start-marker'),
             icon: LucideIcons.chevronLeft,
-            iconWidget: _LineMarkerGlyph(
+            iconWidget: LineMarkerGlyph(
               marker: payload.startMarker,
               isStart: true,
             ),
@@ -1176,7 +1176,7 @@ class CanvasObjectContextToolbar extends StatelessWidget {
           UiIconButton(
             key: const ValueKey('context-bar-line-end-marker'),
             icon: LucideIcons.chevronRight,
-            iconWidget: _LineMarkerGlyph(
+            iconWidget: LineMarkerGlyph(
               marker: payload.endMarker,
               isStart: false,
             ),
@@ -3202,7 +3202,7 @@ class CanvasEdgeContextToolbar extends StatelessWidget {
                 UiIconButton(
                   key: const ValueKey('edge-bar-start-marker'),
                   icon: LucideIcons.chevronLeft,
-                  iconWidget: _LineMarkerGlyph(
+                  iconWidget: LineMarkerGlyph(
                     marker: edge.startMarker,
                     isStart: true,
                   ),
@@ -3220,7 +3220,7 @@ class CanvasEdgeContextToolbar extends StatelessWidget {
                 UiIconButton(
                   key: const ValueKey('edge-bar-end-marker'),
                   icon: LucideIcons.chevronRight,
-                  iconWidget: _LineMarkerGlyph(
+                  iconWidget: LineMarkerGlyph(
                     marker: edge.endMarker,
                     isStart: false,
                   ),
@@ -3397,11 +3397,16 @@ class _EdgeToolbarPill extends StatelessWidget {
   }
 }
 
-class _LineMarkerGlyph extends StatelessWidget {
+/// Crisp directional glyph representing any [LineMarker] endpoint cap.
+class LineMarkerGlyph extends StatelessWidget {
   final LineMarker marker;
   final bool isStart;
 
-  const _LineMarkerGlyph({required this.marker, required this.isStart});
+  const LineMarkerGlyph({
+    super.key,
+    required this.marker,
+    required this.isStart,
+  });
 
   @override
   Widget build(BuildContext context) {

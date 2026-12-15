@@ -4,19 +4,24 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:varian/app/widgets/ui_primitives.dart';
+import 'package:varian/domain/models/connector_edge.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_services.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_surface.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_right_style_panel.dart';
 import 'package:varian/features/canvas/presentation/widgets/floating_appearance_popover.dart';
 import 'package:varian/features/canvas/presentation/widgets/inspector_panel.dart';
+import 'package:varian/features/canvas/presentation/widgets/object_context_toolbar.dart';
+import 'package:varian/features/canvas/state/document_edges_provider.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/selection_provider.dart';
+import 'package:varian/features/canvas/state/tool_provider.dart';
 
 import '../../test_app.dart';
 
 void main() {
-  group('Floating Figma Appearance Settings Bar & Multi-Selection', () {
+  group('Right Style Panel, Context Menu Settings & Multi-Selection', () {
     testWidgets(
       'FigmaAppearancePopover edits Position, Layout (aspect lock), Appearance, Fill, Stroke, Effects & Export cleanly',
       (tester) async {
@@ -24,7 +29,7 @@ void main() {
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
 
-        final node = CanvasNode(
+        var currentNode = CanvasNode(
           id: 'figma-shape-1',
           type: NodeType.rectangle,
           x: 240,
@@ -39,39 +44,29 @@ void main() {
           ),
         );
 
-        final container = ProviderContainer();
-        addTearDown(container.dispose);
-        container.read(documentNodesProvider.notifier).setNodes([node]);
-
         await tester.pumpWidget(
-          UncontrolledProviderScope(
-            container: container,
+          ProviderScope(
             child: testApp(
-              const CanvasEditorSurface(
-                projectId: 'floating-figma-qa',
-                services: CanvasEditorServices.embedded,
+              Scaffold(
+                body: StatefulBuilder(
+                  builder: (context, setState) => Center(
+                    child: SizedBox(
+                      width: 344,
+                      height: 620,
+                      child: FigmaAppearancePopover(
+                        node: currentNode,
+                        onUpdateNode: (updated) {
+                          setState(() => currentNode = updated);
+                        },
+                        onClose: () {},
+                      ),
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
         );
-        await tester.pumpAndSettle();
-
-        container.read(selectionProvider.notifier).select(node.id);
-        await tester.pumpAndSettle();
-
-        // Right-hand Inspector sidebar & toggle must not exist
-        expect(find.byType(InspectorPanel), findsNothing);
-        expect(
-          find.byKey(const ValueKey('canvas-panel-toggle-inspector')),
-          findsNothing,
-        );
-
-        // Open Figma Appearance Popover from floating pill bar
-        final trigger = find.byKey(
-          const ValueKey('context-bar-appearance-trigger'),
-        );
-        expect(trigger, findsOneWidget);
-        await tester.tap(trigger);
         await tester.pumpAndSettle();
 
         final popover = find.byKey(const ValueKey('figma-appearance-popover'));
@@ -96,10 +91,7 @@ void main() {
         // Rotate 90° works inside Position section
         await tester.tap(find.byKey(const ValueKey('figma-rotate-90')));
         await tester.pumpAndSettle();
-        expect(
-          container.read(documentNodesProvider).first.rotation,
-          closeTo(3.14159265 / 2, 0.01),
-        );
+        expect(currentNode.rotation, closeTo(3.14159265 / 2, 0.01));
 
         // Toggle Pattern Hatch Fill
         await tester.ensureVisible(
@@ -107,11 +99,7 @@ void main() {
         );
         await tester.tap(find.byKey(const ValueKey('figma-fill-pattern')));
         await tester.pumpAndSettle();
-        expect(
-          (container.read(documentNodesProvider).first.payload as ShapePayload)
-              .patternFill,
-          isTrue,
-        );
+        expect((currentNode.payload as ShapePayload).patternFill, isTrue);
 
         // Lock aspect ratio + resize W scales H proportionally (160x80 -> 320x160)
         await tester.ensureVisible(
@@ -120,15 +108,14 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('figma-lock-aspect')));
         await tester.pump();
         final wField = find.descendant(
-          of: find.byKey(ValueKey('figma-size-w-${node.id}')),
+          of: find.byKey(ValueKey('figma-size-w-${currentNode.id}')),
           matching: find.byType(EditableText),
         );
         await tester.enterText(wField, '320');
         await tester.testTextInput.receiveAction(TextInputAction.done);
         await tester.pumpAndSettle();
-        final resized = container.read(documentNodesProvider).first;
-        expect(resized.width, closeTo(320, 0.5));
-        expect(resized.height, closeTo(160, 0.5));
+        expect(currentNode.width, closeTo(320, 0.5));
+        expect(currentNode.height, closeTo(160, 0.5));
 
         // JSON Export button triggers cleanly with toast
         await tester.ensureVisible(
@@ -141,7 +128,7 @@ void main() {
     );
 
     testWidgets(
-      'CanvasMultiSelectionContextToolbar aligns, distributes, groups & batch styles selected cards',
+      'CanvasEditorSurface hides floating object bar and exposes Right Style Panel for multi-selection',
       (tester) async {
         tester.view.physicalSize = const Size(1440, 900);
         tester.view.devicePixelRatio = 1;
@@ -201,26 +188,30 @@ void main() {
         ]);
         await tester.pumpAndSettle();
 
-        final multiBar = find.byType(CanvasMultiSelectionContextToolbar);
-        expect(multiBar, findsOneWidget);
+        // Floating pill bars & static InspectorPanel stay gone; Right Style Panel shows instead.
+        expect(find.byType(InspectorPanel), findsNothing);
+        expect(find.byType(CanvasMultiSelectionContextToolbar), findsNothing);
+        expect(find.byType(CanvasObjectContextToolbar), findsNothing);
+        expect(find.byType(CanvasRightStylePanel), findsOneWidget);
         expect(find.text('3 selected'), findsOneWidget);
 
         // Align Left aligns all 3 nodes to leftmost x (120)
-        await tester.tap(find.byKey(const ValueKey('multi-align-left')));
+        await tester.tap(find.byKey(const ValueKey('right-multi-align-left')));
         await tester.pumpAndSettle();
         for (final n in container.read(documentNodesProvider)) {
           expect(n.x, closeTo(120, 0.5));
         }
 
-        // Batch appearance updates opacity / fill
-        await tester.tap(
-          find.byKey(const ValueKey('context-bar-multi-appearance-trigger')),
+        // Batch Opacity slider updates selected nodes
+        expect(
+          find.byKey(const ValueKey('right-multi-opacity-slider')),
+          findsOneWidget,
         );
-        await tester.pumpAndSettle();
-        expect(find.text('Batch Appearance'), findsOneWidget);
 
         // Group creates a Group node wrapping all 3
-        await tester.tap(find.byKey(const ValueKey('multi-group')));
+        final groupBtn = find.byKey(const ValueKey('right-multi-group'));
+        await tester.ensureVisible(groupBtn);
+        await tester.tap(groupBtn);
         await tester.pumpAndSettle();
         expect(
           container
@@ -228,6 +219,177 @@ void main() {
               .any((n) => n.type == NodeType.group),
           isTrue,
         );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Right-clicking a CanvasEdge opens Arrow context menu with Routing, Style, Heads & Flip actions',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        const edge = CanvasEdge(
+          id: 'edge-ctx-1',
+          sourcePoint: Offset(300, 300),
+          targetPoint: Offset(540, 300),
+          routing: ConnectorRouting.straight,
+          endMarker: LineMarker.arrow,
+        );
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        container.read(documentEdgesProvider.notifier).setEdges([edge]);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: testApp(
+              const CanvasEditorSurface(
+                projectId: 'edge-right-click-qa',
+                services: CanvasEditorServices.embedded,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final surface = find.byKey(const ValueKey('canvas-pointer-surface'));
+        final topLeft = tester.getTopLeft(surface);
+        final rightClick = await tester.createGesture(
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryMouseButton,
+        );
+        addTearDown(rightClick.removePointer);
+        await rightClick.down(topLeft + const Offset(420, 300));
+        await rightClick.up();
+        await tester.pumpAndSettle();
+
+        final menu = find.bySemanticsLabel('Arrow and connector context menu');
+        expect(container.read(selectionProvider), contains('edge-ctx-1'));
+        expect(
+          find.descendant(of: menu, matching: find.text('Routing')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: menu, matching: find.text('Stroke Style')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: menu, matching: find.text('Start Head')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: menu, matching: find.text('End Head')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: menu, matching: find.text('Flip Direction')),
+          findsOneWidget,
+        );
+
+        // Open Routing submenu -> select Elbow
+        await tester.tap(
+          find.descendant(of: menu, matching: find.text('Routing')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Elbow'));
+        await tester.pumpAndSettle();
+
+        expect(
+          container.read(documentEdgesProvider).single.routing,
+          ConnectorRouting.orthogonal,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Right-clicking a CanvasNode exposes Tool Settings & Shape Type submenus and Style Panel toggle',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final shape = CanvasNode(
+          id: 'rect-ctx-1',
+          type: NodeType.rectangle,
+          x: 280,
+          y: 260,
+          width: 140,
+          height: 90,
+          payload: ShapePayload(),
+        );
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        container.read(documentNodesProvider.notifier).setNodes([shape]);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: testApp(
+              const CanvasEditorSurface(
+                projectId: 'node-right-click-style-qa',
+                services: CanvasEditorServices.embedded,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Collapse Right Style Panel first
+        container.read(selectionProvider.notifier).select(shape.id);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('canvas-right-style-panel-collapse')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('canvas-right-style-panel-toggle')),
+          findsOneWidget,
+        );
+
+        final surface = find.byKey(const ValueKey('canvas-pointer-surface'));
+        final topLeft = tester.getTopLeft(surface);
+        final rightClick = await tester.createGesture(
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryMouseButton,
+        );
+        addTearDown(rightClick.removePointer);
+        await rightClick.down(topLeft + const Offset(340, 300));
+        await rightClick.up();
+        await tester.pumpAndSettle();
+
+        expect(find.text('Shape Style'), findsOneWidget);
+        expect(find.text('Shape Type'), findsOneWidget);
+        expect(find.text('Style Panel'), findsOneWidget);
+
+        // Toggle Pattern Hatch Fill via Shape Style submenu
+        await tester.tap(find.text('Shape Style'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Pattern Hatch Fill'));
+        await tester.pumpAndSettle();
+
+        final updatedPayload =
+            container.read(documentNodesProvider).single.payload
+                as ShapePayload;
+        expect(updatedPayload.patternFill, isTrue);
+
+        // Active tool defaults show in Right Style Panel when Arrow tool selected
+        container.read(selectionProvider.notifier).clear();
+        container.read(activeToolProvider.notifier).setTool(CanvasTool.arrow);
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('canvas-right-style-panel-toggle')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('canvas-right-style-panel')),
+          findsOneWidget,
+        );
+        expect(find.text('Arrowheads'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
@@ -270,18 +432,23 @@ void main() {
         await tester.pumpAndSettle();
 
         await tester.tap(
-          find.byKey(const ValueKey('context-bar-appearance-trigger')),
+          find.byKey(const ValueKey('right-style-all-properties-trigger')),
         );
         await tester.pumpAndSettle();
 
-        final closeBtn = find.byKey(const ValueKey('figma-popover-close'));
-        expect(closeBtn, findsOneWidget);
+        final popover = find.byKey(
+          const ValueKey('right-style-all-properties-popover'),
+        );
+        expect(popover, findsOneWidget);
 
         final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
         addTearDown(mouse.removePointer);
         await mouse.addPointer(location: Offset.zero);
         await tester.pump();
-        await mouse.moveTo(tester.getCenter(closeBtn));
+        final triggerBtn = find.byKey(
+          const ValueKey('right-style-all-properties-trigger'),
+        );
+        await mouse.moveTo(tester.getCenter(triggerBtn));
         await tester.pump(const Duration(seconds: 2));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);

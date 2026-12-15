@@ -1,0 +1,4133 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
+
+import '../../../../app/theme.dart';
+import '../../../../app/widgets/ui_primitives.dart';
+import '../../../../domain/models/component_payload.dart';
+import '../../../../domain/models/connector_edge.dart';
+import '../../../../domain/models/drawing_paper_payload.dart';
+import '../../../../domain/models/drawing_payload.dart';
+import '../../../../domain/models/model3d_payload.dart';
+import '../../../../domain/models/node.dart';
+import '../../../../domain/models/node_payload.dart';
+import '../../../../domain/models/vector_path_payload.dart';
+import '../../../media/media_size_presets.dart';
+import '../../../media/universal_media_classifier.dart';
+import '../../../notes/domain/notes_canvas_bridge.dart';
+import '../../domain/font_catalog.dart';
+import '../../domain/math_node_engine.dart';
+import '../../domain/nodes/node_morpher.dart';
+import '../../domain/tool_registry.dart';
+import '../../state/document_nodes_provider.dart';
+import '../../state/tool_provider.dart';
+import '../../utils/align_engine.dart';
+import '../../utils/frame_presets.dart';
+import '../dialogs/frame_preset_dialog.dart';
+import 'canvas_node_context_menu.dart' show CanvasNodeToolMetadata;
+import 'canvas_tool_artwork.dart';
+import 'color_picker_dialog.dart';
+import 'floating_appearance_popover.dart'
+    show FloatingPopoverTrigger, NodeAppearanceAdapter;
+import 'object_context_toolbar.dart' show LineMarkerGlyph;
+import 'shape_preset_popover.dart';
+
+/// Docked right-hand Tool & Style Panel inspired by tldraw & Excalidraw and
+/// styled with Varian's Neutral Precision Studio design tokens.
+class CanvasRightStylePanel extends ConsumerWidget {
+  final CanvasTool activeTool;
+  final List<CanvasNode> selectedNodes;
+  final CanvasEdge? selectedEdge;
+  final bool readOnly;
+  final bool canComment;
+  final bool collapsed;
+  final VoidCallback onToggleCollapsed;
+  final ValueChanged<CanvasNode> onUpdateNode;
+  final ValueChanged<CanvasEdge> onUpdateEdge;
+  final VoidCallback? onDuplicateSelection;
+  final VoidCallback? onDeleteSelection;
+  final VoidCallback? onGroupSelection;
+  final VoidCallback? onSendToNote;
+  final VoidCallback? onOpenLinkedNote;
+  final VoidCallback? onEditEdgeLabel;
+  final VoidCallback? onDuplicateEdge;
+  final VoidCallback? onDeleteEdge;
+  final ValueChanged<CanvasNode>? onPrimaryEditNode;
+  final ValueChanged<CanvasNode>? onAddComment;
+  final ValueChanged<CanvasNode>? onToggleLock;
+  final ValueChanged<CanvasNode>? onToggleVisibility;
+  final ValueChanged<CanvasNode>? onBringToFront;
+  final ValueChanged<CanvasNode>? onBringForward;
+  final ValueChanged<CanvasNode>? onSendBackward;
+  final ValueChanged<CanvasNode>? onSendToBack;
+  final ValueChanged<CanvasNode>? onEditUrl;
+  final ValueChanged<CanvasNode>? onUploadUniversalFile;
+  final ValueChanged<CanvasNode>? onToggleMediaViewMode;
+  final ValueChanged<CanvasNode>? onExportDocument;
+  final ValueChanged<CanvasNode>? onDocumentPageSettings;
+  final ValueChanged<CanvasNode>? onPresentFrame;
+  final ValueChanged<CanvasNode>? onRunAiFlow;
+  final ValueChanged<CanvasNode>? onExecuteActionButton;
+  final ValueChanged<CanvasNode>? onCreateComponentInstance;
+  final ValueChanged<CanvasNode>? onGoToMainComponent;
+  final VoidCallback? onOpenDrawingStudio;
+  final Widget Function(BuildContext context, VoidCallback close)?
+  allPropertiesPopoverBuilder;
+
+  const CanvasRightStylePanel({
+    super.key,
+    required this.activeTool,
+    required this.selectedNodes,
+    this.selectedEdge,
+    this.readOnly = false,
+    this.canComment = false,
+    this.collapsed = false,
+    required this.onToggleCollapsed,
+    required this.onUpdateNode,
+    required this.onUpdateEdge,
+    this.onDuplicateSelection,
+    this.onDeleteSelection,
+    this.onGroupSelection,
+    this.onSendToNote,
+    this.onOpenLinkedNote,
+    this.onEditEdgeLabel,
+    this.onDuplicateEdge,
+    this.onDeleteEdge,
+    this.onPrimaryEditNode,
+    this.onAddComment,
+    this.onToggleLock,
+    this.onToggleVisibility,
+    this.onBringToFront,
+    this.onBringForward,
+    this.onSendBackward,
+    this.onSendToBack,
+    this.onEditUrl,
+    this.onUploadUniversalFile,
+    this.onToggleMediaViewMode,
+    this.onExportDocument,
+    this.onDocumentPageSettings,
+    this.onPresentFrame,
+    this.onRunAiFlow,
+    this.onExecuteActionButton,
+    this.onCreateComponentInstance,
+    this.onGoToMainComponent,
+    this.onOpenDrawingStudio,
+    this.allPropertiesPopoverBuilder,
+  });
+
+  static const List<Color> _strokeSwatches = <Color>[
+    Color(0xFF0F172A),
+    Color(0xFF64748B),
+    Color(0xFF2563EB),
+    Color(0xFF0D9488),
+    Color(0xFFF97316),
+    Color(0xFFDC2626),
+  ];
+
+  static const List<Color> _fillSwatches = <Color>[
+    Color(0xFFFEF08A),
+    Color(0xFFDBEAFE),
+    Color(0xFFDCFCE7),
+    Color(0xFFFCE7F3),
+    Color(0xFFFED7AA),
+  ];
+
+  static bool toolHasStyleSettings(CanvasTool tool) => switch (tool) {
+    CanvasTool.brush ||
+    CanvasTool.highlight ||
+    CanvasTool.pen ||
+    CanvasTool.eraser ||
+    CanvasTool.arrow ||
+    CanvasTool.line ||
+    CanvasTool.connector ||
+    CanvasTool.rectangle ||
+    CanvasTool.ellipse ||
+    CanvasTool.diamond ||
+    CanvasTool.cylinder ||
+    CanvasTool.parallelogram ||
+    CanvasTool.diagramShape ||
+    CanvasTool.text ||
+    CanvasTool.stickyNote ||
+    CanvasTool.frame ||
+    CanvasTool.chart => true,
+    _ => false,
+  };
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final hasSelection = selectedNodes.isNotEmpty || selectedEdge != null;
+    final hasToolDefaults = toolHasStyleSettings(activeTool);
+
+    // Stay out of the user's way when nothing is selected & pointer/hand tool is active.
+    if (!hasSelection && !hasToolDefaults && collapsed) {
+      return const SizedBox.shrink();
+    }
+    if (collapsed) {
+      return _buildCollapsedPill(context);
+    }
+    if (!hasSelection && !hasToolDefaults) {
+      return _buildCollapsedPill(context);
+    }
+
+    final tokens = context.appTokens;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final viewportWidth = MediaQuery.sizeOf(context).width;
+    final panelWidth = viewportWidth < 720 ? 224.0 : 244.0;
+
+    return Semantics(
+      container: true,
+      label: 'Tool and style settings panel',
+      child: Material(
+        color: Colors.transparent,
+        child: Container(
+          key: const ValueKey('canvas-right-style-panel'),
+          width: panelWidth,
+          decoration: BoxDecoration(
+            color: tokens.panelElevated.withValues(alpha: 0.96),
+            borderRadius: BorderRadius.circular(AppRadius.panel),
+            border: Border.all(
+              color: tokens.panelBorder,
+              width: AppBorder.thin,
+            ),
+            boxShadow: AppShadows.dock(tokens, dark: isDark),
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(AppRadius.panel),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                _buildPanelHeader(context, tokens),
+                Divider(
+                  height: AppBorder.thin,
+                  thickness: AppBorder.thin,
+                  color: tokens.panelBorder,
+                ),
+                Flexible(
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.all(AppSpacing.md),
+                    child: _buildBody(context, ref, tokens),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCollapsedPill(BuildContext context) {
+    final tokens = context.appTokens;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Material(
+      color: Colors.transparent,
+      child: UiPressable(
+        key: const ValueKey('canvas-right-style-panel-toggle'),
+        onTap: onToggleCollapsed,
+        borderRadius: BorderRadius.circular(AppRadius.panel),
+        child: Container(
+          height: 34,
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+          decoration: BoxDecoration(
+            color: tokens.panelElevated.withValues(alpha: 0.95),
+            borderRadius: BorderRadius.circular(AppRadius.panel),
+            border: Border.all(
+              color: tokens.panelBorder,
+              width: AppBorder.thin,
+            ),
+            boxShadow: AppShadows.dock(tokens, dark: isDark),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                LucideIcons.slidersHorizontal,
+                size: 14,
+                color: tokens.accent,
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Text(
+                'Style',
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: tokens.text,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPanelHeader(BuildContext context, AppTokens tokens) {
+    final IconData icon;
+    final String title;
+    final String? badgeText;
+
+    if (selectedNodes.length > 1) {
+      icon = LucideIcons.layers;
+      title = '${selectedNodes.length} selected';
+      badgeText = 'Multi';
+    } else if (selectedNodes.length == 1) {
+      final node = selectedNodes.single;
+      icon = CanvasNodeToolMetadata.iconForNode(node);
+      title = node.name?.trim().isNotEmpty == true
+          ? node.name!.trim()
+          : CanvasNodeToolMetadata.labelForNode(node);
+      badgeText = '${node.width.round()}×${node.height.round()}';
+    } else if (selectedEdge != null) {
+      icon = LucideIcons.moveUpRight;
+      title =
+          (selectedEdge!.sourceNodeId != null ||
+              selectedEdge!.targetNodeId != null)
+          ? 'Smart Connector'
+          : 'Arrow';
+      badgeText = '${selectedEdge!.strokeWidth.round()}px';
+    } else {
+      icon = CanvasToolArtwork.iconFor(activeTool);
+      title = CanvasToolRegistry.byTool(activeTool)?.label ?? activeTool.name;
+      badgeText = 'Tool';
+    }
+
+    final singleNode = selectedNodes.length == 1 ? selectedNodes.single : null;
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.md,
+        AppSpacing.xs + 2,
+        AppSpacing.xs,
+        AppSpacing.xs + 2,
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: 14, color: tokens.accent),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Text(
+              title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: tokens.text,
+              ),
+            ),
+          ),
+          if (badgeText.isNotEmpty) ...[
+            const SizedBox(width: AppSpacing.xs),
+            Text(
+              badgeText,
+              style: AppTypography.mono(
+                context,
+                color: tokens.textMuted,
+                fontSize: 10.5,
+                fontWeight: FontWeight.w600,
+              ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+            ),
+          ],
+          if (singleNode != null &&
+              allPropertiesPopoverBuilder != null &&
+              !singleNode.locked &&
+              !readOnly) ...[
+            const SizedBox(width: AppSpacing.xxs),
+            FloatingPopoverTrigger(
+              selectionKey: singleNode.id,
+              builder: (context, isOpen, toggle) => UiIconButton(
+                key: const ValueKey('right-style-all-properties-trigger'),
+                icon: LucideIcons.slidersHorizontal,
+                tooltip: 'All Properties & Transform',
+                size: UiButtonSize.sm,
+                selected: isOpen,
+                onPressed: toggle,
+              ),
+              popoverBuilder: (popoverCtx, close) => AppFloatingBar(
+                key: const ValueKey('right-style-all-properties-popover'),
+                elevated: true,
+                padding: EdgeInsets.zero,
+                child: SizedBox(
+                  width: 304,
+                  height: math.min(
+                    460,
+                    MediaQuery.sizeOf(popoverCtx).height * 0.72,
+                  ),
+                  child: allPropertiesPopoverBuilder!(popoverCtx, close),
+                ),
+              ),
+            ),
+          ],
+          UiIconButton(
+            key: const ValueKey('canvas-right-style-panel-collapse'),
+            icon: LucideIcons.chevronRight,
+            tooltip: 'Collapse Style Panel',
+            size: UiButtonSize.sm,
+            onPressed: onToggleCollapsed,
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBody(BuildContext context, WidgetRef ref, AppTokens tokens) {
+    if (selectedNodes.length > 1) {
+      return _buildMultiSelectionBody(context, ref, tokens);
+    }
+    if (selectedNodes.length == 1) {
+      return _buildSingleNodeBody(context, ref, tokens, selectedNodes.single);
+    }
+    if (selectedEdge != null) {
+      return _buildEdgeBody(context, ref, tokens, selectedEdge!);
+    }
+    return _buildActiveToolDefaultsBody(context, ref, tokens);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 1. Selected CanvasEdge (Arrow / Smart Connector)
+  // ---------------------------------------------------------------------------
+  Widget _buildEdgeBody(
+    BuildContext context,
+    WidgetRef ref,
+    AppTokens tokens,
+    CanvasEdge edge,
+  ) {
+    final canEdit = !readOnly;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _sectionLabel(context, tokens, 'Stroke'),
+        const SizedBox(height: AppSpacing.xs),
+        _colorRow(
+          context,
+          tokens,
+          colors: _strokeSwatches,
+          selected: edge.strokeColor,
+          allowTransparent: false,
+          onPick: canEdit
+              ? (c) => onUpdateEdge(edge.copyWith(strokeColor: c))
+              : null,
+        ),
+        _sectionDivider(tokens),
+        _sectionLabel(
+          context,
+          tokens,
+          'Stroke width',
+          trailing: '${edge.strokeWidth.round()} px',
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        _segmentedRow<double>(
+          context,
+          tokens,
+          value: _closestWidthBucket(edge.strokeWidth),
+          items: const [
+            (1.5, 'S', null),
+            (2.5, 'M', null),
+            (4.0, 'L', null),
+            (7.0, 'XL', null),
+          ],
+          onSelected: canEdit
+              ? (w) => onUpdateEdge(edge.copyWith(strokeWidth: w))
+              : null,
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        UiSlider(
+          value: edge.strokeWidth.clamp(1.0, 24.0),
+          min: 1.0,
+          max: 24.0,
+          onChanged: canEdit
+              ? (w) => onUpdateEdge(edge.copyWith(strokeWidth: w))
+              : null,
+        ),
+        _sectionDivider(tokens),
+        _sectionLabel(context, tokens, 'Stroke style'),
+        const SizedBox(height: AppSpacing.xs),
+        _strokeStyleRow(
+          context,
+          tokens,
+          active: edge.strokeStyle,
+          keyPrefix: 'right-style-edge-style',
+          onChanged: canEdit
+              ? (s) => onUpdateEdge(edge.copyWith(strokeStyle: s))
+              : null,
+        ),
+        _sectionDivider(tokens),
+        _sectionLabel(context, tokens, 'Routing'),
+        const SizedBox(height: AppSpacing.xs),
+        _routingRow(
+          context,
+          tokens,
+          key: const ValueKey('right-style-edge-routing'),
+          active: edge.routing,
+          onChanged: canEdit
+              ? (r) => onUpdateEdge(edge.copyWith(routing: r))
+              : null,
+        ),
+        _sectionDivider(tokens),
+        _sectionLabel(context, tokens, 'Arrowheads'),
+        const SizedBox(height: AppSpacing.xs),
+        Row(
+          children: [
+            Expanded(
+              child: _markerCycleButton(
+                context,
+                tokens,
+                key: const ValueKey('right-style-edge-start-marker'),
+                marker: edge.startMarker,
+                isStart: true,
+                tooltip: 'Start Head: ${edge.startMarker.name}',
+                onTap: canEdit
+                    ? () {
+                        const vals = LineMarker.values;
+                        final next =
+                            vals[(vals.indexOf(edge.startMarker) + 1) %
+                                vals.length];
+                        onUpdateEdge(edge.copyWith(startMarker: next));
+                      }
+                    : null,
+              ),
+            ),
+            const SizedBox(width: AppSpacing.xs),
+            UiIconButton(
+              key: const ValueKey('right-style-edge-flip'),
+              icon: LucideIcons.arrowLeftRight,
+              tooltip: 'Flip Direction',
+              size: UiButtonSize.sm,
+              onPressed: canEdit
+                  ? () => onUpdateEdge(
+                      edge.copyWith(
+                        sourceNodeId: edge.targetNodeId,
+                        sourceAnchor: edge.targetAnchor,
+                        sourceNormalizedAnchor: edge.targetNormalizedAnchor,
+                        sourcePoint: edge.targetPoint,
+                        targetNodeId: edge.sourceNodeId,
+                        targetAnchor: edge.sourceAnchor,
+                        targetNormalizedAnchor: edge.sourceNormalizedAnchor,
+                        targetPoint: edge.sourcePoint,
+                        waypoints: edge.waypoints.reversed.toList(
+                          growable: false,
+                        ),
+                      ),
+                    )
+                  : null,
+            ),
+            const SizedBox(width: AppSpacing.xs),
+            Expanded(
+              child: _markerCycleButton(
+                context,
+                tokens,
+                key: const ValueKey('right-style-edge-end-marker'),
+                marker: edge.endMarker,
+                isStart: false,
+                tooltip: 'End Head: ${edge.endMarker.name}',
+                onTap: canEdit
+                    ? () {
+                        const vals = LineMarker.values;
+                        final next =
+                            vals[(vals.indexOf(edge.endMarker) + 1) %
+                                vals.length];
+                        onUpdateEdge(edge.copyWith(endMarker: next));
+                      }
+                    : null,
+              ),
+            ),
+          ],
+        ),
+        _sectionDivider(tokens),
+        _sectionLabel(context, tokens, 'Actions'),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            if (canEdit && onEditEdgeLabel != null)
+              _actionTile(
+                context,
+                tokens,
+                key: const ValueKey('right-style-edge-label'),
+                icon: LucideIcons.pencil,
+                label: edge.label?.isNotEmpty == true ? 'Edit Label' : 'Label',
+                onTap: onEditEdgeLabel!,
+              ),
+            if (canEdit && onDuplicateEdge != null)
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.copy,
+                tooltip: 'Duplicate',
+                onTap: onDuplicateEdge!,
+              ),
+            if (canEdit && onDeleteEdge != null)
+              _actionTile(
+                context,
+                tokens,
+                key: const ValueKey('right-style-edge-delete'),
+                icon: LucideIcons.trash2,
+                tooltip: 'Delete Arrow',
+                destructive: true,
+                onTap: onDeleteEdge!,
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // 2. Multi-Selection Body
+  // ---------------------------------------------------------------------------
+  Widget _buildMultiSelectionBody(
+    BuildContext context,
+    WidgetRef ref,
+    AppTokens tokens,
+  ) {
+    final notifier = ref.read(documentNodesProvider.notifier);
+    final ids = selectedNodes.map((n) => n.id).toList(growable: false);
+    final allLocked = selectedNodes.every((n) => n.locked);
+    final canEdit = !readOnly;
+    final avgOpacity =
+        selectedNodes.fold<double>(0.0, (sum, n) => sum + n.opacity) /
+        selectedNodes.length;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _sectionLabel(context, tokens, 'Align'),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: 4,
+          runSpacing: 4,
+          children: [
+            UiIconButton(
+              key: const ValueKey('right-multi-align-left'),
+              icon: LucideIcons.arrowLeftToLine,
+              tooltip: 'Align Left',
+              size: UiButtonSize.sm,
+              onPressed: canEdit
+                  ? () => notifier.alignNodes(ids, AlignmentType.left)
+                  : null,
+            ),
+            UiIconButton(
+              key: const ValueKey('right-multi-align-center'),
+              icon: LucideIcons.arrowLeftRight,
+              tooltip: 'Align Horizontal Center',
+              size: UiButtonSize.sm,
+              onPressed: canEdit
+                  ? () => notifier.alignNodes(ids, AlignmentType.center)
+                  : null,
+            ),
+            UiIconButton(
+              key: const ValueKey('right-multi-align-right'),
+              icon: LucideIcons.arrowRightToLine,
+              tooltip: 'Align Right',
+              size: UiButtonSize.sm,
+              onPressed: canEdit
+                  ? () => notifier.alignNodes(ids, AlignmentType.right)
+                  : null,
+            ),
+            UiIconButton(
+              key: const ValueKey('right-multi-align-top'),
+              icon: LucideIcons.arrowUpToLine,
+              tooltip: 'Align Top',
+              size: UiButtonSize.sm,
+              onPressed: canEdit
+                  ? () => notifier.alignNodes(ids, AlignmentType.top)
+                  : null,
+            ),
+            UiIconButton(
+              key: const ValueKey('right-multi-align-middle'),
+              icon: LucideIcons.arrowUpDown,
+              tooltip: 'Align Vertical Middle',
+              size: UiButtonSize.sm,
+              onPressed: canEdit
+                  ? () => notifier.alignNodes(ids, AlignmentType.middle)
+                  : null,
+            ),
+            UiIconButton(
+              key: const ValueKey('right-multi-align-bottom'),
+              icon: LucideIcons.arrowDownToLine,
+              tooltip: 'Align Bottom',
+              size: UiButtonSize.sm,
+              onPressed: canEdit
+                  ? () => notifier.alignNodes(ids, AlignmentType.bottom)
+                  : null,
+            ),
+          ],
+        ),
+        if (selectedNodes.length >= 3) ...[
+          const SizedBox(height: AppSpacing.xs),
+          Row(
+            children: [
+              Expanded(
+                child: _actionTile(
+                  context,
+                  tokens,
+                  key: const ValueKey('right-multi-distribute-h'),
+                  icon: LucideIcons.columns3,
+                  label: 'Distribute H',
+                  onTap: () => notifier.distributeNodes(
+                    ids,
+                    DistributionType.horizontal,
+                  ),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              Expanded(
+                child: _actionTile(
+                  context,
+                  tokens,
+                  key: const ValueKey('right-multi-distribute-v'),
+                  icon: LucideIcons.rows3,
+                  label: 'Distribute V',
+                  onTap: () =>
+                      notifier.distributeNodes(ids, DistributionType.vertical),
+                ),
+              ),
+            ],
+          ),
+        ],
+        _sectionDivider(tokens),
+        _sectionLabel(context, tokens, 'Batch Fill'),
+        const SizedBox(height: AppSpacing.xs),
+        _colorRow(
+          context,
+          tokens,
+          colors: _fillSwatches,
+          selected: null,
+          allowTransparent: true,
+          onPick: canEdit
+              ? (c) => notifier.updateNodes([
+                  for (final n in selectedNodes)
+                    NodeAppearanceAdapter(n).withFillColor(c),
+                ], historyName: 'Batch fill')
+              : null,
+        ),
+        _sectionDivider(tokens),
+        _sectionLabel(context, tokens, 'Batch Stroke'),
+        const SizedBox(height: AppSpacing.xs),
+        _colorRow(
+          context,
+          tokens,
+          colors: _strokeSwatches,
+          selected: null,
+          allowTransparent: false,
+          onPick: canEdit
+              ? (c) => notifier.updateNodes([
+                  for (final n in selectedNodes)
+                    NodeAppearanceAdapter(n).withStrokeColor(c),
+                ], historyName: 'Batch stroke')
+              : null,
+        ),
+        _sectionDivider(tokens),
+        _sectionLabel(
+          context,
+          tokens,
+          'Opacity',
+          trailing: '${(avgOpacity * 100).round()}%',
+        ),
+        UiSlider(
+          key: const ValueKey('right-multi-opacity-slider'),
+          value: avgOpacity.clamp(0.05, 1.0),
+          min: 0.05,
+          max: 1.0,
+          onChanged: canEdit
+              ? (v) => notifier.updateNodes([
+                  for (final n in selectedNodes) n.copyWith(opacity: v),
+                ], historyName: 'Batch opacity')
+              : null,
+        ),
+        _sectionDivider(tokens),
+        _sectionLabel(context, tokens, 'Actions'),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            if (canEdit && onGroupSelection != null)
+              _actionTile(
+                context,
+                tokens,
+                key: const ValueKey('right-multi-group'),
+                icon: LucideIcons.layers,
+                label: 'Group',
+                onTap: onGroupSelection!,
+              ),
+            if (canEdit && onSendToNote != null)
+              _actionTile(
+                context,
+                tokens,
+                key: const ValueKey('canvas-send-selection-to-note'),
+                icon: LucideIcons.squarePen,
+                label: 'To Note',
+                onTap: onSendToNote!,
+              ),
+            if (canEdit)
+              _actionTile(
+                context,
+                tokens,
+                icon: allLocked ? LucideIcons.lock : LucideIcons.lockOpen,
+                tooltip: allLocked ? 'Unlock All' : 'Lock All',
+                selected: allLocked,
+                onTap: () => notifier.updateNodes([
+                  for (final n in selectedNodes) n.copyWith(locked: !allLocked),
+                ], historyName: 'Toggle lock'),
+              ),
+            if (canEdit && onDuplicateSelection != null)
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.files,
+                tooltip: 'Duplicate Selected',
+                onTap: onDuplicateSelection!,
+              ),
+            if (canEdit && onDeleteSelection != null)
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.trash2,
+                tooltip: 'Delete Selected',
+                destructive: true,
+                onTap: onDeleteSelection!,
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // 3. Single Node Body (Tailored per Tool Type + Universal Style/Layers)
+  // ---------------------------------------------------------------------------
+  Widget _buildSingleNodeBody(
+    BuildContext context,
+    WidgetRef ref,
+    AppTokens tokens,
+    CanvasNode node,
+  ) {
+    final canEdit = !readOnly && !node.locked;
+    final adapter = NodeAppearanceAdapter(node);
+    final payload = node.payload;
+    final morphVariants = NodeMorpher.variantsFor(node.type);
+
+    final toolSpecificSections = _buildToolSectionsForNode(
+      context,
+      ref,
+      tokens,
+      node,
+      canEdit: canEdit,
+    );
+
+    final showShapeOrColor =
+        adapter.supportsStroke ||
+        adapter.supportsFill ||
+        adapter.supportsStrokeWidth ||
+        adapter.supportsCornerRadius ||
+        adapter.supportsShadow;
+
+    final showTypography =
+        adapter.supportsTypography ||
+        (payload is ShapePayload &&
+            node.type != NodeType.line &&
+            node.type != NodeType.arrow);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (morphVariants.isNotEmpty && canEdit) ...[
+          _sectionLabel(context, tokens, NodeMorpher.familyLabelFor(node.type)),
+          const SizedBox(height: AppSpacing.xs),
+          Wrap(
+            spacing: AppSpacing.xs,
+            runSpacing: AppSpacing.xs,
+            children: [
+              for (final variant in morphVariants)
+                _actionTile(
+                  context,
+                  tokens,
+                  key: ValueKey('right-style-morph-${variant.targetType.name}'),
+                  icon: variant.icon,
+                  label: variant.label,
+                  selected: variant.targetType == node.type,
+                  onTap: () =>
+                      onUpdateNode(NodeMorpher.morph(node, variant.targetType)),
+                ),
+            ],
+          ),
+          _sectionDivider(tokens),
+        ],
+        if (toolSpecificSections.isNotEmpty) ...[
+          ...toolSpecificSections,
+          _sectionDivider(tokens),
+        ],
+        if (adapter.supportsStroke) ...[
+          _sectionLabel(context, tokens, 'Stroke'),
+          const SizedBox(height: AppSpacing.xs),
+          _colorRow(
+            context,
+            tokens,
+            colors: _strokeSwatches,
+            selected: adapter.strokeColor,
+            allowTransparent: false,
+            onPick: canEdit
+                ? (c) => onUpdateNode(adapter.withStrokeColor(c))
+                : null,
+          ),
+          const SizedBox(height: AppSpacing.sm),
+        ],
+        if (adapter.supportsFill) ...[
+          _sectionLabel(context, tokens, 'Background'),
+          const SizedBox(height: AppSpacing.xs),
+          _colorRow(
+            context,
+            tokens,
+            colors: _fillSwatches,
+            selected: adapter.fillColor,
+            allowTransparent:
+                payload is ShapePayload || payload is VectorPathPayload,
+            onPick: canEdit
+                ? (c) => onUpdateNode(adapter.withFillColor(c))
+                : null,
+          ),
+          if (payload is ShapePayload &&
+              node.type != NodeType.line &&
+              node.type != NodeType.arrow) ...[
+            const SizedBox(height: AppSpacing.xs),
+            _fillModeRow(
+              context,
+              tokens,
+              node: node,
+              payload: payload,
+              canEdit: canEdit,
+            ),
+          ],
+          const SizedBox(height: AppSpacing.sm),
+        ],
+        if (adapter.supportsStrokeWidth) ...[
+          _sectionLabel(
+            context,
+            tokens,
+            'Stroke width',
+            trailing: '${(adapter.strokeWidth ?? 2).round()} px',
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          _segmentedRow<double>(
+            context,
+            tokens,
+            value: _closestWidthBucket(adapter.strokeWidth ?? 2.0),
+            items: const [
+              (1.5, 'S', null),
+              (2.5, 'M', null),
+              (4.0, 'L', null),
+              (7.0, 'XL', null),
+            ],
+            onSelected: canEdit
+                ? (w) => onUpdateNode(adapter.withStrokeWidth(w))
+                : null,
+          ),
+          const SizedBox(height: AppSpacing.xs),
+        ],
+        if (payload is ShapePayload) ...[
+          _sectionLabel(context, tokens, 'Stroke style'),
+          const SizedBox(height: AppSpacing.xs),
+          _strokeStyleRow(
+            context,
+            tokens,
+            active: payload.strokeStyle,
+            keyPrefix: 'right-style-shape-style',
+            onChanged: canEdit
+                ? (s) => onUpdateNode(
+                    node.copyWith(payload: payload.copyWith(strokeStyle: s)),
+                  )
+                : null,
+          ),
+          const SizedBox(height: AppSpacing.sm),
+        ],
+        if (adapter.supportsCornerRadius) ...[
+          _sectionLabel(
+            context,
+            tokens,
+            'Edges',
+            trailing: '${(adapter.cornerRadius ?? 0).round()}px',
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Row(
+            children: [
+              Expanded(
+                child: _edgeCornerButton(
+                  context,
+                  tokens,
+                  rounded: false,
+                  selected: (adapter.cornerRadius ?? 0) < 1.0,
+                  onTap: canEdit
+                      ? () => onUpdateNode(adapter.withCornerRadius(0))
+                      : null,
+                ),
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              Expanded(
+                child: _edgeCornerButton(
+                  context,
+                  tokens,
+                  rounded: true,
+                  selected: (adapter.cornerRadius ?? 0) >= 1.0,
+                  onTap: canEdit
+                      ? () => onUpdateNode(
+                          adapter.withCornerRadius(
+                            (adapter.cornerRadius ?? 0) >= 1.0 ? 14 : 14,
+                          ),
+                        )
+                      : null,
+                ),
+              ),
+              if (adapter.supportsShadow) ...[
+                const SizedBox(width: AppSpacing.xs),
+                Expanded(
+                  flex: 2,
+                  child: _actionTile(
+                    context,
+                    tokens,
+                    key: const ValueKey('right-style-shadow-toggle'),
+                    icon: LucideIcons.layers,
+                    label: 'Shadow',
+                    selected: adapter.hasShadow,
+                    onTap: canEdit
+                        ? () => onUpdateNode(
+                            adapter.withShadow(hasShadow: !adapter.hasShadow),
+                          )
+                        : null,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: AppSpacing.sm),
+        ] else if (adapter.supportsShadow) ...[
+          _actionTile(
+            context,
+            tokens,
+            key: const ValueKey('right-style-shadow-toggle'),
+            icon: LucideIcons.layers,
+            label: 'Drop Shadow',
+            selected: adapter.hasShadow,
+            onTap: canEdit
+                ? () => onUpdateNode(
+                    adapter.withShadow(hasShadow: !adapter.hasShadow),
+                  )
+                : null,
+          ),
+          const SizedBox(height: AppSpacing.sm),
+        ],
+        if (showTypography) ...[
+          if (showShapeOrColor) _sectionDivider(tokens),
+          ..._buildTypographyControls(
+            context,
+            tokens,
+            node: node,
+            adapter: adapter,
+            canEdit: canEdit,
+          ),
+        ],
+        if (showShapeOrColor || showTypography) _sectionDivider(tokens),
+        _sectionLabel(
+          context,
+          tokens,
+          'Opacity',
+          trailing: '${(node.opacity * 100).round()}%',
+        ),
+        UiSlider(
+          key: const ValueKey('right-style-opacity-slider'),
+          value: node.opacity.clamp(0.05, 1.0),
+          min: 0.05,
+          max: 1.0,
+          onChanged: canEdit
+              ? (v) => onUpdateNode(node.copyWith(opacity: v))
+              : null,
+        ),
+        _sectionDivider(tokens),
+        _sectionLabel(context, tokens, 'Layers'),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: 4,
+          runSpacing: 4,
+          children: [
+            UiIconButton(
+              icon: LucideIcons.arrowDownToLine,
+              tooltip: 'Send to Back',
+              size: UiButtonSize.sm,
+              onPressed: !readOnly && onSendToBack != null
+                  ? () => onSendToBack!(node)
+                  : null,
+            ),
+            UiIconButton(
+              icon: LucideIcons.arrowDown,
+              tooltip: 'Send Backward',
+              size: UiButtonSize.sm,
+              onPressed: !readOnly && onSendBackward != null
+                  ? () => onSendBackward!(node)
+                  : null,
+            ),
+            UiIconButton(
+              icon: LucideIcons.arrowUp,
+              tooltip: 'Bring Forward',
+              size: UiButtonSize.sm,
+              onPressed: !readOnly && onBringForward != null
+                  ? () => onBringForward!(node)
+                  : null,
+            ),
+            UiIconButton(
+              icon: LucideIcons.arrowUpToLine,
+              tooltip: 'Bring to Front',
+              size: UiButtonSize.sm,
+              onPressed: !readOnly && onBringToFront != null
+                  ? () => onBringToFront!(node)
+                  : null,
+            ),
+          ],
+        ),
+        _sectionDivider(tokens),
+        _sectionLabel(context, tokens, 'Actions'),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            if (!readOnly && onSendToNote != null)
+              UiIconButton(
+                key: const ValueKey('canvas-send-selection-to-note'),
+                icon: LucideIcons.squarePen,
+                tooltip: 'Send Selection to Note',
+                size: UiButtonSize.sm,
+                onPressed: onSendToNote,
+              ),
+            if (canComment && !readOnly && onAddComment != null)
+              UiIconButton(
+                key: const ValueKey('right-style-comment'),
+                icon: LucideIcons.messageSquare,
+                tooltip: 'Add Comment',
+                size: UiButtonSize.sm,
+                onPressed: () => onAddComment!(node),
+              ),
+            if (!readOnly && onToggleVisibility != null)
+              UiIconButton(
+                key: const ValueKey('right-style-visibility'),
+                icon: node.visible ? LucideIcons.eye : LucideIcons.eyeOff,
+                tooltip: node.visible ? 'Hide' : 'Show',
+                size: UiButtonSize.sm,
+                selected: !node.visible,
+                onPressed: () => onToggleVisibility!(node),
+              ),
+            if (!readOnly && onToggleLock != null)
+              UiIconButton(
+                key: const ValueKey('right-style-lock'),
+                icon: node.locked ? LucideIcons.lock : LucideIcons.lockOpen,
+                tooltip: node.locked ? 'Unlock' : 'Lock',
+                size: UiButtonSize.sm,
+                selected: node.locked,
+                onPressed: () => onToggleLock!(node),
+              ),
+            if (canEdit && onDuplicateSelection != null)
+              UiIconButton(
+                key: const ValueKey('right-style-duplicate'),
+                icon: LucideIcons.copy,
+                tooltip: 'Duplicate',
+                size: UiButtonSize.sm,
+                onPressed: onDuplicateSelection,
+              ),
+            if (!readOnly && !node.locked && onDeleteSelection != null)
+              UiIconButton(
+                key: const ValueKey('right-style-delete'),
+                icon: LucideIcons.trash2,
+                tooltip: 'Delete',
+                size: UiButtonSize.sm,
+                color: tokens.danger,
+                onPressed: onDeleteSelection,
+              ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // 4. Active Tool Defaults Body (Before Drawing / Placing Objects)
+  // ---------------------------------------------------------------------------
+  Widget _buildActiveToolDefaultsBody(
+    BuildContext context,
+    WidgetRef ref,
+    AppTokens tokens,
+  ) {
+    final defaults = ref.watch(canvasToolDefaultsProvider);
+    final notifier = ref.read(canvasToolDefaultsProvider.notifier);
+
+    if (activeTool == CanvasTool.brush ||
+        activeTool == CanvasTool.highlight ||
+        activeTool == CanvasTool.pen ||
+        activeTool == CanvasTool.eraser) {
+      final brush = ref.watch(activeBrushConfigProvider);
+      final brushNotifier = ref.read(activeBrushConfigProvider.notifier);
+      final autoSnap = ref.watch(drawAutoSnapShapeProvider);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (activeTool == CanvasTool.eraser) ...[
+            _sectionLabel(context, tokens, 'Eraser mode'),
+            const SizedBox(height: AppSpacing.xs),
+            _segmentedRow<EraserMode>(
+              context,
+              tokens,
+              value: brush.eraserMode,
+              items: const [
+                (EraserMode.stroke, 'Stroke', null),
+                (EraserMode.segment, 'Segment', null),
+              ],
+              onSelected: brushNotifier.setEraserMode,
+            ),
+            const SizedBox(height: AppSpacing.sm),
+          ] else ...[
+            _sectionLabel(context, tokens, 'Ink color'),
+            const SizedBox(height: AppSpacing.xs),
+            _colorRow(
+              context,
+              tokens,
+              colors: _strokeSwatches,
+              selected: brush.color,
+              allowTransparent: false,
+              onPick: brushNotifier.setColor,
+            ),
+            _sectionDivider(tokens),
+            _sectionLabel(
+              context,
+              tokens,
+              'Brush size',
+              trailing: '${brush.strokeWidth.round()} px',
+            ),
+            UiSlider(
+              value: brush.strokeWidth.clamp(1.0, 48.0),
+              min: 1.0,
+              max: 48.0,
+              onChanged: brushNotifier.setStrokeWidth,
+            ),
+            _sectionDivider(tokens),
+            _sectionLabel(context, tokens, 'Brush style'),
+            const SizedBox(height: AppSpacing.xs),
+            Wrap(
+              spacing: AppSpacing.xs,
+              runSpacing: AppSpacing.xs,
+              children: [
+                for (final bt in const [
+                  BrushType.ink,
+                  BrushType.gPen,
+                  BrushType.marker,
+                  BrushType.highlighter,
+                  BrushType.pencil,
+                  BrushType.calligraphy,
+                  BrushType.watercolor,
+                ])
+                  _actionTile(
+                    context,
+                    tokens,
+                    label: bt.displayLabel,
+                    selected: brush.brushType == bt,
+                    onTap: () => brushNotifier.setBrushType(bt),
+                  ),
+              ],
+            ),
+            _sectionDivider(tokens),
+            _sectionLabel(
+              context,
+              tokens,
+              'Opacity',
+              trailing: '${(brush.opacity * 100).round()}%',
+            ),
+            UiSlider(
+              value: brush.opacity.clamp(0.1, 1.0),
+              min: 0.1,
+              max: 1.0,
+              onChanged: brushNotifier.setOpacity,
+            ),
+            _sectionDivider(tokens),
+            Wrap(
+              spacing: AppSpacing.xs,
+              runSpacing: AppSpacing.xs,
+              children: [
+                _actionTile(
+                  context,
+                  tokens,
+                  icon: LucideIcons.spline,
+                  label: 'Smooth',
+                  selected: brush.smoothCurves,
+                  onTap: () =>
+                      brushNotifier.setSmoothCurves(!brush.smoothCurves),
+                ),
+                _actionTile(
+                  context,
+                  tokens,
+                  icon: LucideIcons.sparkles,
+                  label: 'Auto-Snap',
+                  selected: autoSnap,
+                  onTap: () =>
+                      ref.read(drawAutoSnapShapeProvider.notifier).state =
+                          !autoSnap,
+                ),
+              ],
+            ),
+          ],
+          if (onOpenDrawingStudio != null) ...[
+            _sectionDivider(tokens),
+            _actionTile(
+              context,
+              tokens,
+              icon: LucideIcons.paintbrush,
+              label: 'Open Paper Studio',
+              onTap: onOpenDrawingStudio!,
+            ),
+          ],
+        ],
+      );
+    }
+
+    if (activeTool == CanvasTool.arrow ||
+        activeTool == CanvasTool.line ||
+        activeTool == CanvasTool.connector) {
+      final activeRouting = defaults.edgeRouting ?? ConnectorRouting.curved;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _sectionLabel(context, tokens, 'Stroke'),
+          const SizedBox(height: AppSpacing.xs),
+          _colorRow(
+            context,
+            tokens,
+            colors: _strokeSwatches,
+            selected: defaults.strokeColor,
+            allowTransparent: false,
+            onPick: (c) => notifier.state = defaults.copyWith(strokeColor: c),
+          ),
+          _sectionDivider(tokens),
+          _sectionLabel(
+            context,
+            tokens,
+            'Stroke width',
+            trailing: '${defaults.strokeWidth.round()} px',
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          _segmentedRow<double>(
+            context,
+            tokens,
+            value: _closestWidthBucket(defaults.strokeWidth),
+            items: const [
+              (1.5, 'S', null),
+              (2.5, 'M', null),
+              (4.0, 'L', null),
+              (7.0, 'XL', null),
+            ],
+            onSelected: (w) =>
+                notifier.state = defaults.copyWith(strokeWidth: w),
+          ),
+          _sectionDivider(tokens),
+          _sectionLabel(context, tokens, 'Stroke style'),
+          const SizedBox(height: AppSpacing.xs),
+          _strokeStyleRow(
+            context,
+            tokens,
+            active: defaults.strokeStyle,
+            onChanged: (s) =>
+                notifier.state = defaults.copyWith(strokeStyle: s),
+          ),
+          _sectionDivider(tokens),
+          _sectionLabel(context, tokens, 'Routing'),
+          const SizedBox(height: AppSpacing.xs),
+          _routingRow(
+            context,
+            tokens,
+            active: activeRouting,
+            onChanged: (r) =>
+                notifier.state = defaults.copyWith(edgeRouting: r),
+          ),
+          _sectionDivider(tokens),
+          _sectionLabel(context, tokens, 'Arrowheads'),
+          const SizedBox(height: AppSpacing.xs),
+          Row(
+            children: [
+              Expanded(
+                child: _markerCycleButton(
+                  context,
+                  tokens,
+                  marker: defaults.startMarker,
+                  isStart: true,
+                  tooltip: 'Default Start Head: ${defaults.startMarker.name}',
+                  onTap: () {
+                    const vals = LineMarker.values;
+                    final next =
+                        vals[(vals.indexOf(defaults.startMarker) + 1) %
+                            vals.length];
+                    notifier.state = defaults.copyWith(startMarker: next);
+                  },
+                ),
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              Expanded(
+                child: _markerCycleButton(
+                  context,
+                  tokens,
+                  marker: defaults.endMarker,
+                  isStart: false,
+                  tooltip: 'Default End Head: ${defaults.endMarker.name}',
+                  onTap: () {
+                    const vals = LineMarker.values;
+                    final next =
+                        vals[(vals.indexOf(defaults.endMarker) + 1) %
+                            vals.length];
+                    notifier.state = defaults.copyWith(endMarker: next);
+                  },
+                ),
+              ),
+            ],
+          ),
+        ],
+      );
+    }
+
+    if (activeTool == CanvasTool.text || activeTool == CanvasTool.stickyNote) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (activeTool == CanvasTool.stickyNote) ...[
+            _sectionLabel(context, tokens, 'Note color'),
+            const SizedBox(height: AppSpacing.xs),
+            _colorRow(
+              context,
+              tokens,
+              colors: _fillSwatches,
+              selected: defaults.stickyBackground,
+              allowTransparent: false,
+              onPick: (c) =>
+                  notifier.state = defaults.copyWith(stickyBackground: c),
+            ),
+            _sectionDivider(tokens),
+          ] else ...[
+            _sectionLabel(context, tokens, 'Text color'),
+            const SizedBox(height: AppSpacing.xs),
+            _colorRow(
+              context,
+              tokens,
+              colors: _strokeSwatches,
+              selected: defaults.strokeColor,
+              allowTransparent: false,
+              onPick: (c) => notifier.state = defaults.copyWith(strokeColor: c),
+            ),
+            _sectionDivider(tokens),
+          ],
+          _sectionLabel(context, tokens, 'Font'),
+          const SizedBox(height: AppSpacing.xs),
+          _fontGrid(
+            context,
+            tokens,
+            selectedFamily: defaults.fontFamily,
+            onPick: (f) => notifier.state = defaults.copyWith(fontFamily: f),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          _sectionLabel(
+            context,
+            tokens,
+            'Text size',
+            trailing: '${defaults.fontSize.round()} px',
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          _segmentedRow<double>(
+            context,
+            tokens,
+            value: _closestFontSizeBucket(defaults.fontSize),
+            items: const [
+              (12.0, 'S', null),
+              (16.0, 'M', null),
+              (22.0, 'L', null),
+              (30.0, 'XL', null),
+            ],
+            onSelected: (sz) =>
+                notifier.state = defaults.copyWith(fontSize: sz),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          _sectionLabel(context, tokens, 'Align'),
+          const SizedBox(height: AppSpacing.xs),
+          _alignRow(
+            context,
+            tokens,
+            selected: defaults.textAlign,
+            onPick: (a) => notifier.state = defaults.copyWith(textAlign: a),
+          ),
+        ],
+      );
+    }
+
+    if (activeTool == CanvasTool.chart) {
+      final activeChart = ref.watch(activeChartTypeProvider);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _sectionLabel(context, tokens, 'Chart Type'),
+          const SizedBox(height: AppSpacing.xs),
+          Wrap(
+            spacing: AppSpacing.xs,
+            runSpacing: AppSpacing.xs,
+            children: [
+              for (final ct in ChartType.values)
+                _actionTile(
+                  context,
+                  tokens,
+                  label: ct.name.toUpperCase(),
+                  selected: activeChart == ct,
+                  onTap: () =>
+                      ref.read(activeChartTypeProvider.notifier).state = ct,
+                ),
+            ],
+          ),
+        ],
+      );
+    }
+
+    // Default for shapes / frame / diagramShape creation tools
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _sectionLabel(context, tokens, 'Stroke'),
+        const SizedBox(height: AppSpacing.xs),
+        _colorRow(
+          context,
+          tokens,
+          colors: _strokeSwatches,
+          selected: defaults.strokeColor,
+          allowTransparent: false,
+          onPick: (c) => notifier.state = defaults.copyWith(strokeColor: c),
+        ),
+        _sectionDivider(tokens),
+        _sectionLabel(context, tokens, 'Background'),
+        const SizedBox(height: AppSpacing.xs),
+        _colorRow(
+          context,
+          tokens,
+          colors: _fillSwatches,
+          selected: defaults.fillColor,
+          allowTransparent: true,
+          onPick: (c) => notifier.state = defaults.copyWith(fillColor: c),
+        ),
+        _sectionDivider(tokens),
+        _sectionLabel(
+          context,
+          tokens,
+          'Stroke width',
+          trailing: '${defaults.strokeWidth.round()} px',
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        _segmentedRow<double>(
+          context,
+          tokens,
+          value: _closestWidthBucket(defaults.strokeWidth),
+          items: const [
+            (1.5, 'S', null),
+            (2.5, 'M', null),
+            (4.0, 'L', null),
+            (7.0, 'XL', null),
+          ],
+          onSelected: (w) => notifier.state = defaults.copyWith(strokeWidth: w),
+        ),
+        _sectionDivider(tokens),
+        _sectionLabel(context, tokens, 'Stroke style'),
+        const SizedBox(height: AppSpacing.xs),
+        _strokeStyleRow(
+          context,
+          tokens,
+          active: defaults.strokeStyle,
+          onChanged: (s) => notifier.state = defaults.copyWith(strokeStyle: s),
+        ),
+        _sectionDivider(tokens),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            _actionTile(
+              context,
+              tokens,
+              icon: LucideIcons.hash,
+              label: 'Hatch Fill',
+              selected: defaults.patternFill,
+              onTap: () => notifier.state = defaults.copyWith(
+                patternFill: !defaults.patternFill,
+              ),
+            ),
+            _actionTile(
+              context,
+              tokens,
+              icon: LucideIcons.layers,
+              label: 'Shadow',
+              selected: defaults.hasShadow,
+              onTap: () => notifier.state = defaults.copyWith(
+                hasShadow: !defaults.hasShadow,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  // ---------------------------------------------------------------------------
+  // Tool-Specific Sections inside Single Node Mode
+  // ---------------------------------------------------------------------------
+  List<Widget> _buildToolSectionsForNode(
+    BuildContext context,
+    WidgetRef ref,
+    AppTokens tokens,
+    CanvasNode node, {
+    required bool canEdit,
+  }) {
+    final p = node.payload;
+    final items = <Widget>[];
+
+    if (p is ShapePayload) {
+      if (node.type == NodeType.line || node.type == NodeType.arrow) {
+        final routing = switch (p.lineRouting) {
+          LineRouting.straight => ConnectorRouting.straight,
+          LineRouting.orthogonal => ConnectorRouting.orthogonal,
+          LineRouting.curved => ConnectorRouting.curved,
+        };
+        items.addAll([
+          _sectionLabel(context, tokens, 'Routing'),
+          const SizedBox(height: AppSpacing.xs),
+          _routingRow(
+            context,
+            tokens,
+            key: const ValueKey('right-style-line-routing'),
+            active: routing,
+            onChanged: canEdit
+                ? (r) {
+                    final lr = switch (r) {
+                      ConnectorRouting.straight => LineRouting.straight,
+                      ConnectorRouting.orthogonal => LineRouting.orthogonal,
+                      ConnectorRouting.curved => LineRouting.curved,
+                    };
+                    onUpdateNode(
+                      node.copyWith(payload: p.copyWith(lineRouting: lr)),
+                    );
+                  }
+                : null,
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          _sectionLabel(context, tokens, 'Arrowheads'),
+          const SizedBox(height: AppSpacing.xs),
+          Row(
+            children: [
+              Expanded(
+                child: _markerCycleButton(
+                  context,
+                  tokens,
+                  key: const ValueKey('right-style-line-start-marker'),
+                  marker: p.startMarker,
+                  isStart: true,
+                  tooltip: 'Start Head: ${p.startMarker.name}',
+                  onTap: canEdit
+                      ? () {
+                          const vals = LineMarker.values;
+                          final next =
+                              vals[(vals.indexOf(p.startMarker) + 1) %
+                                  vals.length];
+                          onUpdateNode(
+                            node.copyWith(
+                              payload: p.copyWith(startMarker: next),
+                            ),
+                          );
+                        }
+                      : null,
+                ),
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              Expanded(
+                child: _markerCycleButton(
+                  context,
+                  tokens,
+                  key: const ValueKey('right-style-line-end-marker'),
+                  marker: p.endMarker,
+                  isStart: false,
+                  tooltip: 'End Head: ${p.endMarker.name}',
+                  onTap: canEdit
+                      ? () {
+                          const vals = LineMarker.values;
+                          final next =
+                              vals[(vals.indexOf(p.endMarker) + 1) %
+                                  vals.length];
+                          onUpdateNode(
+                            node.copyWith(payload: p.copyWith(endMarker: next)),
+                          );
+                        }
+                      : null,
+                ),
+              ),
+            ],
+          ),
+        ]);
+      } else {
+        final activeShape = resolveShapeDefinitionForNode(node);
+        items.addAll([
+          _sectionLabel(context, tokens, 'Shape'),
+          const SizedBox(height: AppSpacing.xs),
+          FloatingPopoverTrigger(
+            selectionKey: node.id,
+            builder: (ctx, isOpen, toggle) => UiPressable(
+              key: const ValueKey('right-style-shape-type-trigger'),
+              onTap: canEdit ? toggle : null,
+              borderRadius: BorderRadius.circular(AppRadius.control),
+              child: Container(
+                height: 30,
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+                decoration: BoxDecoration(
+                  color: isOpen ? tokens.accentSoft : tokens.panel,
+                  borderRadius: BorderRadius.circular(AppRadius.control),
+                  border: Border.all(
+                    color: isOpen
+                        ? tokens.accent.withValues(alpha: 0.45)
+                        : tokens.panelBorder,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    ShapeDefinitionPreviewGlyph(
+                      shape: activeShape,
+                      size: const Size(16, 12),
+                      strokeColor: isOpen ? tokens.accent : tokens.text,
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    Expanded(
+                      child: Text(
+                        activeShape.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(ctx).textTheme.labelSmall?.copyWith(
+                          color: isOpen ? tokens.accent : tokens.text,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    Icon(
+                      LucideIcons.chevronDown,
+                      size: 13,
+                      color: tokens.textMuted,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            popoverBuilder: (overlayCtx, close) => ShapePresetPopover(
+              activeShape: activeShape,
+              onSelectShape: (preset) =>
+                  onUpdateNode(morphShapeNode(node, preset)),
+              onClose: close,
+            ),
+          ),
+          if (activeShape.id == 'polygon' || activeShape.id == 'star') ...[
+            const SizedBox(height: AppSpacing.xs),
+            _stepperRow(
+              context,
+              tokens,
+              label: activeShape.id == 'polygon' ? 'Sides' : 'Points',
+              value: activeShape.id == 'polygon'
+                  ? p.polygonSides
+                  : p.starPointCount,
+              onDec: canEdit
+                  ? () => onUpdateNode(
+                      node.copyWith(
+                        payload: activeShape.id == 'polygon'
+                            ? p.copyWith(
+                                polygonSides: (p.polygonSides - 1).clamp(3, 12),
+                              )
+                            : p.copyWith(
+                                starPointCount: (p.starPointCount - 1).clamp(
+                                  3,
+                                  12,
+                                ),
+                              ),
+                      ),
+                    )
+                  : null,
+              onInc: canEdit
+                  ? () => onUpdateNode(
+                      node.copyWith(
+                        payload: activeShape.id == 'polygon'
+                            ? p.copyWith(
+                                polygonSides: (p.polygonSides + 1).clamp(3, 12),
+                              )
+                            : p.copyWith(
+                                starPointCount: (p.starPointCount + 1).clamp(
+                                  3,
+                                  12,
+                                ),
+                              ),
+                      ),
+                    )
+                  : null,
+            ),
+          ],
+          if (onPrimaryEditNode != null && canEdit) ...[
+            const SizedBox(height: AppSpacing.xs),
+            _actionTile(
+              context,
+              tokens,
+              icon: LucideIcons.pencil,
+              label: p.label.isEmpty ? 'Add Label' : 'Edit Label',
+              onTap: () => onPrimaryEditNode!(node),
+            ),
+          ],
+        ]);
+      }
+      return items;
+    }
+
+    if (p is DrawingPayload) {
+      items.addAll([
+        _sectionLabel(context, tokens, 'Brush style'),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            for (final bt in const [
+              BrushType.ink,
+              BrushType.gPen,
+              BrushType.marker,
+              BrushType.highlighter,
+              BrushType.pencil,
+              BrushType.calligraphy,
+              BrushType.watercolor,
+            ])
+              _actionTile(
+                context,
+                tokens,
+                label: bt.displayLabel,
+                selected: p.brushType == bt,
+                onTap: canEdit
+                    ? () => onUpdateNode(
+                        node.copyWith(payload: p.copyWith(brushType: bt)),
+                      )
+                    : null,
+              ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        _actionTile(
+          context,
+          tokens,
+          key: const ValueKey('right-style-drawing-smooth'),
+          icon: LucideIcons.spline,
+          label: 'Smooth Curves',
+          selected: p.isSmoothed,
+          onTap: canEdit
+              ? () => onUpdateNode(
+                  node.copyWith(payload: p.copyWith(isSmoothed: !p.isSmoothed)),
+                )
+              : null,
+        ),
+      ]);
+      return items;
+    }
+
+    if (p is VectorPathPayload) {
+      final hasFill = p.fill.a > 0.01;
+      items.addAll([
+        _sectionLabel(context, tokens, 'Vector Path'),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            _actionTile(
+              context,
+              tokens,
+              key: const ValueKey('right-style-vector-closed'),
+              icon: LucideIcons.spline,
+              label: p.isClosed ? 'Closed' : 'Open',
+              selected: p.isClosed,
+              onTap: canEdit
+                  ? () => onUpdateNode(
+                      node.copyWith(payload: p.copyWith(isClosed: !p.isClosed)),
+                    )
+                  : null,
+            ),
+            _actionTile(
+              context,
+              tokens,
+              key: const ValueKey('right-style-vector-fill'),
+              icon: LucideIcons.paintBucket,
+              label: hasFill ? 'Filled' : 'No Fill',
+              selected: hasFill,
+              onTap: canEdit
+                  ? () => onUpdateNode(
+                      node.copyWith(
+                        payload: p.copyWith(
+                          fill: hasFill
+                              ? Colors.transparent
+                              : p.stroke.withValues(alpha: 0.16),
+                        ),
+                      ),
+                    )
+                  : null,
+            ),
+          ],
+        ),
+      ]);
+      return items;
+    }
+
+    if (p is FramePayload) {
+      final activePreset = FramePresetsCatalog.findById(p.presetId);
+      items.addAll([
+        _sectionLabel(context, tokens, 'Frame'),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            _actionTile(
+              context,
+              tokens,
+              key: const ValueKey('right-style-frame-preset'),
+              icon: LucideIcons.laptop,
+              label: activePreset?.name ?? 'Preset',
+              onTap: canEdit
+                  ? () => showUiDialog(
+                      context: context,
+                      builder: (_) => FramePresetDialog(
+                        currentPreset: activePreset,
+                        isLandscape: p.isLandscape,
+                        onSelectPreset: (preset, isLandscape) {
+                          onUpdateNode(
+                            node.copyWith(
+                              width: preset.getWidth(isLandscape),
+                              height: preset.getHeight(isLandscape),
+                              payload: p.copyWith(
+                                name: preset.name,
+                                presetId: preset.id,
+                                isLandscape: isLandscape,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    )
+                  : null,
+            ),
+            _actionTile(
+              context,
+              tokens,
+              key: const ValueKey('right-style-frame-orientation'),
+              icon: LucideIcons.smartphone,
+              label: p.isLandscape ? 'Landscape' : 'Portrait',
+              onTap: canEdit
+                  ? () => onUpdateNode(
+                      node.copyWith(
+                        width: node.height,
+                        height: node.width,
+                        payload: p.copyWith(isLandscape: !p.isLandscape),
+                      ),
+                    )
+                  : null,
+            ),
+            _actionTile(
+              context,
+              tokens,
+              icon: LucideIcons.crop,
+              label: 'Clip Content',
+              selected: p.clipContent,
+              onTap: canEdit
+                  ? () => onUpdateNode(
+                      node.copyWith(
+                        payload: p.copyWith(clipContent: !p.clipContent),
+                      ),
+                    )
+                  : null,
+            ),
+            if (onPresentFrame != null)
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.play,
+                label: 'Present',
+                onTap: () => onPresentFrame!(node),
+              ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        _segmentedRow<AutoLayoutDirection>(
+          context,
+          tokens,
+          value: p.layoutDirection,
+          items: const [
+            (AutoLayoutDirection.none, 'Free', null),
+            (AutoLayoutDirection.horizontal, 'Row', null),
+            (AutoLayoutDirection.vertical, 'Col', null),
+          ],
+          onSelected: canEdit
+              ? (dir) => onUpdateNode(
+                  node.copyWith(payload: p.copyWith(layoutDirection: dir)),
+                )
+              : null,
+        ),
+      ]);
+      return items;
+    }
+
+    if (p is DocumentPayload) {
+      final linkedNoteId = NotesCanvasBridge.extractLinkedNoteIdFromNode(node);
+      items.addAll([
+        _sectionLabel(context, tokens, 'Document'),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            if (onPrimaryEditNode != null && canEdit)
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.fileText,
+                label: 'Edit Doc',
+                onTap: () => onPrimaryEditNode!(node),
+              ),
+            if (linkedNoteId != null && onOpenLinkedNote != null)
+              _actionTile(
+                context,
+                tokens,
+                key: const ValueKey('right-style-document-open-note'),
+                icon: LucideIcons.bookOpen,
+                label: 'Open in Notes Vault',
+                onTap: onOpenLinkedNote!,
+              ),
+            if (onExportDocument != null)
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.download,
+                label: 'Export PDF',
+                onTap: () => onExportDocument!(node),
+              ),
+            if (onDocumentPageSettings != null && canEdit)
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.rectangleHorizontal,
+                label: 'Page',
+                onTap: () => onDocumentPageSettings!(node),
+              ),
+          ],
+        ),
+      ]);
+      return items;
+    }
+
+    if (p is ChartPayload) {
+      items.addAll([
+        _sectionLabel(context, tokens, 'Chart'),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            for (final ct in ChartType.values)
+              _actionTile(
+                context,
+                tokens,
+                key: ValueKey('right-style-chart-${ct.name}'),
+                label: ct.name.toUpperCase(),
+                selected: p.chartType == ct,
+                onTap: canEdit
+                    ? () => onUpdateNode(
+                        node.copyWith(payload: p.copyWith(chartType: ct)),
+                      )
+                    : null,
+              ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            _actionTile(
+              context,
+              tokens,
+              icon: LucideIcons.list,
+              label: 'Legend',
+              selected: p.showLegend,
+              onTap: canEdit
+                  ? () => onUpdateNode(
+                      node.copyWith(
+                        payload: p.copyWith(showLegend: !p.showLegend),
+                      ),
+                    )
+                  : null,
+            ),
+            _actionTile(
+              context,
+              tokens,
+              icon: LucideIcons.pin,
+              label: 'Values',
+              selected: p.showValues,
+              onTap: canEdit
+                  ? () => onUpdateNode(
+                      node.copyWith(
+                        payload: p.copyWith(showValues: !p.showValues),
+                      ),
+                    )
+                  : null,
+            ),
+            if (onPrimaryEditNode != null && canEdit)
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.pencil,
+                label: 'Edit Data',
+                onTap: () => onPrimaryEditNode!(node),
+              ),
+          ],
+        ),
+      ]);
+      return items;
+    }
+
+    if (p is TablePayload) {
+      items.addAll([
+        _sectionLabel(context, tokens, 'Table Matrix'),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            _actionTile(
+              context,
+              tokens,
+              key: const ValueKey('right-style-table-add-row'),
+              icon: LucideIcons.table,
+              label: '+ Row',
+              onTap: canEdit
+                  ? () => onUpdateNode(
+                      node.copyWith(
+                        payload: p.copyWith(
+                          rows: [
+                            ...p.rows,
+                            List<String>.filled(
+                              p.columns.length,
+                              '',
+                              growable: false,
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  : null,
+            ),
+            _actionTile(
+              context,
+              tokens,
+              key: const ValueKey('right-style-table-add-col'),
+              icon: LucideIcons.columns3,
+              label: '+ Col',
+              onTap: canEdit
+                  ? () => onUpdateNode(
+                      node.copyWith(
+                        payload: p.copyWith(
+                          columns: [
+                            ...p.columns,
+                            'Col ${p.columns.length + 1}',
+                          ],
+                          rows: [
+                            for (final r in p.rows) [...r, ''],
+                          ],
+                        ),
+                      ),
+                    )
+                  : null,
+            ),
+            _actionTile(
+              context,
+              tokens,
+              icon: LucideIcons.sigma,
+              label: 'Summary',
+              selected: p.showSummaryRow,
+              onTap: canEdit
+                  ? () => onUpdateNode(
+                      node.copyWith(
+                        payload: p.copyWith(showSummaryRow: !p.showSummaryRow),
+                      ),
+                    )
+                  : null,
+            ),
+            if (onPrimaryEditNode != null && canEdit)
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.pencil,
+                label: 'Edit',
+                onTap: () => onPrimaryEditNode!(node),
+              ),
+          ],
+        ),
+      ]);
+      return items;
+    }
+
+    if (p is TodoListPayload) {
+      items.addAll([
+        _sectionLabel(context, tokens, 'To-do List'),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            _actionTile(
+              context,
+              tokens,
+              key: const ValueKey('right-style-todo-add'),
+              icon: LucideIcons.plus,
+              label: '+ Task',
+              onTap: canEdit
+                  ? () => onUpdateNode(
+                      node.copyWith(
+                        payload: p.copyWith(
+                          items: [
+                            ...p.items,
+                            TodoItem(
+                              id: 'todo_${DateTime.now().microsecondsSinceEpoch}',
+                              text: 'New task ${p.items.length + 1}',
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  : null,
+            ),
+            _actionTile(
+              context,
+              tokens,
+              icon: LucideIcons.slidersHorizontal,
+              label: 'Progress',
+              selected: p.showProgressBar,
+              onTap: canEdit
+                  ? () => onUpdateNode(
+                      node.copyWith(
+                        payload: p.copyWith(
+                          showProgressBar: !p.showProgressBar,
+                        ),
+                      ),
+                    )
+                  : null,
+            ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        _segmentedRow<String>(
+          context,
+          tokens,
+          value: p.filterMode,
+          items: const [
+            ('all', 'All', null),
+            ('active', 'Active', null),
+            ('completed', 'Done', null),
+          ],
+          onSelected: canEdit
+              ? (f) => onUpdateNode(
+                  node.copyWith(payload: p.copyWith(filterMode: f)),
+                )
+              : null,
+        ),
+      ]);
+      return items;
+    }
+
+    if (p is ColumnPayload) {
+      items.addAll([
+        _sectionLabel(context, tokens, 'Kanban Column'),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            _actionTile(
+              context,
+              tokens,
+              key: const ValueKey('right-style-column-add-card'),
+              icon: LucideIcons.plus,
+              label: '+ Card',
+              onTap: canEdit
+                  ? () => onUpdateNode(
+                      node.copyWith(
+                        payload: p.copyWith(
+                          cards: [
+                            ...p.cards,
+                            ColumnCardItem(
+                              id: 'card_${DateTime.now().microsecondsSinceEpoch}',
+                              title: 'Task ${p.cards.length + 1}',
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  : null,
+            ),
+            _actionTile(
+              context,
+              tokens,
+              icon: p.isCollapsed
+                  ? LucideIcons.chevronsUpDown
+                  : LucideIcons.chevronDown,
+              label: p.isCollapsed ? 'Expand' : 'Collapse',
+              selected: p.isCollapsed,
+              onTap: canEdit
+                  ? () => onUpdateNode(
+                      node.copyWith(
+                        payload: p.copyWith(isCollapsed: !p.isCollapsed),
+                      ),
+                    )
+                  : null,
+            ),
+          ],
+        ),
+      ]);
+      return items;
+    }
+
+    if (p is FlipCardPayload) {
+      items.addAll([
+        _sectionLabel(context, tokens, 'Flip Card'),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            _actionTile(
+              context,
+              tokens,
+              icon: LucideIcons.arrowLeftRight,
+              label: p.isFlipped ? 'Show Front' : 'Show Back',
+              onTap: canEdit
+                  ? () => onUpdateNode(
+                      node.copyWith(
+                        payload: p.copyWith(isFlipped: !p.isFlipped),
+                      ),
+                    )
+                  : null,
+            ),
+            if (onPrimaryEditNode != null && canEdit)
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.pencil,
+                label: 'Edit Text',
+                onTap: () => onPrimaryEditNode!(node),
+              ),
+          ],
+        ),
+      ]);
+      return items;
+    }
+
+    if (p is SpinnerWheelPayload) {
+      items.addAll([
+        _sectionLabel(context, tokens, 'Spinner Wheel'),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            _actionTile(
+              context,
+              tokens,
+              icon: LucideIcons.refreshCw,
+              label: 'Spin',
+              onTap: canEdit
+                  ? () {
+                      final seed =
+                          DateTime.now().microsecondsSinceEpoch ^
+                          node.id.hashCode ^
+                          (p.selectedIndex ?? 0);
+                      onUpdateNode(
+                        node.copyWith(payload: p.spinDeterministic(seed)),
+                      );
+                    }
+                  : null,
+            ),
+            _actionTile(
+              context,
+              tokens,
+              icon: LucideIcons.plus,
+              label: '+ Slice',
+              onTap: canEdit && p.segments.length < 24
+                  ? () => onUpdateNode(
+                      node.copyWith(
+                        payload: p.copyWith(
+                          segments: [
+                            ...p.segments,
+                            'Option ${p.segments.length + 1}',
+                          ],
+                        ),
+                      ),
+                    )
+                  : null,
+            ),
+          ],
+        ),
+      ]);
+      return items;
+    }
+
+    if (p is CodeBlockPayload) {
+      items.addAll([
+        _sectionLabel(context, tokens, 'Code Block'),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            for (final lang in const [
+              'dart',
+              'typescript',
+              'python',
+              'json',
+              'sql',
+              'bash',
+            ])
+              _actionTile(
+                context,
+                tokens,
+                label: lang.toUpperCase(),
+                selected: p.language == lang,
+                onTap: canEdit
+                    ? () => onUpdateNode(
+                        node.copyWith(payload: p.copyWith(language: lang)),
+                      )
+                    : null,
+              ),
+            _actionTile(
+              context,
+              tokens,
+              icon: LucideIcons.listOrdered,
+              label: 'Lines',
+              selected: p.showLineNumbers,
+              onTap: canEdit
+                  ? () => onUpdateNode(
+                      node.copyWith(
+                        payload: p.copyWith(
+                          showLineNumbers: !p.showLineNumbers,
+                        ),
+                      ),
+                    )
+                  : null,
+            ),
+            if (onPrimaryEditNode != null && canEdit)
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.pencil,
+                label: 'Edit',
+                onTap: () => onPrimaryEditNode!(node),
+              ),
+          ],
+        ),
+      ]);
+      return items;
+    }
+
+    if (p is MathNodePayload) {
+      items.addAll([
+        _sectionLabel(context, tokens, 'Math Card'),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            if (p.mode == MathNodeMode.formula) ...[
+              if (onPrimaryEditNode != null && canEdit)
+                _actionTile(
+                  context,
+                  tokens,
+                  icon: LucideIcons.pencil,
+                  label: 'Edit Formula',
+                  onTap: () => onPrimaryEditNode!(node),
+                ),
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.equal,
+                label: p.showEvaluation ? 'Eval On' : 'Eval Off',
+                selected: p.showEvaluation,
+                onTap: canEdit
+                    ? () => onUpdateNode(
+                        node.copyWith(
+                          payload: p.copyWith(
+                            showEvaluation: !p.showEvaluation,
+                          ),
+                        ),
+                      )
+                    : null,
+              ),
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.gitBranch,
+                label: 'Workflow',
+                onTap: canEdit
+                    ? () {
+                        final next = p.copyWith(mode: MathNodeMode.workflow);
+                        onUpdateNode(
+                          node.copyWith(
+                            width: 230,
+                            height: MathNodeEngine.recommendedHeightFor(next),
+                            payload: next,
+                          ),
+                        );
+                      }
+                    : null,
+              ),
+            ] else ...[
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.play,
+                label: 'Run',
+                onTap: canEdit
+                    ? () => onUpdateNode(
+                        node.copyWith(
+                          payload: p.copyWith(
+                            lastOutput: MathNodeEngine.evaluateSingle(
+                              p,
+                              p.inputs,
+                            ),
+                            hasRun: true,
+                          ),
+                        ),
+                      )
+                    : null,
+              ),
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.squareFunction,
+                label: 'Formula',
+                onTap: canEdit
+                    ? () => onUpdateNode(
+                        node.copyWith(
+                          width: 340,
+                          height: 120,
+                          payload: p.copyWith(
+                            mode: MathNodeMode.formula,
+                            expression: p.expression.isNotEmpty
+                                ? p.expression
+                                : 'x = (-b +- sqrt(b^2 - 4ac))/(2a)',
+                          ),
+                        ),
+                      )
+                    : null,
+              ),
+            ],
+          ],
+        ),
+      ]);
+      return items;
+    }
+
+    if (p is ColorSwatchPayload) {
+      items.addAll([
+        _sectionLabel(context, tokens, 'Color Swatch'),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            if (onPrimaryEditNode != null && canEdit)
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.pipette,
+                label: 'Pick Color',
+                onTap: () => onPrimaryEditNode!(node),
+              ),
+            _actionTile(
+              context,
+              tokens,
+              icon: LucideIcons.copy,
+              label: p.colorHex,
+              onTap: () {
+                unawaited(Clipboard.setData(ClipboardData(text: p.colorHex)));
+                showUiToast(context, 'Copied ${p.colorHex}');
+              },
+            ),
+          ],
+        ),
+      ]);
+      return items;
+    }
+
+    if (p is DrawingPaperPayload) {
+      items.addAll([
+        _sectionLabel(context, tokens, 'Drawing Paper'),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            if (onPrimaryEditNode != null && canEdit)
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.paintbrush,
+                label: 'Focus Studio',
+                onTap: () => onPrimaryEditNode!(node),
+              ),
+            _actionTile(
+              context,
+              tokens,
+              icon: LucideIcons.grid3x3,
+              label: 'Grid',
+              selected: p.showGrid,
+              onTap: canEdit
+                  ? () => onUpdateNode(
+                      node.copyWith(payload: p.copyWith(showGrid: !p.showGrid)),
+                    )
+                  : null,
+            ),
+          ],
+        ),
+      ]);
+      return items;
+    }
+
+    if (p is ImagePayload ||
+        p is VideoPayload ||
+        p is AudioPayload ||
+        p is LinkPayload ||
+        p is FilePayload ||
+        p is EmbedPayload ||
+        p is MapPayload ||
+        p is Model3DPayload) {
+      final activePreset = MediaSizePresetsCatalog.matchBySize(
+        node.width,
+        node.height,
+      );
+      items.addAll([
+        _sectionLabel(context, tokens, 'Media & Card'),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            if (onUploadUniversalFile != null &&
+                canEdit &&
+                (p is ImagePayload ||
+                    p is VideoPayload ||
+                    p is AudioPayload ||
+                    p is FilePayload ||
+                    p is Model3DPayload))
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.upload,
+                label: 'Replace File',
+                onTap: () => onUploadUniversalFile!(node),
+              ),
+            if (onEditUrl != null &&
+                canEdit &&
+                (p is LinkPayload || p is EmbedPayload || p is FilePayload))
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.link,
+                label: 'Edit URL',
+                onTap: () => onEditUrl!(node),
+              ),
+            if (onToggleMediaViewMode != null &&
+                canEdit &&
+                (p is LinkPayload || p is EmbedPayload))
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.globe,
+                label: p is LinkPayload ? 'Live Web' : 'Bookmark',
+                onTap: () => onToggleMediaViewMode!(node),
+              ),
+            _actionTile(
+              context,
+              tokens,
+              icon: LucideIcons.scaling,
+              label: activePreset?.name ?? 'Size Preset',
+              onTap: canEdit
+                  ? () => showUiDialog(
+                      context: context,
+                      builder: (_) => MediaSizePresetDialog(
+                        currentPreset: activePreset,
+                        initialCategory:
+                            MediaSizePresetsCatalog.defaultCategoryForPayload(
+                              p,
+                            ),
+                        onSelectPreset: (_, newW, newH) {
+                          onUpdateNode(
+                            node.copyWith(width: newW, height: newH),
+                          );
+                        },
+                      ),
+                    )
+                  : null,
+            ),
+            if (p is ImagePayload) ...[
+              if (onPrimaryEditNode != null && canEdit)
+                _actionTile(
+                  context,
+                  tokens,
+                  icon: LucideIcons.crop,
+                  label: 'Crop',
+                  onTap: () => onPrimaryEditNode!(node),
+                ),
+            ],
+            if (p is VideoPayload)
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.repeat,
+                label: 'Loop',
+                selected: p.isLooping,
+                onTap: canEdit
+                    ? () => onUpdateNode(
+                        node.copyWith(
+                          payload: p.copyWith(isLooping: !p.isLooping),
+                        ),
+                      )
+                    : null,
+              ),
+            if (p is AudioPayload)
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.gauge,
+                label: '${p.playbackSpeed}x',
+                onTap: canEdit
+                    ? () {
+                        final next = p.playbackSpeed < 1.2
+                            ? 1.25
+                            : (p.playbackSpeed < 1.5
+                                  ? 1.5
+                                  : (p.playbackSpeed < 2.0 ? 2.0 : 1.0));
+                        onUpdateNode(
+                          node.copyWith(
+                            payload: p.copyWith(playbackSpeed: next),
+                          ),
+                        );
+                      }
+                    : null,
+              ),
+            if (p is Model3DPayload) ...[
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.refreshCw,
+                label: 'Auto-Rotate',
+                selected: p.autoRotate,
+                onTap: canEdit
+                    ? () => onUpdateNode(
+                        node.copyWith(
+                          payload: p.copyWith(autoRotate: !p.autoRotate),
+                        ),
+                      )
+                    : null,
+              ),
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.grid3x3,
+                label: 'Wireframe',
+                selected: p.geometryMode == Model3DGeometryMode.wireframe,
+                onTap: canEdit
+                    ? () => onUpdateNode(
+                        node.copyWith(
+                          payload: p.copyWith(
+                            geometryMode:
+                                p.geometryMode == Model3DGeometryMode.wireframe
+                                ? Model3DGeometryMode.none
+                                : Model3DGeometryMode.wireframe,
+                          ),
+                        ),
+                      )
+                    : null,
+              ),
+            ],
+            if (p is MapPayload)
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.layers,
+                label: p.mapStyle[0].toUpperCase() + p.mapStyle.substring(1),
+                onTap: canEdit
+                    ? () {
+                        const styles = ['street', 'satellite', 'terrain'];
+                        final idx = styles.indexOf(p.mapStyle);
+                        final next = styles[(idx + 1) % styles.length];
+                        onUpdateNode(
+                          node.copyWith(payload: p.copyWith(mapStyle: next)),
+                        );
+                      }
+                    : null,
+              ),
+            if (p is FilePayload)
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.pin,
+                label: p.isPinned ? 'Unpin File' : 'Pin File',
+                selected: p.isPinned,
+                onTap: !readOnly
+                    ? () => onUpdateNode(
+                        node.copyWith(
+                          payload: p.copyWith(isPinned: !p.isPinned),
+                        ),
+                      )
+                    : null,
+              ),
+          ],
+        ),
+      ]);
+      if (isUniversalMediaNode(node)) {
+        final desc = extractUniversalDescription(p);
+        items.addAll([
+          const SizedBox(height: AppSpacing.xs),
+          _actionTile(
+            context,
+            tokens,
+            icon: LucideIcons.fileText,
+            label: desc.show ? 'Hide Caption' : 'Show Caption',
+            selected: desc.show,
+            onTap: canEdit
+                ? () => onUpdateNode(
+                    node.copyWith(
+                      payload: applyUniversalDescription(
+                        p,
+                        desc.copyWith(show: !desc.show),
+                      ),
+                    ),
+                  )
+                : null,
+          ),
+        ]);
+      }
+      return items;
+    }
+
+    if (p is ComponentPayload) {
+      items.addAll([
+        _sectionLabel(context, tokens, 'Component'),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            if (onPrimaryEditNode != null && canEdit)
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.box,
+                label: 'Edit',
+                onTap: () => onPrimaryEditNode!(node),
+              ),
+            if (p.isMaster && onCreateComponentInstance != null)
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.copy,
+                label: 'Create Instance',
+                onTap: () => onCreateComponentInstance!(node),
+              ),
+            if (!p.isMaster && onGoToMainComponent != null)
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.externalLink,
+                label: 'Go to Main',
+                onTap: () => onGoToMainComponent!(node),
+              ),
+          ],
+        ),
+      ]);
+      return items;
+    }
+
+    if (p is ActionButtonPayload) {
+      items.addAll([
+        _sectionLabel(context, tokens, 'Button Action'),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            if (onExecuteActionButton != null)
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.play,
+                label: 'Run',
+                onTap: () => onExecuteActionButton!(node),
+              ),
+            if (onPrimaryEditNode != null && canEdit)
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.pencil,
+                label: 'Configure',
+                onTap: () => onPrimaryEditNode!(node),
+              ),
+          ],
+        ),
+      ]);
+      return items;
+    }
+
+    if (p is AiFlowNodePayload) {
+      items.addAll([
+        _sectionLabel(context, tokens, 'AI Flow'),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            if (onRunAiFlow != null)
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.sparkles,
+                label: 'Run AI Flow',
+                onTap: () => onRunAiFlow!(node),
+              ),
+            if (onPrimaryEditNode != null && canEdit)
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.pencil,
+                label: 'Edit Prompt',
+                onTap: () => onPrimaryEditNode!(node),
+              ),
+          ],
+        ),
+      ]);
+      return items;
+    }
+
+    if (p is Matrix2x2Payload) {
+      items.addAll([
+        _sectionLabel(context, tokens, '2×2 Matrix'),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            _actionTile(
+              context,
+              tokens,
+              icon: LucideIcons.arrowLeftRight,
+              label: 'Swap Axes',
+              onTap: canEdit
+                  ? () => onUpdateNode(
+                      node.copyWith(
+                        payload: p.copyWith(
+                          xAxisLabel: p.yAxisLabel,
+                          yAxisLabel: p.xAxisLabel,
+                        ),
+                      ),
+                    )
+                  : null,
+            ),
+            if (onPrimaryEditNode != null && canEdit)
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.pencil,
+                label: 'Edit',
+                onTap: () => onPrimaryEditNode!(node),
+              ),
+          ],
+        ),
+      ]);
+      return items;
+    }
+
+    if (p is MermaidPayload) {
+      final isLR = RegExp(r'\b(flowchart|graph)\s+LR\b').hasMatch(p.source);
+      items.addAll([
+        _sectionLabel(context, tokens, 'Mermaid Diagram'),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            _actionTile(
+              context,
+              tokens,
+              icon: LucideIcons.arrowLeftRight,
+              label: isLR ? 'Flow: LR' : 'Flow: TD',
+              onTap: canEdit
+                  ? () => onUpdateNode(
+                      node.copyWith(
+                        payload: p.copyWith(
+                          source: isLR
+                              ? p.source.replaceFirst(
+                                  RegExp(r'\b(flowchart|graph)\s+LR\b'),
+                                  'flowchart TD',
+                                )
+                              : p.source.replaceFirst(
+                                  RegExp(r'\b(flowchart|graph)\s+(TD|TB)\b'),
+                                  'flowchart LR',
+                                ),
+                        ),
+                      ),
+                    )
+                  : null,
+            ),
+            if (onPrimaryEditNode != null && canEdit)
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.pencil,
+                label: 'Edit Source',
+                onTap: () => onPrimaryEditNode!(node),
+              ),
+          ],
+        ),
+      ]);
+      return items;
+    }
+
+    if (p is PollPayload) {
+      items.addAll([
+        _sectionLabel(context, tokens, 'Poll'),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            _actionTile(
+              context,
+              tokens,
+              icon: LucideIcons.plus,
+              label: '+ Option',
+              onTap: canEdit
+                  ? () => onUpdateNode(
+                      node.copyWith(
+                        payload: p.copyWith(
+                          options: [
+                            ...p.options,
+                            PollOption(
+                              id: 'opt_${DateTime.now().microsecondsSinceEpoch}',
+                              label: 'Option ${p.options.length + 1}',
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  : null,
+            ),
+            _actionTile(
+              context,
+              tokens,
+              icon: LucideIcons.eyeOff,
+              label: 'Anonymous',
+              selected: p.isAnonymous,
+              onTap: canEdit
+                  ? () => onUpdateNode(
+                      node.copyWith(
+                        payload: p.copyWith(isAnonymous: !p.isAnonymous),
+                      ),
+                    )
+                  : null,
+            ),
+            _actionTile(
+              context,
+              tokens,
+              icon: LucideIcons.squareCheck,
+              label: 'Multi',
+              selected: p.allowMultiple,
+              onTap: canEdit
+                  ? () => onUpdateNode(
+                      node.copyWith(
+                        payload: p.copyWith(allowMultiple: !p.allowMultiple),
+                      ),
+                    )
+                  : null,
+            ),
+          ],
+        ),
+      ]);
+      return items;
+    }
+
+    if (onPrimaryEditNode != null &&
+        canEdit &&
+        (p is NestedBoardPayload ||
+            p is TimelinePayload ||
+            p is SketchCardPayload ||
+            p is MindMapNodePayload ||
+            p is MindMapPayload ||
+            p is StickyStackPayload ||
+            p is AlignmentScalePayload ||
+            p is AnnotatedImagePayload)) {
+      items.add(
+        _actionTile(
+          context,
+          tokens,
+          icon: LucideIcons.pencil,
+          label: 'Edit ${CanvasNodeToolMetadata.labelForNode(node)}',
+          onTap: () => onPrimaryEditNode!(node),
+        ),
+      );
+    }
+
+    return items;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Shared Compact Design Controls (tldraw + Excalidraw Precision Controls)
+  // ---------------------------------------------------------------------------
+  List<Widget> _buildTypographyControls(
+    BuildContext context,
+    AppTokens tokens, {
+    required CanvasNode node,
+    required NodeAppearanceAdapter adapter,
+    required bool canEdit,
+  }) {
+    final p = node.payload;
+    final family = adapter.fontFamily ?? 'Inter';
+    final size = adapter.fontSize ?? 16.0;
+    final align = adapter.textAlign ?? TextAlign.left;
+
+    return [
+      _sectionLabel(context, tokens, 'Font'),
+      const SizedBox(height: AppSpacing.xs),
+      _fontGrid(
+        context,
+        tokens,
+        selectedFamily: family,
+        onPick: canEdit
+            ? (f) => onUpdateNode(adapter.withTypography(fontFamily: f))
+            : null,
+      ),
+      const SizedBox(height: AppSpacing.sm),
+      _sectionLabel(
+        context,
+        tokens,
+        'Text size',
+        trailing: '${size.round()} px',
+      ),
+      const SizedBox(height: AppSpacing.xs),
+      _segmentedRow<double>(
+        context,
+        tokens,
+        value: _closestFontSizeBucket(size),
+        items: const [
+          (12.0, 'S', null),
+          (16.0, 'M', null),
+          (22.0, 'L', null),
+          (30.0, 'XL', null),
+        ],
+        onSelected: canEdit
+            ? (sz) => onUpdateNode(adapter.withTypography(fontSize: sz))
+            : null,
+      ),
+      if (p is TextPayload) ...[
+        const SizedBox(height: AppSpacing.xs),
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            UiIconButton(
+              icon: LucideIcons.bold,
+              tooltip: 'Bold',
+              size: UiButtonSize.sm,
+              selected:
+                  p.fontWeight == FontWeight.bold ||
+                  p.fontWeight == FontWeight.w900,
+              onPressed: canEdit
+                  ? () {
+                      final isBold =
+                          p.fontWeight == FontWeight.bold ||
+                          p.fontWeight == FontWeight.w900;
+                      onUpdateNode(
+                        node.copyWith(
+                          payload: p.copyWith(
+                            fontWeight: isBold
+                                ? FontWeight.normal
+                                : FontWeight.bold,
+                          ),
+                        ),
+                      );
+                    }
+                  : null,
+            ),
+            UiIconButton(
+              icon: LucideIcons.italic,
+              tooltip: 'Italic',
+              size: UiButtonSize.sm,
+              selected: p.fontStyle == FontStyle.italic,
+              onPressed: canEdit
+                  ? () => onUpdateNode(
+                      node.copyWith(
+                        payload: p.copyWith(
+                          fontStyle: p.fontStyle == FontStyle.italic
+                              ? FontStyle.normal
+                              : FontStyle.italic,
+                        ),
+                      ),
+                    )
+                  : null,
+            ),
+            UiIconButton(
+              icon: LucideIcons.underline,
+              tooltip: 'Underline',
+              size: UiButtonSize.sm,
+              selected: p.underline,
+              onPressed: canEdit
+                  ? () => onUpdateNode(
+                      node.copyWith(
+                        payload: p.copyWith(underline: !p.underline),
+                      ),
+                    )
+                  : null,
+            ),
+            UiIconButton(
+              icon: LucideIcons.strikethrough,
+              tooltip: 'Strikethrough',
+              size: UiButtonSize.sm,
+              selected: p.strikethrough,
+              onPressed: canEdit
+                  ? () => onUpdateNode(
+                      node.copyWith(
+                        payload: p.copyWith(strikethrough: !p.strikethrough),
+                      ),
+                    )
+                  : null,
+            ),
+          ],
+        ),
+      ],
+      const SizedBox(height: AppSpacing.xs),
+      _alignRow(
+        context,
+        tokens,
+        selected: align,
+        onPick: canEdit
+            ? (a) => onUpdateNode(adapter.withTypography(textAlign: a))
+            : null,
+      ),
+    ];
+  }
+
+  Widget _sectionLabel(
+    BuildContext context,
+    AppTokens tokens,
+    String title, {
+    String? trailing,
+  }) {
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            title,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w600,
+              color: tokens.textMuted,
+              letterSpacing: AppTypography.inspectorSectionLabelTracking,
+            ),
+          ),
+        ),
+        if (trailing != null)
+          Text(
+            trailing,
+            style: AppTypography.mono(
+              context,
+              color: tokens.textMuted,
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+            ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+          ),
+      ],
+    );
+  }
+
+  Widget _sectionDivider(AppTokens tokens) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+    child: Divider(
+      height: AppBorder.thin,
+      thickness: AppBorder.thin,
+      color: tokens.panelBorder,
+    ),
+  );
+
+  Widget _colorRow(
+    BuildContext context,
+    AppTokens tokens, {
+    required List<Color> colors,
+    required Color? selected,
+    required bool allowTransparent,
+    required ValueChanged<Color>? onPick,
+  }) {
+    final activeColor = selected ?? tokens.text;
+    return Wrap(
+      spacing: 4,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        if (allowTransparent)
+          _swatchButton(
+            context,
+            tokens,
+            color: Colors.transparent,
+            isTransparent: true,
+            selected: selected != null && selected.a < 0.02,
+            onTap: onPick != null ? () => onPick(Colors.transparent) : null,
+          ),
+        for (final c in colors)
+          _swatchButton(
+            context,
+            tokens,
+            color: c,
+            selected:
+                selected != null &&
+                selected.a >= 0.02 &&
+                selected.toARGB32() == c.toARGB32(),
+            onTap: onPick != null ? () => onPick(c) : null,
+          ),
+        Tooltip(
+          message: 'Custom color',
+          waitDuration: const Duration(milliseconds: 350),
+          child: UiPressable(
+            onTap: onPick == null
+                ? null
+                : () => showUiDialog<void>(
+                    context: context,
+                    builder: (dialogCtx) => ColorPickerDialog(
+                      dialogContext: dialogCtx,
+                      dialogLabel: 'Pick color',
+                      title: 'Pick color',
+                      currentColor: activeColor,
+                      onColorChanged: onPick,
+                    ),
+                  ),
+            borderRadius: BorderRadius.circular(AppRadius.control),
+            child: Container(
+              width: 22,
+              height: 22,
+              decoration: BoxDecoration(
+                color: activeColor.a < 0.02 ? tokens.panel : activeColor,
+                borderRadius: BorderRadius.circular(6),
+                border: Border.all(
+                  color: tokens.panelBorder,
+                  width: AppBorder.thin,
+                ),
+              ),
+              child: Icon(
+                LucideIcons.pipette,
+                size: 11,
+                color: activeColor.a < 0.02
+                    ? tokens.textMuted
+                    : (activeColor.computeLuminance() > 0.55
+                          ? const Color(0xFF0F172A)
+                          : Colors.white),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _swatchButton(
+    BuildContext context,
+    AppTokens tokens, {
+    required Color color,
+    required bool selected,
+    bool isTransparent = false,
+    VoidCallback? onTap,
+  }) {
+    return UiPressable(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(6),
+      child: Container(
+        width: 22,
+        height: 22,
+        padding: const EdgeInsets.all(2),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(
+            color: selected ? tokens.accent : Colors.transparent,
+            width: 1.5,
+          ),
+        ),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: isTransparent ? tokens.panel : color,
+            borderRadius: BorderRadius.circular(4),
+            border: Border.all(
+              color: tokens.panelBorder,
+              width: AppBorder.thin,
+            ),
+          ),
+          child: isTransparent
+              ? CustomPaint(
+                  painter: _DiagonalSlashPainter(
+                    color: tokens.textMuted.withValues(alpha: 0.65),
+                  ),
+                )
+              : null,
+        ),
+      ),
+    );
+  }
+
+  Widget _fillModeRow(
+    BuildContext context,
+    AppTokens tokens, {
+    required CanvasNode node,
+    required ShapePayload payload,
+    required bool canEdit,
+  }) {
+    final isNone = !payload.patternFill && payload.fillOpacity <= 0.02;
+    final isSoft =
+        !payload.patternFill &&
+        payload.fillOpacity > 0.02 &&
+        payload.fillOpacity < 0.6;
+    final isSolid = !payload.patternFill && payload.fillOpacity >= 0.6;
+    final isHatch = payload.patternFill;
+    return Row(
+      children: [
+        Expanded(
+          child: _tileOption(
+            context,
+            tokens,
+            label: 'None',
+            selected: isNone,
+            onTap: canEdit
+                ? () => onUpdateNode(
+                    node.copyWith(
+                      payload: payload.copyWith(
+                        patternFill: false,
+                        fillOpacity: 0.0,
+                      ),
+                    ),
+                  )
+                : null,
+          ),
+        ),
+        const SizedBox(width: 4),
+        Expanded(
+          child: _tileOption(
+            context,
+            tokens,
+            label: 'Soft',
+            selected: isSoft,
+            onTap: canEdit
+                ? () => onUpdateNode(
+                    node.copyWith(
+                      payload: payload.copyWith(
+                        patternFill: false,
+                        fillOpacity: 0.28,
+                      ),
+                    ),
+                  )
+                : null,
+          ),
+        ),
+        const SizedBox(width: 4),
+        Expanded(
+          child: _tileOption(
+            context,
+            tokens,
+            label: 'Solid',
+            selected: isSolid,
+            onTap: canEdit
+                ? () => onUpdateNode(
+                    node.copyWith(
+                      payload: payload.copyWith(
+                        patternFill: false,
+                        fillOpacity: 1.0,
+                      ),
+                    ),
+                  )
+                : null,
+          ),
+        ),
+        const SizedBox(width: 4),
+        Expanded(
+          child: _tileOption(
+            context,
+            tokens,
+            key: const ValueKey('right-style-shape-pattern'),
+            label: 'Hatch',
+            selected: isHatch,
+            onTap: canEdit
+                ? () => onUpdateNode(
+                    node.copyWith(
+                      payload: payload.copyWith(
+                        patternFill: !payload.patternFill,
+                      ),
+                    ),
+                  )
+                : null,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _strokeStyleRow(
+    BuildContext context,
+    AppTokens tokens, {
+    required StrokeStyle active,
+    required ValueChanged<StrokeStyle>? onChanged,
+    String? keyPrefix,
+  }) {
+    return Row(
+      children: [
+        for (var i = 0; i < StrokeStyle.values.length; i++) ...[
+          if (i > 0) const SizedBox(width: 4),
+          Expanded(
+            child: Tooltip(
+              message:
+                  StrokeStyle.values[i].name[0].toUpperCase() +
+                  StrokeStyle.values[i].name.substring(1),
+              waitDuration: const Duration(milliseconds: 350),
+              child: UiPressable(
+                key: keyPrefix != null
+                    ? ValueKey('$keyPrefix-${StrokeStyle.values[i].name}')
+                    : null,
+                onTap: onChanged != null
+                    ? () => onChanged(StrokeStyle.values[i])
+                    : null,
+                borderRadius: BorderRadius.circular(AppRadius.control),
+                child: Container(
+                  height: 28,
+                  decoration: BoxDecoration(
+                    color: active == StrokeStyle.values[i]
+                        ? tokens.accentSoft
+                        : tokens.panel,
+                    borderRadius: BorderRadius.circular(AppRadius.control),
+                    border: Border.all(
+                      color: active == StrokeStyle.values[i]
+                          ? tokens.accent
+                          : tokens.panelBorder,
+                      width: AppBorder.thin,
+                    ),
+                  ),
+                  child: Center(
+                    child: CustomPaint(
+                      size: const Size(24, 10),
+                      painter: _StrokeDashGlyphPainter(
+                        style: StrokeStyle.values[i],
+                        color: active == StrokeStyle.values[i]
+                            ? tokens.accent
+                            : tokens.text,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _routingRow(
+    BuildContext context,
+    AppTokens tokens, {
+    Key? key,
+    required ConnectorRouting active,
+    required ValueChanged<ConnectorRouting>? onChanged,
+  }) {
+    final opts = const [
+      (ConnectorRouting.straight, 'Straight'),
+      (ConnectorRouting.orthogonal, 'Elbow'),
+      (ConnectorRouting.curved, 'Curved'),
+    ];
+    return Row(
+      key: key,
+      children: [
+        for (var i = 0; i < opts.length; i++) ...[
+          if (i > 0) const SizedBox(width: 4),
+          Expanded(
+            child: Tooltip(
+              message: opts[i].$2,
+              waitDuration: const Duration(milliseconds: 350),
+              child: UiPressable(
+                key: ValueKey('right-style-routing-${opts[i].$1.name}'),
+                onTap: onChanged != null ? () => onChanged(opts[i].$1) : null,
+                borderRadius: BorderRadius.circular(AppRadius.control),
+                child: Container(
+                  height: 28,
+                  decoration: BoxDecoration(
+                    color: active == opts[i].$1
+                        ? tokens.accentSoft
+                        : tokens.panel,
+                    borderRadius: BorderRadius.circular(AppRadius.control),
+                    border: Border.all(
+                      color: active == opts[i].$1
+                          ? tokens.accent
+                          : tokens.panelBorder,
+                      width: AppBorder.thin,
+                    ),
+                  ),
+                  child: Center(
+                    child: CustomPaint(
+                      size: const Size(22, 12),
+                      painter: _RoutingGlyphPainter(
+                        routing: opts[i].$1,
+                        color: active == opts[i].$1
+                            ? tokens.accent
+                            : tokens.text,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _edgeCornerButton(
+    BuildContext context,
+    AppTokens tokens, {
+    required bool rounded,
+    required bool selected,
+    required VoidCallback? onTap,
+  }) {
+    return Tooltip(
+      message: rounded ? 'Rounded Corners' : 'Sharp Corners',
+      waitDuration: const Duration(milliseconds: 350),
+      child: UiPressable(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppRadius.control),
+        child: Container(
+          height: 28,
+          decoration: BoxDecoration(
+            color: selected ? tokens.accentSoft : tokens.panel,
+            borderRadius: BorderRadius.circular(AppRadius.control),
+            border: Border.all(
+              color: selected ? tokens.accent : tokens.panelBorder,
+              width: AppBorder.thin,
+            ),
+          ),
+          child: Center(
+            child: Container(
+              width: 14,
+              height: 14,
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(rounded ? 4.5 : 0),
+                border: Border.all(
+                  color: selected ? tokens.accent : tokens.text,
+                  width: 1.5,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _markerCycleButton(
+    BuildContext context,
+    AppTokens tokens, {
+    Key? key,
+    required LineMarker marker,
+    required bool isStart,
+    required String tooltip,
+    required VoidCallback? onTap,
+  }) {
+    final active = marker != LineMarker.none;
+    return Tooltip(
+      message: tooltip,
+      waitDuration: const Duration(milliseconds: 350),
+      child: UiPressable(
+        key: key,
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppRadius.control),
+        child: Container(
+          height: 28,
+          decoration: BoxDecoration(
+            color: active ? tokens.accentSoft : tokens.panel,
+            borderRadius: BorderRadius.circular(AppRadius.control),
+            border: Border.all(
+              color: active ? tokens.accent : tokens.panelBorder,
+              width: AppBorder.thin,
+            ),
+          ),
+          child: Center(
+            child: IconTheme(
+              data: IconThemeData(color: active ? tokens.accent : tokens.text),
+              child: LineMarkerGlyph(marker: marker, isStart: isStart),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _fontGrid(
+    BuildContext context,
+    AppTokens tokens, {
+    required String selectedFamily,
+    required ValueChanged<String>? onPick,
+  }) {
+    final entries = kFontCatalog.take(4).toList(growable: false);
+    return Row(
+      children: [
+        for (var i = 0; i < entries.length; i++) ...[
+          if (i > 0) const SizedBox(width: 4),
+          Expanded(
+            child: Tooltip(
+              message: entries[i].label,
+              waitDuration: const Duration(milliseconds: 350),
+              child: UiPressable(
+                onTap: onPick != null ? () => onPick(entries[i].family) : null,
+                borderRadius: BorderRadius.circular(AppRadius.control),
+                child: Container(
+                  height: 28,
+                  decoration: BoxDecoration(
+                    color: selectedFamily == entries[i].family
+                        ? tokens.accentSoft
+                        : tokens.panel,
+                    borderRadius: BorderRadius.circular(AppRadius.control),
+                    border: Border.all(
+                      color: selectedFamily == entries[i].family
+                          ? tokens.accent
+                          : tokens.panelBorder,
+                      width: AppBorder.thin,
+                    ),
+                  ),
+                  child: Center(
+                    child: Text(
+                      'Aa',
+                      style: TextStyle(
+                        fontFamily: entries[i].family,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: selectedFamily == entries[i].family
+                            ? tokens.accent
+                            : tokens.text,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _alignRow(
+    BuildContext context,
+    AppTokens tokens, {
+    required TextAlign selected,
+    required ValueChanged<TextAlign>? onPick,
+  }) {
+    const items = [
+      (TextAlign.left, LucideIcons.alignLeft, 'Align Left'),
+      (TextAlign.center, LucideIcons.alignCenter, 'Align Center'),
+      (TextAlign.right, LucideIcons.alignRight, 'Align Right'),
+    ];
+    return Row(
+      children: [
+        for (var i = 0; i < items.length; i++) ...[
+          if (i > 0) const SizedBox(width: 4),
+          Expanded(
+            child: Tooltip(
+              message: items[i].$3,
+              waitDuration: const Duration(milliseconds: 350),
+              child: UiPressable(
+                onTap: onPick != null ? () => onPick(items[i].$1) : null,
+                borderRadius: BorderRadius.circular(AppRadius.control),
+                child: Container(
+                  height: 28,
+                  decoration: BoxDecoration(
+                    color: selected == items[i].$1
+                        ? tokens.accentSoft
+                        : tokens.panel,
+                    borderRadius: BorderRadius.circular(AppRadius.control),
+                    border: Border.all(
+                      color: selected == items[i].$1
+                          ? tokens.accent
+                          : tokens.panelBorder,
+                      width: AppBorder.thin,
+                    ),
+                  ),
+                  child: Center(
+                    child: Icon(
+                      items[i].$2,
+                      size: 14,
+                      color: selected == items[i].$1
+                          ? tokens.accent
+                          : tokens.text,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _segmentedRow<T>(
+    BuildContext context,
+    AppTokens tokens, {
+    required T value,
+    required List<(T, String, IconData?)> items,
+    required ValueChanged<T>? onSelected,
+  }) {
+    return Row(
+      children: [
+        for (var i = 0; i < items.length; i++) ...[
+          if (i > 0) const SizedBox(width: 4),
+          Expanded(
+            child: _tileOption(
+              context,
+              tokens,
+              label: items[i].$2,
+              icon: items[i].$3,
+              selected: items[i].$1 == value,
+              onTap: onSelected != null ? () => onSelected(items[i].$1) : null,
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _tileOption(
+    BuildContext context,
+    AppTokens tokens, {
+    Key? key,
+    required String label,
+    IconData? icon,
+    required bool selected,
+    required VoidCallback? onTap,
+  }) {
+    return UiPressable(
+      key: key,
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(AppRadius.control),
+      child: Container(
+        height: 28,
+        padding: const EdgeInsets.symmetric(horizontal: 6),
+        decoration: BoxDecoration(
+          color: selected ? tokens.accentSoft : tokens.panel,
+          borderRadius: BorderRadius.circular(AppRadius.control),
+          border: Border.all(
+            color: selected ? tokens.accent : tokens.panelBorder,
+            width: AppBorder.thin,
+          ),
+        ),
+        child: Center(
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (icon != null) ...[
+                Icon(
+                  icon,
+                  size: 12,
+                  color: selected ? tokens.accent : tokens.textMuted,
+                ),
+                const SizedBox(width: 4),
+              ],
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: selected ? tokens.accent : tokens.text,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _actionTile(
+    BuildContext context,
+    AppTokens tokens, {
+    Key? key,
+    IconData? icon,
+    String? label,
+    String? tooltip,
+    bool selected = false,
+    bool destructive = false,
+    required VoidCallback? onTap,
+  }) {
+    final fg = destructive
+        ? tokens.danger
+        : selected
+        ? tokens.accent
+        : tokens.text;
+    final bg = destructive
+        ? tokens.danger.withValues(alpha: 0.1)
+        : selected
+        ? tokens.accentSoft
+        : tokens.panel;
+    final border = destructive
+        ? tokens.danger.withValues(alpha: 0.35)
+        : selected
+        ? tokens.accent
+        : tokens.panelBorder;
+    final child = UiPressable(
+      key: key,
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(AppRadius.control),
+      child: Container(
+        height: 28,
+        padding: EdgeInsets.symmetric(horizontal: label != null ? 8 : 7),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(AppRadius.control),
+          border: Border.all(color: border, width: AppBorder.thin),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            if (icon != null) Icon(icon, size: 13, color: fg),
+            if (icon != null && label != null) const SizedBox(width: 4),
+            if (label != null)
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w600,
+                    color: fg,
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (tooltip != null) {
+      return Tooltip(
+        message: tooltip,
+        waitDuration: const Duration(milliseconds: 350),
+        child: child,
+      );
+    }
+    return child;
+  }
+
+  Widget _stepperRow(
+    BuildContext context,
+    AppTokens tokens, {
+    required String label,
+    required int value,
+    required VoidCallback? onDec,
+    required VoidCallback? onInc,
+  }) {
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            label,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              fontSize: 11.5,
+              color: tokens.textMuted,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        UiIconButton(
+          icon: LucideIcons.minus,
+          tooltip: 'Decrease $label',
+          size: UiButtonSize.sm,
+          onPressed: onDec,
+        ),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 6),
+          child: Text(
+            '$value',
+            style: AppTypography.mono(
+              context,
+              color: tokens.text,
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+            ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+          ),
+        ),
+        UiIconButton(
+          icon: LucideIcons.plus,
+          tooltip: 'Increase $label',
+          size: UiButtonSize.sm,
+          onPressed: onInc,
+        ),
+      ],
+    );
+  }
+
+  double _closestWidthBucket(double w) {
+    const buckets = [1.5, 2.5, 4.0, 7.0];
+    var best = buckets.first;
+    var bestDiff = (w - best).abs();
+    for (final b in buckets.skip(1)) {
+      final d = (w - b).abs();
+      if (d < bestDiff) {
+        best = b;
+        bestDiff = d;
+      }
+    }
+    return best;
+  }
+
+  double _closestFontSizeBucket(double sz) {
+    const buckets = [12.0, 16.0, 22.0, 30.0];
+    var best = buckets.first;
+    var bestDiff = (sz - best).abs();
+    for (final b in buckets.skip(1)) {
+      final d = (sz - b).abs();
+      if (d < bestDiff) {
+        best = b;
+        bestDiff = d;
+      }
+    }
+    return best;
+  }
+}
+
+class _DiagonalSlashPainter extends CustomPainter {
+  final Color color;
+
+  const _DiagonalSlashPainter({required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.drawLine(
+      Offset(2, size.height - 2),
+      Offset(size.width - 2, 2),
+      Paint()
+        ..color = color
+        ..strokeWidth = 1.4
+        ..strokeCap = StrokeCap.round,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _DiagonalSlashPainter old) => old.color != color;
+}
+
+class _StrokeDashGlyphPainter extends CustomPainter {
+  final StrokeStyle style;
+  final Color color;
+
+  const _StrokeDashGlyphPainter({required this.style, required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final y = size.height / 2;
+    final p = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.8
+      ..strokeCap = StrokeCap.round;
+
+    switch (style) {
+      case StrokeStyle.solid:
+        canvas.drawLine(Offset(1, y), Offset(size.width - 1, y), p);
+      case StrokeStyle.dashed:
+        canvas.drawLine(Offset(1, y), Offset(7, y), p);
+        canvas.drawLine(Offset(10, y), Offset(16, y), p);
+        canvas.drawLine(Offset(19, y), Offset(size.width - 1, y), p);
+      case StrokeStyle.dotted:
+        for (double x = 2; x <= size.width - 2; x += 4.5) {
+          canvas.drawCircle(Offset(x, y), 1.1, p..style = PaintingStyle.fill);
+        }
+      case StrokeStyle.draw:
+        final path = Path()
+          ..moveTo(1, y + 1.5)
+          ..quadraticBezierTo(6, y - 3.0, 12, y)
+          ..quadraticBezierTo(18, y + 3.0, size.width - 1, y - 1.5);
+        canvas.drawPath(path, p);
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _StrokeDashGlyphPainter old) =>
+      old.style != style || old.color != color;
+}
+
+class _RoutingGlyphPainter extends CustomPainter {
+  final ConnectorRouting routing;
+  final Color color;
+
+  const _RoutingGlyphPainter({required this.routing, required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.7
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    final path = Path();
+    switch (routing) {
+      case ConnectorRouting.straight:
+        path
+          ..moveTo(2, size.height - 2)
+          ..lineTo(size.width - 2, 2);
+      case ConnectorRouting.orthogonal:
+        path
+          ..moveTo(2, size.height - 2)
+          ..lineTo(size.width * 0.5, size.height - 2)
+          ..lineTo(size.width * 0.5, 2)
+          ..lineTo(size.width - 2, 2);
+      case ConnectorRouting.curved:
+        path
+          ..moveTo(2, size.height - 2)
+          ..cubicTo(
+            size.width * 0.45,
+            size.height - 2,
+            size.width * 0.55,
+            2,
+            size.width - 2,
+            2,
+          );
+    }
+    canvas.drawPath(path, p);
+  }
+
+  @override
+  bool shouldRepaint(covariant _RoutingGlyphPainter old) =>
+      old.routing != routing || old.color != color;
+}

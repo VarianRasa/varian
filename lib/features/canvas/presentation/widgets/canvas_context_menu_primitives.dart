@@ -31,6 +31,7 @@ class CanvasMenuEntrySpec<A, S> {
   final S? submenu;
   final String label;
   final IconData icon;
+  final Widget? leadingWidget;
   final String? shortcut;
   final bool enabled;
   final bool checked;
@@ -43,6 +44,7 @@ class CanvasMenuEntrySpec<A, S> {
     this.submenu,
     required this.label,
     required this.icon,
+    this.leadingWidget,
     this.shortcut,
     this.enabled = true,
     this.checked = false,
@@ -387,7 +389,17 @@ class _CanvasMenuRowState<A, S> extends State<CanvasMenuRow<A, S>> {
               ),
               child: Row(
                 children: [
-                  Icon(entry.icon, size: 15, color: iconColor),
+                  if (entry.leadingWidget != null)
+                    IconTheme(
+                      data: IconThemeData(color: iconColor, size: 15),
+                      child: SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: Center(child: entry.leadingWidget),
+                      ),
+                    )
+                  else
+                    Icon(entry.icon, size: 15, color: iconColor),
                   const SizedBox(width: AppSpacing.md),
                   Expanded(
                     child: Text(

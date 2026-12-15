@@ -108,14 +108,18 @@ void main() {
       container.read(selectionProvider.notifier).select(node.id);
       await tester.pumpAndSettle();
 
-      // Right-hand Inspector sidebar remains gone; floating bar triggers appear
+      // Floating bar is replaced by Right Style Panel & Inspector opens via All Properties trigger
       expect(find.byType(InspectorPanel), findsNothing);
       expect(
-        find.byKey(const ValueKey('context-bar-appearance-trigger')),
+        find.byKey(const ValueKey('canvas-right-style-panel')),
         findsOneWidget,
       );
       expect(
-        find.byKey(const ValueKey('context-bar-all-properties-trigger')),
+        find.byKey(const ValueKey('context-bar-appearance-trigger')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('right-style-all-properties-trigger')),
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);
