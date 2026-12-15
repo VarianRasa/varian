@@ -127,8 +127,6 @@ class MoodboardTray extends StatelessWidget {
         ),
       );
     }
-    final sheetH = sheetHeight(context);
-    final stripH = sheetH - 28;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -156,14 +154,11 @@ class MoodboardTray extends StatelessWidget {
                     child: ClipRRect(
                       borderRadius: BorderRadius.circular(AppRadius.control),
                       child: SizedBox(
-                        height: stripH,
-                        child: AspectRatio(
-                          aspectRatio: 200 / 265,
-                          child: MoodboardThumbnail(
-                            item,
-                            cache,
-                            stripHeight: stripH,
-                          ),
+                        height: 132,
+                        child: MoodboardThumbnail(
+                          item,
+                          cache,
+                          stripHeight: 132,
                         ),
                       ),
                     ),

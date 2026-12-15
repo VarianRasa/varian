@@ -333,6 +333,40 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('tray suppresses Add content when canAddContent is false', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final cache = CanvasImageCache.scoped();
+    addTearDown(cache.dispose);
+    final board = NestedBoardPayload(
+      isMoodboard: true,
+      boardName: 'Empty Board',
+      subNodes: const [],
+    );
+    await tester.pumpWidget(
+      testApp(
+        MoodboardTray(
+          board: board,
+          items: const [],
+          cache: cache,
+          scrollController: ScrollController(),
+          onItemTap: (_) {},
+          onBrowseAll: () {},
+          onClose: () {},
+          onAddContent: () {},
+          canAddContent: false,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(MoodboardTray), findsOneWidget);
+    expect(find.text('Add content'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('empty board tray: Add content present when editable', (
     tester,
   ) async {

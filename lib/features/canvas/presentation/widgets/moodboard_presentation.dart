@@ -192,10 +192,6 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
                 body: Stack(
                   fit: StackFit.expand,
                   children: [
-                    // Level: tray. Positioned.fill so the tray's scrim
-                    // Stack always fills the viewport (a non-positioned
-                    // Stack child sizes to its largest intrinsic child).
-                    const Positioned.fill(child: SizedBox.shrink()),
                     // Level: tray (canvas lives underneath, dimmed).
                     // When a higher level covers it, keep it mounted under
                     // ExcludeFocus so tray scroll/state survive the round
