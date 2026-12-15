@@ -311,17 +311,15 @@ class _CollageItem extends StatelessWidget {
     // Builder scopes the tap context to this piece's subtree so the shell
     // measures this piece's box (its flight-gate rect), not an ancestor's.
     return Builder(
-      builder: (itemContext) => Focus(
-        focusNode: focusNode,
-        child: Semantics(
-          button: true,
-          label: moodboardItemTitle(node),
-          child: Material(
-            type: MaterialType.transparency,
-            child: InkWell(
-              onTap: () => onTap(itemContext),
-              child: Transform.rotate(angle: node.rotation, child: thumb),
-            ),
+      builder: (itemContext) => Semantics(
+        button: true,
+        label: moodboardItemTitle(node),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            focusNode: focusNode,
+            onTap: () => onTap(itemContext),
+            child: Transform.rotate(angle: node.rotation, child: thumb),
           ),
         ),
       ),

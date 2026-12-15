@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -127,6 +128,7 @@ Future<({ProviderContainer container, CanvasImageCache cache})> pumpShell(
   final cache = CanvasImageCache.scoped();
   addTearDown(cache.dispose);
   cache.cacheImage('source:photo-1', fakePhoto());
+  cache.cacheImage('source:photo-2', fakePhoto());
   final launcher = Builder(
     builder: (context) => TextButton(
       onPressed: () => showMoodboardPresentation(
@@ -197,6 +199,18 @@ Future<void> tabOnceFrom(WidgetTester tester, FocusNode before) async {
   await tester.pump();
   expect(FocusManager.instance.primaryFocus, isNotNull);
   expect(FocusManager.instance.primaryFocus!.context, isNot(before.context));
+}
+
+/// The single focus node attached to the `InkWell` ancestor of [finder]'s
+/// first match — InkWell's Focus is a descendant of the InkWell widget, so
+/// `Focus.of` cannot resolve it; the widget property is authoritative.
+FocusNode inkWellFocusNode(WidgetTester tester, Finder finder) {
+  final inkWell = find
+      .ancestor(of: finder.first, matching: find.byType(InkWell))
+      .first;
+  final node = tester.widget<InkWell>(inkWell).focusNode;
+  expect(node, isNotNull, reason: 'item InkWell must own a focus node');
+  return node!;
 }
 
 Future<void> settlePalette(WidgetTester tester) async {
@@ -277,10 +291,42 @@ void main() {
 
       final swatches = firstSwatch();
       expect(swatches, findsWidgets);
-      final semantics = tester.getSemantics(swatches.first);
-      // The dot merges with the ListView's surrounding detail text into one
-      // semantics block whose label starts with the dot's `Copy #RRGGBB`.
-      expect(semantics.label, matches(RegExp(r'^Copy #[0-9A-F]{6}')));
+      final dotCount = swatches.evaluate().length;
+      expect(dotCount, greaterThanOrEqualTo(2));
+      // Every dot (plural) keeps its own button semantics node labelled
+      // `Copy #RRGGBB` — resolve each swatch's own semantics node (the
+      // Semantics widget wrapping it) and require exact, distinct labels.
+      final hexPattern = RegExp(r'^Copy #[0-9A-F]{6}$');
+      final labels = <String>{};
+      final nodes = <SemanticsNode>{};
+      for (var i = 0; i < dotCount; i++) {
+        final semanticsWidget = find.ancestor(
+          of: swatches.at(i),
+          matching: find.byWidgetPredicate(
+            (w) => w is Semantics && w.properties.button == true,
+          ),
+        );
+        expect(
+          semanticsWidget,
+          findsOneWidget,
+          reason: 'dot $i must be wrapped in button Semantics',
+        );
+        final node = tester.getSemantics(semanticsWidget);
+        expect(
+          node.flagsCollection.isButton,
+          isTrue,
+          reason: 'dot $i must be a button',
+        );
+        expect(
+          node.label,
+          matches(hexPattern),
+          reason: 'dot $i label must be exactly its own Copy HEX',
+        );
+        labels.add(node.label);
+        nodes.add(node);
+      }
+      expect(labels.length, dotCount, reason: 'dot labels must be distinct');
+      expect(nodes.length, dotCount, reason: 'dot nodes must be distinct');
       expect(tester.takeException(), isNull);
     });
   });
@@ -299,10 +345,10 @@ void main() {
           .ancestor(of: thumb0, matching: find.byType(InkWell))
           .first;
       // Focus the invoker (as a keyboard user tabbing through the strip would).
-      final invokerElement = tester.element(invoker);
-      Focus.of(invokerElement).requestFocus();
+      final invokerNode = inkWellFocusNode(tester, thumb0);
+      invokerNode.requestFocus();
       await tester.pump();
-      expect(Focus.of(invokerElement).hasFocus, isTrue);
+      expect(invokerNode.hasFocus, isTrue);
 
       await tester.tap(invoker);
       await tester.pumpAndSettle();
@@ -311,11 +357,15 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(find.byType(MoodboardTray), findsOneWidget);
-      final restoredElement = tester.element(invoker);
       expect(
-        Focus.of(restoredElement).hasFocus,
+        invokerNode.hasFocus,
         isTrue,
         reason: 'focus must return to the invoking tray thumbnail',
+      );
+      expect(
+        FocusManager.instance.primaryFocus,
+        same(invokerNode),
+        reason: 'primary focus must be the invoking thumbnail node',
       );
       expect(tester.takeException(), isNull);
     });
@@ -334,10 +384,10 @@ void main() {
       final invoker = find
           .ancestor(of: thumb, matching: find.byType(InkWell))
           .first;
-      final invokerElement = tester.element(invoker);
-      Focus.of(invokerElement).requestFocus();
+      final invokerNode = inkWellFocusNode(tester, thumb);
+      invokerNode.requestFocus();
       await tester.pump();
-      expect(Focus.of(invokerElement).hasFocus, isTrue);
+      expect(invokerNode.hasFocus, isTrue);
 
       await tester.tap(invoker);
       await tester.pumpAndSettle();
@@ -346,11 +396,15 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
       expect(find.byType(MoodboardCollage), findsOneWidget);
-      final restoredElement = tester.element(invoker);
       expect(
-        Focus.of(restoredElement).hasFocus,
+        invokerNode.hasFocus,
         isTrue,
         reason: 'focus must return to the invoking collage card',
+      );
+      expect(
+        FocusManager.instance.primaryFocus,
+        same(invokerNode),
+        reason: 'primary focus must be the invoking collage card node',
       );
       expect(tester.takeException(), isNull);
     });
@@ -367,30 +421,35 @@ void main() {
         await openStack(tester);
         expect(find.byType(MoodboardTray), findsOneWidget);
 
-        // Give the first thumb focus, then Tab around the strip: every step
-        // must advance through distinct focus nodes owned by the strip.
+        // Each tray thumb is exactly one Tab stop: the strip traversal
+        // visits the 3 item nodes in order and wraps back to the first —
+        // never an extra interposed stop.
         final thumbs = trayItemFinder();
-        final thumb0Element = tester.element(thumbs.at(0));
-        Focus.of(thumb0Element).requestFocus();
+        expect(thumbs, findsNWidgets(3));
+        final expectedStops = <FocusNode>[
+          for (var i = 0; i < 3; i++) inkWellFocusNode(tester, thumbs.at(i)),
+        ];
+        expect(expectedStops.toSet().length, 3);
+        expectedStops.first.requestFocus();
         await tester.pump();
-        expect(Focus.of(thumb0Element).hasFocus, isTrue);
-
-        final visited = <FocusNode>{Focus.of(thumb0Element)};
-        for (var i = 0; i < 600 && visited.length < 3; i++) {
-          final before = FocusManager.instance.primaryFocus!;
-          await tabOnceFrom(tester, before);
-          visited.add(FocusManager.instance.primaryFocus!);
-        }
-        // The traversal must visit all 3 tray thumbs, each inside the tray.
-        expect(visited.length, greaterThanOrEqualTo(3));
-        for (final node in visited) {
-          final ctx = node.context!;
+        expect(FocusManager.instance.primaryFocus, same(expectedStops.first));
+        // Steps 1-2 land on thumbs 2-3; step 3 is the tray's single
+        // Browse-all button (the only other tray stop); step 4 wraps
+        // back to thumb 1. No thumb ever gets a second stop.
+        final browseAllNode = Focus.of(tester.element(find.text('Browse all')));
+        final expectedCycle = <FocusNode>[
+          expectedStops[1],
+          expectedStops[2],
+          browseAllNode,
+          expectedStops[0],
+        ];
+        for (var step = 0; step < expectedCycle.length; step++) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+          await tester.pump();
           expect(
-            find.ancestor(
-              of: find.byWidgetPredicate((w) => w == ctx.widget),
-              matching: find.byType(MoodboardTray),
-            ),
-            findsOneWidget,
+            FocusManager.instance.primaryFocus,
+            same(expectedCycle[step]),
+            reason: 'Tab step $step must follow the one-stop-per-item cycle',
           );
         }
 
@@ -404,8 +463,7 @@ void main() {
               matching: find.byType(InkWell),
             )
             .first;
-        final collageThumbElement = tester.element(collageInvoker);
-        Focus.of(collageThumbElement).requestFocus();
+        inkWellFocusNode(tester, collageItemFinder().first).requestFocus();
         await tester.pump();
         await tester.tap(collageInvoker);
         await tester.pumpAndSettle();
@@ -416,14 +474,8 @@ void main() {
         // not make them offstage), so their focus nodes can still be
         // resolved here and compared against Tab landings below.
         final collageNodes = <FocusNode>{
-          for (final element
-              in find
-                  .ancestor(
-                    of: collageItemFinder(),
-                    matching: find.byType(InkWell),
-                  )
-                  .evaluate())
-            Focus.of(element),
+          for (var i = 0; i < collageItemFinder().evaluate().length; i++)
+            inkWellFocusNode(tester, collageItemFinder().at(i)),
         };
         for (var i = 0; i < 12; i++) {
           await tester.sendKeyEvent(LogicalKeyboardKey.tab);
@@ -450,6 +502,7 @@ void main() {
       final cache = CanvasImageCache.scoped();
       addTearDown(cache.dispose);
       cache.cacheImage('source:photo-1', fakePhoto());
+      cache.cacheImage('source:photo-2', fakePhoto());
       await tester.pumpWidget(
         testApp(
           Scaffold(
@@ -507,24 +560,31 @@ void main() {
       ];
       await pumpTray(tester, items);
       final thumbs = find.byWidgetPredicate((w) => w is MoodboardThumbnail);
-      Focus.of(tester.element(thumbs.at(0))).requestFocus();
+      expect(thumbs, findsNWidgets(3));
+      final expectedStops = <FocusNode>[
+        for (var i = 0; i < 3; i++) inkWellFocusNode(tester, thumbs.at(i)),
+      ];
+      expect(expectedStops.toSet().length, 3);
+      expectedStops.first.requestFocus();
       await tester.pump();
-      final first = FocusManager.instance.primaryFocus!;
-      final visited = <FocusNode>{first};
-      for (var i = 0; i < 600 && visited.length < 3; i++) {
+      expect(FocusManager.instance.primaryFocus, same(expectedStops.first));
+      // Steps 1-2 land on thumbs 2-3; step 3 is the tray's single
+      // Browse-all button (the only other tray stop); step 4 wraps
+      // back to thumb 1. No thumb ever gets a second stop.
+      final browseAllNode = Focus.of(tester.element(find.text('Browse all')));
+      final expectedCycle = <FocusNode>[
+        expectedStops[1],
+        expectedStops[2],
+        browseAllNode,
+        expectedStops[0],
+      ];
+      for (var step = 0; step < expectedCycle.length; step++) {
         await tester.sendKeyEvent(LogicalKeyboardKey.tab);
         await tester.pump();
-        visited.add(FocusManager.instance.primaryFocus!);
-      }
-      expect(visited.length, greaterThanOrEqualTo(3));
-      // Every visited node belongs to the tray subtree.
-      for (final node in visited) {
         expect(
-          find.descendant(
-            of: find.byType(MoodboardTray),
-            matching: find.byWidgetPredicate((w) => w == node.context!.widget),
-          ),
-          findsWidgets,
+          FocusManager.instance.primaryFocus,
+          same(expectedCycle[step]),
+          reason: 'Tab step $step must follow the one-stop-per-item cycle',
         );
       }
       expect(tester.takeException(), isNull);

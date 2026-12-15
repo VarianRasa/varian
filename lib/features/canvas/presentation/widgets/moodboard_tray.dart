@@ -51,9 +51,9 @@ class MoodboardTray extends StatefulWidget {
   final void Function(BuildContext context, CanvasNode item)?
   onItemTapWithContext;
 
-  /// Per-item focus nodes owned by the shell (a11y focus return). When
-  /// null each strip item owns its node via an explicit [Focus] widget so
-  /// Tab can visit every thumb (one traversal stop per item).
+  /// Per-item focus nodes owned by the shell (a11y focus return). Passed
+  /// to each item's `InkWell.focusNode` so Tab has exactly one stop per
+  /// thumb. When null each strip item owns its node locally.
   final FocusNode Function(CanvasNode)? focusNodes;
 
   static double sheetHeight(BuildContext context) {
@@ -200,38 +200,34 @@ class _MoodboardTrayState extends State<MoodboardTray> {
               // is the SliverList element, whose render object is not the
               // thumbnail box the flight gate needs to measure.
               return Builder(
-                builder: (itemContext) => Focus(
-                  focusNode: _nodeFor(item),
-                  child: Semantics(
-                    button: true,
-                    label: moodboardItemTitle(item),
-                    child: Material(
-                      type: MaterialType.transparency,
-                      child: InkWell(
-                        onTap: () {
-                          final handler = widget.onItemTapWithContext;
-                          if (handler != null) {
-                            handler(itemContext, item);
-                          } else {
-                            widget.onItemTap(item.id);
-                          }
-                        },
+                builder: (itemContext) => Semantics(
+                  button: true,
+                  label: moodboardItemTitle(item),
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(
+                      focusNode: _nodeFor(item),
+                      onTap: () {
+                        final handler = widget.onItemTapWithContext;
+                        if (handler != null) {
+                          handler(itemContext, item);
+                        } else {
+                          widget.onItemTap(item.id);
+                        }
+                      },
+                      borderRadius: BorderRadius.circular(AppRadius.control),
+                      child: ClipRRect(
                         borderRadius: BorderRadius.circular(AppRadius.control),
-                        child: ClipRRect(
-                          borderRadius: BorderRadius.circular(
-                            AppRadius.control,
-                          ),
-                          child: SizedBox(
-                            height: 132,
-                            // Width-constrain the strip item: the thumbnail's
-                            // preview branch expands (SizedBox.expand), which
-                            // is infinite inside a horizontal ListView without
-                            // a bounded ratio. Kept in sync with the 132
-                            // stripHeight sizing in MoodboardThumbnail.
-                            child: AspectRatio(
-                              aspectRatio: 200 / 265,
-                              child: thumb,
-                            ),
+                        child: SizedBox(
+                          height: 132,
+                          // Width-constrain the strip item: the thumbnail's
+                          // preview branch expands (SizedBox.expand), which
+                          // is infinite inside a horizontal ListView without
+                          // a bounded ratio. Kept in sync with the 132
+                          // stripHeight sizing in MoodboardThumbnail.
+                          child: AspectRatio(
+                            aspectRatio: 200 / 265,
+                            child: thumb,
                           ),
                         ),
                       ),

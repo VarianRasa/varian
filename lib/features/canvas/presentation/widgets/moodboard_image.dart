@@ -420,6 +420,10 @@ class _BoardImageState extends State<BoardImage> {
         child: IconButton(
           tooltip: _label(context, 'Retry image', 'Muat ulang gambar'),
           icon: const Icon(Icons.broken_image_outlined),
+          // In thumbnail (non-detail) mode the retry button sits inside
+          // a tappable tray/collage item: excluding it from focus keeps
+          // exactly one Tab stop per item (detail mode keeps it).
+          focusNode: widget.detail ? null : FocusNode(canRequestFocus: false),
           onPressed: load,
         ),
       );
@@ -430,12 +434,16 @@ class _BoardImageState extends State<BoardImage> {
       builder: (context, state) => Wrap(
         spacing: AppSpacing.sm,
         runSpacing: AppSpacing.sm,
-        // Each dot is its own button (MergeSemantics per dot, below) so
-        // screen readers announce `Copy #RRGGBB` per swatch instead of
-        // one merged label for the whole column.
+        // Explicit child nodes keep each dot its own button semantics
+        // node (screen readers announce `Copy #RRGGBB` per swatch)
+        // instead of merging the whole column into one ancestor block.
         children: [
           for (final c in state.data ?? <Color>[])
-            MergeSemantics(child: _swatch(c)),
+            Semantics(
+              explicitChildNodes: true,
+              container: true,
+              child: _swatch(c),
+            ),
         ],
       ),
     );
