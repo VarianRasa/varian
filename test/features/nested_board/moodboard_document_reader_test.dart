@@ -160,6 +160,89 @@ void main() {
     expect(toggleDocumentBlock(doc, 99), same(doc));
   });
 
+  test('toggleDocumentBlock fails closed on a multi-newline target op', () {
+    // One op carries two newlines (two blocks in the blocks[] view), so the
+    // target newline cannot be located unambiguously: the payload must
+    // come back untouched instead of patching the shared op.
+    final savedDelta = jsonEncode([
+      {
+        'insert': 'a\nb\n',
+        'attributes': {'list': 'unchecked'},
+      },
+    ]);
+    final doc = DocumentPayload(
+      title: 'Things I need',
+      deltaJson: savedDelta,
+      blocks: [
+        RichTextBlock(
+          type: RichTextBlockType.bullet,
+          checked: false,
+          spans: const [RichTextSpan(text: 'a')],
+        ),
+        RichTextBlock(
+          type: RichTextBlockType.bullet,
+          checked: false,
+          spans: const [RichTextSpan(text: 'b')],
+        ),
+      ],
+    );
+    final toggled = toggleDocumentBlock(doc, 0);
+    expect(toggled, same(doc));
+    expect(toggled.deltaJson, savedDelta);
+  });
+
+  test(
+    'toggleDocumentBlock fails closed when the saved list attribute desyncs',
+    () {
+      // blocks[] says checked=true, so the delta should say 'checked'; it
+      // says 'unchecked' — a pre-desynced payload must not be "repaired"
+      // onto the wrong op.
+      final savedDelta = jsonEncode([
+        {
+          'insert': 'Oak table\n',
+          'attributes': {'list': 'unchecked'},
+        },
+      ]);
+      final doc = DocumentPayload(
+        title: 'Things I need',
+        deltaJson: savedDelta,
+        blocks: [
+          RichTextBlock(
+            type: RichTextBlockType.bullet,
+            checked: true,
+            spans: const [RichTextSpan(text: 'Oak table')],
+          ),
+        ],
+      );
+      final toggled = toggleDocumentBlock(doc, 0);
+      expect(toggled, same(doc));
+      expect(toggled.deltaJson, savedDelta);
+    },
+  );
+
+  test('toggleDocumentBlock fails closed on a non-finite numeric literal', () {
+    // 1e999 decodes to Infinity; re-encoding the patched delta would throw
+    // JsonUnsupportedObjectError. The toggle must fail closed instead.
+    const savedDelta =
+        '[{"insert":"Oak table\\n","attributes":{"list":"unchecked"}},'
+        '{"insert":"x","attributes":{"n":1e999}}]';
+    final doc = DocumentPayload(
+      title: 'Things I need',
+      deltaJson: savedDelta,
+      blocks: [
+        RichTextBlock(
+          type: RichTextBlockType.bullet,
+          checked: false,
+          spans: const [RichTextSpan(text: 'Oak table')],
+        ),
+      ],
+    );
+    late DocumentPayload toggled;
+    expect(() => toggled = toggleDocumentBlock(doc, 0), returnsNormally);
+    expect(toggled, same(doc));
+    expect(toggled.deltaJson, savedDelta);
+  });
+
   test('toggleDocumentBlock fails closed when the delta cannot be mapped', () {
     // Delta has fewer blocks than blocks[]: rebuilding from blocks would
     // destroy the embed, so the payload must come back untouched.

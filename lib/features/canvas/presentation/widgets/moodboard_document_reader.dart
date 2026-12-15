@@ -85,24 +85,32 @@ String? _patchedDeltaJson(String? deltaJson, int blockIndex, bool checked) {
   } on FormatException {
     return null;
   }
-  var terminators = -1;
+  // Blocks end at every '\n' (`fromQuillDocument` finishes a block per
+  // newline), so locate the target by cumulative newline count, not op
+  // index. The target's op must be unambiguous: the target newline is
+  // that op's first (and only) newline and its final character.
+  var terminatorsBefore = 0;
   for (var i = 0; i < ops.length; i++) {
     final op = ops[i];
     if (op is! Map) return null;
     final insert = op['insert'];
     if (insert is! String) continue; // embed op: never a block terminator
-    if (!insert.contains('\n')) continue;
-    terminators++;
-    if (terminators < blockIndex) continue;
-    if (terminators > blockIndex) return null;
-    // The op carrying the blockIndex-th newline terminator ends that
-    // block; a trailing '\n' (or a trailing segment after the newline
-    // inside one insert string) both map to the same block, matching
-    // `fromQuillDocument`'s finishBlock-per-newline split.
+    final newlineCount = '\n'.allMatches(insert).length;
+    if (newlineCount == 0) continue;
+    if (terminatorsBefore + newlineCount <= blockIndex) {
+      terminatorsBefore += newlineCount;
+      continue;
+    }
+    // This op carries the target newline terminator.
+    if (newlineCount > 1 || !insert.endsWith('\n')) return null;
     final attributes = op['attributes'];
     if (attributes is! Map) return null;
     final list = attributes['list'];
-    if (list != 'checked' && list != 'unchecked') return null;
+    // Verify the premise: the saved value must be the opposite of the
+    // desired one (`checked` is the new state). A desynced payload fails
+    // closed instead of being "repaired" onto the wrong op.
+    final expectedExisting = checked ? 'unchecked' : 'checked';
+    if (list != expectedExisting) return null;
     final patched = [
       for (var j = 0; j < ops.length; j++)
         if (j == i)
@@ -116,7 +124,12 @@ String? _patchedDeltaJson(String? deltaJson, int blockIndex, bool checked) {
         else
           ops[j],
     ];
-    return jsonEncode(patched);
+    try {
+      return jsonEncode(patched);
+    } catch (_) {
+      // e.g. a crafted huge-number literal decoded to Infinity.
+      return null;
+    }
   }
   return null;
 }
