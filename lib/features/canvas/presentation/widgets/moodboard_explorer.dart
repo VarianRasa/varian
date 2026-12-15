@@ -13,9 +13,12 @@ import '../../../../domain/models/rich_text.dart';
 import '../../../export/data/export_file_saver.dart';
 import '../../state/document_nodes_provider.dart';
 import '../../utils/canvas_image_cache.dart';
+import '../painters/grid_painter.dart';
+import '../painters/node_painter.dart';
 import 'moodboard_fan.dart';
 
 part 'moodboard_image.dart';
+part 'moodboard_peek.dart';
 
 typedef MoodboardUpdate = bool Function(CanvasNode, NodePayload);
 
@@ -35,85 +38,10 @@ String _title(CanvasNode node) => switch (node.payload) {
 List<CanvasNode> _items(NestedBoardPayload p) =>
     p.subNodes.where((n) => n.visible).toList();
 
-class MoodboardPeek extends StatelessWidget {
-  const MoodboardPeek({
-    super.key,
-    required this.hover,
-    required this.boards,
-    required this.cache,
-    required this.toScreen,
-  });
-  final ValueNotifier<CanvasNode?> hover;
-  final List<CanvasNode> boards;
-  final CanvasImageCache cache;
-  final Offset Function(Offset) toScreen;
-  @override
-  Widget build(BuildContext context) => IgnorePointer(
-    child: ExcludeSemantics(
-      child: ExcludeFocus(
-        child: ValueListenableBuilder<CanvasNode?>(
-          valueListenable: hover,
-          builder: (context, hovered, _) {
-            return AnimatedSwitcher(
-              duration: AppMotion.durationFor(context, AppMotion.hover),
-              switchInCurve: AppMotion.smoothCurve,
-              switchOutCurve: AppMotion.smoothCurve,
-              child: _preview(context, hovered),
-            );
-          },
-        ),
-      ),
-    ),
-  );
-  Widget _preview(BuildContext context, CanvasNode? hovered) {
-    final n = boards.where((item) => item.id == hovered?.id).firstOrNull;
-    final p = n?.payload;
-    if (n == null ||
-        p is! NestedBoardPayload ||
-        !p.isMoodboard ||
-        !p.showGridPreview ||
-        p.subNodes.isEmpty) {
-      return const SizedBox.shrink();
-    }
-    final center = toScreen(n.bounds.center);
-    return LayoutBuilder(
-      key: ValueKey(n.id),
-      builder: (context, c) {
-        if (c.maxWidth < 180 || c.maxHeight < 180) {
-          return const SizedBox.shrink();
-        }
-        final w = math.min(c.maxWidth, 680.0), h = math.min(c.maxHeight, 420.0);
-        return Stack(
-          children: [
-            Positioned.fill(
-              child: ColoredBox(
-                color: context.appTokens.canvas.withValues(alpha: .64),
-              ),
-            ),
-            Positioned(
-              left: (center.dx - w / 2).clamp(0, c.maxWidth - w),
-              top: (center.dy - h / 2).clamp(0, c.maxHeight - h),
-              width: w,
-              height: h,
-              child: _fan(p, cache, () {}, previewOnly: true),
-            ),
-          ],
-        );
-      },
-    );
-  }
-}
-
-Widget _fan(
-  NestedBoardPayload p,
-  CanvasImageCache cache,
-  VoidCallback open, {
-  bool previewOnly = false,
-}) {
+Widget _fan(NestedBoardPayload p, CanvasImageCache cache, VoidCallback open) {
   final nodes = _items(p);
   return MoodboardFan(
     label: p.boardName,
-    previewOnly: previewOnly,
     onOpen: open,
     cover: Padding(
       padding: const EdgeInsets.all(AppSpacing.md),
@@ -717,6 +645,25 @@ class _Thumbnail extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = node.payload;
     if (p is ImagePayload) return _BoardImage(payload: p, cache: cache);
+    if (!node.bounds.isEmpty &&
+        (p is ShapePayload ||
+            switch (node.type) {
+              NodeType.vectorPath ||
+              NodeType.drawing ||
+              NodeType.colorSwatch ||
+              NodeType.tableGrid ||
+              NodeType.chart => true,
+              _ => false,
+            })) {
+      return CustomPaint(
+        painter: _NodePreview(
+          node,
+          CanvasRenderTokens.fromAppTokens(context.appTokens),
+          cache,
+        ),
+        child: const SizedBox.expand(),
+      );
+    }
     final body = switch (p) {
       DocumentPayload d => d.blocks.take(12).map((b) => b.plainText).join('\n'),
       TodoListPayload t =>
@@ -727,7 +674,7 @@ class _Thumbnail extends StatelessWidget {
       StickyNotePayload s => s.text.split('\n').skip(1).join('\n'),
       TextPayload t => t.text.split('\n').skip(1).join('\n'),
       NestedBoardPayload b => b.description,
-      _ => node.type.name,
+      _ => node.name == null ? '' : node.type.name,
     };
     return FittedBox(
       fit: BoxFit.contain,

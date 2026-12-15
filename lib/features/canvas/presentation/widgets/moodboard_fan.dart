@@ -13,14 +13,12 @@ class MoodboardFan extends StatefulWidget {
     required this.cover,
     required this.onOpen,
     required this.label,
-    this.previewOnly = false,
   });
 
   final List<Widget> cards;
   final Widget cover;
   final VoidCallback onOpen;
   final String label;
-  final bool previewOnly;
 
   @override
   State<MoodboardFan> createState() => _MoodboardFanState();
@@ -34,8 +32,7 @@ class _MoodboardFanState extends State<MoodboardFan> {
   @override
   Widget build(BuildContext context) {
     final count = math.min(6, widget.cards.length);
-    final expanded =
-        count > 0 && (widget.previewOnly || _hover || _focus || _pinned);
+    final expanded = count > 0 && (_hover || _focus || _pinned);
     return Stack(
       fit: StackFit.expand,
       children: [
@@ -90,7 +87,7 @@ class _MoodboardFanState extends State<MoodboardFan> {
             ),
           ),
         ),
-        if (count > 0 && !widget.previewOnly)
+        if (count > 0)
           PositionedDirectional(
             end: 0,
             bottom: 0,
