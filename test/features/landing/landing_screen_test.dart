@@ -468,6 +468,26 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('docs gallery opens a feature and returns to the index', (
+    tester,
+  ) async {
+    await pumpLanding(tester);
+    final router = GoRouter.of(tester.element(find.byType(LandingScreen)));
+    router.go('/docs');
+    await tester.pumpAndSettle();
+    expect(find.text('Docs.'), findsOneWidget);
+    await tester.tap(find.byKey(const ValueKey('topic-engage-activities')));
+    await tester.pumpAndSettle();
+    expect(
+      router.routeInformationProvider.value.uri.path,
+      '/docs/engage-activities',
+    );
+    expect(find.text('How to use it'), findsOneWidget);
+    await tester.tap(find.text('All guides'));
+    await tester.pumpAndSettle();
+    expect(find.text('Docs.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('public docs support search, deep links and language changes', (
     tester,
   ) async {

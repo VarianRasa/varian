@@ -12,6 +12,7 @@ import 'package:varian/app/widgets/varian_logo.dart';
 import 'package:varian/features/governance/state/accessibility_settings_provider.dart';
 
 import 'feature_guides.dart';
+import 'landing_motion.dart';
 import 'landing_feature_video.dart';
 
 class GuideLanguageButton extends ConsumerWidget {
@@ -48,189 +49,360 @@ class DocsScreen extends StatefulWidget {
   State<DocsScreen> createState() => _DocsScreenState();
 }
 
+// Lead with visually distinct examples. Keep the contents drawer in reading order.
+const _featured = ['engage-activities', 'embed-map'];
+final _galleryOrder = [
+  for (final slug in _featured) featureGuides.firstWhere((g) => g.slug == slug),
+  ...featureGuides.where((g) => !_featured.contains(g.slug)),
+];
+
 class _DocsScreenState extends State<DocsScreen> {
   final _scaffold = GlobalKey<ScaffoldState>();
   final _search = TextEditingController();
 
   @override
   void dispose() {
+    _scroll.dispose();
     _search.dispose();
     super.dispose();
   }
 
+  final _scroll = ScrollController();
+  void _filter() {
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    setState(() {});
+  }
+
+  void _clear() {
+    _search.clear();
+    _filter();
+  }
+
   void _open(FeatureGuide guide) {
     _scaffold.currentState?.closeDrawer();
+    _search.clear();
     context.go('/docs/${guide.slug}');
   }
 
   @override
   Widget build(BuildContext context) {
-    final tokens = context.appTokens;
     final id = CreativeStudioLocalizations.of(context).isIndonesian;
-    final compact = MediaQuery.sizeOf(context).width < 860;
-    final index = widget.topic == null
-        ? 0
-        : featureGuides.indexWhere((item) => item.slug == widget.topic);
-    final rail = _contents(id, index);
-    return Scaffold(
-      key: _scaffold,
-      backgroundColor: tokens.canvas,
-      drawer: compact
-          ? Drawer(
-              backgroundColor: tokens.panel,
-              child: SafeArea(child: rail),
-            )
-          : null,
-      body: SafeArea(
-        child: Column(
-          children: [
-            Container(
-              padding: EdgeInsets.symmetric(
-                horizontal: compact ? AppSpacing.sm : 32,
-              ),
-              height: 72,
-              decoration: BoxDecoration(
-                border: Border(bottom: BorderSide(color: tokens.panelBorder)),
-              ),
-              child: Row(
-                children: [
-                  if (compact)
-                    IconButton(
-                      key: const ValueKey('docs-contents'),
-                      onPressed: () => _scaffold.currentState?.openDrawer(),
-                      tooltip: id ? 'Daftar isi' : 'Contents',
-                      icon: const Icon(shadcn.LucideIcons.menu),
-                    ),
-                  ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxWidth: compact
-                          ? MediaQuery.sizeOf(context).width - 174
-                          : 200,
-                    ),
-                    child: TextButton.icon(
-                      onPressed: () => context.go(landingReturnPath),
-                      icon: const VarianBrandMark(size: 28),
-                      label: Text(
-                        'Varian',
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: tokens.text,
-                          fontWeight: FontWeight.w800,
-                          fontSize: 21,
-                          letterSpacing: -.75,
-                        ),
-                      ),
-                    ),
+    final width = MediaQuery.sizeOf(context).width;
+    final compact = width < 860;
+    final index = featureGuides.indexWhere((g) => g.slug == widget.topic);
+    final gallery = widget.topic == null;
+    final gutter = compact ? 16.0 : width * .032;
+    return Theme(
+      data: AppTheme.lightTheme,
+      child: Scaffold(
+        key: _scaffold,
+        backgroundColor: AppTokens.exhibitPaper,
+        drawer: Drawer(
+          backgroundColor: Colors.white,
+          child: SafeArea(child: _contents(id, index)),
+        ),
+        body: SafeArea(
+          child: LandingTrail(
+            child: Stack(
+              children: [
+                Positioned.fill(
+                  child: DefaultTextStyle.merge(
+                    style: const TextStyle(color: AppTokens.exhibitInk),
+                    child: gallery
+                        ? _gallery(id, width, gutter)
+                        : SingleChildScrollView(
+                            key: ValueKey('doc-$index'),
+                            primary: false,
+                            padding: EdgeInsets.fromLTRB(
+                              width * .046,
+                              compact ? 112 : 135,
+                              width * .046,
+                              70,
+                            ),
+                            child: index < 0
+                                ? Center(
+                                    child: Column(
+                                      children: [
+                                        Text(
+                                          id
+                                              ? 'Panduan tidak ditemukan.'
+                                              : 'Guide not found.',
+                                        ),
+                                        TextButton(
+                                          onPressed: () => context.go('/docs'),
+                                          child: Text(
+                                            id ? 'Semua panduan' : 'All guides',
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  )
+                                : _article(id, index, compact),
+                          ),
                   ),
-                  if (!compact)
-                    Text(
-                      id ? '  /  Dokumentasi' : '  /  Docs',
-                      style: TextStyle(color: tokens.textMuted),
-                    ),
-                  const SizedBox(width: AppSpacing.xs),
-                  const Spacer(),
-                  const GuideLanguageButton(),
-                  if (compact)
-                    IconButton(
-                      tooltip: id ? 'Buka kanvas' : 'Open canvas',
-                      onPressed: () => openWorkspaceCanvas(context),
-                      icon: const Icon(shadcn.LucideIcons.arrowUpRight),
-                    )
-                  else
-                    FilledButton.icon(
-                      onPressed: () => openWorkspaceCanvas(context),
-                      icon: const Icon(
-                        shadcn.LucideIcons.arrowUpRight,
-                        size: 18,
-                      ),
-                      label: Text(id ? 'Buka kanvas' : 'Open canvas'),
-                    ),
-                ],
-              ),
-            ),
-            Expanded(
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (!compact) ...[
-                    SizedBox(width: 306, child: rail),
-                    VerticalDivider(width: 1, color: tokens.panelBorder),
-                  ],
-                  Expanded(
-                    child: SingleChildScrollView(
-                      key: ValueKey('doc-$index'),
-                      primary: false,
+                ),
+                Positioned(
+                  top: 12,
+                  left: width * .044,
+                  right: width * .044,
+                  child: Material(
+                    color: Colors.white,
+                    elevation: 8,
+                    shadowColor: Colors.black26,
+                    borderRadius: BorderRadius.circular(40),
+                    child: Padding(
                       padding: EdgeInsets.symmetric(
-                        horizontal: compact ? 22 : 48,
-                        vertical: compact ? 32 : 56,
+                        horizontal: compact ? 6 : 14,
+                        vertical: 8,
                       ),
-                      child: Center(
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 700),
-                          child: index < 0
-                              ? Column(
-                                  children: [
-                                    Text(
-                                      id
-                                          ? 'Panduan tidak ditemukan.'
-                                          : 'Guide not found.',
+                      child: Row(
+                        children: [
+                          TextButton(
+                            onPressed: () => context.go(landingReturnPath),
+                            child: Row(
+                              children: [
+                                const VarianBrandMark(size: 28),
+                                if (!compact)
+                                  const Text(
+                                    '  Varian',
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 18,
+                                      color: AppTokens.exhibitInk,
                                     ),
-                                    TextButton(
-                                      onPressed: () => context.go('/docs'),
-                                      child: Text(
-                                        id
-                                            ? 'Buka panduan pertama'
-                                            : 'Open the first guide',
-                                      ),
-                                    ),
-                                  ],
-                                )
-                              : _article(id, index, compact),
-                        ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                          const Spacer(),
+                          if (!compact) ...[
+                            if (gallery)
+                              SizedBox(width: 210, child: _field(id)),
+                            const SizedBox(width: 18),
+                            TextButton(
+                              onPressed: () => context.go(landingReturnPath),
+                              child: Text(id ? 'Beranda' : 'Home'),
+                            ),
+                          ],
+                          TextButton(
+                            style: TextButton.styleFrom(
+                              backgroundColor: const Color(0xffeeeeee),
+                              foregroundColor: AppTokens.exhibitInk,
+                              shape: const StadiumBorder(),
+                              minimumSize: const Size(60, 42),
+                            ),
+                            onPressed: () => context.go('/docs'),
+                            child: Text(id ? 'Panduan' : 'Docs'),
+                          ),
+                          IconButton(
+                            key: const ValueKey('docs-contents'),
+                            tooltip: id ? 'Daftar isi' : 'Contents',
+                            onPressed: () =>
+                                _scaffold.currentState?.openDrawer(),
+                            icon: const Icon(shadcn.LucideIcons.menu, size: 19),
+                          ),
+                          const GuideLanguageButton(
+                            color: AppTokens.exhibitInk,
+                          ),
+                          if (compact)
+                            IconButton(
+                              tooltip: id ? 'Buka kanvas' : 'Open canvas',
+                              onPressed: () => openWorkspaceCanvas(context),
+                              icon: const Icon(shadcn.LucideIcons.arrowUpRight),
+                            )
+                          else
+                            FilledButton.icon(
+                              style: FilledButton.styleFrom(
+                                backgroundColor: const Color(0xffe6e6e6),
+                                foregroundColor: AppTokens.exhibitInk,
+                                shape: const StadiumBorder(),
+                                minimumSize: const Size(128, 44),
+                              ),
+                              onPressed: () => openWorkspaceCanvas(context),
+                              iconAlignment: IconAlignment.end,
+                              icon: const Icon(
+                                shadcn.LucideIcons.arrowUpRight,
+                                size: 18,
+                              ),
+                              label: Text(id ? 'Buka kanvas' : 'Open canvas'),
+                            ),
+                        ],
                       ),
                     ),
                   ),
-                ],
-              ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _contents(bool id, int index) {
-    final tokens = context.appTokens;
-    return Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.all(20),
-          child: TextField(
-            controller: _search,
-            key: const ValueKey('docs-search'),
-            onChanged: (_) => setState(() {}),
-            onSubmitted: (value) {
-              final match = featureGuides
-                  .where((item) => item.matches(value))
-                  .firstOrNull;
-              if (match != null) _open(match);
-            },
-            decoration: InputDecoration(
-              hintText: id ? 'Cari panduan' : 'Search guides',
-              prefixIcon: const Icon(shadcn.LucideIcons.search, size: 18),
-              suffixIcon: _search.text.isEmpty
-                  ? null
-                  : IconButton(
-                      tooltip: id ? 'Hapus pencarian' : 'Clear search',
-                      icon: const Icon(shadcn.LucideIcons.x, size: 18),
-                      onPressed: () => setState(_search.clear),
+  Widget _gallery(bool id, double width, double gutter) {
+    final small = width < 720;
+    final size =
+        (width *
+                (small
+                    ? .235
+                    : id
+                    ? .122
+                    : .133))
+            .clamp(48.0, 190.0);
+    final matching = _galleryOrder
+        .where((g) => g.matches(_search.text))
+        .toList();
+    final searching = _search.text.trim().isNotEmpty;
+    return CustomScrollView(
+      controller: _scroll,
+      slivers: [
+        SliverToBoxAdapter(
+          child: AnimatedSize(
+            duration: AppMotion.durationFor(context, AppMotion.standard),
+            child: searching
+                ? const SizedBox(height: 115)
+                : Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      20,
+                      small ? 135 : 157,
+                      20,
+                      small ? 48 : 76,
                     ),
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(tokens.controlRadius),
+                    child: Column(
+                      children: [
+                        Text(
+                          id ? 'Semua fitur Varian' : 'All Varian features',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: Colors.black54,
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        FittedBox(
+                          child: Stack(
+                            clipBehavior: Clip.none,
+                            children: [
+                              Positioned(
+                                bottom: 0,
+                                left: size * 1.04,
+                                child: Transform.rotate(
+                                  angle: -.09,
+                                  child: Container(
+                                    width: size * 1.28,
+                                    height: size * .033,
+                                    color: const Color(0xffffd51d),
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                id ? 'Panduan.' : 'Docs.',
+                                style: TextStyle(
+                                  fontSize: size,
+                                  fontWeight: FontWeight.w600,
+                                  letterSpacing: -size * .065,
+                                  height: 1.08,
+                                ),
+                              ),
+                              Positioned(
+                                top: -size * .12,
+                                right: size * .17,
+                                child: Transform.rotate(
+                                  angle: .22,
+                                  child: Icon(
+                                    Icons.emergency,
+                                    size: size * .30,
+                                    color: const Color(0xff7954ff),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 38),
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 565),
+                          child: Text(
+                            id
+                                ? 'Pelajari cara membuat diagram, menata catatan, dan bekerja bersama di kanvas Varian lewat contoh dan video.'
+                                : 'Explore the tools in Varian with step-by-step guides and videos for drawing diagrams, organizing notes and working together.',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontSize: 16,
+                              height: 1.55,
+                              color: Colors.black87,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+          ),
+        ),
+        if (matching.isEmpty)
+          SliverToBoxAdapter(
+            child: Center(
+              child: Text(
+                id
+                    ? 'Tidak ada hasil. Coba kata lain.'
+                    : 'No results. Try another term.',
               ),
             ),
           ),
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(gutter, 0, gutter, 60),
+          sliver: SliverGrid.builder(
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: small ? 1 : 2,
+              crossAxisSpacing: 20,
+              mainAxisSpacing: 20,
+              childAspectRatio: small ? 1.42 : 16 / 9,
+            ),
+            itemCount: matching.length,
+            itemBuilder: (context, i) {
+              final g = matching[i];
+              return _Cover(
+                key: ValueKey(
+                  width < 860 ? 'cover-${g.slug}' : 'topic-${g.slug}',
+                ),
+                guide: g,
+                id: id,
+                open: () => _open(g),
+              );
+            },
+          ),
         ),
+      ],
+    );
+  }
+
+  Widget _field(bool id) => TextField(
+    controller: _search,
+    key: const ValueKey('docs-search'),
+    onChanged: (_) => _filter(),
+    onSubmitted: (value) {
+      final match = featureGuides
+          .where((item) => item.matches(value))
+          .firstOrNull;
+      if (match != null) _open(match);
+    },
+    decoration: InputDecoration(
+      hintText: id ? 'Cari panduan' : 'Search guides',
+      prefixIcon: const Icon(shadcn.LucideIcons.search, size: 18),
+      suffixIcon: _search.text.isEmpty
+          ? null
+          : IconButton(
+              tooltip: id ? 'Hapus pencarian' : 'Clear search',
+              icon: const Icon(shadcn.LucideIcons.x, size: 18),
+              onPressed: () => _clear(),
+            ),
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(20)),
+    ),
+  );
+  Widget _contents(bool id, int index) {
+    const tokens = AppTokens.light;
+    return Column(
+      children: [
+        Padding(padding: const EdgeInsets.all(20), child: _field(id)),
         Expanded(
           child: SingleChildScrollView(
             primary: false,
@@ -298,92 +470,300 @@ class _DocsScreenState extends State<DocsScreen> {
   Widget _article(bool id, int index, bool compact) {
     final guide = featureGuides[index];
     final title = guide.title.localize(id);
-    final tokens = context.appTokens;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+    final media = _recording(guide);
+    final name = media.title.localize(id);
+    final meta = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        SelectionArea(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Semantics(
-                header: true,
-                child: Text(
-                  title,
-                  style: TextStyle(
-                    color: tokens.text,
-                    fontWeight: FontWeight.w800,
-                    fontSize: compact ? 34 : 48,
-                    height: 1.1,
-                    letterSpacing: -1.25,
-                  ),
-                ),
-              ),
-              const SizedBox(height: 18),
-              Text(
-                guide.summary.localize(id),
-                style: TextStyle(
-                  color: tokens.textMuted,
-                  fontSize: 19,
-                  height: 1.5,
-                ),
-              ),
-              const SizedBox(height: 32),
-              Text(
-                id ? 'Cara menggunakan' : 'How to use it',
-                style: TextStyle(
-                  color: tokens.text,
-                  fontSize: 21,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                guide.instructions.localize(id),
-                style: TextStyle(
-                  color: tokens.text,
-                  fontSize: 17,
-                  height: 1.65,
-                ),
-              ),
-            ],
+        TextButton.icon(
+          onPressed: () => context.go('/docs'),
+          icon: const Icon(Icons.arrow_back, size: 18),
+          label: Text(id ? 'Semua panduan' : 'All guides'),
+        ),
+        const SizedBox(height: 24),
+        Text(
+          id ? 'Kategori' : 'Category',
+          style: const TextStyle(fontSize: 28, letterSpacing: -1),
+        ),
+        const SizedBox(height: 8),
+        Text(
+          _category(guide, id),
+          style: const TextStyle(fontSize: 17, color: Colors.black54),
+        ),
+        const SizedBox(height: 30),
+        Text(
+          id ? 'Tentang fitur' : 'Overview',
+          style: const TextStyle(fontSize: 28, letterSpacing: -1),
+        ),
+        const SizedBox(height: 8),
+        SelectableText(
+          guide.summary.localize(id),
+          style: const TextStyle(
+            fontSize: 17,
+            height: 1.5,
+            color: Colors.black87,
           ),
         ),
-        if (kIsWeb && guide.hasVideo) ...[
-          const SizedBox(height: 30),
+      ],
+    );
+    final body = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (!guide.hasVideo)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: Text(id ? 'Video terkait · $name' : 'Related video · $name'),
+          ),
+        if (kIsWeb)
           LandingFeatureVideo(
-            slug: guide.slug,
-            title: title,
-            description: id ? 'Contoh di Varian' : 'Example in Varian',
-            playLabel: id ? 'Putar $title' : 'Play $title',
-            pauseLabel: id ? 'Jeda $title' : 'Pause $title',
+            key: ValueKey(media.slug),
+            slug: media.slug,
+            title: name,
+            description: '',
+            playLabel: id ? 'Putar $name' : 'Play $name',
+            pauseLabel: id ? 'Jeda $name' : 'Pause $name',
             unavailableLabel: id
                 ? 'Rekaman tidak tersedia.'
                 : 'Recording unavailable.',
             autoplay: false,
+            exhibitTheme: true,
+            showCaption: false,
           ),
+        if (compact) meta,
+        const SizedBox(height: 42),
+        Text(
+          id ? 'Cara menggunakan' : 'How to use it',
+          style: const TextStyle(fontSize: 32, letterSpacing: -1),
+        ),
+        const SizedBox(height: 16),
+        SelectionArea(
+          child: Text(
+            guide.instructions.localize(id),
+            style: const TextStyle(fontSize: 19, height: 1.6),
+          ),
+        ),
+        if (kIsWeb) ...[
+          const SizedBox(height: 32),
+          Text(id ? 'Tangkapan layar · $name' : 'Screenshot · $name'),
+          const SizedBox(height: 12),
+          AspectRatio(aspectRatio: 16 / 9, child: _photo(media)),
         ],
-        const SizedBox(height: 36),
-        Divider(color: tokens.panelBorder),
+      ],
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: EdgeInsets.only(
+            left: compact ? 0 : MediaQuery.sizeOf(context).width * .234,
+            bottom: compact ? 28 : 60,
+          ),
+          child: Semantics(
+            header: true,
+            child: Text(
+              title,
+              style: TextStyle(
+                fontSize: compact ? 38 : 56,
+                height: 1.23,
+                fontWeight: FontWeight.w400,
+                letterSpacing: -1.8,
+              ),
+            ),
+          ),
+        ),
+        if (compact)
+          body
+        else
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                flex: 26,
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 42),
+                  child: meta,
+                ),
+              ),
+              Expanded(flex: 74, child: body),
+            ],
+          ),
+        const SizedBox(height: 42),
+        const Divider(),
         Wrap(
           alignment: WrapAlignment.spaceBetween,
           children: [
             if (index > 0)
               TextButton.icon(
                 onPressed: () => _open(featureGuides[index - 1]),
-                icon: const Icon(shadcn.LucideIcons.arrowLeft, size: 18),
+                icon: const Icon(Icons.arrow_back),
                 label: Text(featureGuides[index - 1].title.localize(id)),
               ),
             if (index + 1 < featureGuides.length)
               TextButton.icon(
                 onPressed: () => _open(featureGuides[index + 1]),
                 iconAlignment: IconAlignment.end,
-                icon: const Icon(shadcn.LucideIcons.arrowRight, size: 18),
+                icon: const Icon(Icons.arrow_forward),
                 label: Text(featureGuides[index + 1].title.localize(id)),
               ),
           ],
         ),
       ],
+    );
+  }
+}
+
+String _category(FeatureGuide guide, bool id) => guideSections.entries
+    .firstWhere((e) => e.value.contains(guide))
+    .key
+    .localize(id);
+
+FeatureGuide _recording(FeatureGuide guide) {
+  if (guide.hasVideo) return guide;
+  const related = {
+    'mind-map': 'connectors',
+    'audio-video': 'media-cards',
+    'collaboration': 'sign-in-form',
+    'meetings': 'present-mode',
+    'review': 'inspect-handoff',
+    'publishing': 'export-center',
+    'governance': 'project-library',
+  };
+  return featureGuides.firstWhere((g) => g.slug == related[guide.slug]);
+}
+
+Widget _photo(FeatureGuide media) => Image.network(
+  'feature-videos/landing-${media.slug}.webp',
+  fit: BoxFit.cover,
+  errorBuilder: (_, _, _) =>
+      const Center(child: Icon(Icons.image_not_supported_outlined)),
+);
+
+class _Cover extends StatefulWidget {
+  const _Cover({
+    super.key,
+    required this.guide,
+    required this.id,
+    required this.open,
+  });
+  final FeatureGuide guide;
+  final bool id;
+  final VoidCallback open;
+  @override
+  State<_Cover> createState() => _CoverState();
+}
+
+class _CoverState extends State<_Cover> {
+  bool hover = false, focus = false;
+  @override
+  Widget build(BuildContext context) {
+    final active = hover || focus;
+    final g = widget.guide;
+    final id = widget.id;
+    final motion = AppMotion.durationFor(context, AppMotion.standard);
+    final reduce = MediaQuery.disableAnimationsOf(context);
+    const colors = [0xff2542b8, 0xffa44521, 0xff583eb3, 0xff116858, 0xffa93355];
+    final tint = Color(colors[featureGuides.indexOf(g) % colors.length]);
+    return Material(
+      color: tint,
+      clipBehavior: Clip.hardEdge,
+      child: InkWell(
+        onTap: widget.open,
+        onHover: (v) => setState(() => hover = v),
+        onFocusChange: (v) => setState(() => focus = v),
+        child: LayoutBuilder(
+          builder: (context, box) {
+            final font = (box.maxWidth * .057).clamp(25.0, 44.0);
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                if (kIsWeb)
+                  AnimatedScale(
+                    duration: motion,
+                    curve: Curves.easeOutCubic,
+                    scale: active && !reduce ? 1.18 : 1.06,
+                    child: _photo(_recording(g)),
+                  ),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        const Color(0xb0000000),
+                        tint.withValues(alpha: .16),
+                        Colors.black87,
+                      ],
+                      stops: const [0, .31, 1],
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: EdgeInsets.all(box.maxWidth < 450 ? 15 : 23),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Align(
+                        alignment: Alignment.topRight,
+                        child: Text(
+                          _category(g, id).toUpperCase(),
+                          style: const TextStyle(
+                            fontSize: 11,
+                            letterSpacing: 1.4,
+                            color: Colors.white,
+                          ),
+                        ),
+                      ),
+                      const Spacer(),
+                      SizedBox(
+                        width: box.maxWidth * .62,
+                        child: Text(
+                          g.title.localize(id),
+                          maxLines: 3,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: font,
+                            height: 1,
+                            letterSpacing: -font * .05,
+                            color: Colors.white,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 13),
+                      Row(
+                        children: [
+                          Text(
+                            id ? 'BUKA PANDUAN' : 'EXPLORE GUIDE',
+                            style: const TextStyle(
+                              fontSize: 11,
+                              letterSpacing: 1.4,
+                              color: Colors.white,
+                            ),
+                          ),
+                          const Spacer(),
+                          AnimatedSlide(
+                            offset: active && !reduce
+                                ? const Offset(0, -.2)
+                                : Offset.zero,
+                            duration: motion,
+                            child: Icon(
+                              Icons.north_east,
+                              color: active
+                                  ? const Color(0xffffdc31)
+                                  : Colors.white,
+                              size: 25,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
     );
   }
 }
