@@ -7025,6 +7025,16 @@ class NodePainter {
     canvas.restore();
   }
 
+  // Reflow the cover at canvas scale. Only miniature cards need to shrink
+  // their contents, and both axes must use the same scale.
+  static double _moodboardScale(Size size) =>
+      min(1.0, min(size.width / 148, size.height / 120));
+
+  static const double _moodboardFooterHeight = 34;
+
+  static double moodboardFooterTop(Size size) =>
+      size.height - _moodboardFooterHeight * _moodboardScale(size);
+
   static void _paintMoodboard(
     Canvas canvas,
     CanvasNode node,
@@ -7034,8 +7044,18 @@ class NodePainter {
   ) {
     if (node.width <= 0 || node.height <= 0) return;
     canvas.save();
-    canvas.scale(node.width / 180, node.height / 232);
-    const face = Rect.fromLTWH(0, 8, 160, 224);
+    final scale = _moodboardScale(node.bounds.size);
+    canvas.scale(scale);
+    final face = Rect.fromLTRB(
+      0,
+      8,
+      node.width / scale - 20,
+      node.height / scale,
+    );
+    const inset = 14.0;
+    final right = face.right - inset;
+    final dividerY = face.bottom - _moodboardFooterHeight;
+    final titleBottom = dividerY - 11;
     final radius = Radius.circular(tokens.panelRadius);
     final images = board.subNodes
         .where((n) => n.visible && n.payload is ImagePayload)
@@ -7048,9 +7068,14 @@ class NodePainter {
         canvas.save();
         canvas.clipRRect(RRect.fromRectAndRadius(sheet, radius));
         canvas.translate(sheet.left, sheet.top);
+        final image = images[i - 1];
         _paintImage(
           canvas,
-          images[i - 1].copyWith(width: sheet.width, height: sheet.height),
+          image.copyWith(
+            width: sheet.width,
+            height: sheet.height,
+            payload: (image.payload as ImagePayload).copyWith(fit: 'cover'),
+          ),
           imageCache: cache,
         );
         canvas.restore();
@@ -7081,14 +7106,14 @@ class NodePainter {
         ),
       ),
       textDirection: TextDirection.ltr,
-      maxLines: 4,
-      ellipsis: '?',
-    )..layout(maxWidth: 132);
-    title.paint(canvas, Offset(14, 187 - title.height));
+      maxLines: ((titleBottom - 48) / (18 * 1.12)).floor().clamp(1, 4),
+      ellipsis: '…',
+    )..layout(maxWidth: face.width - 2 * inset);
+    title.paint(canvas, Offset(inset, titleBottom - title.height));
     title.dispose();
     canvas.drawLine(
-      const Offset(14, 198),
-      const Offset(146, 198),
+      Offset(inset, dividerY),
+      Offset(right, dividerY),
       Paint()..color = tokens.panelBorder,
     );
     final label = TextPainter(
@@ -7102,11 +7127,11 @@ class NodePainter {
       ),
       textDirection: TextDirection.ltr,
     )..layout();
-    label.paint(canvas, Offset(131 - label.width, 207));
+    label.paint(canvas, Offset(right - 15 - label.width, dividerY + 9));
     label.dispose();
     _paintArrowUpRightIcon(
       canvas,
-      const Rect.fromLTWH(136, 209, 10, 10),
+      Rect.fromLTWH(right - 10, dividerY + 11, 10, 10),
       tokens.textMuted,
     );
     canvas.restore();

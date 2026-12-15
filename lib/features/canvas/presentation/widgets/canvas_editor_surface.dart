@@ -24958,7 +24958,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           final localY = worldPos.dy - hit.y;
           final moodboard = (hit.payload as NestedBoardPayload).isMoodboard;
           if (moodboard
-              ? localY >= hit.height * .85
+              ? localY >= NodePainter.moodboardFooterTop(hit.bounds.size)
               : localX >= hit.width - 68 && localY >= hit.height - 28) {
             _applyClickSelection(hit.id, extendSelection: extendSelection);
             if (moodboard) {

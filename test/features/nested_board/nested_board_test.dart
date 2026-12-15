@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/domain/models/node.dart';
@@ -5,6 +7,62 @@ import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/presentation/painters/node_painter.dart';
 
 void main() {
+  test(
+    'resizing a moodboard reflows its cover without stretching content',
+    () async {
+      final board = CanvasNode(
+        id: 'cover',
+        type: NodeType.nestedBoard,
+        x: 0,
+        y: 0,
+        width: 180,
+        height: 232,
+        payload: NestedBoardPayload(isMoodboard: true, boardName: 'Studio'),
+      );
+
+      Future<List<bool>> coverPixels(int width, int height) async {
+        final recorder = ui.PictureRecorder();
+        final node = board.copyWith(
+          width: width.toDouble(),
+          height: height.toDouble(),
+        );
+        NodePainter.paint(Canvas(recorder), node);
+        final picture = recorder.endRecording();
+        final image = await picture.toImage(width, height);
+        try {
+          final bytes = (await image.toByteData())!;
+          // Compare ink coverage, ignoring subpixel shading at the edges.
+          bool hasInk(int x, int y) => bytes.getUint8(4 * (y * width + x)) > 96;
+          final footer = NodePainter.moodboardFooterTop(
+            node.bounds.size,
+          ).round();
+          expect(footer, height - 34);
+          return [
+            // The icon and count are anchored to the top left.
+            for (var y = 18; y < 45; y++)
+              for (var x = 10; x < 80; x++) hasInk(x, y),
+            // The title stays at the lower left, above the divider.
+            for (var y = footer - 35; y < footer - 5; y++)
+              for (var x = 10; x < 142; x++) hasInk(x, y),
+            // The action follows the bottom right corner.
+            for (var y = footer + 4; y < footer + 25; y++)
+              for (var x = width - 150; x < width - 30; x++) hasInk(x, y),
+          ];
+        } finally {
+          image.dispose();
+          picture.dispose();
+        }
+      }
+
+      final original = await coverPixels(180, 232);
+      expect(original, contains(true));
+      expect(original, contains(false));
+      expect(await coverPixels(362, 250), original);
+      expect(await coverPixels(180, 480), original);
+      expect(await coverPixels(540, 120), original);
+    },
+  );
+
   group('NestedBoardPayload Model & Serialization Tests', () {
     test('NestedBoardPayload default initialization has correct values', () {
       final payload = NestedBoardPayload();
