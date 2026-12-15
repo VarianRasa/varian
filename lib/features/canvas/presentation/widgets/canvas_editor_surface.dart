@@ -117,6 +117,7 @@ import 'package:varian/features/diagrams/domain/mind_map_layout_engine.dart'
     as diagrams_mind_map;
 import 'package:varian/features/canvas/presentation/widgets/column_card_editor_modal.dart';
 import 'package:varian/features/canvas/presentation/widgets/desktop_document_tabs.dart';
+import 'package:varian/features/canvas/presentation/widgets/nested_board_editor_host.dart';
 import 'package:varian/features/canvas/presentation/widgets/nested_board_screen.dart';
 import 'package:varian/features/canvas/presentation/widgets/moodboard_explorer.dart';
 import 'package:varian/features/canvas/presentation/widgets/moodboard_presentation.dart';
@@ -290,6 +291,8 @@ import 'package:varian/features/canvas/presentation/widgets/toolbar.dart';
 import 'package:varian/features/canvas/presentation/widgets/viewport_bookmarks_dialog.dart';
 import 'package:varian/features/canvas/presentation/widgets/vector_path_tools_dialog.dart';
 
+part 'canvas_moodboard_actions.dart';
+
 enum ProjectSort { lastModified, name, created }
 
 enum _DocumentRestoreMode { inPlace, copy }
@@ -301,6 +304,7 @@ enum _DocumentRestoreMode { inPlace, copy }
 class CanvasEditorSurface extends ConsumerStatefulWidget {
   final String projectId;
   final String projectName;
+  final String? focusItemId;
   final CanvasDocument? initialDocument;
   final List<CanvasComment> initialComments;
   final bool readOnly;
@@ -327,6 +331,7 @@ class CanvasEditorSurface extends ConsumerStatefulWidget {
     super.key,
     required this.projectId,
     this.projectName = 'Untitled Project',
+    this.focusItemId,
     this.initialDocument,
     this.initialComments = const [],
     this.readOnly = false,
@@ -1208,6 +1213,23 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   @override
   void initState() {
     super.initState();
+    if (widget.focusItemId != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final item = ref
+            .read(documentNodesProvider)
+            .where((n) => n.id == widget.focusItemId)
+            .firstOrNull;
+        if (item == null) return;
+        _zoomToWorldRect(item.bounds.inflate(150));
+        ref.read(selectionProvider.notifier).select(item.id);
+        if (item.payload is ImagePayload) {
+          unawaited(_openImageCrop(item));
+        } else if (item.payload is! StickyStackPayload) {
+          _triggerPrimaryEditForNode(item);
+        }
+      });
+    }
     if (widget.services.enableCollaboration) {
       _collaborationSession = ref.read(
         collaborationSessionProvider(widget.projectId).notifier,
@@ -2644,6 +2666,30 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   void _handleCanvasPointerDown(PointerDownEvent event) {
     _previewBoard.value = null;
+    _heldBoard = false;
+    _boardHold?.cancel();
+    if (event.kind == PointerDeviceKind.touch &&
+        ref.read(activeToolProvider) == CanvasTool.select) {
+      final hit = CanvasHitTester.hitTest(
+        ref.read(documentNodesProvider),
+        ref.read(viewportProvider.notifier).toWorld(event.localPosition),
+        zoom: ref.read(viewportProvider).zoom,
+      );
+      if (hit?.payload case NestedBoardPayload(
+        isMoodboard: true,
+        showGridPreview: true,
+      )) {
+        _boardHold = Timer(kLongPressTimeout, () {
+          if (!mounted ||
+              _dragStart != null ||
+              ref.read(activeToolProvider) != CanvasTool.select) {
+            return;
+          }
+          _heldBoard = true;
+          _previewBoard.value = hit;
+        });
+      }
+    }
     _pointerDownLocalPosition = event.localPosition;
     _lastCanvasPointerLocalPosition = null;
     _suppressNextSecondaryTapUp = false;
@@ -2723,6 +2769,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _handleCanvasPointerMove(PointerMoveEvent event) {
+    if (_boardHold?.isActive == true &&
+        (event.localPosition - (_pointerDownLocalPosition ?? Offset.zero))
+                .distance >
+            kTouchSlop) {
+      _boardHold?.cancel();
+    }
     _lastCanvasPointerLocalPosition = event.localPosition;
     if (_stickyStackDragNodeId != null) {
       _stickyStackDragWorldPosition = ref
@@ -2756,6 +2808,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _handleCanvasPointerUp(PointerUpEvent event) {
+    _boardHold?.cancel();
     _lastCanvasPointerLocalPosition = event.localPosition;
     if (ref.read(atelierPressedNodeIdProvider) != null) {
       ref.read(atelierPressedNodeIdProvider.notifier).state = null;
@@ -7829,6 +7882,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   @override
   void dispose() {
+    _boardHold?.cancel();
     _previewBoard.dispose();
     _laserController.dispose();
     if (_activeDockedEditorCompleter != null &&
@@ -8610,6 +8664,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
   }
 
+  Timer? _boardHold;
+  bool _heldBoard = false;
   final _previewBoard = ValueNotifier<CanvasNode?>(null);
 
   bool _boardEditable(CanvasNode current) =>
@@ -8672,7 +8728,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     // cover, spec §5.1) restored on close; context-menu opens pass the
     // current selection.
     final restore = savedSelection ?? ref.read(selectionProvider).toSet();
-    bool selectionTouched = false;
+    CanvasNode? addTo;
     try {
       await showMoodboardPresentation(
         context,
@@ -8682,13 +8738,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         canEdit: _boardEditable,
         update: _boardUpdate,
         onEditBoard: (boardNode) {
-          selectionTouched = true;
-          _openNestedBoardEditor(boardNode);
+          addTo = boardNode;
+          Navigator.of(context).pop();
         },
       );
     } finally {
       _presentingBoardId = null;
-      if (mounted && !selectionTouched) {
+      if (mounted) {
         // Restore pre-open selection (footer tap selected the cover).
         final notifier = ref.read(selectionProvider.notifier);
         if (restore.length == 1) {
@@ -8700,9 +8756,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         }
       }
     }
+    if (mounted && addTo != null) await _addToMoodboard(addTo!, null);
   }
 
   void _openNestedBoardEditor(CanvasNode node) {
+    if (node.payload case NestedBoardPayload(isMoodboard: true)) {
+      _addToMoodboard(node, null);
+      return;
+    }
     if (!_canMutateCanvas || node.locked) return;
     void onUpdate(CanvasNode updatedNode) {
       // Round 8: the stored node's lock decides at submit time.
@@ -11500,9 +11561,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                       NestedBoardPayload(
                                                         isMoodboard: true,
                                                         showGridPreview: true,
-                                                        :final subNodes,
                                                       ) =>
-                                                        subNodes.isNotEmpty,
+                                                        true,
                                                       _ => false,
                                                     },
                                               )
@@ -11514,6 +11574,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                   previewBoards.isNotEmpty
                                               ? MoodboardPeek(
                                                   boards: previewBoards,
+                                                  canEdit: _boardEditable,
+                                                  onAdd: _addToMoodboard,
+                                                  onItem: _openMoodboardItem,
                                                   hover: _previewBoard,
                                                   cache: _imageCache,
                                                   toScreen: ref
@@ -11685,7 +11748,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                             styleOverrides:
                                                 atelierStyleOverrides,
                                           );
-                                          return Stack(
+                                          final canvasStack = Stack(
                                             clipBehavior: Clip.none,
                                             children: [
                                               MouseRegion(
@@ -11698,7 +11761,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                       nodes,
                                                     ),
                                                 onExit: (_) {
-                                                  _previewBoard.value = null;
                                                   if (ref.read(
                                                         atelierHoveredNodeIdProvider,
                                                       ) !=
@@ -11945,6 +12007,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                   onPointerUp:
                                                       _handleCanvasPointerUp,
                                                   onPointerCancel: (_) {
+                                                    _boardHold?.cancel();
                                                     if (ref.read(
                                                           atelierPressedNodeIdProvider,
                                                         ) !=
@@ -13639,6 +13702,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                 ),
                                               ..._buildInlineEditor(),
                                             ],
+                                          );
+                                          return MouseRegion(
+                                            onExit: (_) =>
+                                                _previewBoard.value = null,
+                                            child: canvasStack,
                                           );
                                         },
                                       ),
@@ -24652,6 +24720,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _handleTapUp(TapUpDetails details, CanvasTool activeTool) {
+    if (_heldBoard) {
+      _heldBoard = false;
+      return;
+    }
     // Security review (batch 9): re-gate at the handler top so every
     // dispatch site (gestures, semantics tap, future callers) is
     // covered by one choke point.
@@ -25902,7 +25974,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     return minFontSize;
   }
 
-  Future<void> _spawnNodeAt(CanvasTool tool, Offset pos) async {
+  Future<void> _spawnNodeAt(
+    CanvasTool tool,
+    Offset pos, {
+    CanvasNode? board,
+  }) async {
     // Security review (batch 9, round 2): single choke point for all
     // spawn paths (tap, quick-create, drag-drop, pan-end, toolbar).
     // In Stacki inspect mode creation tools are vetoed here.
@@ -26675,6 +26751,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
     if (newNode != null) {
       newNode = _applyToolDefaultsToNewNode(newNode);
+      final item = newNode;
+      if (board != null && !_currentBoard(board)) return;
+      void publish() {
+        if (board == null) {
+          ref.read(documentNodesProvider.notifier).addNode(item);
+        } else {
+          _openMoodboardItem(board, item, creating: true);
+        }
+      }
+
       if (pendingAsset != null) {
         final generation = pendingArtifactGeneration;
         final projectId = pendingArtifactProjectId;
@@ -26694,13 +26780,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           committedManifest: originalManifest.upsert(pendingAsset),
           setManifest: (next) =>
               ref.read(documentAssetsProvider.notifier).setManifest(next),
-          publishNode: () {
-            ref.read(documentNodesProvider.notifier).addNode(newNode!);
-          },
+          publishNode: publish,
         );
       } else {
-        ref.read(documentNodesProvider.notifier).addNode(newNode);
+        publish();
       }
+      if (board != null) return;
       ref.read(selectionProvider.notifier).select(newNode.id);
       if (tool == CanvasTool.text ||
           tool == CanvasTool.diagramShape ||

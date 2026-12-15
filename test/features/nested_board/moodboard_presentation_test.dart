@@ -477,6 +477,73 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'phone hold opens quick tools and saves a drawing in the folder',
+    (tester) async {
+      final board = seedBoard().copyWith(
+        x: 70,
+        y: 160,
+        payload: NestedBoardPayload(isMoodboard: true),
+      );
+      final fx = await pumpCanvas(tester, seed: board);
+      tester.view.physicalSize = const Size(390, 844);
+      await tester.pumpAndSettle();
+      final surface = tester.getRect(
+        find.byKey(const ValueKey('canvas-pointer-surface')),
+      );
+      final center =
+          surface.topLeft +
+          fx.container
+              .read(viewportProvider.notifier)
+              .toScreen(board.bounds.center);
+      await tester.longPressAt(center);
+      await tester.pumpAndSettle();
+      expect(find.text('More tools'), findsOneWidget);
+      await tester.tap(find.text('Drawing').last);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('sketch-card-editor-header')),
+        findsOneWidget,
+      );
+      final pad = find.byWidgetPredicate(
+        (widget) =>
+            widget is GestureDetector &&
+            widget.onPanUpdate != null &&
+            widget.child is CustomPaint,
+      );
+      await tester.drag(pad.last, const Offset(76, 32));
+      await tester.pump();
+      await tester.tap(find.text('Apply').last);
+      await tester.pumpAndSettle();
+      final payload =
+          fx.container.read(documentNodesProvider).single.payload
+              as NestedBoardPayload;
+      expect(
+        (payload.subNodes.single.payload as SketchCardPayload).strokes,
+        isNotEmpty,
+      );
+      expect(find.byType(NestedBoardEditorHost), findsNothing);
+    },
+  );
+
+  testWidgets('locked folder never exposes quick tools on hold', (
+    tester,
+  ) async {
+    final board = seedBoard(
+      locked: true,
+    ).copyWith(payload: NestedBoardPayload(isMoodboard: true));
+    final fx = await pumpCanvas(tester, seed: board);
+    await tester.longPressAt(
+      fx.pointerSurface.topLeft +
+          fx.container
+              .read(viewportProvider.notifier)
+              .toScreen(board.bounds.center),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('More tools'), findsNothing);
+    expect(find.byType(MoodboardTray), findsNothing);
+  });
+
   testWidgets('empty board tray: Add content present when editable', (
     tester,
   ) async {
@@ -513,7 +580,9 @@ void main() {
     expect(find.text('Add content'), findsOneWidget);
     await tester.tap(find.text('Add content'));
     await tester.pumpAndSettle();
-    expect(find.byType(NestedBoardEditorHost), findsOneWidget);
+    expect(find.byType(NestedBoardEditorHost), findsNothing);
+    expect(find.byType(MoodboardTray), findsNothing);
+    expect(find.text('Add to Moodboard'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

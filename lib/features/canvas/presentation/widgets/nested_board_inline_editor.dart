@@ -1073,7 +1073,9 @@ class _NestedBoardMetadataInlineEditorState
               variant: UiButtonVariant.outline,
               size: UiButtonSize.xs,
               prefix: const Icon(LucideIcons.maximize2, size: 12),
-              child: const Text('Open workspace'),
+              child: Text(
+                _payload.isMoodboard ? 'Add content' : 'Open workspace',
+              ),
             ),
             UiButton(
               onPressed: widget.onCancel,

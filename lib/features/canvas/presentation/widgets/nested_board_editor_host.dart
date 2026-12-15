@@ -795,9 +795,11 @@ class NestedDocumentCodec {
 
 class NestedBoardEditorHost extends StatefulWidget {
   final CanvasNode node;
+  final String? focusItemId;
   final ValueChanged<CanvasNode> onSave;
 
   const NestedBoardEditorHost({
+    this.focusItemId,
     required this.node,
     required this.onSave,
     super.key,
@@ -823,7 +825,7 @@ class _NestedBoardEditorHostState extends State<NestedBoardEditorHost> {
     _titleController = TextEditingController(text: _payload.boardName);
     _descriptionController = TextEditingController(text: _payload.description);
     _panelController = CanvasEditorPanelController(
-      initialShowLayers: true,
+      initialShowLayers: widget.focusItemId == null,
       initialShowInspector: false,
     );
 
@@ -1037,6 +1039,7 @@ class _NestedBoardEditorHostState extends State<NestedBoardEditorHost> {
   Widget build(BuildContext context) => ProviderScope(
     overrides: _localOverrides,
     child: _NestedBoardEditorContent(
+      focusItemId: widget.focusItemId,
       payload: _payload,
       titleController: _titleController,
       panelController: _panelController,
@@ -1227,7 +1230,9 @@ class _NestedBoardEditorContent extends ConsumerStatefulWidget {
   final VoidCallback onCopy;
   final VoidCallback onSettings;
 
+  final String? focusItemId;
   const _NestedBoardEditorContent({
+    this.focusItemId,
     required this.payload,
     required this.titleController,
     required this.panelController,
@@ -1370,9 +1375,25 @@ class _NestedBoardEditorContentState
   Widget build(BuildContext context) => SafeArea(
     child: Column(
       children: [
-        _buildTopBar(context),
+        if (widget.focusItemId == null)
+          _buildTopBar(context)
+        else
+          Row(
+            children: [
+              const SizedBox(width: AppSpacing.lg),
+              Expanded(
+                child: Text(
+                  widget.payload.boardName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              TextButton(onPressed: widget.onClose, child: const Text('Done')),
+            ],
+          ),
         Expanded(
           child: CanvasEditorSurface(
+            focusItemId: widget.focusItemId,
             projectId: widget.surfaceProjectId,
             projectName: widget.payload.boardName,
             services: CanvasEditorServices.embedded,

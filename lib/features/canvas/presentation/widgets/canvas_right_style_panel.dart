@@ -3085,7 +3085,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
 
     if (onPrimaryEditNode != null &&
         canEdit &&
-        (p is NestedBoardPayload ||
+        ((p is NestedBoardPayload && !p.isMoodboard) ||
             p is TimelinePayload ||
             p is SketchCardPayload ||
             p is MindMapNodePayload ||

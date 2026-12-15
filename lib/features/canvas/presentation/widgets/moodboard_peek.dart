@@ -5,12 +5,18 @@ part of 'moodboard_explorer.dart';
 class MoodboardPeek extends StatefulWidget {
   const MoodboardPeek({
     super.key,
+    this.canEdit,
+    this.onAdd,
+    this.onItem,
     required this.hover,
     required this.boards,
     required this.cache,
     required this.toScreen,
   });
 
+  final bool Function(CanvasNode)? canEdit;
+  final void Function(CanvasNode, CanvasTool?)? onAdd;
+  final void Function(CanvasNode, CanvasNode)? onItem;
   final ValueNotifier<CanvasNode?> hover;
   final List<CanvasNode> boards;
   final CanvasImageCache cache;
@@ -48,6 +54,7 @@ class _MoodboardPeekState extends State<MoodboardPeek>
     duration: AppMotion.smooth,
     reverseDuration: AppMotion.snappy,
   );
+  int _page = 0;
   String? _activeId;
   bool _reduced = false;
 
@@ -80,6 +87,7 @@ class _MoodboardPeekState extends State<MoodboardPeek>
     final hovered = widget.hover.value?.id;
     final open = hovered != null && widget.boards.any((n) => n.id == hovered);
     if (open && hovered != _activeId) {
+      _page = 0;
       _activeId = hovered;
       _motion.value = 0;
     }
@@ -116,43 +124,83 @@ class _MoodboardPeekState extends State<MoodboardPeek>
         !p.showGridPreview) {
       return const SizedBox.shrink();
     }
-    final items = _previewItems(p).toList(growable: false);
-    if (items.isEmpty) return const SizedBox.shrink();
+    final visible = moodboardVisibleItems(p);
+    final pages = (visible.length + 5) ~/ 6;
+    final page = _page < pages ? _page : 0;
+    final items = visible.skip(page * 6).take(6).toList(growable: false);
+    final editable = widget.canEdit?.call(board) == true && !board.locked;
     final count = items.length;
+    if (count == 0 && (!editable || widget.onAdd == null)) {
+      return const SizedBox.shrink();
+    }
     final cover = widget._cover(board);
     final anchor = _rotatedBox(cover, board.rotation);
-    return IgnorePointer(
-      child: ExcludeFocus(
-        child: ExcludeSemantics(
-          child: LayoutBuilder(
-            builder: (context, limits) {
-              final layout = _Spread.fit(limits.biggest, anchor, count);
-              if (layout == null) return const SizedBox.shrink();
-              return AnimatedBuilder(
-                animation: _motion,
-                builder: (context, child) {
-                  if (_motion.isDismissed) return const SizedBox.shrink();
-                  return Stack(
-                    children: [
-                      Positioned.fill(
-                        child: CustomPaint(
-                          painter: _OutsideShade(
-                            cover,
-                            board.rotation,
-                            context.appTokens.canvas.withValues(
-                              alpha: .52 * _motion.value,
-                            ),
+    return LayoutBuilder(
+      builder: (context, limits) {
+        final size = limits.biggest;
+        if (!(Offset.zero & size).overlaps(anchor)) {
+          return const SizedBox.shrink();
+        }
+        final layout = count == 0
+            ? null
+            : _Spread.fit(size, anchor, math.min(6, visible.length));
+        return AnimatedBuilder(
+          animation: _motion,
+          builder: (context, child) {
+            if (_motion.isDismissed) return const SizedBox.shrink();
+            return IgnorePointer(
+              ignoring: widget.hover.value == null,
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: CustomPaint(
+                        painter: _OutsideShade(
+                          cover,
+                          board.rotation,
+                          context.appTokens.canvas.withValues(
+                            alpha: .52 * _motion.value,
                           ),
                         ),
                       ),
-                      Positioned.fromRect(
-                        rect: layout.room,
-                        child: ClipRect(child: child),
+                    ),
+                  ),
+                  if (layout != null)
+                    Positioned.fromRect(
+                      rect: layout.room,
+                      child: ClipRect(child: child),
+                    ),
+                  if (pages > 1 && layout != null)
+                    Positioned(
+                      left: (anchor.center.dx - 30).clamp(
+                        0.0,
+                        math.max(0.0, size.width - 60),
                       ),
-                    ],
-                  );
-                },
-                child: Stack(
+                      top: (anchor.center.dy - 72).clamp(
+                        0.0,
+                        math.max(0.0, size.height - 44),
+                      ),
+                      child: FilledButton.tonal(
+                        onPressed: () =>
+                            setState(() => _page = (page + 1) % pages),
+                        child: Text('${page + 1}/$pages \u203a'),
+                      ),
+                    ),
+                  if (editable && widget.onAdd != null)
+                    _addPanel(
+                      context,
+                      size,
+                      anchor,
+                      count == 0,
+                      (tool) => widget.onAdd!(board, tool),
+                    ),
+                ],
+              ),
+            );
+          },
+          child: layout == null
+              ? null
+              : Stack(
                   clipBehavior: Clip.none,
                   children: [
                     for (int i = count - 1; i >= 0; i--)
@@ -164,17 +212,216 @@ class _MoodboardPeekState extends State<MoodboardPeek>
                         end: layout.card(i),
                         direction: layout.direction,
                         shadow: p.hasShadow,
-                        child: MoodboardThumbnail(items[i], widget.cache),
+                        child: widget.onItem == null
+                            ? IgnorePointer(
+                                child: MoodboardThumbnail(
+                                  items[i],
+                                  widget.cache,
+                                ),
+                              )
+                            : InkWell(
+                                onTap: () => widget.onItem!(board, items[i]),
+                                child: Semantics(
+                                  label: moodboardItemTitle(items[i]),
+                                  child: MoodboardThumbnail(
+                                    items[i],
+                                    widget.cache,
+                                  ),
+                                ),
+                              ),
                       ),
                   ],
                 ),
-              );
-            },
+        );
+      },
+    );
+  }
+
+  Widget _addPanel(
+    BuildContext context,
+    Size size,
+    Rect anchor,
+    bool empty,
+    ValueChanged<CanvasTool?> add,
+  ) {
+    final width = math.min(
+      size.width,
+      empty ? 240.0 : AppControlSize.minimumHitTarget,
+    );
+    final height = math.min(
+      size.height,
+      empty ? 168.0 : AppControlSize.minimumHitTarget,
+    );
+    final x = empty && anchor.right + width <= size.width
+        ? anchor.right
+        : empty && anchor.left >= width
+        ? anchor.left - width
+        : anchor.center.dx - width / 2;
+    return Positioned(
+      left: x.clamp(0.0, size.width - width),
+      top: (anchor.center.dy - height / 2).clamp(0.0, size.height - height),
+      width: width,
+      height: height,
+      child: FadeTransition(
+        opacity: _motion,
+        child: Material(
+          elevation: 4,
+          color: context.appTokens.panelElevated,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(
+              empty ? AppRadius.panel : AppRadius.pill,
+            ),
+            side: BorderSide(color: context.appTokens.panelBorder),
           ),
+          clipBehavior: Clip.antiAlias,
+          child: empty
+              ? Column(
+                  children: [
+                    Expanded(
+                      child: GridView.count(
+                        primary: false,
+                        padding: const EdgeInsets.all(AppSpacing.xs),
+                        crossAxisCount: 3,
+                        mainAxisSpacing: AppSpacing.xxs,
+                        childAspectRatio: 1.38,
+                        children: [
+                          for (final entry in _quickTools.entries)
+                            InkWell(
+                              borderRadius: BorderRadius.circular(
+                                AppRadius.control,
+                              ),
+                              onTap: () => add(entry.key),
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    CanvasToolRegistry.byTool(entry.key)!.icon,
+                                    size: AppIconSize.large,
+                                  ),
+                                  const SizedBox(height: AppSpacing.xs),
+                                  Flexible(
+                                    child: Text(
+                                      entry.value,
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.labelMedium,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: () => add(null),
+                      icon: const Icon(Icons.add, size: AppIconSize.regular),
+                      label: Text(
+                        _label(context, 'More tools', 'Alat lainnya'),
+                      ),
+                    ),
+                  ],
+                )
+              : IconButton(
+                  tooltip: _label(context, 'Add content', 'Tambah konten'),
+                  onPressed: () => add(null),
+                  icon: const Icon(Icons.add),
+                ),
         ),
       ),
     );
   }
+}
+
+const _quickTools = {
+  CanvasTool.sketchCard: 'Drawing',
+  CanvasTool.image: 'Image',
+  CanvasTool.videoCard: 'Video',
+  CanvasTool.mapCard: 'Map',
+  CanvasTool.stickyNote: 'Notes',
+  CanvasTool.document: 'Docs',
+};
+
+Future<CanvasTool?> chooseMoodboardTool(
+  BuildContext context, {
+  required VoidCallback onCopy,
+}) {
+  final tools = {
+    ..._quickTools.keys,
+    for (final d in CanvasToolRegistry.all)
+      if (!const {
+        CanvasTool.select,
+        CanvasTool.hand,
+        CanvasTool.zoom,
+        CanvasTool.eraser,
+        CanvasTool.laser,
+        CanvasTool.comment,
+        CanvasTool.annotate,
+        CanvasTool.connector,
+        CanvasTool.brush,
+        CanvasTool.highlight,
+        CanvasTool.drawingPaper,
+      }.contains(d.tool))
+        d.tool,
+  }.toList();
+  return showModalBottomSheet<CanvasTool>(
+    context: context,
+    useSafeArea: true,
+    showDragHandle: true,
+    builder: (context) => SafeArea(
+      child: Column(
+        children: [
+          Text(
+            _label(context, 'Add to Moodboard', 'Tambahkan ke Moodboard'),
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          TextButton.icon(
+            onPressed: () {
+              Navigator.pop(context);
+              onCopy();
+            },
+            icon: const Icon(Icons.copy, size: AppIconSize.regular),
+            label: Text(
+              _label(context, 'Copy from canvas', 'Salin dari kanvas'),
+            ),
+          ),
+          Expanded(
+            child: GridView.builder(
+              padding: const EdgeInsets.all(AppSpacing.lg),
+              gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
+                maxCrossAxisExtent: 144,
+                mainAxisExtent: 84,
+              ),
+              itemCount: tools.length,
+              itemBuilder: (context, i) {
+                final tool = tools[i];
+                final d = CanvasToolRegistry.byTool(tool)!;
+                return InkWell(
+                  borderRadius: BorderRadius.circular(AppRadius.control),
+                  onTap: () => Navigator.pop(context, tool),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(d.icon, size: AppIconSize.large),
+                      const SizedBox(height: AppSpacing.sm),
+                      Text(
+                        _quickTools[tool] ?? d.label,
+                        textAlign: TextAlign.center,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelMedium,
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 Iterable<CanvasNode> _previewItems(NestedBoardPayload p) =>

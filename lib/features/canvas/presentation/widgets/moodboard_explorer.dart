@@ -13,6 +13,8 @@ import '../../../../domain/models/node_payload.dart';
 import '../../../../domain/models/rich_text.dart';
 import '../../../export/data/export_file_saver.dart';
 import '../../domain/moodboard_metadata.dart';
+import '../../domain/tool_registry.dart';
+import '../../state/tool_provider.dart';
 import '../../state/document_nodes_provider.dart';
 import '../../utils/canvas_image_cache.dart';
 import '../painters/grid_painter.dart';
@@ -30,6 +32,9 @@ String _label(BuildContext context, String en, String id) =>
 
 String moodboardItemTitle(CanvasNode node) => switch (node.payload) {
   NestedBoardPayload p => p.boardName,
+  VideoPayload p => p.title,
+  AudioPayload p => p.trackName,
+  MapPayload p => p.locationTitle.isEmpty ? 'Map' : p.locationTitle,
   DocumentPayload p => p.title,
   TodoListPayload p => p.title,
   ImagePayload p => p.caption ?? node.name ?? '',
@@ -236,7 +241,7 @@ class _MoodboardExplorerState extends State<MoodboardExplorer> {
     final editable = widget.update != null && !root.locked;
     final editLabel = board == null
         ? _label(context, 'Crop image', 'Pangkas gambar')
-        : _label(context, 'Edit board', 'Edit papan');
+        : _label(context, 'Add content', 'Tambah konten');
     final tokens = context.appTokens;
     final motion = AppMotion.durationFor(context, AppMotion.standard);
     return PopScope<bool>(
@@ -681,6 +686,7 @@ class MoodboardThumbnail extends StatelessWidget {
             switch (node.type) {
               NodeType.vectorPath ||
               NodeType.drawing ||
+              NodeType.sketchCard ||
               NodeType.colorSwatch ||
               NodeType.tableGrid ||
               NodeType.chart => true,

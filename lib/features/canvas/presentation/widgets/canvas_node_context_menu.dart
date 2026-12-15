@@ -306,7 +306,11 @@ class CanvasNodeToolMetadata {
       NodeType.mindMapNode => 'Mind Map Node',
       NodeType.sketchCard => 'Sketch Card',
       NodeType.columnContainer => 'Column Card',
-      NodeType.nestedBoard => 'Nested Board',
+      NodeType.nestedBoard =>
+        node.payload is NestedBoardPayload &&
+                (node.payload as NestedBoardPayload).isMoodboard
+            ? 'Moodboard'
+            : 'Nested Board',
       NodeType.tableGrid => 'Table Matrix',
       NodeType.todoList => 'To-do List',
       NodeType.chart => 'Chart',
@@ -745,11 +749,15 @@ class _NodeContextMenuOverlayState extends State<_NodeContextMenuOverlay> {
           ),
         );
         entries.addAll([
-          const _NodeMenuEntry(
-            action: CanvasNodeContextResult(
+          _NodeMenuEntry(
+            action: const CanvasNodeContextResult(
               CanvasNodeContextAction.openNestedBoard,
             ),
-            label: 'Open Nested Board',
+            label:
+                node.payload is NestedBoardPayload &&
+                    (node.payload as NestedBoardPayload).isMoodboard
+                ? 'Add content'
+                : 'Open Nested Board',
             icon: shadcn.LucideIcons.externalLink,
           ),
           _NodeMenuEntry(

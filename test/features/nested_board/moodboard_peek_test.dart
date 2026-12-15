@@ -119,6 +119,10 @@ void main() {
       expect(r.bottom, lessThan(600));
     }
     expect(card(6), findsNothing);
+    await tester.tap(find.textContaining('1/2'));
+    await tester.pumpAndSettle();
+    expect(card(6), findsOneWidget);
+    expect(card(0), findsNothing);
     hover.value = null;
     await tester.pump();
     expect(card(0), findsNothing);

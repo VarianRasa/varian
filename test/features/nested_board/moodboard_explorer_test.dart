@@ -21,7 +21,7 @@ import 'package:varian/features/canvas/utils/canvas_image_cache.dart';
 import '../../test_app.dart';
 
 void main() {
-  testWidgets('Moodboard creates a persistent stack and opens its editor', (
+  testWidgets('Moodboard previews and adds items by hover, hold and tray', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(1280, 900);
@@ -116,8 +116,59 @@ void main() {
     await mouse.moveTo(pointerSurface.topLeft + const Offset(22, 22));
     await tester.pumpAndSettle();
     expect(find.text('First idea'), findsNothing);
-    await mouse.removePointer();
     container.read(documentNodesProvider.notifier).updateNode(created);
+    await tester.pumpAndSettle();
+    await mouse.moveTo(cover.center);
+    await tester.pumpAndSettle();
+    for (final label in [
+      'Drawing',
+      'Image',
+      'Video',
+      'Map',
+      'Notes',
+      'Docs',
+      'More tools',
+    ]) {
+      expect(find.text(label), findsWidgets);
+    }
+    expect(find.text('Edit Nested Board'), findsNothing);
+    await mouse.moveTo(tester.getCenter(find.text('Notes').last));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Notes').last, kind: PointerDeviceKind.mouse);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), 'Inside the folder');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    final updated =
+        container.read(documentNodesProvider).single.payload
+            as NestedBoardPayload;
+    expect(updated.childNodeCount, 1);
+    expect(
+      (updated.subNodes.single.payload as StickyNotePayload).text,
+      'Inside the folder',
+    );
+    await mouse.removePointer();
+    await tester.longPressAt(cover.center);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
+    expect(find.text('Inside the folder'), findsOneWidget);
+    expect(find.byType(MoodboardTray), findsNothing);
+    await tester.tap(find.text('Inside the folder'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), 'Updated');
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    final edited =
+        container.read(documentNodesProvider).single.payload
+            as NestedBoardPayload;
+    expect(
+      (edited.subNodes.single.payload as StickyNotePayload).text,
+      'Updated',
+    );
+    container.read(documentNodesProvider.notifier).updateNode(created);
+    container
+        .read(documentNodesProvider.notifier)
+        .addNode(note.copyWith(x: 680, y: 320));
     await tester.pumpAndSettle();
     final bottomRightOpenTap =
         pointerSurface.topLeft +
@@ -140,12 +191,25 @@ void main() {
       isTrue,
     );
     expect(NestedBoardPayload.fromJson({}).isMoodboard, isFalse);
-    // Footer Browse now opens the presentation tray (Task 6); its
-    // Add content still routes to the board editor host.
+
     expect(find.byType(MoodboardTray), findsOneWidget);
     await tester.tap(find.text('Add content'));
     await tester.pumpAndSettle();
-    expect(find.byType(NestedBoardEditorHost), findsOneWidget);
+    expect(find.byType(NestedBoardEditorHost), findsNothing);
+    expect(find.text('Add to Moodboard'), findsOneWidget);
+    await tester.tap(find.text('Copy from canvas'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(ListTile).last);
+    await tester.pumpAndSettle();
+    final nodes = container.read(documentNodesProvider);
+    expect(nodes, hasLength(2));
+    final copy =
+        (nodes.firstWhere((n) => n.id == created.id).payload
+                as NestedBoardPayload)
+            .subNodes
+            .single;
+    expect(copy.id, isNot(note.id));
+    expect((copy.payload as StickyNotePayload).text, 'First idea');
   });
 
   test('palette merges similar colors and drops transparent pixels', () {
