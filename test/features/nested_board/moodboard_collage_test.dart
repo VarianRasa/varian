@@ -189,6 +189,32 @@ void main() {
       }
     });
 
+    test('finite-overflow item in wide layout is pruned from paintOrder', () {
+      final overflow = photo('overflow', 1e308, 1e308, 1e308, 1e308);
+      final good = photo('good', 0, 0, 400, 300);
+      final layout = computeCollageLayout(
+        items: [overflow, good],
+        viewport: const Size(1080, 720),
+        narrow: false,
+      );
+      for (final id in layout.paintOrder) {
+        expect(
+          layout.rects.containsKey(id),
+          isTrue,
+          reason: 'paintOrder id $id must have a placed rect',
+        );
+      }
+      for (final rect in layout.rects.values) {
+        expect(
+          rect.left.isFinite &&
+              rect.top.isFinite &&
+              rect.width.isFinite &&
+              rect.height.isFinite,
+          isTrue,
+        );
+      }
+    });
+
     test('all-invalid items -> empty layout, no throw', () {
       final items = [
         photo('inf', 0, 0, double.infinity, 100),
@@ -284,6 +310,19 @@ void main() {
       final visible = moodboardVisibleItems(payload);
       expect(visible, hasLength(1));
       expect(visible.single, same(first), reason: 'first occurrence wins');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('finite-overflow item pumps without throwing', (tester) async {
+      final overflow = photo('overflow', 1e308, 1e308, 1e308, 1e308);
+      final good = photo('photo-1', 0, 0, 400, 300);
+      await pumpCollage(
+        tester,
+        boardNode: collageBoard(),
+        items: [overflow, good],
+        onItemTap: (_) {},
+      );
+      expect(find.byType(MoodboardCollage), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 

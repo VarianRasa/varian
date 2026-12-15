@@ -74,7 +74,7 @@ CollageLayout computeCollageLayout({
       rects[item.id] = Rect.fromLTWH(16, y, width, height);
       y += height + 16;
     }
-    return CollageLayout(rects, paintOrder);
+    return CollageLayout(rects, paintOrder.where(rects.containsKey).toList());
   }
 
   final split = viewport.width * 0.6;
@@ -136,7 +136,7 @@ CollageLayout computeCollageLayout({
     paper,
     Rect.fromLTWH(split, 0, viewport.width - split, viewport.height),
   );
-  return CollageLayout(rects, paintOrder);
+  return CollageLayout(rects, paintOrder.where(rects.containsKey).toList());
 }
 
 const _monthNames = [
