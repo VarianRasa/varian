@@ -1516,6 +1516,7 @@ class CanvasPainter extends CustomPainter {
     final palette = renderTokens ?? CanvasRenderTokens.dark;
     for (final node in nodes) {
       if (!selectedNodeIds.contains(node.id) || !node.visible) continue;
+      if (node.id == editingNodeId && node.type == NodeType.text) continue;
 
       canvas.save();
       final nodeMap = {for (final item in nodes) item.id: item};
@@ -2371,6 +2372,7 @@ class CanvasPainter extends CustomPainter {
     Rect? unionBounds;
     for (final node in nodes) {
       if (!selectedNodeIds.contains(node.id) || !node.visible) continue;
+      if (node.id == editingNodeId && node.type == NodeType.text) continue;
       final ancestors = FrameProjection.ancestorsFor(node, {
         for (final item in nodes) item.id: item,
       });
@@ -2477,6 +2479,8 @@ class CanvasPainter extends CustomPainter {
       }
     }
     if (selectedNode == null ||
+        (selectedNode.id == editingNodeId &&
+            selectedNode.type == NodeType.text) ||
         !selectedNode.visible ||
         selectedNode.locked ||
         !ConnectorQuickCreateEngine.supportsQuickCreate(selectedNode)) {

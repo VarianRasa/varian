@@ -16115,9 +16115,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             ),
           ),
         ),
-      // Floating Formatting Quick-Bar above active text editing or sticky note node
-      if ((isTextNode || isStickyNoteNode) &&
-          (textPayload != null || stickyPayload != null))
+      // Floating Formatting Quick-Bar above active sticky note node (standalone Text uses pure cursor-on-canvas inline editing)
+      if (isStickyNoteNode && stickyPayload != null)
         Positioned.fill(
           child: CustomSingleChildLayout(
             delegate: _AnchoredFloatingBarDelegate(
@@ -16152,143 +16151,59 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (isTextNode) ...[
-                      // Bold Button
-                      UiIconButton(
-                        icon: LucideIcons.bold,
-                        tooltip: 'Bold (Ctrl/Cmd+B)',
-                        size: UiButtonSize.sm,
-                        selected:
-                            textPayload?.fontWeight == FontWeight.bold ||
-                            textPayload?.fontWeight == FontWeight.w900,
-                        onPressed: () {
-                          _applyFormattingToRichTextOrNode(
-                            node,
-                            formatType: 'bold',
-                            nodeFallback: (p) => p.copyWith(
-                              fontWeight:
-                                  (p.fontWeight == FontWeight.bold ||
-                                      p.fontWeight == FontWeight.w900)
-                                  ? FontWeight.normal
-                                  : FontWeight.bold,
-                            ),
-                          );
-                        },
-                      ),
-                      // Italic Button
-                      UiIconButton(
-                        icon: LucideIcons.italic,
-                        tooltip: 'Italic (Ctrl/Cmd+I)',
-                        size: UiButtonSize.sm,
-                        selected: textPayload?.fontStyle == FontStyle.italic,
-                        onPressed: () {
-                          _applyFormattingToRichTextOrNode(
-                            node,
-                            formatType: 'italic',
-                            nodeFallback: (p) => p.copyWith(
-                              fontStyle: p.fontStyle == FontStyle.italic
-                                  ? FontStyle.normal
-                                  : FontStyle.italic,
-                            ),
-                          );
-                        },
-                      ),
-                      // Underline Button
-                      UiIconButton(
-                        icon: LucideIcons.underline,
-                        tooltip: 'Underline (Ctrl/Cmd+U)',
-                        size: UiButtonSize.sm,
-                        selected: textPayload?.underline == true,
-                        onPressed: () {
-                          _applyFormattingToRichTextOrNode(
-                            node,
-                            formatType: 'underline',
-                            nodeFallback: (p) =>
-                                p.copyWith(underline: !p.underline),
-                          );
-                        },
-                      ),
-                      // Strikethrough Button
-                      UiIconButton(
-                        icon: LucideIcons.strikethrough,
-                        tooltip: 'Strikethrough',
-                        size: UiButtonSize.sm,
-                        selected: textPayload?.strikethrough == true,
-                        onPressed: () {
-                          _applyFormattingToRichTextOrNode(
-                            node,
-                            formatType: 'strikethrough',
-                            nodeFallback: (p) =>
-                                p.copyWith(strikethrough: !p.strikethrough),
-                          );
-                        },
-                      ),
-                      Container(
-                        width: AppBorder.thin,
-                        height: 16,
-                        color: tokens.panelBorder,
-                        margin: const EdgeInsets.symmetric(
-                          horizontal: AppSpacing.xs,
-                        ),
-                      ),
-                    ],
-                    if (isStickyNoteNode && stickyPayload != null) ...[
-                      for (final swatch in const <Color>[
-                        Color(0xFFFEF08A),
-                        Color(0xFFDBEAFE),
-                        Color(0xFFDCFCE7),
-                        Color(0xFFFCE7F3),
-                        Color(0xFFFED7AA),
-                      ])
-                        Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 2),
-                          child: UiPressable(
-                            onTap: () {
-                              ref
-                                  .read(documentNodesProvider.notifier)
-                                  .updateNode(
-                                    node.copyWith(
-                                      payload: stickyPayload.copyWith(
-                                        backgroundColor: swatch,
-                                      ),
+                    for (final swatch in const <Color>[
+                      Color(0xFFFEF08A),
+                      Color(0xFFDBEAFE),
+                      Color(0xFFDCFCE7),
+                      Color(0xFFFCE7F3),
+                      Color(0xFFFED7AA),
+                    ])
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 2),
+                        child: UiPressable(
+                          onTap: () {
+                            ref
+                                .read(documentNodesProvider.notifier)
+                                .updateNode(
+                                  node.copyWith(
+                                    payload: stickyPayload.copyWith(
+                                      backgroundColor: swatch,
                                     ),
-                                  );
-                              _editFocusNode.requestFocus();
-                            },
-                            borderRadius: BorderRadius.circular(AppRadius.pill),
-                            child: Container(
-                              width: 18,
-                              height: 18,
-                              decoration: BoxDecoration(
-                                color: swatch,
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color:
-                                      stickyPayload.backgroundColor
-                                              .toARGB32() ==
-                                          swatch.toARGB32()
-                                      ? tokens.accent
-                                      : tokens.panelBorder,
-                                  width:
-                                      stickyPayload.backgroundColor
-                                              .toARGB32() ==
-                                          swatch.toARGB32()
-                                      ? 2.0
-                                      : 1.0,
-                                ),
+                                  ),
+                                );
+                            _editFocusNode.requestFocus();
+                          },
+                          borderRadius: BorderRadius.circular(AppRadius.pill),
+                          child: Container(
+                            width: 18,
+                            height: 18,
+                            decoration: BoxDecoration(
+                              color: swatch,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color:
+                                    stickyPayload.backgroundColor.toARGB32() ==
+                                        swatch.toARGB32()
+                                    ? tokens.accent
+                                    : tokens.panelBorder,
+                                width:
+                                    stickyPayload.backgroundColor.toARGB32() ==
+                                        swatch.toARGB32()
+                                    ? 2.0
+                                    : 1.0,
                               ),
                             ),
                           ),
                         ),
-                      Container(
-                        width: AppBorder.thin,
-                        height: 16,
-                        color: tokens.panelBorder,
-                        margin: const EdgeInsets.symmetric(
-                          horizontal: AppSpacing.xs,
-                        ),
                       ),
-                    ],
+                    Container(
+                      width: AppBorder.thin,
+                      height: 16,
+                      color: tokens.panelBorder,
+                      margin: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.xs,
+                      ),
+                    ),
                     // Alignment cycles (Left -> Center -> Right -> Justify)
                     UiIconButton(
                       icon: inlineTextAlign == TextAlign.center
@@ -16305,58 +16220,19 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                             ? TextAlign.center
                             : (inlineTextAlign == TextAlign.center
                                   ? TextAlign.right
-                                  : (inlineTextAlign == TextAlign.right
-                                        ? (isTextNode
-                                              ? TextAlign.justify
-                                              : TextAlign.left)
-                                        : TextAlign.left));
-                        if (isTextNode && textPayload != null) {
-                          _applyQuickStyle(
-                            node,
-                            (p) => p.copyWith(textAlign: nextAlign),
-                          );
-                        } else if (isStickyNoteNode && stickyPayload != null) {
-                          ref
-                              .read(documentNodesProvider.notifier)
-                              .updateNode(
-                                node.copyWith(
-                                  payload: stickyPayload.copyWith(
-                                    textAlign: nextAlign,
-                                  ),
+                                  : TextAlign.left);
+                        ref
+                            .read(documentNodesProvider.notifier)
+                            .updateNode(
+                              node.copyWith(
+                                payload: stickyPayload.copyWith(
+                                  textAlign: nextAlign,
                                 ),
-                              );
-                          _editFocusNode.requestFocus();
-                        }
+                              ),
+                            );
+                        _editFocusNode.requestFocus();
                       },
                     ),
-                    // Vertical Align cycles
-                    if (isTextNode && textPayload != null)
-                      UiIconButton(
-                        icon:
-                            textPayload.verticalAlign ==
-                                TextVerticalAlign.middle
-                            ? LucideIcons.arrowUpDown
-                            : (textPayload.verticalAlign ==
-                                      TextVerticalAlign.bottom
-                                  ? LucideIcons.arrowDownToLine
-                                  : LucideIcons.arrowUpToLine),
-                        tooltip:
-                            'Vertical Align: ${textPayload.verticalAlign.name.toUpperCase()}',
-                        size: UiButtonSize.sm,
-                        onPressed: () {
-                          final nextVAlign =
-                              textPayload.verticalAlign == TextVerticalAlign.top
-                              ? TextVerticalAlign.middle
-                              : (textPayload.verticalAlign ==
-                                        TextVerticalAlign.middle
-                                    ? TextVerticalAlign.bottom
-                                    : TextVerticalAlign.top);
-                          _applyQuickStyle(
-                            node,
-                            (p) => p.copyWith(verticalAlign: nextVAlign),
-                          );
-                        },
-                      ),
                     Container(
                       width: AppBorder.thin,
                       height: 16,
@@ -16371,26 +16247,19 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       tooltip: 'Decrease Font Size',
                       size: UiButtonSize.sm,
                       onPressed: () {
-                        if (isTextNode && textPayload != null) {
-                          _applyQuickStyle(
-                            node,
-                            (p) => p.copyWith(
-                              fontSize: (p.fontSize - 2).clamp(8.0, 140.0),
-                            ),
-                          );
-                        } else if (isStickyNoteNode && stickyPayload != null) {
-                          ref
-                              .read(documentNodesProvider.notifier)
-                              .updateNode(
-                                node.copyWith(
-                                  payload: stickyPayload.copyWith(
-                                    fontSize: (stickyPayload.fontSize - 2)
-                                        .clamp(8.0, 72.0),
+                        ref
+                            .read(documentNodesProvider.notifier)
+                            .updateNode(
+                              node.copyWith(
+                                payload: stickyPayload.copyWith(
+                                  fontSize: (stickyPayload.fontSize - 2).clamp(
+                                    8.0,
+                                    72.0,
                                   ),
                                 ),
-                              );
-                          _editFocusNode.requestFocus();
-                        }
+                              ),
+                            );
+                        _editFocusNode.requestFocus();
                       },
                     ),
                     Padding(
@@ -16411,26 +16280,19 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       tooltip: 'Increase Font Size',
                       size: UiButtonSize.sm,
                       onPressed: () {
-                        if (isTextNode && textPayload != null) {
-                          _applyQuickStyle(
-                            node,
-                            (p) => p.copyWith(
-                              fontSize: (p.fontSize + 2).clamp(8.0, 140.0),
-                            ),
-                          );
-                        } else if (isStickyNoteNode && stickyPayload != null) {
-                          ref
-                              .read(documentNodesProvider.notifier)
-                              .updateNode(
-                                node.copyWith(
-                                  payload: stickyPayload.copyWith(
-                                    fontSize: (stickyPayload.fontSize + 2)
-                                        .clamp(8.0, 72.0),
+                        ref
+                            .read(documentNodesProvider.notifier)
+                            .updateNode(
+                              node.copyWith(
+                                payload: stickyPayload.copyWith(
+                                  fontSize: (stickyPayload.fontSize + 2).clamp(
+                                    8.0,
+                                    72.0,
                                   ),
                                 ),
-                              );
-                          _editFocusNode.requestFocus();
-                        }
+                              ),
+                            );
+                        _editFocusNode.requestFocus();
                       },
                     ),
                   ],
@@ -16514,6 +16376,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       letterSpacing: textPayload?.letterSpacing,
                     ),
                     cursorColor: seamlessTextColor,
+                    cursorWidth: 2.0,
+                    cursorRadius: const Radius.circular(1.0),
+                    showCursor: true,
                   ),
                 ),
         ),
@@ -26334,6 +26199,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           width: 160,
           height: 40,
           payload: TextPayload(
+            text: '',
             color: _canvasObjectDefaults.ink,
             fontSize: _fitDefaultTextFontSize(160, 40),
             sizeMode: TextSizeMode.autoHeight,
@@ -29786,6 +29652,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           width: width,
           height: height,
           payload: TextPayload(
+            text: '',
             color: _canvasObjectDefaults.ink,
             fontSize: _fitDefaultTextFontSize(
               width.toDouble(),

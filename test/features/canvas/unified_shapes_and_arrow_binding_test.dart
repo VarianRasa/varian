@@ -364,11 +364,43 @@ void main() {
         expect(nodes, hasLength(1));
         final textNode = nodes.single;
         expect(textNode.type, NodeType.text);
+        expect((textNode.payload as TextPayload).text, isEmpty);
+        expect(find.text('Hello Canvas'), findsNothing);
+        expect(
+          find.byKey(const ValueKey('inline-text-formatting-quick-bar')),
+          findsNothing,
+        );
         expect(textNode.width, 160);
         expect(textNode.height, inInclusiveRange(24.0, 48.0));
         expect(textNode.x, closeTo(320, 1.0));
         expect(textNode.y, closeTo(330, 1.0));
         expect(container.read(selectionProvider), contains(textNode.id));
+
+        final inlineFieldFinder = find.byType(TextField);
+        expect(inlineFieldFinder, findsOneWidget);
+        final inlineField = tester.widget<TextField>(inlineFieldFinder);
+        expect(inlineField.controller?.text, isEmpty);
+        expect(inlineField.controller?.selection.isCollapsed, isTrue);
+        expect(inlineField.showCursor, isTrue);
+
+        // Selection box is suppressed on canvas while actively editing standalone Text.
+        final matchingPainters = tester
+            .widgetList<CustomPaint>(find.byType(CustomPaint))
+            .map((w) => w.painter)
+            .whereType<dynamic>()
+            .where((p) => p.runtimeType.toString() == 'CanvasPainter')
+            .where((p) => p.editingNodeId == textNode.id)
+            .toList();
+        expect(matchingPainters, isNotEmpty);
+
+        // Typing commits actual user text cleanly.
+        await tester.enterText(inlineFieldFinder, 'Clean Canvas Copy');
+        await tester.pump();
+        expect(
+          (container.read(documentNodesProvider).single.payload as TextPayload)
+              .text,
+          'Clean Canvas Copy',
+        );
         expect(tester.takeException(), isNull);
       },
     );
