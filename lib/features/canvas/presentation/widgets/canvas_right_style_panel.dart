@@ -208,8 +208,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
                   color: tokens.panelBorder,
                 ),
                 Flexible(
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(AppSpacing.md),
+                  child: _RightStyleScrollBody(
                     child: _buildBody(context, ref, tokens),
                   ),
                 ),
@@ -4130,4 +4129,35 @@ class _RoutingGlyphPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _RoutingGlyphPainter old) =>
       old.routing != routing || old.color != color;
+}
+
+class _RightStyleScrollBody extends StatefulWidget {
+  final Widget child;
+
+  const _RightStyleScrollBody({required this.child});
+
+  @override
+  State<_RightStyleScrollBody> createState() => _RightStyleScrollBodyState();
+}
+
+class _RightStyleScrollBodyState extends State<_RightStyleScrollBody> {
+  final ScrollController _controller = ScrollController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scrollbar(
+      controller: _controller,
+      child: SingleChildScrollView(
+        controller: _controller,
+        padding: const EdgeInsets.all(AppSpacing.md),
+        child: widget.child,
+      ),
+    );
+  }
 }

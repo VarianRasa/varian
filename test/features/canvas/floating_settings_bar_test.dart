@@ -489,5 +489,98 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    for (final viewportSize in const [
+      Size(1280, 720),
+      Size(900, 700),
+      Size(390, 844),
+    ]) {
+      testWidgets(
+        'CanvasRightStylePanel never overlaps CanvasMinimap or bottom dock at ${viewportSize.width.toInt()}x${viewportSize.height.toInt()}',
+        (tester) async {
+          tester.view.physicalSize = viewportSize;
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+
+          final rectNode = CanvasNode(
+            id: 'rect-clearance-1',
+            type: NodeType.rectangle,
+            x: 120,
+            y: 120,
+            width: 480,
+            height: 349,
+            payload: ShapePayload(
+              fill: const Color(0xFFD9D9D9),
+              stroke: const Color(0xFF0F172A),
+              strokeWidth: 2,
+              label: 'Rectangle',
+            ),
+          );
+
+          final container = ProviderContainer();
+          addTearDown(container.dispose);
+          container.read(documentNodesProvider.notifier).setNodes([rectNode]);
+          container.read(selectionProvider.notifier).select(rectNode.id);
+
+          await tester.pumpWidget(
+            UncontrolledProviderScope(
+              container: container,
+              child: testApp(
+                const Scaffold(
+                  body: CanvasEditorSurface(
+                    projectId: 'minimap-clearance-qa',
+                    services: CanvasEditorServices.embedded,
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          if (find.text('OBJECT TREE').evaluate().isNotEmpty) {
+            await tester.tapAt(const Offset(40, 200));
+            await tester.pumpAndSettle();
+          }
+
+          final panel = find.byKey(const ValueKey('canvas-right-style-panel'));
+          expect(panel, findsOneWidget);
+          final panelRect = tester.getRect(panel);
+
+          final minimapExpanded = find.byKey(
+            const ValueKey('canvas-minimap-frame'),
+          );
+          if (minimapExpanded.evaluate().isNotEmpty) {
+            final mapRect = tester.getRect(minimapExpanded);
+            expect(panelRect.overlaps(mapRect), isFalse);
+            expect(mapRect.left, lessThan(panelRect.left));
+          } else {
+            final expandTooltip = find.byTooltip('Expand minimap');
+            await tester.tap(expandTooltip);
+            await tester.pumpAndSettle();
+            final mapRect = tester.getRect(
+              find.byKey(const ValueKey('canvas-minimap-frame')),
+            );
+            expect(panelRect.overlaps(mapRect), isFalse);
+            expect(mapRect.left, lessThan(panelRect.left));
+          }
+
+          final dock = find.byKey(
+            const ValueKey('canvas-toolbar-sidebar-scroll'),
+          );
+          if (dock.evaluate().isNotEmpty) {
+            final dockRect = tester.getRect(dock);
+            expect(panelRect.overlaps(dockRect), isFalse);
+            if (minimapExpanded.evaluate().isNotEmpty) {
+              expect(
+                tester.getRect(minimapExpanded).overlaps(dockRect),
+                isFalse,
+              );
+            }
+          }
+
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
   });
 }

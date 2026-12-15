@@ -34,6 +34,7 @@ class CanvasMinimap extends StatefulWidget {
   final ValueChanged<bool>? onPinnedChanged;
   final VoidCallback? onJumpToStartView;
   final VoidCallback? onSetStartView;
+  final Alignment collapsedAlignment;
 
   const CanvasMinimap({
     super.key,
@@ -55,6 +56,7 @@ class CanvasMinimap extends StatefulWidget {
     this.onPinnedChanged,
     this.onJumpToStartView,
     this.onSetStartView,
+    this.collapsedAlignment = Alignment.bottomRight,
   });
 
   @override
@@ -186,28 +188,37 @@ class _CanvasMinimapState extends State<CanvasMinimap> {
         }
 
         if (_collapsed) {
+          final expandButton = _CollapsedMinimapButton(
+            zoomLabel: '${(widget.viewport.zoom * 100).round()}%',
+            onPressed: () => setState(() {
+              _collapsed = false;
+              _autoCollapsed = false;
+              _userExpandedWhileEmpty = widget.nodes.isEmpty;
+            }),
+          );
+          final zoomControls = CanvasZoomControls(
+            zoom: widget.viewport.zoom,
+            compact: width < 240,
+            onZoomOut: widget.onZoomOut,
+            onReset: widget.onZoomLevelReset ?? widget.onReset,
+            onZoomIn: widget.onZoomIn,
+          );
+          final anchorLeft = widget.collapsedAlignment.x < 0;
           return Align(
-            alignment: Alignment.bottomRight,
+            alignment: widget.collapsedAlignment,
             child: Row(
               mainAxisSize: MainAxisSize.min,
-              children: [
-                CanvasZoomControls(
-                  zoom: widget.viewport.zoom,
-                  compact: width < 240,
-                  onZoomOut: widget.onZoomOut,
-                  onReset: widget.onZoomLevelReset ?? widget.onReset,
-                  onZoomIn: widget.onZoomIn,
-                ),
-                const SizedBox(width: AppSpacing.xxs),
-                _CollapsedMinimapButton(
-                  zoomLabel: '${(widget.viewport.zoom * 100).round()}%',
-                  onPressed: () => setState(() {
-                    _collapsed = false;
-                    _autoCollapsed = false;
-                    _userExpandedWhileEmpty = widget.nodes.isEmpty;
-                  }),
-                ),
-              ],
+              children: anchorLeft
+                  ? [
+                      expandButton,
+                      const SizedBox(width: AppSpacing.xxs),
+                      zoomControls,
+                    ]
+                  : [
+                      zoomControls,
+                      const SizedBox(width: AppSpacing.xxs),
+                      expandButton,
+                    ],
             ),
           );
         }

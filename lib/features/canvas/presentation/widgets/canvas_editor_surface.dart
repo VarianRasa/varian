@@ -13304,173 +13304,210 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                           canvasEdgeInsets
                                                               .vertical +
                                                           safeBottomInset)
-                                                Positioned(
-                                                  right: canvasEdgeInsets.right,
-                                                  bottom:
-                                                      canvasEdgeInsets.bottom +
-                                                      safeBottomInset +
-                                                      (compactCanvas
-                                                          ? AppControlSize
-                                                                    .minimumHitTarget +
-                                                                AppSpacing.md
-                                                          : 0),
-                                                  width: math.min(
-                                                    compactCanvas
-                                                        ? 170.0
-                                                        : 280.0,
-                                                    canvasSize.width -
-                                                        canvasEdgeInsets
-                                                            .horizontal,
-                                                  ),
-                                                  height: math.min(
-                                                    compactCanvas
-                                                        ? 128.0
-                                                        : 170.0,
-                                                    math.max(
-                                                      0.0,
-                                                      canvasSize.height -
+                                                Builder(
+                                                  builder: (context) {
+                                                    final minimapWidth = math
+                                                        .min(
+                                                          compactCanvas
+                                                              ? 170.0
+                                                              : 280.0,
+                                                          canvasSize.width -
+                                                              canvasEdgeInsets
+                                                                  .horizontal,
+                                                        );
+                                                    final minimapHeight = math
+                                                        .min(
+                                                          compactCanvas
+                                                              ? 128.0
+                                                              : 170.0,
+                                                          math.max(
+                                                            0.0,
+                                                            canvasSize.height -
+                                                                canvasEdgeInsets
+                                                                    .vertical -
+                                                                safeBottomInset,
+                                                          ),
+                                                        );
+                                                    final liftMinimapAboveDock =
+                                                        compactCanvas ||
+                                                        (canvasSize.width -
+                                                                    680.0) /
+                                                                2 <
+                                                            canvasEdgeInsets
+                                                                    .left +
+                                                                minimapWidth +
+                                                                AppSpacing.md;
+                                                    return Positioned(
+                                                      left:
+                                                          canvasEdgeInsets.left,
+                                                      bottom:
                                                           canvasEdgeInsets
-                                                              .vertical -
-                                                          safeBottomInset,
-                                                    ),
-                                                  ),
-                                                  child: CanvasMinimap(
-                                                    nodes: nodes,
-                                                    edges: edges,
-                                                    viewport: viewport,
-                                                    selectedNodeIds:
-                                                        selectedIds,
-                                                    canvasSize: canvasSize,
-                                                    initiallyCollapsed:
-                                                        context.isCompactLayout,
-                                                    autoCollapseWhenEmpty: true,
-                                                    isPinned: _minimapPinned,
-                                                    onPinnedChanged: (pinned) =>
-                                                        setState(
-                                                          () => _minimapPinned =
+                                                              .bottom +
+                                                          safeBottomInset +
+                                                          (liftMinimapAboveDock
+                                                              ? AppControlSize
+                                                                        .minimumHitTarget +
+                                                                    AppSpacing
+                                                                        .md
+                                                              : 0),
+                                                      width: minimapWidth,
+                                                      height: minimapHeight,
+                                                      child: CanvasMinimap(
+                                                        nodes: nodes,
+                                                        edges: edges,
+                                                        viewport: viewport,
+                                                        selectedNodeIds:
+                                                            selectedIds,
+                                                        canvasSize: canvasSize,
+                                                        collapsedAlignment:
+                                                            Alignment
+                                                                .bottomLeft,
+                                                        initiallyCollapsed:
+                                                            context
+                                                                .isCompactLayout,
+                                                        autoCollapseWhenEmpty:
+                                                            true,
+                                                        isPinned:
+                                                            _minimapPinned,
+                                                        onPinnedChanged:
+                                                            (
                                                               pinned,
-                                                        ),
-                                                    onJumpToStartView:
-                                                        _navigationLoaded &&
-                                                            _navigationState
-                                                                    .startViewBookmark !=
-                                                                null
-                                                        ? _jumpToStartView
-                                                        : null,
-                                                    onSetStartView:
-                                                        _navigationLoaded &&
-                                                            !_collaborationReadOnly &&
-                                                            !_stackiInspectBlocksMutation &&
-                                                            _navigationState
-                                                                    .startViewBookmark ==
-                                                                null
-                                                        ? _setCurrentViewportAsStartView
-                                                        : null,
-                                                    onViewportCenterChanged: (center) {
-                                                      final zoom =
-                                                          viewport
-                                                                  .zoom
-                                                                  .isFinite &&
-                                                              viewport.zoom > 0
-                                                          ? viewport.zoom
-                                                          : 1.0;
-                                                      final width =
-                                                          canvasSize
-                                                                  .width
-                                                                  .isFinite &&
-                                                              canvasSize.width >
-                                                                  0
-                                                          ? canvasSize.width
-                                                          : 1.0;
-                                                      final height =
-                                                          canvasSize
-                                                                  .height
-                                                                  .isFinite &&
+                                                            ) => setState(
+                                                              () =>
+                                                                  _minimapPinned =
+                                                                      pinned,
+                                                            ),
+                                                        onJumpToStartView:
+                                                            _navigationLoaded &&
+                                                                _navigationState
+                                                                        .startViewBookmark !=
+                                                                    null
+                                                            ? _jumpToStartView
+                                                            : null,
+                                                        onSetStartView:
+                                                            _navigationLoaded &&
+                                                                !_collaborationReadOnly &&
+                                                                !_stackiInspectBlocksMutation &&
+                                                                _navigationState
+                                                                        .startViewBookmark ==
+                                                                    null
+                                                            ? _setCurrentViewportAsStartView
+                                                            : null,
+                                                        onViewportCenterChanged: (center) {
+                                                          final zoom =
+                                                              viewport
+                                                                      .zoom
+                                                                      .isFinite &&
+                                                                  viewport.zoom >
+                                                                      0
+                                                              ? viewport.zoom
+                                                              : 1.0;
+                                                          final width =
                                                               canvasSize
-                                                                      .height >
-                                                                  0
-                                                          ? canvasSize.height
-                                                          : 1.0;
-                                                      ref
-                                                          .read(
-                                                            viewportProvider
-                                                                .notifier,
-                                                          )
-                                                          .setPosition(
-                                                            width / 2 -
-                                                                center.dx *
-                                                                    zoom,
-                                                            height / 2 -
-                                                                center.dy *
-                                                                    zoom,
-                                                          );
-                                                    },
-                                                    onFit: () {
-                                                      final visibleNodes = nodes
-                                                          .where(
-                                                            (node) =>
-                                                                node.visible,
-                                                          )
-                                                          .toList();
-                                                      if (visibleNodes
-                                                          .isEmpty) {
-                                                        ref
+                                                                      .width
+                                                                      .isFinite &&
+                                                                  canvasSize
+                                                                          .width >
+                                                                      0
+                                                              ? canvasSize.width
+                                                              : 1.0;
+                                                          final height =
+                                                              canvasSize
+                                                                      .height
+                                                                      .isFinite &&
+                                                                  canvasSize
+                                                                          .height >
+                                                                      0
+                                                              ? canvasSize
+                                                                    .height
+                                                              : 1.0;
+                                                          ref
+                                                              .read(
+                                                                viewportProvider
+                                                                    .notifier,
+                                                              )
+                                                              .setPosition(
+                                                                width / 2 -
+                                                                    center.dx *
+                                                                        zoom,
+                                                                height / 2 -
+                                                                    center.dy *
+                                                                        zoom,
+                                                              );
+                                                        },
+                                                        onFit: () {
+                                                          final visibleNodes =
+                                                              nodes
+                                                                  .where(
+                                                                    (
+                                                                      node,
+                                                                    ) => node
+                                                                        .visible,
+                                                                  )
+                                                                  .toList();
+                                                          if (visibleNodes
+                                                              .isEmpty) {
+                                                            ref
+                                                                .read(
+                                                                  viewportProvider
+                                                                      .notifier,
+                                                                )
+                                                                .reset();
+                                                            return;
+                                                          }
+                                                          final bounds =
+                                                              MinimapTransform.worldBoundsFor(
+                                                                nodeBounds:
+                                                                    visibleNodes.map(
+                                                                      (
+                                                                        node,
+                                                                      ) => node
+                                                                          .bounds,
+                                                                    ),
+                                                              );
+                                                          ref
+                                                              .read(
+                                                                viewportProvider
+                                                                    .notifier,
+                                                              )
+                                                              .zoomToNode(
+                                                                bounds,
+                                                                canvasSize,
+                                                              );
+                                                        },
+                                                        onZoomIn: () => ref
                                                             .read(
                                                               viewportProvider
                                                                   .notifier,
                                                             )
-                                                            .reset();
-                                                        return;
-                                                      }
-                                                      final bounds =
-                                                          MinimapTransform.worldBoundsFor(
-                                                            nodeBounds:
-                                                                visibleNodes.map(
-                                                                  (node) => node
-                                                                      .bounds,
-                                                                ),
-                                                          );
-                                                      ref
-                                                          .read(
-                                                            viewportProvider
-                                                                .notifier,
-                                                          )
-                                                          .zoomToNode(
-                                                            bounds,
-                                                            canvasSize,
-                                                          );
-                                                    },
-                                                    onZoomIn: () => ref
-                                                        .read(
-                                                          viewportProvider
-                                                              .notifier,
-                                                        )
-                                                        .zoomBy(
-                                                          1.1,
-                                                          canvasSize.center(
-                                                            Offset.zero,
-                                                          ),
-                                                        ),
-                                                    onZoomOut: () => ref
-                                                        .read(
-                                                          viewportProvider
-                                                              .notifier,
-                                                        )
-                                                        .zoomBy(
-                                                          0.9,
-                                                          canvasSize.center(
-                                                            Offset.zero,
-                                                          ),
-                                                        ),
-                                                    onZoomLevelReset:
-                                                        _resetCanvasZoom,
-                                                    onReset: () => ref
-                                                        .read(
-                                                          viewportProvider
-                                                              .notifier,
-                                                        )
-                                                        .reset(),
-                                                  ),
+                                                            .zoomBy(
+                                                              1.1,
+                                                              canvasSize.center(
+                                                                Offset.zero,
+                                                              ),
+                                                            ),
+                                                        onZoomOut: () => ref
+                                                            .read(
+                                                              viewportProvider
+                                                                  .notifier,
+                                                            )
+                                                            .zoomBy(
+                                                              0.9,
+                                                              canvasSize.center(
+                                                                Offset.zero,
+                                                              ),
+                                                            ),
+                                                        onZoomLevelReset:
+                                                            _resetCanvasZoom,
+                                                        onReset: () => ref
+                                                            .read(
+                                                              viewportProvider
+                                                                  .notifier,
+                                                            )
+                                                            .reset(),
+                                                      ),
+                                                    );
+                                                  },
                                                 ),
                                               if (!_collaborationReadOnly)
                                                 Positioned.fill(
@@ -13578,15 +13615,54 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                   topInset:
                                                       leftPanelContentTopInset +
                                                       AppSpacing.md +
-                                                      compactBootstrapNoticeReserve,
-                                                  bottomReserve:
-                                                      AppResponsive.pagePadding(
-                                                        context,
-                                                      ).bottom +
-                                                      safeBottomInset +
-                                                      AppControlSize
-                                                          .minimumHitTarget +
-                                                      AppSpacing.xl,
+                                                      compactBootstrapNoticeReserve +
+                                                      (focusMode
+                                                          ? AppControlSize
+                                                                    .minimumHitTarget +
+                                                                AppSpacing.sm
+                                                          : 0.0),
+                                                  bottomReserve: () {
+                                                    final rightColumnWidth =
+                                                        canvasSize.width < 720
+                                                        ? 224.0
+                                                        : 244.0;
+                                                    final baseBottom =
+                                                        canvasEdgeInsets
+                                                            .bottom +
+                                                        safeBottomInset;
+                                                    final dockClearance =
+                                                        (canvasSize.width -
+                                                                    680.0) /
+                                                                2 <
+                                                            rightColumnWidth +
+                                                                AppSpacing.md *
+                                                                    2
+                                                        ? AppControlSize
+                                                                  .minimumHitTarget +
+                                                              AppSpacing.md
+                                                        : 0.0;
+                                                    final compactMinimapWidth =
+                                                        compactCanvas
+                                                        ? 170.0
+                                                        : 280.0;
+                                                    final compactMinimapHeight =
+                                                        compactCanvas
+                                                        ? 128.0
+                                                        : 170.0;
+                                                    final narrowCrossClearance =
+                                                        canvasEdgeInsets.left +
+                                                                compactMinimapWidth +
+                                                                AppSpacing.sm >
+                                                            canvasSize.width -
+                                                                AppSpacing.md -
+                                                                rightColumnWidth
+                                                        ? compactMinimapHeight +
+                                                              AppSpacing.sm
+                                                        : 0.0;
+                                                    return baseBottom +
+                                                        dockClearance +
+                                                        narrowCrossClearance;
+                                                  }(),
                                                   hiddenByRightRail:
                                                       showDevRightRail ||
                                                       showStackiRightRail ||
@@ -15296,7 +15372,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         ? edges.where((e) => e.id == selectedIds.first).firstOrNull
         : null;
 
-    final maxPanelBottom = math.min(bottomReserve, canvasSize.height * 0.3);
+    final maxPanelBottom = math.min(
+      bottomReserve,
+      math.max(0.0, canvasSize.height - topInset - 140.0),
+    );
     final availableHeight = math.max(
       140.0,
       canvasSize.height - topInset - maxPanelBottom,
