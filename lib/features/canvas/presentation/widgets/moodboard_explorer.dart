@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,10 +12,12 @@ import '../../../../domain/models/node.dart';
 import '../../../../domain/models/node_payload.dart';
 import '../../../../domain/models/rich_text.dart';
 import '../../../export/data/export_file_saver.dart';
+import '../../domain/moodboard_metadata.dart';
 import '../../state/document_nodes_provider.dart';
 import '../../utils/canvas_image_cache.dart';
 import '../painters/grid_painter.dart';
 import '../painters/node_painter.dart';
+import 'moodboard_document_reader.dart';
 import 'moodboard_fan.dart';
 
 part 'moodboard_image.dart';
@@ -25,7 +28,7 @@ typedef MoodboardUpdate = bool Function(CanvasNode, NodePayload);
 String _label(BuildContext context, String en, String id) =>
     Localizations.localeOf(context).languageCode == 'id' ? id : en;
 
-String _title(CanvasNode node) => switch (node.payload) {
+String moodboardItemTitle(CanvasNode node) => switch (node.payload) {
   NestedBoardPayload p => p.boardName,
   DocumentPayload p => p.title,
   TodoListPayload p => p.title,
@@ -35,11 +38,46 @@ String _title(CanvasNode node) => switch (node.payload) {
   _ => node.name ?? node.type.name,
 };
 
-List<CanvasNode> _items(NestedBoardPayload p) =>
-    p.subNodes.where((n) => n.visible).toList();
+/// Visible child items of [p], deduped by id — first occurrence wins.
+/// Duplicate subNode ids are trivially craftable in synced JSON, and every
+/// surface keys layout, Hero tags, and focus state by id, so a duplicate
+/// id would otherwise produce duplicate Hero tags and crash tray/collage
+/// photo flights on every visit.
+List<CanvasNode> moodboardVisibleItems(NestedBoardPayload p) {
+  final seen = <String>{};
+  return [
+    for (final n in p.subNodes)
+      if (n.visible && seen.add(n.id)) n,
+  ];
+}
+
+/// Whether [n] is a detached picture that can be duplicated/removed
+/// without rewriting references. Shared by the explorer detail and the
+/// moodboard presentation stack so the guard cannot drift.
+bool moodboardStandaloneImageGuard(CanvasNode n, NestedBoardPayload board) =>
+    n.parentId == null &&
+    n.mermaidSourceId == null &&
+    n.variantOfNodeId == null &&
+    n.prototypeInteractions.isEmpty &&
+    n.pins.isEmpty &&
+    !board.subEdges.any(
+      (edge) => edge.sourceNodeId == n.id || edge.targetNodeId == n.id,
+    ) &&
+    !board.subNodes.any(
+      (other) =>
+          other.parentId == n.id ||
+          (other.payload is GroupPayload &&
+              (other.payload as GroupPayload).childNodeIds.contains(n.id)) ||
+          other.variantOfNodeId == n.id ||
+          other.payload.hotspotTargetFrameId == n.id ||
+          other.prototypeInteractions.any(
+            (action) =>
+                action.targetNodeId == n.id || action.targetFrameId == n.id,
+          ),
+    );
 
 Widget _fan(NestedBoardPayload p, CanvasImageCache cache, VoidCallback open) {
-  final nodes = _items(p);
+  final nodes = moodboardVisibleItems(p);
   return MoodboardFan(
     label: p.boardName,
     onOpen: open,
@@ -61,7 +99,7 @@ Widget _fan(NestedBoardPayload p, CanvasImageCache cache, VoidCallback open) {
         ],
       ),
     ),
-    cards: [for (final item in nodes.take(6)) _Thumbnail(item, cache)],
+    cards: [for (final item in nodes.take(6)) MoodboardThumbnail(item, cache)],
   );
 }
 
@@ -190,7 +228,7 @@ class _MoodboardExplorerState extends State<MoodboardExplorer> {
     final root = widget.root;
     final p = root.payload;
     final board = p is NestedBoardPayload ? p : null;
-    final nodes = board == null ? <CanvasNode>[] : _items(board);
+    final nodes = board == null ? <CanvasNode>[] : moodboardVisibleItems(board);
     final item = board == null
         ? root
         : nodes.where((n) => n.id == selected).firstOrNull;
@@ -390,13 +428,15 @@ class _MoodboardExplorerState extends State<MoodboardExplorer> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              _Thumbnail(n, widget.cache),
+              MoodboardThumbnail(n, widget.cache),
               Material(
                 type: MaterialType.transparency,
                 child: InkWell(
                   onTap: () => setState(() => selected = n.id),
                   child: Semantics(
-                    label: _title(n).isEmpty ? n.type.name : _title(n),
+                    label: moodboardItemTitle(n).isEmpty
+                        ? n.type.name
+                        : moodboardItemTitle(n),
                     button: true,
                   ),
                 ),
@@ -452,6 +492,17 @@ class _MoodboardExplorerState extends State<MoodboardExplorer> {
     );
   }
 
+  NestedBoardPayload _replaceChild(
+    NestedBoardPayload board,
+    String childId,
+    NodePayload payload,
+  ) => board.copyWith(
+    subNodes: [
+      for (final child in board.subNodes)
+        if (child.id == childId) child.copyWith(payload: payload) else child,
+    ],
+  );
+
   Widget _detail(
     CanvasNode root,
     NestedBoardPayload? board,
@@ -462,32 +513,8 @@ class _MoodboardExplorerState extends State<MoodboardExplorer> {
     if (p is ImagePayload) {
       // Only detached pictures can be removed without rewriting references.
       final standalone =
-          editable &&
-          board != null &&
-          n.parentId == null &&
-          n.mermaidSourceId == null &&
-          n.variantOfNodeId == null &&
-          n.prototypeInteractions.isEmpty &&
-          n.pins.isEmpty &&
-          !board.subEdges.any(
-            (edge) => edge.sourceNodeId == n.id || edge.targetNodeId == n.id,
-          ) &&
-          !board.subNodes.any(
-            (other) =>
-                other.parentId == n.id ||
-                (other.payload is GroupPayload &&
-                    (other.payload as GroupPayload).childNodeIds.contains(
-                      n.id,
-                    )) ||
-                other.variantOfNodeId == n.id ||
-                other.payload.hotspotTargetFrameId == n.id ||
-                other.prototypeInteractions.any(
-                  (action) =>
-                      action.targetNodeId == n.id ||
-                      action.targetFrameId == n.id,
-                ),
-          );
-      return _BoardImage(
+          editable && board != null && moodboardStandaloneImageGuard(n, board);
+      return BoardImage(
         payload: p,
         cache: widget.cache,
         detail: true,
@@ -543,6 +570,37 @@ class _MoodboardExplorerState extends State<MoodboardExplorer> {
               },
       );
     }
+    if ((p is DocumentPayload || p is TodoListPayload) && board != null) {
+      return Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 640),
+          child: MoodboardDocumentReader(
+            node: n,
+            editable: editable,
+            onToggleBlock: (index, _) {
+              save(
+                root,
+                _replaceChild(
+                  board,
+                  n.id,
+                  toggleDocumentBlock(p as DocumentPayload, index),
+                ),
+              );
+            },
+            onToggleTodo: (todoId, done) {
+              final payload = p as TodoListPayload;
+              final updated = payload.copyWith(
+                items: [
+                  for (final t in payload.items)
+                    if (t.id == todoId) t.copyWith(isDone: done) else t,
+                ],
+              );
+              save(root, _replaceChild(board, n.id, updated));
+            },
+          ),
+        ),
+      );
+    }
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 640),
@@ -551,46 +609,13 @@ class _MoodboardExplorerState extends State<MoodboardExplorer> {
           children: [
             if (p is! TextPayload && p is! StickyNotePayload)
               Text(
-                _title(n),
+                moodboardItemTitle(n),
                 style: Theme.of(context).textTheme.headlineLarge?.copyWith(
                   fontWeight: FontWeight.w700,
                 ),
               ),
             const SizedBox(height: AppSpacing.xl),
-            if (p is TodoListPayload && board != null)
-              for (final task in p.items)
-                CheckboxListTile(
-                  contentPadding: EdgeInsets.zero,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  title: Text(task.text),
-                  value: task.isDone,
-                  onChanged: !editable
-                      ? null
-                      : (value) {
-                          final updated = p.copyWith(
-                            items: [
-                              for (final t in p.items)
-                                if (t.id == task.id)
-                                  t.copyWith(isDone: value)
-                                else
-                                  t,
-                            ],
-                          );
-                          save(
-                            root,
-                            board.copyWith(
-                              subNodes: [
-                                for (final child in board.subNodes)
-                                  if (child.id == n.id)
-                                    child.copyWith(payload: updated)
-                                  else
-                                    child,
-                              ],
-                            ),
-                          );
-                        },
-                )
-            else if (p is DocumentPayload)
+            if (p is DocumentPayload)
               for (final b in p.blocks)
                 Padding(
                   padding: const EdgeInsets.only(bottom: AppSpacing.sm),
@@ -637,14 +662,20 @@ class _MoodboardExplorerState extends State<MoodboardExplorer> {
   }
 }
 
-class _Thumbnail extends StatelessWidget {
-  const _Thumbnail(this.node, this.cache);
+class MoodboardThumbnail extends StatelessWidget {
+  const MoodboardThumbnail(
+    this.node,
+    this.cache, {
+    super.key,
+    this.stripHeight,
+  });
   final CanvasNode node;
   final CanvasImageCache cache;
+  final double? stripHeight;
   @override
   Widget build(BuildContext context) {
     final p = node.payload;
-    if (p is ImagePayload) return _BoardImage(payload: p, cache: cache);
+    if (p is ImagePayload) return BoardImage(payload: p, cache: cache);
     if (!node.bounds.isEmpty &&
         (p is ShapePayload ||
             switch (node.type) {
@@ -676,18 +707,19 @@ class _Thumbnail extends StatelessWidget {
       NestedBoardPayload b => b.description,
       _ => node.name == null ? '' : node.type.name,
     };
+    final h = stripHeight ?? 265;
     return FittedBox(
       fit: BoxFit.contain,
       child: SizedBox(
-        width: 200,
-        height: 265,
+        width: stripHeight == null ? 200 : h * 200 / 265,
+        height: h,
         child: Padding(
           padding: const EdgeInsets.all(AppSpacing.xl),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                _title(node),
+                moodboardItemTitle(node),
                 maxLines: 3,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(

@@ -10,6 +10,7 @@ import 'package:varian/features/canvas/presentation/widgets/canvas_editor_panel_
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_services.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_surface.dart';
 import 'package:varian/features/canvas/presentation/widgets/moodboard_explorer.dart';
+import 'package:varian/features/canvas/presentation/widgets/moodboard_tray.dart';
 import 'package:varian/features/canvas/presentation/widgets/nested_board_editor_host.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/selection_provider.dart';
@@ -139,7 +140,9 @@ void main() {
       isTrue,
     );
     expect(NestedBoardPayload.fromJson({}).isMoodboard, isFalse);
-    expect(find.byType(MoodboardExplorer), findsOneWidget);
+    // Footer Browse now opens the presentation tray (Task 6); its
+    // Add content still routes to the board editor host.
+    expect(find.byType(MoodboardTray), findsOneWidget);
     await tester.tap(find.text('Add content'));
     await tester.pumpAndSettle();
     expect(find.byType(NestedBoardEditorHost), findsOneWidget);

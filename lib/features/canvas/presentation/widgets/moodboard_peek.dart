@@ -164,7 +164,7 @@ class _MoodboardPeekState extends State<MoodboardPeek>
                         end: layout.card(i),
                         direction: layout.direction,
                         shadow: p.hasShadow,
-                        child: _Thumbnail(items[i], widget.cache),
+                        child: MoodboardThumbnail(items[i], widget.cache),
                       ),
                   ],
                 ),
