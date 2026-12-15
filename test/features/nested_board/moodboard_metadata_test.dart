@@ -539,6 +539,17 @@ void main() {
       expect(moodboardAssetKey(ImagePayload(assetId: 'id')), 'id');
       expect(moodboardAssetKey(ImagePayload()), '');
       expect(moodboardAssetKey(ImagePayload(storagePath: 's')), 's');
+      // localPath is in the chain after url (before the empty fallback), so
+      // local-only payloads key distinctly instead of sharing ''.
+      expect(
+        moodboardAssetKey(ImagePayload(assetId: 'id', localPath: 'l')),
+        'id',
+      );
+      expect(moodboardAssetKey(ImagePayload(localPath: 'l')), 'l');
+      expect(
+        moodboardAssetKey(ImagePayload(localPath: 'l', byteLength: 5)),
+        'l#5',
+      );
     });
   });
 }

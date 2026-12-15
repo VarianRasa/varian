@@ -49,7 +49,12 @@ class MoodboardImageMetadata {
 /// version discriminator when known.
 String moodboardAssetKey(ImagePayload p) {
   final base =
-      p.imageArtifactReference ?? p.storagePath ?? p.url ?? p.assetId ?? '';
+      p.imageArtifactReference ??
+      p.storagePath ??
+      p.url ??
+      p.assetId ??
+      p.localPath ??
+      '';
   final len = p.byteLength;
   return len == null ? base : '$base#$len';
 }

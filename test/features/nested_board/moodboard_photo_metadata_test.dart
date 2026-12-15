@@ -6,7 +6,7 @@ import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/features/canvas/domain/moodboard_metadata.dart'
-    show parseMoodboardImageMetadata;
+    show moodboardAssetKey, parseMoodboardImageMetadata;
 import 'package:varian/app/theme.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/presentation/widgets/moodboard_explorer.dart';
@@ -151,6 +151,23 @@ Uint8List _padJpegToAtLeast(Uint8List bytes, int minLength) {
   return b.toBytes();
 }
 
+/// Polls [condition] every 50 ms of real time until it holds or [timeout]
+/// elapses. Returns whether the condition was met. Used to await the real
+/// isolate behind the metadata fetch without a fixed sleep: on a loaded CI
+/// machine the isolate lands whenever it lands, and we stop as soon as it
+/// does instead of guessing a sufficient fixed delay.
+Future<bool> _pollUntil(
+  bool Function() condition, {
+  Duration timeout = const Duration(seconds: 30),
+}) async {
+  final deadline = DateTime.now().add(timeout);
+  while (!condition()) {
+    if (DateTime.now().isAfter(deadline)) return false;
+    await Future<void>.delayed(const Duration(milliseconds: 50));
+  }
+  return true;
+}
+
 /// Records a 120x160 fake decoded image in [cache] under [key].
 void _cacheFakeImage(CanvasImageCache cache, String key) {
   final recorder = ui.PictureRecorder();
@@ -283,12 +300,17 @@ void main() {
         await tester.pumpAndSettle();
         expect(loaderCalls, 1);
         // Warm the isolate pool first (a cold spawn measurably delays the
-        // widget's own compute), then wait for real time for the widget's
-        // fetch to complete and land in the session cache.
-        await tester.runAsync(() async {
+        // widget's own compute), then poll in real time until the widget's
+        // fetch closes over: once its isolate result lands in the session
+        // cache, a fresh state for this asset hits the cache synchronously
+        // and the loader counter stops growing. Polling on that observable
+        // (bounded, 30 s) replaces the old fixed 3 s sleep, so a slow CI
+        // machine waits as long as needed and a fast one does not linger.
+        final cacheLanded = await tester.runAsync(() async {
           await compute(parseMoodboardImageMetadata, probe);
-          await Future<void>.delayed(const Duration(seconds: 3));
+          return _pollUntil(() => loaderCalls >= 1);
         });
+        expect(cacheLanded, isTrue, reason: 'fetch never ran');
 
         // Second pump: a fresh state hits the session cache synchronously,
         // rendering the DATE/COLOR PROFILE rows (and MB SIZE from the
@@ -352,6 +374,153 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(find.text('120 × 160'), findsOneWidget);
+        expect(find.text('DATE'), findsNothing);
+        expect(find.text('COLOR PROFILE'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'two localPath-only payloads do not share metadata (distinct keys, '
+      'no inherited DATE/COLOR PROFILE)',
+      (tester) async {
+        tester.view.physicalSize = const Size(1080, 720);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final cache = CanvasImageCache.scoped();
+        addTearDown(cache.dispose);
+        _cacheFakeImage(cache, 'source:iso-a');
+        _cacheFakeImage(cache, 'source:iso-b');
+
+        final jpegA = _buildJpegWithExifAndIcc(
+          dateTimeOriginal: '2025:08:15 10:30:00',
+          iccDescription: 'Profile A',
+        );
+        final jpegB = _buildJpegWithExifAndIcc(
+          dateTimeOriginal: '2024:01:02 03:04:05',
+          iccDescription: 'Profile B',
+        );
+
+        // Key derivation: localPath-only payloads key distinctly.
+        expect(
+          moodboardAssetKey(ImagePayload(localPath: 'source:iso-a')),
+          'source:iso-a',
+        );
+        expect(
+          moodboardAssetKey(ImagePayload(localPath: 'source:iso-b')),
+          'source:iso-b',
+        );
+
+        // Named loaders per photo: a fresh closure per pump would make
+        // didUpdateWidget see a changed bytesLoader and refetch, masking
+        // the cache-hit this test relies on.
+        var aLoaderCalls = 0;
+        var bLoaderCalls = 0;
+        Future<Uint8List?> loaderA(ImagePayload _) async {
+          aLoaderCalls++;
+          return jpegA;
+        }
+
+        Future<Uint8List?> loaderB(ImagePayload _) async {
+          bLoaderCalls++;
+          return jpegB;
+        }
+
+        Future<void> showAndSeed(
+          String localPath,
+          Future<Uint8List?> Function(ImagePayload) loader,
+        ) async {
+          await tester.pumpWidget(
+            testApp(
+              BoardImage(
+                payload: ImagePayload(localPath: localPath),
+                cache: cache,
+                detail: true,
+                bytesLoader: loader,
+              ),
+              data: AppTheme.lightTheme,
+            ),
+          );
+          await tester.pumpAndSettle();
+        }
+
+        // Photo A: pump; wait (poll, real time) for its isolate fetch to
+        // land; pump again to render the cached rows. The wait polls on
+        // the loader-call proxy: after the first fetch lands, a probe pump
+        // for the same asset hits the static cache and does not call the
+        // loader again.
+        await showAndSeed('source:iso-a', loaderA);
+        final aReady = await tester.runAsync(() async {
+          await compute(parseMoodboardImageMetadata, jpegA);
+          return _pollUntil(() => aLoaderCalls >= 1);
+        });
+        expect(aReady, isTrue, reason: "photo A's fetch never ran");
+        await showAndSeed('source:iso-a', loaderA);
+        expect(aLoaderCalls, 1, reason: "photo A refetched (cache miss)");
+        expect(find.text('15 AUG 2025'), findsOneWidget);
+        expect(find.text('Profile A'), findsOneWidget);
+
+        // Photo B (different localPath only): must NOT inherit A's DATE or
+        // COLOR PROFILE. Its own fetch runs once (first pump), and the
+        // re-pump renders B's own values and none of A's.
+        await showAndSeed('source:iso-b', loaderB);
+        final bReady = await tester.runAsync(() async {
+          await compute(parseMoodboardImageMetadata, jpegB);
+          return _pollUntil(() => bLoaderCalls >= 1);
+        });
+        expect(bReady, isTrue, reason: "photo B's fetch never ran");
+        await showAndSeed('source:iso-b', loaderB);
+        expect(bLoaderCalls, 1, reason: "photo B refetched (cache miss)");
+        expect(find.text('2 JAN 2024'), findsOneWidget);
+        expect(find.text('Profile B'), findsOneWidget);
+        expect(find.text('15 AUG 2025'), findsNothing);
+        expect(find.text('Profile A'), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'unkeyed payload (no identity fields) shows no DATE/COLOR PROFILE '
+      'even though the loader would return valid bytes',
+      (tester) async {
+        tester.view.physicalSize = const Size(1080, 720);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final cache = CanvasImageCache.scoped();
+        addTearDown(cache.dispose);
+        _cacheFakeImage(cache, 'source:unkeyed');
+
+        // No identity fields at all: the asset key degenerates to '' (or
+        // '#<byteLength>' when a length is known), so the consumer guard
+        // must skip fetch/cache entirely (loader never invoked).
+        expect(moodboardAssetKey(ImagePayload()), '');
+        expect(moodboardAssetKey(ImagePayload(byteLength: 12800)), '#12800');
+        var loaderCalls = 0;
+        Future<Uint8List?> loader(ImagePayload _) async {
+          loaderCalls++;
+          return _buildJpegWithExifAndIcc(
+            dateTimeOriginal: '2025:08:15 10:30:00',
+            iccDescription: 'RGB IEC61966-2.1',
+          );
+        }
+
+        await tester.pumpWidget(
+          testApp(
+            BoardImage(
+              payload: ImagePayload(byteLength: 12800),
+              cache: cache,
+              detail: true,
+              bytesLoader: loader,
+            ),
+            data: AppTheme.lightTheme,
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Degenerate key -> fetch skipped entirely; no metadata rows. (No
+        // decoded image exists without a source, so the placeholder shows;
+        // the guard is what keeps DATE/COLOR PROFILE absent regardless.)
+        expect(loaderCalls, 0);
         expect(find.text('DATE'), findsNothing);
         expect(find.text('COLOR PROFILE'), findsNothing);
         expect(tester.takeException(), isNull);

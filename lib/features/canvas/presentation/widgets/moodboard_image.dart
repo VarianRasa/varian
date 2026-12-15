@@ -127,7 +127,8 @@ class _BoardImageState extends State<BoardImage> {
     }
     if (old.cache != widget.cache ||
         old.payload != widget.payload ||
-        old.detail != widget.detail) {
+        old.detail != widget.detail ||
+        old.bytesLoader != widget.bytesLoader) {
       load();
     }
   }
@@ -174,6 +175,14 @@ class _BoardImageState extends State<BoardImage> {
       return;
     }
     final key = moodboardAssetKey(p);
+    if (key.isEmpty || key.startsWith('#')) {
+      // No stable asset identity (empty key, or the degenerate '#<len>'
+      // form when only byteLength is known): skip fetch/cache entirely so
+      // an unkeyed payload can never inherit another photo's metadata.
+      // Rows omit; SIZE may still show from `p.byteLength`.
+      _fileMeta = null;
+      return;
+    }
     final cached = _metadataCache.get(key);
     if (cached != null) {
       _fileMeta = cached;
