@@ -138,6 +138,33 @@ void main() {
     await tester.pumpAndSettle();
     expect(card(0), findsNothing);
   });
+  testWidgets('hover follows the open slots and gaps on every side', (
+    tester,
+  ) async {
+    const viewport = Size(800, 600);
+    for (final rect in const [
+      Rect.fromLTWH(20, 70, 80, 100),
+      Rect.fromLTWH(300, 70, 80, 100),
+      Rect.fromLTWH(10, 10, 380, 90),
+      Rect.fromLTWH(10, 195, 380, 90),
+    ]) {
+      final n = board(rect, count: 4);
+      hover.value = n;
+      await tester.pumpWidget(scene(n, reduced: true, zoom: 2));
+      await tester.pumpAndSettle();
+      final peek = tester.widget<MoodboardPeek>(find.byType(MoodboardPeek));
+      final centers = List.generate(4, (i) => tester.getCenter(card(i)));
+      for (final point in centers) {
+        expect(peek.containsPreview(point, viewport), isTrue);
+      }
+      for (final point in centers.skip(1)) {
+        final gap = Offset.lerp(centers.first, point, .5)!;
+        expect(peek.containsPreview(gap, viewport), isTrue);
+      }
+      expect(peek.containsPreview(Offset.zero, viewport), isFalse);
+    }
+  });
+
   testWidgets('switching covers moves the origin and ignores hidden items', (
     tester,
   ) async {

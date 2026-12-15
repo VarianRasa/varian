@@ -89,12 +89,27 @@ void main() {
     await tester.pumpAndSettle();
     final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
     await mouse.addPointer(location: Offset.zero);
-    await mouse.moveTo(
-      pointerSurface.topLeft +
-          container
-              .read(viewportProvider.notifier)
-              .toScreen(created.bounds.center),
-    );
+    final cover = container
+        .read(viewportProvider.notifier)
+        .toScreenRect(created.bounds)
+        .shift(pointerSurface.topLeft);
+    await mouse.moveTo(cover.center);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 70));
+    // Cross the gutter while the card is still sliding out. Pause in it
+    // longer than a full close animation, then continue onto the card.
+    await mouse.moveTo(cover.centerRight + const Offset(4, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('First idea'), findsOneWidget);
+    final cardCenter = tester.getCenter(find.text('First idea'));
+    expect(cardCenter.dx, greaterThan(cover.right));
+    await mouse.moveTo(cardCenter);
+    await tester.pumpAndSettle();
+    expect(find.text('First idea'), findsOneWidget);
+    await mouse.moveTo(cover.center);
+    await tester.pumpAndSettle();
+    expect(find.text('First idea'), findsOneWidget);
+    await mouse.moveTo(cardCenter);
     await tester.pumpAndSettle();
     expect(find.text('First idea'), findsOneWidget);
     await mouse.moveTo(pointerSurface.topLeft + const Offset(22, 22));

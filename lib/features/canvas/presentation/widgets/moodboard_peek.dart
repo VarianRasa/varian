@@ -16,6 +16,27 @@ class MoodboardPeek extends StatefulWidget {
   final CanvasImageCache cache;
   final Offset Function(Offset) toScreen;
 
+  Rect _cover(CanvasNode board) => Rect.fromPoints(
+    toScreen(board.bounds.topLeft),
+    toScreen(board.bounds.bottomRight),
+  );
+
+  // Use the destination slots even while cards are moving. A fast pointer
+  // can reach a card before its animation has finished.
+  bool containsPreview(Offset point, Size viewport) {
+    final id = hover.value?.id;
+    if (id == null) return false;
+    final board = boards.where((n) => n.id == id).firstOrNull;
+    final payload = board?.payload;
+    if (board == null || payload is! NestedBoardPayload) return false;
+    final anchor = _rotatedBox(_cover(board), board.rotation);
+    if (anchor.contains(point)) return false;
+    final count = _previewItems(payload).length;
+    if (count == 0) return false;
+    final layout = _Spread.fit(viewport, anchor, count);
+    return layout != null && layout.contains(point, anchor, count);
+  }
+
   @override
   State<MoodboardPeek> createState() => _MoodboardPeekState();
 }
@@ -95,16 +116,10 @@ class _MoodboardPeekState extends State<MoodboardPeek>
         !p.showGridPreview) {
       return const SizedBox.shrink();
     }
-    final items = p.subNodes
-        .where((item) => item.visible)
-        .take(6)
-        .toList(growable: false);
+    final items = _previewItems(p).toList(growable: false);
     if (items.isEmpty) return const SizedBox.shrink();
     final count = items.length;
-    final cover = Rect.fromPoints(
-      widget.toScreen(board.bounds.topLeft),
-      widget.toScreen(board.bounds.bottomRight),
-    );
+    final cover = widget._cover(board);
     final anchor = _rotatedBox(cover, board.rotation);
     return IgnorePointer(
       child: ExcludeFocus(
@@ -162,6 +177,9 @@ class _MoodboardPeekState extends State<MoodboardPeek>
   }
 }
 
+Iterable<CanvasNode> _previewItems(NestedBoardPayload p) =>
+    p.subNodes.where((item) => item.visible).take(6);
+
 Rect _rotatedBox(Rect rect, double radians) {
   if (radians == 0) return rect;
   final c = math.cos(radians).abs(), s = math.sin(radians).abs();
@@ -205,6 +223,19 @@ class _Spread {
       width,
       width * _aspect,
     );
+  }
+
+  bool contains(Offset point, Rect anchor, int count) {
+    if (!room.contains(point)) return false;
+    final local = point - room.topLeft;
+    // Extend across the gutter on both sides of the opening, including
+    // the small tilt at card corners and the spaces between rows.
+    if (anchor.inflate(_gap).contains(point)) return true;
+    for (var i = 0; i < count; i++) {
+      final slot = card(i);
+      if (slot.inflate(_gap).contains(local)) return true;
+    }
+    return false;
   }
 
   static _Spread? fit(Size viewport, Rect anchor, int count) {

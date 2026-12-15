@@ -11460,6 +11460,22 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                     },
                                               )
                                               .toList(growable: false);
+                                          final moodboardPeek =
+                                              activeTool == CanvasTool.select &&
+                                                  _dragStart == null &&
+                                                  previewBoards.isNotEmpty
+                                              ? MoodboardPeek(
+                                                  boards: previewBoards,
+                                                  hover: _previewBoard,
+                                                  cache: _imageCache,
+                                                  toScreen: ref
+                                                      .read(
+                                                        viewportProvider
+                                                            .notifier,
+                                                      )
+                                                      .toScreen,
+                                                )
+                                              : null;
                                           final atelierStyleOverrides =
                                               isAtelierMode
                                               ? <String, StackiStyle>{
@@ -11669,23 +11685,27 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                       .toWorld(
                                                         event.localPosition,
                                                       );
-                                                  _previewBoard.value =
-                                                      activeTool ==
-                                                              CanvasTool
-                                                                  .select &&
-                                                          _dragStart == null &&
-                                                          previewBoards.any(
-                                                            (n) => n.bounds
-                                                                .contains(
-                                                                  world,
-                                                                ),
+                                                  if (moodboardPeek
+                                                          ?.containsPreview(
+                                                            event.localPosition,
+                                                            canvasSize,
+                                                          ) !=
+                                                      true) {
+                                                    _previewBoard.value =
+                                                        moodboardPeek != null &&
+                                                            previewBoards.any(
+                                                              (n) => n.bounds
+                                                                  .contains(
+                                                                    world,
+                                                                  ),
+                                                            )
+                                                        ? CanvasHitTester.hitTest(
+                                                            displayNodes,
+                                                            world,
+                                                            zoom: viewport.zoom,
                                                           )
-                                                      ? CanvasHitTester.hitTest(
-                                                          displayNodes,
-                                                          world,
-                                                          zoom: viewport.zoom,
-                                                        )
-                                                      : null;
+                                                        : null;
+                                                  }
                                                   final nextHoverCursor =
                                                       _computeHoverHandleCursor(
                                                         world,
@@ -12188,22 +12208,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                       _collaborationReadOnly,
                                                 ),
                                               ),
-                                              if (activeTool ==
-                                                      CanvasTool.select &&
-                                                  _dragStart == null &&
-                                                  previewBoards.isNotEmpty)
+                                              if (moodboardPeek != null)
                                                 Positioned.fill(
-                                                  child: MoodboardPeek(
-                                                    boards: previewBoards,
-                                                    hover: _previewBoard,
-                                                    cache: _imageCache,
-                                                    toScreen: ref
-                                                        .read(
-                                                          viewportProvider
-                                                              .notifier,
-                                                        )
-                                                        .toScreen,
-                                                  ),
+                                                  child: moodboardPeek,
                                                 ),
                                               // Atelier selection tag
                                               // (merge plan, batch 6):
