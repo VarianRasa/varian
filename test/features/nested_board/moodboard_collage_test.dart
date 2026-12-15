@@ -163,6 +163,48 @@ void main() {
       expect(layout.rects, isEmpty);
       expect(layout.paintOrder, isEmpty);
     });
+
+    test('non-finite / non-positive bounds are dropped, never thrown', () {
+      final infinite = photo('inf', 0, 0, double.infinity, 100);
+      final zero = photo('zero', 0, 0, 0, 100);
+      final negative = document('neg', 0, 0, -50, 100);
+      final nan = photo('nan', 0, 0, double.nan, 100);
+      final good = photo('good', 0, 0, 400, 300);
+      for (final narrow in [true, false]) {
+        final layout = computeCollageLayout(
+          items: [infinite, zero, negative, nan, good],
+          viewport: const Size(1080, 720),
+          narrow: narrow,
+        );
+        expect(layout.rects.keys, ['good'], reason: 'narrow=$narrow');
+        final rect = layout.rects['good']!;
+        expect(
+          rect.left.isFinite &&
+              rect.top.isFinite &&
+              rect.width.isFinite &&
+              rect.height.isFinite,
+          isTrue,
+        );
+        expect(layout.paintOrder, ['good']);
+      }
+    });
+
+    test('all-invalid items -> empty layout, no throw', () {
+      final items = [
+        photo('inf', 0, 0, double.infinity, 100),
+        photo('zero', 0, 0, 0, 0),
+        document('neg', 5, 5, -10, -10),
+      ];
+      for (final narrow in [true, false]) {
+        final layout = computeCollageLayout(
+          items: items,
+          viewport: const Size(1080, 720),
+          narrow: narrow,
+        );
+        expect(layout.rects, isEmpty, reason: 'narrow=$narrow');
+        expect(layout.paintOrder, isEmpty, reason: 'narrow=$narrow');
+      }
+    });
   });
 
   Future<void> pumpCollage(

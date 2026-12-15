@@ -39,19 +39,31 @@ List<String> _paintOrder(List<CanvasNode> items) {
 /// aspect is preserved. Rotation is honored by the painted widget
 /// (`Transform.rotate`), not the layout rect. `paintOrder` = items sorted
 /// by (zIndex asc, source index asc).
+/// Whether [item] has finite, positive source bounds. Collaborator JSON
+/// can carry `1e999` (-> Infinity), NaN, or zero/negative sizes; such
+/// items are dropped from the layout instead of poisoning rects.
+bool _hasUsableBounds(CanvasNode item) =>
+    item.width.isFinite &&
+    item.height.isFinite &&
+    item.width > 0 &&
+    item.height > 0 &&
+    item.x.isFinite &&
+    item.y.isFinite;
+
 CollageLayout computeCollageLayout({
   required List<CanvasNode> items,
   required Size viewport,
   required bool narrow,
 }) {
-  final paintOrder = _paintOrder(items);
-  if (items.isEmpty) return CollageLayout(const {}, paintOrder);
+  final valid = [for (final item in items) if (_hasUsableBounds(item)) item];
+  final paintOrder = _paintOrder(valid);
+  if (valid.isEmpty) return CollageLayout(const {}, paintOrder);
   if (narrow) {
     final width = math.max(0.0, viewport.width - 32);
     final maxHeight = viewport.height * 0.6;
     final rects = <String, Rect>{};
     var y = 0.0;
-    for (final item in items) {
+    for (final item in valid) {
       final ratio = item.width > 0 ? item.height / item.width : 1.0;
       final height = (width * ratio)
           .clamp(96.0, math.max(96.0, maxHeight))
@@ -64,11 +76,11 @@ CollageLayout computeCollageLayout({
 
   final split = viewport.width * 0.6;
   final photos = [
-    for (var i = 0; i < items.length; i++)
-      if (items[i].payload is ImagePayload) items[i],
+    for (final item in valid)
+      if (item.payload is ImagePayload) item,
   ];
   final paper = [
-    for (final item in items)
+    for (final item in valid)
       if (item.payload is! ImagePayload) item,
   ];
   final rects = <String, Rect>{};
@@ -79,21 +91,40 @@ CollageLayout computeCollageLayout({
       union = union.expandToInclude(item.bounds);
     }
     final padded = union.inflate(24);
+    if (!(padded.width > 0 &&
+        padded.height > 0 &&
+        padded.width.isFinite &&
+        padded.height.isFinite)) {
+      return;
+    }
     final scaleX = region.width / padded.width;
     final scaleY = region.height / padded.height;
     final scale = math.min(scaleX, scaleY);
+    if (!(scale.isFinite && scale > 0)) return;
     final scaledW = padded.width * scale;
     final scaledH = padded.height * scale;
     final originX = region.left + (region.width - scaledW) / 2;
     final originY = region.top + (region.height - scaledH) / 2;
+    if (!(originX.isFinite &&
+        originY.isFinite &&
+        scaledW.isFinite &&
+        scaledH.isFinite)) {
+      return;
+    }
     for (final item in group) {
       final b = item.bounds;
-      rects[item.id] = Rect.fromLTWH(
+      final rect = Rect.fromLTWH(
         originX + (b.left - padded.left) * scale,
         originY + (b.top - padded.top) * scale,
         b.width * scale,
         b.height * scale,
       );
+      if (rect.left.isFinite &&
+          rect.top.isFinite &&
+          rect.width.isFinite &&
+          rect.height.isFinite) {
+        rects[item.id] = rect;
+      }
     }
   }
 
@@ -163,8 +194,8 @@ class MoodboardCollage extends StatefulWidget {
   onItemTapWithContext;
 
   /// Per-item focus nodes owned by the shell (a11y focus return). When
-  /// null each collage piece owns its node via an explicit [Focus] widget
-  /// so Tab can visit every item (one traversal stop per item).
+  /// null each collage piece owns its `InkWell.focusNode` locally so Tab
+  /// can visit every item (one traversal stop per item).
   final FocusNode Function(CanvasNode)? focusNodes;
 
   @override
