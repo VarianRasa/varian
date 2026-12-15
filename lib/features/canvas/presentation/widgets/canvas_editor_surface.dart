@@ -26432,6 +26432,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           y: pos.dy - (tool == CanvasTool.moodboard ? 116 : 80),
           width: tool == CanvasTool.moodboard ? 180 : 250,
           height: tool == CanvasTool.moodboard ? 232 : 160,
+          createdAtMillis: DateTime.now().millisecondsSinceEpoch,
           payload: NestedBoardPayload(
             isMoodboard: tool == CanvasTool.moodboard,
             boardName: tool == CanvasTool.moodboard
@@ -29739,6 +29740,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           y: minY,
           width: width.clamp(180.0, 1200.0),
           height: height.clamp(120.0, 960.0),
+          createdAtMillis: DateTime.now().millisecondsSinceEpoch,
           payload: NestedBoardPayload(
             isMoodboard: tool == CanvasTool.moodboard,
             boardName: tool == CanvasTool.moodboard

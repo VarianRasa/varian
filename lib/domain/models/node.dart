@@ -25,6 +25,7 @@ class CanvasNode {
   final CanvasNodeConstraints? constraints;
   final List<PrototypeInteraction> prototypeInteractions;
   final String? prototypeStateId;
+  final int? createdAtMillis;
   final NodePayload payload;
 
   const CanvasNode({
@@ -49,6 +50,7 @@ class CanvasNode {
     this.constraints,
     this.prototypeInteractions = const [],
     this.prototypeStateId,
+    this.createdAtMillis,
     required this.payload,
   });
 
@@ -81,6 +83,7 @@ class CanvasNode {
     Object? constraints = _sentinel,
     List<PrototypeInteraction>? prototypeInteractions,
     Object? prototypeStateId = _sentinel,
+    int? createdAtMillis,
     NodePayload? payload,
   }) {
     return CanvasNode(
@@ -116,6 +119,7 @@ class CanvasNode {
       prototypeStateId: prototypeStateId == _sentinel
           ? this.prototypeStateId
           : prototypeStateId as String?,
+      createdAtMillis: createdAtMillis ?? this.createdAtMillis,
       payload: payload ?? this.payload,
     );
   }
@@ -153,6 +157,7 @@ class CanvasNode {
         .map((interaction) => interaction.toJson())
         .toList(),
     'prototypeStateId': prototypeStateId,
+    if (createdAtMillis != null) 'createdAtMillis': createdAtMillis,
     'payload': payloadJson,
   };
 
@@ -200,6 +205,7 @@ class CanvasNode {
               .toList() ??
           const [],
       prototypeStateId: json['prototypeStateId'] as String?,
+      createdAtMillis: (json['createdAtMillis'] as num?)?.toInt(),
       payload: NodePayload.fromJson(
         type,
         json['payload'] as Map<String, dynamic>? ?? {},
