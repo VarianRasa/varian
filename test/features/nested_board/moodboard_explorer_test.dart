@@ -101,21 +101,21 @@ void main() {
     // longer than a full close animation, then continue onto the card.
     await mouse.moveTo(cover.centerRight + const Offset(4, 0));
     await tester.pumpAndSettle();
-    expect(find.text('First idea'), findsOneWidget);
-    final cardCenter = tester.getCenter(find.text('First idea'));
+    expect(find.byKey(const ValueKey('example')), findsOneWidget);
+    final cardCenter = tester.getCenter(find.byKey(const ValueKey('example')));
     expect(cardCenter.dx, greaterThan(cover.right));
     await mouse.moveTo(cardCenter);
     await tester.pumpAndSettle();
-    expect(find.text('First idea'), findsOneWidget);
+    expect(find.byKey(const ValueKey('example')), findsOneWidget);
     await mouse.moveTo(cover.center);
     await tester.pumpAndSettle();
-    expect(find.text('First idea'), findsOneWidget);
+    expect(find.byKey(const ValueKey('example')), findsOneWidget);
     await mouse.moveTo(cardCenter);
     await tester.pumpAndSettle();
-    expect(find.text('First idea'), findsOneWidget);
+    expect(find.byKey(const ValueKey('example')), findsOneWidget);
     await mouse.moveTo(pointerSurface.topLeft + const Offset(22, 22));
     await tester.pumpAndSettle();
-    expect(find.text('First idea'), findsNothing);
+    expect(find.byKey(const ValueKey('example')), findsNothing);
     container.read(documentNodesProvider.notifier).updateNode(created);
     await tester.pumpAndSettle();
     await mouse.moveTo(cover.center);
@@ -136,8 +136,18 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Notes').last, kind: PointerDeviceKind.mouse);
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextFormField), 'Inside the folder');
-    await tester.tap(find.text('Save'));
+    expect(find.byType(NestedBoardEditorHost), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+    await tester.enterText(
+      find
+          .descendant(
+            of: find.byType(NestedBoardEditorHost),
+            matching: find.byType(TextField),
+          )
+          .last,
+      'Inside the folder',
+    );
+    await tester.tap(find.text('Done'));
     await tester.pumpAndSettle();
     final updated =
         container.read(documentNodesProvider).single.payload
@@ -151,12 +161,43 @@ void main() {
     await tester.longPressAt(cover.center);
     await tester.pump(const Duration(milliseconds: 400));
     await tester.pumpAndSettle();
-    expect(find.text('Inside the folder'), findsOneWidget);
+    expect(find.byKey(ValueKey(updated.subNodes.single.id)), findsOneWidget);
     expect(find.byType(MoodboardTray), findsNothing);
-    await tester.tap(find.text('Inside the folder'));
+    await tester.tap(find.byKey(ValueKey(updated.subNodes.single.id)));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextFormField), 'Updated');
-    await tester.tap(find.text('Save'));
+    final nested = find.descendant(
+      of: find.byType(NestedBoardEditorHost),
+      matching: find.byType(CanvasEditorSurface),
+    );
+    final scope = ProviderScope.containerOf(tester.element(nested));
+    expect(scope.read(selectionProvider), {updated.subNodes.single.id});
+    final rect = tester.getRect(
+      find.descendant(
+        of: nested,
+        matching: find.byKey(const ValueKey('canvas-pointer-surface')),
+      ),
+    );
+    final point =
+        rect.topLeft +
+        scope
+            .read(viewportProvider.notifier)
+            .toScreen(updated.subNodes.single.bounds.center);
+    await tester.tapAt(point);
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.tapAt(point);
+    await tester.pumpAndSettle();
+    expect(find.byType(NestedBoardEditorHost), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+    await tester.enterText(
+      find
+          .descendant(
+            of: find.byType(NestedBoardEditorHost),
+            matching: find.byType(TextField),
+          )
+          .last,
+      'Updated',
+    );
+    await tester.tap(find.text('Done'));
     await tester.pumpAndSettle();
     final edited =
         container.read(documentNodesProvider).single.payload
@@ -200,6 +241,9 @@ void main() {
     await tester.tap(find.text('Copy from canvas'));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(ListTile).last);
+    await tester.pumpAndSettle();
+    expect(find.byType(NestedBoardEditorHost), findsOneWidget);
+    await tester.tap(find.text('Done'));
     await tester.pumpAndSettle();
     final nodes = container.read(documentNodesProvider);
     expect(nodes, hasLength(2));
@@ -314,7 +358,8 @@ void main() {
       }
       await tester.tap(find.byType(BackButton));
       await tester.pumpAndSettle();
-      expect(find.text('Things I need'), findsOneWidget);
+      expect(find.byKey(const ValueKey('moodboard-card-list')), findsOneWidget);
+      expect(find.bySemanticsLabel('Things I need'), findsWidgets);
       if (editable) {
         await tester.tap(find.byTooltip('Settings'));
         await tester.pumpAndSettle();

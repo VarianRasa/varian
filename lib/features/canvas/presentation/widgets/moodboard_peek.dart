@@ -212,6 +212,7 @@ class _MoodboardPeekState extends State<MoodboardPeek>
                         end: layout.card(i),
                         direction: layout.direction,
                         shadow: p.hasShadow,
+                        sticky: items[i].payload is StickyNotePayload,
                         child: widget.onItem == null
                             ? IgnorePointer(
                                 child: MoodboardThumbnail(
@@ -579,6 +580,7 @@ class _FlyingCard extends StatelessWidget {
     required this.end,
     required this.direction,
     required this.shadow,
+    required this.sticky,
     required this.child,
   });
   final Animation<double> motion;
@@ -587,6 +589,7 @@ class _FlyingCard extends StatelessWidget {
   final Rect end;
   final AxisDirection direction;
   final bool shadow;
+  final bool sticky;
   final Widget child;
 
   @override
@@ -612,19 +615,24 @@ class _FlyingCard extends StatelessWidget {
             ),
           );
         },
-        child: Material(
-          color: context.appTokens.panelElevated,
-          elevation: shadow ? 4 : 0,
-          shadowColor: Colors.black38,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppRadius.panel),
-            side: BorderSide(
-              color: context.appTokens.panelBorder.withValues(alpha: .55),
-            ),
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: RepaintBoundary(child: child),
-        ),
+        child: sticky
+            ? Material(
+                type: MaterialType.transparency,
+                child: RepaintBoundary(child: child),
+              )
+            : Material(
+                color: context.appTokens.panelElevated,
+                elevation: shadow ? 4 : 0,
+                shadowColor: Colors.black38,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(AppRadius.panel),
+                  side: BorderSide(
+                    color: context.appTokens.panelBorder.withValues(alpha: .55),
+                  ),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: RepaintBoundary(child: child),
+              ),
       ),
     );
   }

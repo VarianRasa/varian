@@ -279,7 +279,7 @@ void main() {
     expect(find.byKey(const ValueKey('moodboard-tray-scroller')), findsWidgets);
   });
 
-  testWidgets('photo detail, Esc tiers back, selection restored', (
+  testWidgets('photo opens the canvas, Esc tiers back, selection restored', (
     tester,
   ) async {
     final cover = seedBoard();
@@ -309,7 +309,21 @@ void main() {
           .first,
     );
     await tester.pumpAndSettle();
-    expect(find.text('RESOLUTION'), findsOneWidget);
+    expect(find.byType(NestedBoardEditorHost), findsOneWidget);
+    final host = tester.widget<NestedBoardEditorHost>(
+      find.byType(NestedBoardEditorHost),
+    );
+    expect(host.focusItemId, 'photo-1');
+    final scope = ProviderScope.containerOf(
+      tester.element(
+        find.descendant(
+          of: find.byType(NestedBoardEditorHost),
+          matching: find.byType(CanvasEditorSurface),
+        ),
+      ),
+    );
+    expect(scope.read(selectionProvider), {'photo-1'});
+    expect(scope.read(documentNodesProvider), hasLength(7));
     // Esc -> back at tray.
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
@@ -336,7 +350,7 @@ void main() {
           .first,
     );
     await tester.pumpAndSettle();
-    expect(find.text('RESOLUTION'), findsOneWidget);
+    expect(find.byType(NestedBoardEditorHost), findsOneWidget);
     // Collaborator removes photo-1 from the board.
     final stored = fx.container
         .read(documentNodesProvider)
@@ -473,7 +487,7 @@ void main() {
       find.byWidgetPredicate((w) => w is MoodboardThumbnail),
       findsNWidgets(2),
     );
-    expect(find.text('A note'), findsWidgets);
+    expect(find.bySemanticsLabel('A note'), findsWidgets);
     expect(tester.takeException(), isNull);
   });
 
@@ -501,6 +515,28 @@ void main() {
       expect(find.text('More tools'), findsOneWidget);
       await tester.tap(find.text('Drawing').last);
       await tester.pumpAndSettle();
+      final host = find.byType(NestedBoardEditorHost);
+      expect(host, findsOneWidget);
+      final nested = find.descendant(
+        of: host,
+        matching: find.byType(CanvasEditorSurface),
+      );
+      final scope = ProviderScope.containerOf(tester.element(nested));
+      final sketch = scope.read(documentNodesProvider).single;
+      expect(scope.read(selectionProvider), {sketch.id});
+      final canvas = tester.getRect(
+        find.descendant(
+          of: host,
+          matching: find.byKey(const ValueKey('canvas-pointer-surface')),
+        ),
+      );
+      final point =
+          canvas.topLeft +
+          scope.read(viewportProvider.notifier).toScreen(sketch.bounds.center);
+      await tester.tapAt(point);
+      await tester.pump(const Duration(milliseconds: 60));
+      await tester.tapAt(point);
+      await tester.pumpAndSettle();
       expect(
         find.byKey(const ValueKey('sketch-card-editor-header')),
         findsOneWidget,
@@ -514,6 +550,8 @@ void main() {
       await tester.drag(pad.last, const Offset(76, 32));
       await tester.pump();
       await tester.tap(find.text('Apply').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Done').last);
       await tester.pumpAndSettle();
       final payload =
           fx.container.read(documentNodesProvider).single.payload
@@ -543,6 +581,108 @@ void main() {
     expect(find.text('More tools'), findsNothing);
     expect(find.byType(MoodboardTray), findsNothing);
   });
+
+  testWidgets(
+    'tray and collage focus the selected sticky on its original canvas',
+    (tester) async {
+      final sticky = CanvasNode(
+        id: 'yellow',
+        type: NodeType.stickyNote,
+        x: 450,
+        y: 250,
+        width: 144,
+        height: 155,
+        payload: StickyNotePayload(text: 'Ideas for the room'),
+      );
+      final cover = seedBoard().copyWith(
+        payload: NestedBoardPayload(
+          isMoodboard: true,
+          subNodes: [
+            sticky,
+            (seedBoard().payload as NestedBoardPayload).subNodes.first,
+          ],
+        ),
+      );
+      final fx = await pumpCanvas(tester, seed: cover);
+      await tapCoverBody(tester, fx, cover);
+      for (final view in [MoodboardTray, MoodboardCollage]) {
+        if (view == MoodboardCollage) {
+          await tester.tap(find.text('Browse all'));
+          await tester.pumpAndSettle();
+        }
+        final preview = find.descendant(
+          of: find.byType(view),
+          matching: find.byWidgetPredicate(
+            (w) => w is MoodboardThumbnail && w.node.id == 'yellow',
+          ),
+        );
+        expect(
+          find.descendant(of: preview, matching: find.byType(CustomPaint)),
+          paints
+            ..rect(hasMaskFilter: true)
+            ..rect(
+              color: (sticky.payload as StickyNotePayload).backgroundColor,
+              rect: Offset.zero & sticky.bounds.size,
+            )
+            ..paragraph(),
+        );
+        await tester.tap(preview);
+        await tester.pumpAndSettle();
+        final nested = find.descendant(
+          of: find.byType(NestedBoardEditorHost),
+          matching: find.byType(CanvasEditorSurface),
+        );
+        final scope = ProviderScope.containerOf(tester.element(nested));
+        expect(scope.read(selectionProvider), {'yellow'});
+        expect(scope.read(documentNodesProvider).first.bounds, sticky.bounds);
+        expect(
+          find.descendant(
+            of: nested,
+            matching: find.byKey(const ValueKey('canvas-right-style-panel')),
+          ),
+          findsOneWidget,
+        );
+        expect(find.byType(AlertDialog), findsNothing);
+        await tester.tap(find.text('Done'));
+        await tester.pumpAndSettle();
+        expect(find.byType(view), findsOneWidget);
+      }
+    },
+  );
+
+  testWidgets(
+    'catalog creates and selects a map in the board without opening a viewer',
+    (tester) async {
+      final cover = seedBoard().copyWith(
+        payload: NestedBoardPayload(isMoodboard: true),
+      );
+      final fx = await pumpCanvas(tester, seed: cover);
+      await tapCoverBody(tester, fx, cover);
+      await tester.tap(find.text('Add content'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Map').last);
+      await tester.pumpAndSettle();
+      final nested = find.descendant(
+        of: find.byType(NestedBoardEditorHost),
+        matching: find.byType(CanvasEditorSurface),
+      );
+      final scope = ProviderScope.containerOf(tester.element(nested));
+      final map = scope.read(documentNodesProvider).single;
+      expect(map.type, NodeType.mapCard);
+      expect(scope.read(selectionProvider), {map.id});
+      expect(find.text('Map Location'), findsNothing);
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+      expect(
+        (fx.container.read(documentNodesProvider).single.payload
+                as NestedBoardPayload)
+            .subNodes
+            .single
+            .id,
+        map.id,
+      );
+    },
+  );
 
   testWidgets('empty board tray: Add content present when editable', (
     tester,
@@ -695,7 +835,12 @@ void main() {
       // Open the document item; its checklist must be disabled.
       await tester.tap(
         find
-            .ancestor(of: find.text('Brief'), matching: find.byType(InkWell))
+            .ancestor(
+              of: find.byWidgetPredicate(
+                (w) => w is MoodboardThumbnail && w.node.id == 'doc-1',
+              ),
+              matching: find.byType(InkWell),
+            )
             .first,
       );
       await tester.pumpAndSettle();
@@ -730,8 +875,8 @@ void main() {
       await tester.tap(find.text('Browse all'));
       await tester.pumpAndSettle();
       expect(find.byType(MoodboardCollage), findsOneWidget);
-      // Tap the first photo piece in the collage.
-      await tester.tap(
+      // Long press the first photo for its detail actions.
+      await tester.longPress(
         find
             .descendant(
               of: find.byType(MoodboardCollage),
@@ -768,7 +913,7 @@ void main() {
     await tester.tap(find.text('Browse all'));
     await tester.pumpAndSettle();
     expect(find.byType(MoodboardCollage), findsOneWidget);
-    await tester.tap(
+    await tester.longPress(
       find
           .descendant(
             of: find.byType(MoodboardCollage),
@@ -804,7 +949,7 @@ void main() {
   });
 
   testWidgets(
-    'tray tap on nested-board item opens the child stack; Esc returns',
+    'tray long press on nested-board item opens the child stack; Esc returns',
     (tester) async {
       final child = CanvasNode(
         id: 'child-cover',
@@ -832,11 +977,13 @@ void main() {
       final fx = await pumpCanvas(tester, seed: cover);
       await tapCoverBody(tester, fx, cover);
       expect(find.byType(MoodboardTray), findsOneWidget);
-      // Tap the nested board's tray thumb (labelled with the board name).
-      await tester.tap(
+      // Long press keeps access to the child collection.
+      await tester.longPress(
         find
             .ancestor(
-              of: find.text('Child Board'),
+              of: find.byWidgetPredicate(
+                (w) => w is MoodboardThumbnail && w.node.id == 'child-cover',
+              ),
               matching: find.byType(InkWell),
             )
             .first,

@@ -177,6 +177,7 @@ class MoodboardCollage extends StatefulWidget {
     required this.onItemTap,
     this.heroTagFor,
     this.onItemTapWithContext,
+    this.onItemLongPress,
     this.focusNodes,
   });
 
@@ -195,6 +196,7 @@ class MoodboardCollage extends StatefulWidget {
   /// Falls back to [onItemTap] when null.
   final void Function(BuildContext context, CanvasNode item)?
   onItemTapWithContext;
+  final void Function(BuildContext, CanvasNode)? onItemLongPress;
 
   /// Per-item focus nodes owned by the shell (a11y focus return). When
   /// null each collage piece owns its `InkWell.focusNode` locally so Tab
@@ -269,6 +271,12 @@ class _MoodboardCollageState extends State<MoodboardCollage> {
                             heroTag: byId[id]!.payload is ImagePayload
                                 ? widget.heroTagFor?.call(byId[id]!)
                                 : null,
+                            onLongPress: widget.onItemLongPress == null
+                                ? null
+                                : (context) => widget.onItemLongPress!(
+                                    context,
+                                    byId[id]!,
+                                  ),
                             onTap: (context) {
                               final handler = widget.onItemTapWithContext;
                               if (handler != null) {
@@ -319,6 +327,7 @@ class _CollageItem extends StatelessWidget {
     required this.node,
     required this.cache,
     required this.onTap,
+    this.onLongPress,
     this.heroTag,
     this.focusNode,
   });
@@ -329,6 +338,7 @@ class _CollageItem extends StatelessWidget {
   /// Receives this piece's [BuildContext] so the shell can measure the
   /// tapped piece's global rect for the flight gate.
   final ValueChanged<BuildContext> onTap;
+  final ValueChanged<BuildContext>? onLongPress;
 
   /// Hero tag when a flight is possible (photo pieces). Null → no endpoint.
   final String? heroTag;
@@ -353,7 +363,13 @@ class _CollageItem extends StatelessWidget {
           child: InkWell(
             focusNode: focusNode,
             onTap: () => onTap(itemContext),
-            child: Transform.rotate(angle: node.rotation, child: thumb),
+            onLongPress: onLongPress == null
+                ? null
+                : () => onLongPress!(itemContext),
+            // NodePainter already applies the rotation for canvas objects.
+            child: node.payload is ImagePayload
+                ? Transform.rotate(angle: node.rotation, child: thumb)
+                : thumb,
           ),
         ),
       ),

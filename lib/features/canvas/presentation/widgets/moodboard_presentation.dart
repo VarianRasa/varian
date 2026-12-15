@@ -62,6 +62,7 @@ Future<bool?> showMoodboardPresentation(
   required bool Function(CanvasNode) canEdit,
   required MoodboardUpdate update,
   required void Function(CanvasNode) onEditBoard,
+  MoodboardOpenItem? onOpenItem,
 }) {
   final duration = AppMotion.durationFor(context, AppMotion.snappy);
   // Per-instance Hero scope: board id + a per-push counter (spec §5.8), so
@@ -72,6 +73,7 @@ Future<bool?> showMoodboardPresentation(
   final reduceMotion = MediaQuery.disableAnimationsOf(context);
   return Navigator.of(context).push<bool>(
     PageRouteBuilder<bool>(
+      opaque: false,
       transitionDuration: duration,
       reverseTransitionDuration: AppMotion.durationFor(
         context,
@@ -112,6 +114,7 @@ Future<bool?> showMoodboardPresentation(
               cache: cache,
               update: canEdit(root) ? update : null,
               onEditBoard: onEditBoard,
+              onOpenItem: onOpenItem,
               heroScope: heroScope,
               reduceMotion: reduceMotion,
             );
@@ -135,6 +138,7 @@ class MoodboardPresentation extends StatefulWidget {
     required this.cache,
     required this.update,
     required this.onEditBoard,
+    this.onOpenItem,
     required this.heroScope,
     this.reduceMotion = false,
   });
@@ -142,6 +146,7 @@ class MoodboardPresentation extends StatefulWidget {
   final CanvasImageCache cache;
   final MoodboardUpdate? update;
   final void Function(CanvasNode) onEditBoard;
+  final MoodboardOpenItem? onOpenItem;
 
   /// Per-instance Hero tag scope (see [showMoodboardPresentation]).
   final String heroScope;
@@ -246,6 +251,7 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
   }
 
   void _pushDetailRoute() {
+    final container = ProviderScope.containerOf(context);
     final route = PageRouteBuilder<void>(
       transitionDuration: _detailDuration(AppMotion.snappy),
       reverseTransitionDuration: _detailDuration(AppMotion.hover),
@@ -259,7 +265,10 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
           ),
         );
       },
-      pageBuilder: (context, _, _) => _buildDetailPage(),
+      pageBuilder: (context, _, _) => UncontrolledProviderScope(
+        container: container,
+        child: _buildDetailPage(),
+      ),
     );
     Navigator.of(context).push(route).then((_) {
       if (!mounted) return;
@@ -312,9 +321,7 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
     ],
   );
 
-  /// Tap routing from the collage (spec §5.5 table). Everything except a
-  /// nested board opens as the hosted `_detail` page (a pushed route);
-  /// a nested board pushes a recursive presentation rooted at that child.
+  /// Long press and view-only taps keep access to item details and child boards.
   void _openItem(BuildContext sourceContext, CanvasNode node) {
     _invokerItemId = node.id;
     if (node.payload is NestedBoardPayload) {
@@ -354,6 +361,15 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
         final board = root.payload as NestedBoardPayload;
         final items = moodboardVisibleItems(board);
         final editable = widget.update != null && !root.locked;
+        final open = editable ? widget.onOpenItem : null;
+        void tapItem(BuildContext source, CanvasNode item) {
+          if (open != null) {
+            open(root, item);
+          } else {
+            _openItem(source, item);
+          }
+        }
+
         final canPop = _level == _Level.tray && !_detailPushed;
         return PopScope<bool>(
           canPop: canPop,
@@ -383,10 +399,8 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
                             cache: widget.cache,
                             scrollController: _trayScroll,
                             onItemTap: (_) {},
-                            // Same tap routing as the collage (spec §5.5):
-                            // nested boards recurse into a child stack,
-                            // everything else opens its detail page.
-                            onItemTapWithContext: _openItem,
+                            onItemTapWithContext: tapItem,
+                            onItemLongPress: open == null ? null : _openItem,
                             heroTagFor: _flyingTagFor,
                             focusNodes: _focusNodeFor,
                             onBrowseAll: () =>
@@ -449,7 +463,10 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
                                     items: items,
                                     cache: widget.cache,
                                     onItemTap: (_) {},
-                                    onItemTapWithContext: _openItem,
+                                    onItemTapWithContext: tapItem,
+                                    onItemLongPress: open == null
+                                        ? null
+                                        : _openItem,
                                     heroTagFor: _flyingTagFor,
                                     focusNodes: _focusNodeFor,
                                   ),
@@ -506,7 +523,7 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
             autofocus: true,
             child: FocusScope(
               child: Scaffold(
-                backgroundColor: Colors.transparent,
+                backgroundColor: context.appTokens.canvas,
                 appBar: AppBar(
                   backgroundColor: Colors.transparent,
                   scrolledUnderElevation: 0,

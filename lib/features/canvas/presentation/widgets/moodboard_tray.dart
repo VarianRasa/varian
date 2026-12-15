@@ -29,6 +29,7 @@ class MoodboardTray extends StatefulWidget {
     required this.canAddContent,
     this.heroTagFor,
     this.onItemTapWithContext,
+    this.onItemLongPress,
     this.focusNodes,
     this.reduceMotion = false,
   });
@@ -53,6 +54,7 @@ class MoodboardTray extends StatefulWidget {
   /// Falls back to [onItemTap] when null.
   final void Function(BuildContext context, CanvasNode item)?
   onItemTapWithContext;
+  final void Function(BuildContext, CanvasNode)? onItemLongPress;
 
   /// Per-item focus nodes owned by the shell (a11y focus return). Passed
   /// to each item's `InkWell.focusNode` so Tab has exactly one stop per
@@ -242,6 +244,9 @@ class _MoodboardTrayState extends State<MoodboardTray>
                     type: MaterialType.transparency,
                     child: InkWell(
                       focusNode: _nodeFor(item),
+                      onLongPress: widget.onItemLongPress == null
+                          ? null
+                          : () => widget.onItemLongPress!(itemContext, item),
                       onTap: () {
                         final handler = widget.onItemTapWithContext;
                         if (handler != null) {

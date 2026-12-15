@@ -25,6 +25,8 @@ import 'moodboard_fan.dart';
 part 'moodboard_image.dart';
 part 'moodboard_peek.dart';
 
+typedef MoodboardOpenItem = void Function(CanvasNode board, CanvasNode item);
+
 typedef MoodboardUpdate = bool Function(CanvasNode, NodePayload);
 
 String _label(BuildContext context, String en, String id) =>
@@ -115,6 +117,7 @@ Future<bool?> showMoodboard(
   required CanvasImageCache cache,
   required bool Function(CanvasNode) canEdit,
   required MoodboardUpdate update,
+  MoodboardOpenItem? onOpenItem,
 }) {
   final duration = AppMotion.durationFor(context, AppMotion.snappy);
   return Navigator.of(context).push<bool>(
@@ -156,6 +159,7 @@ Future<bool?> showMoodboard(
             }
             return MoodboardExplorer(
               root: root,
+              onOpenItem: canEdit(root) ? onOpenItem : null,
               cache: cache,
               update: canEdit(root) ? update : null,
             );
@@ -172,8 +176,10 @@ class MoodboardExplorer extends StatefulWidget {
     required this.root,
     required this.cache,
     this.update,
+    this.onOpenItem,
   });
   final CanvasNode root;
+  final MoodboardOpenItem? onOpenItem;
   final CanvasImageCache cache;
   final MoodboardUpdate? update;
   @override
@@ -425,9 +431,11 @@ class _MoodboardExplorerState extends State<MoodboardExplorer> {
         final n = items[i];
         return Material(
           key: ValueKey('moodboard-card-${n.id}'),
-          elevation: board.hasShadow ? 3 : 0,
+          elevation: board.hasShadow && n.payload is! StickyNotePayload ? 3 : 0,
           shadowColor: Colors.black38,
-          color: context.appTokens.panelElevated,
+          color: n.payload is StickyNotePayload
+              ? Colors.transparent
+              : context.appTokens.panelElevated,
           clipBehavior: Clip.antiAlias,
           borderRadius: BorderRadius.circular(AppRadius.panel),
           child: Stack(
@@ -437,7 +445,17 @@ class _MoodboardExplorerState extends State<MoodboardExplorer> {
               Material(
                 type: MaterialType.transparency,
                 child: InkWell(
-                  onTap: () => setState(() => selected = n.id),
+                  onTap: () {
+                    final open = widget.onOpenItem;
+                    if (open != null) {
+                      open(widget.root, n);
+                    } else {
+                      setState(() => selected = n.id);
+                    }
+                  },
+                  onLongPress: widget.onOpenItem == null
+                      ? null
+                      : () => setState(() => selected = n.id),
                   child: Semantics(
                     label: moodboardItemTitle(n).isEmpty
                         ? n.type.name
@@ -681,71 +699,23 @@ class MoodboardThumbnail extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = node.payload;
     if (p is ImagePayload) return BoardImage(payload: p, cache: cache);
-    if (!node.bounds.isEmpty &&
-        (p is ShapePayload ||
-            switch (node.type) {
-              NodeType.vectorPath ||
-              NodeType.drawing ||
-              NodeType.sketchCard ||
-              NodeType.colorSwatch ||
-              NodeType.tableGrid ||
-              NodeType.chart => true,
-              _ => false,
-            })) {
-      return CustomPaint(
-        painter: _NodePreview(
-          node,
-          CanvasRenderTokens.fromAppTokens(context.appTokens),
-          cache,
-        ),
-        child: const SizedBox.expand(),
-      );
+    if (node.bounds.isEmpty) {
+      return Center(child: Text(moodboardItemTitle(node)));
     }
-    final body = switch (p) {
-      DocumentPayload d => d.blocks.take(12).map((b) => b.plainText).join('\n'),
-      TodoListPayload t =>
-        t.items
-            .take(12)
-            .map((i) => '${i.isDone ? "☑" : "□"}  ${i.text}')
-            .join('\n'),
-      StickyNotePayload s => s.text.split('\n').skip(1).join('\n'),
-      TextPayload t => t.text.split('\n').skip(1).join('\n'),
-      NestedBoardPayload b => b.description,
-      _ => node.name == null ? '' : node.type.name,
-    };
-    final h = stripHeight ?? 265;
-    return FittedBox(
-      fit: BoxFit.contain,
-      child: SizedBox(
-        width: stripHeight == null ? 200 : h * 200 / 265,
-        height: h,
-        child: Padding(
-          padding: const EdgeInsets.all(AppSpacing.xl),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                moodboardItemTitle(node),
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.w700,
-                  height: 1.1,
-                ),
-              ),
-              const SizedBox(height: AppSpacing.md),
-              Expanded(
-                child: Text(
-                  body,
-                  overflow: TextOverflow.fade,
-                  style: const TextStyle(fontSize: 12, height: 1.5),
-                ),
-              ),
-            ],
-          ),
-        ),
+    // Paint the same object as the canvas, including note paper, typography,
+    // drawings and card chrome. Retain a bounded size for horizontal trays.
+    final preview = CustomPaint(
+      painter: _NodePreview(
+        node,
+        CanvasRenderTokens.fromAppTokens(context.appTokens),
+        cache,
       ),
+      child: const SizedBox.expand(),
+    );
+    final h = stripHeight;
+    if (h == null) return preview;
+    return FittedBox(
+      child: SizedBox(width: h * 200 / 265, height: h, child: preview),
     );
   }
 }

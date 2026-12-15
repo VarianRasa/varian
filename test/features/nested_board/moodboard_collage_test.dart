@@ -291,7 +291,11 @@ void main() {
       expect(find.text('CLIENT 001'), findsOneWidget);
       expect(find.text('CREATED ON AUGUST 17'), findsOneWidget);
       // Tap the document item (labeled card) -> shell routing callback.
-      await tester.tap(find.text('doc-1').first);
+      await tester.tap(
+        find.byWidgetPredicate(
+          (w) => w is MoodboardThumbnail && w.node.id == 'doc-1',
+        ),
+      );
       await tester.pumpAndSettle();
       expect(tapped.map((n) => n.id), ['doc-1']);
       expect(tester.takeException(), isNull);

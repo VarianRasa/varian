@@ -305,6 +305,7 @@ class CanvasEditorSurface extends ConsumerStatefulWidget {
   final String projectId;
   final String projectName;
   final String? focusItemId;
+  final bool editTextOnOpen;
   final CanvasDocument? initialDocument;
   final List<CanvasComment> initialComments;
   final bool readOnly;
@@ -332,6 +333,7 @@ class CanvasEditorSurface extends ConsumerStatefulWidget {
     required this.projectId,
     this.projectName = 'Untitled Project',
     this.focusItemId,
+    this.editTextOnOpen = false,
     this.initialDocument,
     this.initialComments = const [],
     this.readOnly = false,
@@ -1221,12 +1223,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             .where((n) => n.id == widget.focusItemId)
             .firstOrNull;
         if (item == null) return;
+        _rightStylePanelCollapsed = AppResponsive.isNarrow(context);
         _zoomToWorldRect(item.bounds.inflate(150));
         ref.read(selectionProvider.notifier).select(item.id);
-        if (item.payload is ImagePayload) {
-          unawaited(_openImageCrop(item));
-        } else if (item.payload is! StickyStackPayload) {
-          _triggerPrimaryEditForNode(item);
+        if (widget.editTextOnOpen &&
+            (item.payload is StickyNotePayload ||
+                item.payload is TextPayload)) {
+          _startInlineEdit(item, frameLabel: false);
         }
       });
     }
@@ -6220,6 +6223,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       } else if (_connectorSourceNodeId != null) {
         setState(() => _connectorSourceNodeId = null);
       } else {
+        if (widget.focusItemId != null &&
+            _editingNodeId == null &&
+            ref.read(activeToolProvider) == CanvasTool.select &&
+            ModalRoute.of(context)?.isCurrent == true) {
+          Navigator.of(context).pop();
+          return true;
+        }
         if (UiDockedPanelScope.isDockedOf(context) &&
             ref.read(activeToolProvider) == CanvasTool.select &&
             ref.read(selectionProvider).isEmpty) {
@@ -8701,6 +8711,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       cache: _imageCache,
       canEdit: _boardEditable,
       update: _boardUpdate,
+      onOpenItem: _openMoodboardItem,
     );
     if (!mounted || edit != true) return;
     final current = ref
@@ -8737,6 +8748,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         cache: _imageCache,
         canEdit: _boardEditable,
         update: _boardUpdate,
+        onOpenItem: _openMoodboardItem,
         onEditBoard: (boardNode) {
           addTo = boardNode;
           Navigator.of(context).pop();
@@ -26757,7 +26769,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         if (board == null) {
           ref.read(documentNodesProvider.notifier).addNode(item);
         } else {
-          _openMoodboardItem(board, item, creating: true);
+          _insertMoodboardItem(board, item);
         }
       }
 

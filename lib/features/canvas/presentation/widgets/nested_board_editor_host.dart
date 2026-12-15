@@ -796,10 +796,12 @@ class NestedDocumentCodec {
 class NestedBoardEditorHost extends StatefulWidget {
   final CanvasNode node;
   final String? focusItemId;
+  final bool editTextOnOpen;
   final ValueChanged<CanvasNode> onSave;
 
   const NestedBoardEditorHost({
     this.focusItemId,
+    this.editTextOnOpen = false,
     required this.node,
     required this.onSave,
     super.key,
@@ -1040,6 +1042,7 @@ class _NestedBoardEditorHostState extends State<NestedBoardEditorHost> {
     overrides: _localOverrides,
     child: _NestedBoardEditorContent(
       focusItemId: widget.focusItemId,
+      editTextOnOpen: widget.editTextOnOpen,
       payload: _payload,
       titleController: _titleController,
       panelController: _panelController,
@@ -1231,8 +1234,10 @@ class _NestedBoardEditorContent extends ConsumerStatefulWidget {
   final VoidCallback onSettings;
 
   final String? focusItemId;
+  final bool editTextOnOpen;
   const _NestedBoardEditorContent({
     this.focusItemId,
+    this.editTextOnOpen = false,
     required this.payload,
     required this.titleController,
     required this.panelController,
@@ -1394,6 +1399,7 @@ class _NestedBoardEditorContentState
         Expanded(
           child: CanvasEditorSurface(
             focusItemId: widget.focusItemId,
+            editTextOnOpen: widget.editTextOnOpen,
             projectId: widget.surfaceProjectId,
             projectName: widget.payload.boardName,
             services: CanvasEditorServices.embedded,

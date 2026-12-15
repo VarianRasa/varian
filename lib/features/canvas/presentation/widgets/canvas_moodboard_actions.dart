@@ -108,7 +108,7 @@ extension _MoodboardActions on _CanvasEditorSurfaceState {
       y: AppSpacing.xl,
       payload: item.payload.clone(),
     );
-    _boardUpdate(board, p.copyWith(subNodes: [...p.subNodes, copy]));
+    _insertMoodboardItem(board, copy, copying: true);
   }
 
   Future<void> _pickBoardMedia(
@@ -218,151 +218,87 @@ extension _MoodboardActions on _CanvasEditorSurfaceState {
       committedManifest: manifest.upsert(asset),
       setManifest: (m) =>
           ref.read(documentAssetsProvider.notifier).setManifest(m),
-      publishNode: () => _openMoodboardItem(board, item, creating: true),
+      publishNode: () => _insertMoodboardItem(board, item),
     );
+  }
+
+  void _insertMoodboardItem(
+    CanvasNode board,
+    CanvasNode item, {
+    bool copying = false,
+  }) {
+    final payload = board.payload as NestedBoardPayload;
+    final next = payload.copyWith(subNodes: [...payload.subNodes, item]);
+    if (_boardUpdate(board, next)) {
+      _openMoodboardItem(
+        board.copyWith(payload: next),
+        item,
+        editTextOnOpen: !copying,
+      );
+    }
   }
 
   void _openMoodboardItem(
     CanvasNode board,
     CanvasNode item, {
-    bool creating = false,
+    bool editTextOnOpen = false,
   }) {
     _previewBoard.value = null;
-    final payload = item.payload;
-    if (!creating && payload is VideoPayload) {
-      _openVideoPlayer(item);
-      return;
-    }
-    if (!creating && payload is AudioPayload) {
-      _openAudioPlayer(item);
-      return;
-    }
-    if (!_currentBoard(board) || item.locked) {
-      if (!creating) unawaited(_presentBoard(board));
+    if (!_currentBoard(board)) {
+      if (mounted) unawaited(_presentBoard(board));
       return;
     }
     var snapshot = board;
-    var append = creating;
-    // A document editor can save several drafts in one session. Advance the
-    // snapshot only after our own write so concurrent edits are never lost.
-    void save(NodePayload value) {
-      final p = snapshot.payload as NestedBoardPayload;
-      final children = p.subNodes.toList();
-      final updated = item.copyWith(
-        payload: value,
-        name: value is DocumentPayload ? value.title : item.name,
-      );
-      if (append) {
-        children.add(updated);
-      } else {
-        final index = children.indexWhere((n) => n.id == item.id);
-        if (index < 0 || children[index].locked) return;
-        children[index] = updated;
-      }
-      final next = p.copyWith(subNodes: children);
-      if (!_boardUpdate(snapshot, next)) {
-        if (mounted) {
-          showUiToast(
-            context,
-            'Moodboard changed. Reopen it to edit.',
-            variant: UiToastVariant.error,
-          );
-        }
-        return;
-      }
-      snapshot = snapshot.copyWith(payload: next);
-      append = false;
-    }
-
-    if (payload is SketchCardPayload) {
-      unawaited(
-        _openDockedEditorPanel<void>(
-          title: 'Drawing',
-          icon: LucideIcons.penTool,
-          builder: (_) => SketchCardEditorDialog(node: item, onSave: save),
-        ),
-      );
-    } else if (payload is MapPayload) {
-      unawaited(
-        _openDockedEditorPanel<void>(
-          title: 'Map',
-          icon: LucideIcons.map,
-          preferredWidth: 760,
-          preferredHeight: 500,
-          builder: (_) =>
-              MapViewerScreen(initialPayload: payload, onSaveAndExit: save),
-        ),
-      );
-    } else if (payload is DocumentPayload) {
-      unawaited(
-        _openDockedEditorPanel<void>(
-          title: 'Docs',
-          icon: LucideIcons.fileText,
-          preferredWidth: 780,
-          preferredHeight: 520,
-          builder: (_) => DocumentEditorScreen(
-            initialPayload: payload,
-            onSave: save,
-            onSaveAndExit: save,
-          ),
-        ),
-      );
-    } else if (payload is StickyNotePayload && payload.blocks == null) {
-      var text = creating ? '' : payload.text;
-      unawaited(
-        showDialog<void>(
-          context: context,
-          builder: (context) => AlertDialog(
-            title: const Text('Notes'),
-            content: TextFormField(
-              initialValue: text,
-              autofocus: true,
-              minLines: 4,
-              maxLines: 10,
-              onChanged: (value) => text = value,
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(context),
-                child: const Text('Cancel'),
-              ),
-              FilledButton(
-                onPressed: () {
-                  if (text.trim().isEmpty) return;
-                  save(payload.copyWith(text: text));
-                  Navigator.pop(context);
-                },
-                child: const Text('Save'),
-              ),
-            ],
-          ),
-        ),
-      );
-    } else if (creating &&
-        (payload is ImagePayload ||
-            payload is VideoPayload ||
-            payload is AudioPayload ||
-            payload is Model3DPayload)) {
-      save(payload);
-    } else {
-      if (creating) save(payload);
-      if (append || !_currentBoard(snapshot)) return;
-      unawaited(
-        showDialog<void>(
-          context: context,
-          builder: (context) => Dialog(
-            clipBehavior: Clip.antiAlias,
-            insetPadding: const EdgeInsets.all(AppSpacing.xl),
-            child: NestedBoardEditorHost(
-              node: snapshot,
-              focusItemId: item.id,
-              onSave: (updated) {
-                if (_boardUpdate(snapshot, updated.payload)) snapshot = updated;
+    final container = ProviderScope.containerOf(context);
+    unawaited(
+      showDialog<void>(
+        context: context,
+        builder: (context) => Dialog(
+          clipBehavior: Clip.antiAlias,
+          insetPadding: const EdgeInsets.all(AppSpacing.xl),
+          child: UncontrolledProviderScope(
+            container: container,
+            child: Consumer(
+              builder: (context, ref, _) {
+                // The embedded canvas owns a local document. Stop editing if a
+                // collaborator removes, replaces or locks the parent document.
+                final current = ref
+                    .watch(documentNodesProvider)
+                    .where((n) => n.id == board.id)
+                    .firstOrNull;
+                if (current == null ||
+                    !current.visible ||
+                    !_boardEditable(current) ||
+                    !identical(current.payload, snapshot.payload)) {
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Padding(
+                        padding: EdgeInsets.all(AppSpacing.xl),
+                        child: Text('Item unavailable'),
+                      ),
+                      TextButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: const Text('Done'),
+                      ),
+                    ],
+                  );
+                }
+                return NestedBoardEditorHost(
+                  node: snapshot,
+                  focusItemId: item.id,
+                  editTextOnOpen: editTextOnOpen,
+                  onSave: (updated) {
+                    if (_boardUpdate(snapshot, updated.payload)) {
+                      snapshot = updated;
+                    }
+                  },
+                );
               },
             ),
           ),
         ),
-      );
-    }
+      ),
+    );
   }
 }
