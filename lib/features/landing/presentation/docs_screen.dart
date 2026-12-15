@@ -12,6 +12,8 @@ import 'package:varian/app/widgets/varian_logo.dart';
 import 'package:varian/features/governance/state/accessibility_settings_provider.dart';
 
 import 'feature_guides.dart';
+import 'guide_media.dart';
+import 'guide_comparison.dart';
 import 'landing_motion.dart';
 import 'landing_feature_video.dart';
 
@@ -470,7 +472,7 @@ class _DocsScreenState extends State<DocsScreen> {
   Widget _article(bool id, int index, bool compact) {
     final guide = featureGuides[index];
     final title = guide.title.localize(id);
-    final media = _recording(guide);
+    final media = guide.recording;
     final name = media.title.localize(id);
     final meta = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -506,6 +508,24 @@ class _DocsScreenState extends State<DocsScreen> {
         ),
       ],
     );
+    Widget video(FeatureGuide item) {
+      final label = item.title.localize(id);
+      return LandingFeatureVideo(
+        key: ValueKey('guide-video-${item.slug}'),
+        slug: item.slug,
+        title: label,
+        description: '',
+        playLabel: id ? 'Putar $label' : 'Play $label',
+        pauseLabel: id ? 'Jeda $label' : 'Pause $label',
+        unavailableLabel: id
+            ? 'Rekaman tidak tersedia.'
+            : 'Recording unavailable.',
+        autoplay: true,
+        exhibitTheme: true,
+        showCaption: false,
+      );
+    }
+
     final body = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -514,42 +534,50 @@ class _DocsScreenState extends State<DocsScreen> {
             padding: const EdgeInsets.only(bottom: 12),
             child: Text(id ? 'Video terkait · $name' : 'Related video · $name'),
           ),
-        if (kIsWeb)
-          LandingFeatureVideo(
-            key: ValueKey(media.slug),
-            slug: media.slug,
-            title: name,
-            description: '',
-            playLabel: id ? 'Putar $name' : 'Play $name',
-            pauseLabel: id ? 'Jeda $name' : 'Pause $name',
-            unavailableLabel: id
-                ? 'Rekaman tidak tersedia.'
-                : 'Recording unavailable.',
-            autoplay: false,
-            exhibitTheme: true,
-            showCaption: false,
-          ),
+        if (kIsWeb) video(media),
         if (compact) meta,
-        const SizedBox(height: 42),
-        Text(
-          id ? 'Cara menggunakan' : 'How to use it',
-          style: const TextStyle(fontSize: 32, letterSpacing: -1),
-        ),
-        const SizedBox(height: 16),
-        SelectionArea(
-          child: Text(
-            guide.instructions.localize(id),
-            style: const TextStyle(fontSize: 19, height: 1.6),
-          ),
-        ),
-        if (kIsWeb) ...[
-          const SizedBox(height: 32),
-          Text(id ? 'Tangkapan layar · $name' : 'Screenshot · $name'),
-          const SizedBox(height: 12),
-          AspectRatio(aspectRatio: 16 / 9, child: _photo(media)),
-        ],
       ],
     );
+    final heading = TextStyle(
+      fontSize: compact ? 29 : 38,
+      height: 1.15,
+      letterSpacing: -1.3,
+      fontWeight: FontWeight.w500,
+    );
+    final gap = SizedBox(height: compact ? 52 : 90);
+    Widget companion(FeatureGuide item) => Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (kIsWeb) video(item),
+        const SizedBox(height: 16),
+        InkWell(
+          onTap: () => _open(item),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    item.title.localize(id),
+                    style: const TextStyle(fontSize: 24, letterSpacing: -.8),
+                  ),
+                ),
+                const Icon(Icons.north_east),
+              ],
+            ),
+          ),
+        ),
+        Text(
+          item.summary.localize(id),
+          style: const TextStyle(
+            fontSize: 16,
+            color: Colors.black87,
+            height: 1.5,
+          ),
+        ),
+      ],
+    );
+    final related = guide.related.toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -587,7 +615,58 @@ class _DocsScreenState extends State<DocsScreen> {
               Expanded(flex: 74, child: body),
             ],
           ),
-        const SizedBox(height: 42),
+        gap,
+        Text(id ? 'Cara menggunakan' : 'How to use it', style: heading),
+        const SizedBox(height: 18),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 860),
+            child: SelectionArea(
+              child: Text(
+                guide.instructions.localize(id),
+                style: const TextStyle(fontSize: 19, height: 1.6),
+              ),
+            ),
+          ),
+        ),
+        if (kIsWeb) ...[
+          const SizedBox(height: 42),
+          if (!guide.hasVideo)
+            Text(
+              id ? 'Contoh terkait · $name' : 'Related example · $name',
+              style: const TextStyle(fontSize: 22),
+            ),
+          GuideComparison(key: ValueKey(media.slug), media: media, id: id),
+        ],
+        gap,
+        Text(id ? 'Fitur terkait' : 'Related features', style: heading),
+        const SizedBox(height: 30),
+        if (compact) ...[
+          companion(related.first),
+          const SizedBox(height: 40),
+          companion(related.last),
+        ] else
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: companion(related.first)),
+              const SizedBox(width: 24),
+              Expanded(child: companion(related.last)),
+            ],
+          ),
+        gap,
+        Center(
+          child: TextButton.icon(
+            onPressed: () => context.go('/docs'),
+            iconAlignment: IconAlignment.end,
+            icon: const Icon(Icons.north_east, size: 32),
+            label: Text(
+              id ? 'Jelajahi semua fitur' : 'Explore all features',
+              style: heading,
+            ),
+          ),
+        ),
         const Divider(),
         Wrap(
           alignment: WrapAlignment.spaceBetween,
@@ -616,20 +695,6 @@ String _category(FeatureGuide guide, bool id) => guideSections.entries
     .firstWhere((e) => e.value.contains(guide))
     .key
     .localize(id);
-
-FeatureGuide _recording(FeatureGuide guide) {
-  if (guide.hasVideo) return guide;
-  const related = {
-    'mind-map': 'connectors',
-    'audio-video': 'media-cards',
-    'collaboration': 'sign-in-form',
-    'meetings': 'present-mode',
-    'review': 'inspect-handoff',
-    'publishing': 'export-center',
-    'governance': 'project-library',
-  };
-  return featureGuides.firstWhere((g) => g.slug == related[guide.slug]);
-}
 
 Widget _photo(FeatureGuide media) => Image.network(
   'feature-videos/landing-${media.slug}.webp',
@@ -681,7 +746,7 @@ class _CoverState extends State<_Cover> {
                     duration: motion,
                     curve: Curves.easeOutCubic,
                     scale: active && !reduce ? 1.18 : 1.06,
-                    child: _photo(_recording(g)),
+                    child: _photo(g.recording),
                   ),
                 DecoratedBox(
                   decoration: BoxDecoration(

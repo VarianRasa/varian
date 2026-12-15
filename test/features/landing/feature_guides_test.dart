@@ -2,8 +2,29 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/features/landing/presentation/feature_guides.dart';
+import 'package:varian/features/landing/presentation/guide_media.dart';
 
 void main() {
+  test('each article has two distinct frames and three playable examples', () {
+    for (final guide in featureGuides) {
+      final recording = guide.recording;
+      final examples = [recording, ...guide.related];
+      expect(examples, hasLength(3));
+      expect(examples.toSet(), hasLength(3), reason: guide.slug);
+      expect(examples.every((item) => item.hasVideo), isTrue);
+      final scenes = guideScenes[recording.slug]!;
+      expect(scenes.first.en, isNot(scenes.last.en));
+      expect(scenes.first.id, isNot(scenes.last.id));
+      final frames = [
+        for (final index in [0, 1])
+          File(
+            'web/guide-scenes/${recording.slug}-$index.webp',
+          ).readAsBytesSync(),
+      ];
+      expect(frames.first, isNot(equals(frames.last)), reason: guide.slug);
+    }
+  });
+
   test('Every guide has a unique deep link and both translations', () {
     final slugs = <String>{};
     for (final guide in featureGuides) {
