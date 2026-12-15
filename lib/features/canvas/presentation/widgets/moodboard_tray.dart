@@ -13,7 +13,7 @@ String _trayLabel(BuildContext context, String en, String id) =>
 /// Bottom tray presenting a moodboard's visible items over the live
 /// (dimmed) canvas. Pointer-active: the scrim absorbs pointers so canvas
 /// drag/selection never leak through while it is open.
-class MoodboardTray extends StatelessWidget {
+class MoodboardTray extends StatefulWidget {
   const MoodboardTray({
     super.key,
     required this.board,
@@ -27,6 +27,7 @@ class MoodboardTray extends StatelessWidget {
     required this.canAddContent,
     this.heroTagFor,
     this.onItemTapWithContext,
+    this.focusNodes,
   });
 
   final NestedBoardPayload board;
@@ -50,21 +51,49 @@ class MoodboardTray extends StatelessWidget {
   final void Function(BuildContext context, CanvasNode item)?
   onItemTapWithContext;
 
+  /// Per-item focus nodes owned by the shell (a11y focus return). When
+  /// null each strip item owns its node via an explicit [Focus] widget so
+  /// Tab can visit every thumb (one traversal stop per item).
+  final FocusNode Function(CanvasNode)? focusNodes;
+
   static double sheetHeight(BuildContext context) {
     final h = MediaQuery.sizeOf(context).height * 0.35;
     return h.clamp(220.0, 420.0);
   }
 
   @override
+  State<MoodboardTray> createState() => _MoodboardTrayState();
+}
+
+class _MoodboardTrayState extends State<MoodboardTray> {
+  /// Item-owned focus nodes used only when the shell does not supply its
+  /// own (unit-hosted tray). Keyed by item id, disposed with the tray.
+  final Map<String, FocusNode> _ownedNodes = {};
+
+  FocusNode _nodeFor(CanvasNode item) {
+    final supplied = widget.focusNodes?.call(item);
+    if (supplied != null) return supplied;
+    return _ownedNodes.putIfAbsent(item.id, FocusNode.new);
+  }
+
+  @override
+  void dispose() {
+    for (final node in _ownedNodes.values) {
+      node.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
-    final sheetH = sheetHeight(context);
+    final sheetH = MoodboardTray.sheetHeight(context);
     return Stack(
       fit: StackFit.expand,
       children: [
         GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: onClose,
+          onTap: widget.onClose,
           child: ColoredBox(color: Colors.black.withValues(alpha: 0.45)),
         ),
         Align(
@@ -90,7 +119,7 @@ class MoodboardTray extends StatelessWidget {
                         AppSpacing.sm,
                       ),
                       child: Text(
-                        board.boardName.toUpperCase(),
+                        widget.board.boardName.toUpperCase(),
                         style: TextStyle(
                           fontSize: 11,
                           letterSpacing: 1.2,
@@ -111,7 +140,7 @@ class MoodboardTray extends StatelessWidget {
   }
 
   Widget _body(BuildContext context) {
-    if (items.isEmpty) {
+    if (widget.items.isEmpty) {
       return Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -125,11 +154,11 @@ class MoodboardTray extends StatelessWidget {
                 'Moodboard ini masih kosong',
               ),
             ),
-            if (canAddContent)
+            if (widget.canAddContent)
               Padding(
                 padding: const EdgeInsets.all(AppSpacing.xl),
                 child: FilledButton.icon(
-                  onPressed: onAddContent,
+                  onPressed: widget.onAddContent,
                   icon: const Icon(Icons.add),
                   label: Text(
                     _trayLabel(context, 'Add content', 'Tambah konten'),
@@ -146,17 +175,21 @@ class MoodboardTray extends StatelessWidget {
         Expanded(
           child: ListView.separated(
             key: const ValueKey('moodboard-tray-scroller'),
-            controller: scrollController,
+            controller: widget.scrollController,
             scrollDirection: Axis.horizontal,
             padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-            itemCount: items.length,
+            itemCount: widget.items.length,
             separatorBuilder: (_, _) => const SizedBox(width: AppSpacing.md),
             itemBuilder: (context, i) {
-              final item = items[i];
+              final item = widget.items[i];
               final heroTag = item.payload is ImagePayload
-                  ? heroTagFor?.call(item)
+                  ? widget.heroTagFor?.call(item)
                   : null;
-              Widget thumb = MoodboardThumbnail(item, cache, stripHeight: 132);
+              Widget thumb = MoodboardThumbnail(
+                item,
+                widget.cache,
+                stripHeight: 132,
+              );
               if (heroTag != null) {
                 thumb = Hero(tag: heroTag, child: thumb);
               }
@@ -167,33 +200,38 @@ class MoodboardTray extends StatelessWidget {
               // is the SliverList element, whose render object is not the
               // thumbnail box the flight gate needs to measure.
               return Builder(
-                builder: (itemContext) => Semantics(
-                  button: true,
-                  label: moodboardItemTitle(item),
-                  child: Material(
-                    type: MaterialType.transparency,
-                    child: InkWell(
-                      onTap: () {
-                        final handler = onItemTapWithContext;
-                        if (handler != null) {
-                          handler(itemContext, item);
-                        } else {
-                          onItemTap(item.id);
-                        }
-                      },
-                      borderRadius: BorderRadius.circular(AppRadius.control),
-                      child: ClipRRect(
+                builder: (itemContext) => Focus(
+                  focusNode: _nodeFor(item),
+                  child: Semantics(
+                    button: true,
+                    label: moodboardItemTitle(item),
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: InkWell(
+                        onTap: () {
+                          final handler = widget.onItemTapWithContext;
+                          if (handler != null) {
+                            handler(itemContext, item);
+                          } else {
+                            widget.onItemTap(item.id);
+                          }
+                        },
                         borderRadius: BorderRadius.circular(AppRadius.control),
-                        child: SizedBox(
-                          height: 132,
-                          // Width-constrain the strip item: the thumbnail's
-                          // preview branch expands (SizedBox.expand), which
-                          // is infinite inside a horizontal ListView without
-                          // a bounded ratio. Kept in sync with the 132
-                          // stripHeight sizing in MoodboardThumbnail.
-                          child: AspectRatio(
-                            aspectRatio: 200 / 265,
-                            child: thumb,
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(
+                            AppRadius.control,
+                          ),
+                          child: SizedBox(
+                            height: 132,
+                            // Width-constrain the strip item: the thumbnail's
+                            // preview branch expands (SizedBox.expand), which
+                            // is infinite inside a horizontal ListView without
+                            // a bounded ratio. Kept in sync with the 132
+                            // stripHeight sizing in MoodboardThumbnail.
+                            child: AspectRatio(
+                              aspectRatio: 200 / 265,
+                              child: thumb,
+                            ),
                           ),
                         ),
                       ),
@@ -214,7 +252,7 @@ class MoodboardTray extends StatelessWidget {
           child: Align(
             alignment: Alignment.centerRight,
             child: TextButton(
-              onPressed: onBrowseAll,
+              onPressed: widget.onBrowseAll,
               child: Text(_trayLabel(context, 'Browse all', 'Jelajahi semua')),
             ),
           ),

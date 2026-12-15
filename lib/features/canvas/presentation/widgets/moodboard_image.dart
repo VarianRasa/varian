@@ -430,7 +430,13 @@ class _BoardImageState extends State<BoardImage> {
       builder: (context, state) => Wrap(
         spacing: AppSpacing.sm,
         runSpacing: AppSpacing.sm,
-        children: [for (final c in state.data ?? <Color>[]) _swatch(c)],
+        // Each dot is its own button (MergeSemantics per dot, below) so
+        // screen readers announce `Copy #RRGGBB` per swatch instead of
+        // one merged label for the whole column.
+        children: [
+          for (final c in state.data ?? <Color>[])
+            MergeSemantics(child: _swatch(c)),
+        ],
       ),
     );
     final meta = DefaultTextStyle(
@@ -644,27 +650,32 @@ class _BoardImageState extends State<BoardImage> {
   Widget _swatch(Color color) {
     final hex =
         '#${color.toARGB32().toRadixString(16).substring(2).toUpperCase()}';
-    return IconButton(
-      tooltip: _label(context, 'Copy $hex', 'Salin $hex'),
-      onPressed: () async {
-        await Clipboard.setData(ClipboardData(text: hex));
-        if (mounted) {
-          ScaffoldMessenger.of(context)
-            ..hideCurrentSnackBar()
-            ..showSnackBar(
-              SnackBar(
-                content: Text(_label(context, 'Copied $hex', '$hex disalin')),
-              ),
-            );
-        }
-      },
-      icon: Container(
-        width: 30,
-        height: 30,
-        decoration: BoxDecoration(
-          color: color,
-          shape: BoxShape.circle,
-          border: Border.all(color: context.appTokens.panelBorder),
+    final copyLabel = _label(context, 'Copy $hex', 'Salin $hex');
+    return Semantics(
+      button: true,
+      label: copyLabel,
+      child: IconButton(
+        tooltip: copyLabel,
+        onPressed: () async {
+          await Clipboard.setData(ClipboardData(text: hex));
+          if (mounted) {
+            ScaffoldMessenger.of(context)
+              ..hideCurrentSnackBar()
+              ..showSnackBar(
+                SnackBar(
+                  content: Text(_label(context, 'Copied $hex', '$hex disalin')),
+                ),
+              );
+          }
+        },
+        icon: Container(
+          width: 30,
+          height: 30,
+          decoration: BoxDecoration(
+            color: color,
+            shape: BoxShape.circle,
+            border: Border.all(color: context.appTokens.panelBorder),
+          ),
         ),
       ),
     );

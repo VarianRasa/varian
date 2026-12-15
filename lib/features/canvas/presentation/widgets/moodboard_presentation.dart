@@ -167,9 +167,23 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
 
   final ScrollController _trayScroll = ScrollController();
 
+  /// Per-item focus nodes for a11y focus return (spec §5.9): one node per
+  /// item id, owned by the shell so it can restore focus to the invoking
+  /// thumbnail/card after a detail pop. Disposed with the shell.
+  final Map<String, FocusNode> _itemFocusNodes = {};
+
+  /// Item the user last invoked from the tray/collage (for focus return).
+  String? _invokerItemId;
+
+  FocusNode _focusNodeFor(CanvasNode item) =>
+      _itemFocusNodes.putIfAbsent(item.id, FocusNode.new);
+
   @override
   void dispose() {
     _trayScroll.dispose();
+    for (final node in _itemFocusNodes.values) {
+      node.dispose();
+    }
     super.dispose();
   }
 
@@ -217,6 +231,7 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
       _selectedItemId = node.id;
       _detailHeroTag = fly ? _tagFor(node.id) : null;
       _detailPushed = true;
+      _invokerItemId = node.id;
     });
     _pushDetailRoute();
   }
@@ -244,6 +259,18 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
         _detailHeroTag = null;
         _selectedItemId = null;
       });
+      // A11y (§5.9): return focus to the invoking element after the detail
+      // pops, so keyboard users resume where they left off. Deferred one
+      // frame: the setState above must rebuild with ExcludeFocus lifted
+      // before the node can accept focus (a request issued while excluded
+      // is silently dropped).
+      final invokerId = _invokerItemId;
+      if (invokerId != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          _itemFocusNodes[invokerId]?.requestFocus();
+        });
+      }
     });
   }
 
@@ -280,6 +307,7 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
   /// nested board opens as the hosted `_detail` page (a pushed route);
   /// a nested board pushes a recursive presentation rooted at that child.
   void _openItem(BuildContext sourceContext, CanvasNode node) {
+    _invokerItemId = node.id;
     if (node.payload is NestedBoardPayload) {
       final container = ProviderScope.containerOf(context);
       showMoodboardPresentation(
@@ -338,21 +366,25 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
                     // trip and focus can never land on the covered level.
                     if (_level == _Level.tray)
                       FocusScope(
-                        child: MoodboardTray(
-                          board: board,
-                          items: items,
-                          cache: widget.cache,
-                          scrollController: _trayScroll,
-                          onItemTap: (_) {},
-                          onItemTapWithContext: _openFromSource,
-                          heroTagFor: _flyingTagFor,
-                          onBrowseAll: () =>
-                              setState(() => _level = _Level.collage),
-                          onClose: () => Navigator.pop(context),
-                          onAddContent: () {
-                            widget.onEditBoard(root);
-                          },
-                          canAddContent: editable,
+                        child: ExcludeFocus(
+                          excluding: _detailPushed,
+                          child: MoodboardTray(
+                            board: board,
+                            items: items,
+                            cache: widget.cache,
+                            scrollController: _trayScroll,
+                            onItemTap: (_) {},
+                            onItemTapWithContext: _openFromSource,
+                            heroTagFor: _flyingTagFor,
+                            focusNodes: _focusNodeFor,
+                            onBrowseAll: () =>
+                                setState(() => _level = _Level.collage),
+                            onClose: () => Navigator.pop(context),
+                            onAddContent: () {
+                              widget.onEditBoard(root);
+                            },
+                            canAddContent: editable,
+                          ),
                         ),
                       )
                     else
@@ -377,21 +409,25 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
                     if (_level == _Level.collage)
                       Positioned.fill(
                         child: FocusScope(
-                          child: Scaffold(
-                            appBar: AppBar(
-                              backgroundColor: Colors.transparent,
-                              scrolledUnderElevation: 0,
-                              leading: BackButton(onPressed: _back),
-                              title: Text(board.boardName),
-                            ),
-                            body: SafeArea(
-                              child: MoodboardCollage(
-                                boardNode: root,
-                                items: items,
-                                cache: widget.cache,
-                                onItemTap: (_) {},
-                                onItemTapWithContext: _openItem,
-                                heroTagFor: _flyingTagFor,
+                          child: ExcludeFocus(
+                            excluding: _detailPushed,
+                            child: Scaffold(
+                              appBar: AppBar(
+                                backgroundColor: Colors.transparent,
+                                scrolledUnderElevation: 0,
+                                leading: BackButton(onPressed: _back),
+                                title: Text(board.boardName),
+                              ),
+                              body: SafeArea(
+                                child: MoodboardCollage(
+                                  boardNode: root,
+                                  items: items,
+                                  cache: widget.cache,
+                                  onItemTap: (_) {},
+                                  onItemTapWithContext: _openItem,
+                                  heroTagFor: _flyingTagFor,
+                                  focusNodes: _focusNodeFor,
+                                ),
                               ),
                             ),
                           ),

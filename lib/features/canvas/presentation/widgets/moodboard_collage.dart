@@ -134,7 +134,7 @@ String moodboardCreatedOnLabel(int createdAtMillis) {
 /// paper right on wide viewports, single column when narrow (<760, the
 /// gallery split breakpoint). Footer: board name left, `CREATED ON ...`
 /// right when `boardNode.createdAtMillis != null`.
-class MoodboardCollage extends StatelessWidget {
+class MoodboardCollage extends StatefulWidget {
   const MoodboardCollage({
     super.key,
     required this.boardNode,
@@ -143,6 +143,7 @@ class MoodboardCollage extends StatelessWidget {
     required this.onItemTap,
     this.heroTagFor,
     this.onItemTapWithContext,
+    this.focusNodes,
   });
 
   final CanvasNode boardNode;
@@ -161,10 +162,39 @@ class MoodboardCollage extends StatelessWidget {
   final void Function(BuildContext context, CanvasNode item)?
   onItemTapWithContext;
 
+  /// Per-item focus nodes owned by the shell (a11y focus return). When
+  /// null each collage piece owns its node via an explicit [Focus] widget
+  /// so Tab can visit every item (one traversal stop per item).
+  final FocusNode Function(CanvasNode)? focusNodes;
+
+  @override
+  State<MoodboardCollage> createState() => _MoodboardCollageState();
+}
+
+class _MoodboardCollageState extends State<MoodboardCollage> {
+  /// Item-owned focus nodes used only when the shell does not supply its
+  /// own (unit-hosted collage). Keyed by item id, disposed with the page.
+  final Map<String, FocusNode> _ownedNodes = {};
+
+  FocusNode _nodeFor(CanvasNode item) {
+    final supplied = widget.focusNodes?.call(item);
+    if (supplied != null) return supplied;
+    return _ownedNodes.putIfAbsent(item.id, FocusNode.new);
+  }
+
+  @override
+  void dispose() {
+    for (final node in _ownedNodes.values) {
+      node.dispose();
+    }
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
-    final boardName = (boardNode.payload as NestedBoardPayload).boardName;
+    final boardName =
+        (widget.boardNode.payload as NestedBoardPayload).boardName;
     final footerStyle = TextStyle(
       fontSize: AppTypography.compactMetadataSize,
       letterSpacing: AppTypography.metadataTracking,
@@ -176,11 +206,11 @@ class MoodboardCollage extends StatelessWidget {
         final viewport = constraints.biggest;
         final narrow = constraints.maxWidth < 760;
         final layout = computeCollageLayout(
-          items: items,
+          items: widget.items,
           viewport: viewport,
           narrow: narrow,
         );
-        final byId = {for (final item in items) item.id: item};
+        final byId = {for (final item in widget.items) item.id: item};
         final totalHeight = layout.rects.values.isEmpty
             ? 0.0
             : layout.rects.values.map((r) => r.bottom).reduce(math.max);
@@ -200,16 +230,17 @@ class MoodboardCollage extends StatelessWidget {
                           rect: layout.rects[id]!,
                           child: _CollageItem(
                             node: byId[id]!,
-                            cache: cache,
+                            cache: widget.cache,
+                            focusNode: _nodeFor(byId[id]!),
                             heroTag: byId[id]!.payload is ImagePayload
-                                ? heroTagFor?.call(byId[id]!)
+                                ? widget.heroTagFor?.call(byId[id]!)
                                 : null,
                             onTap: (context) {
-                              final handler = onItemTapWithContext;
+                              final handler = widget.onItemTapWithContext;
                               if (handler != null) {
                                 handler(context, byId[id]!);
                               } else {
-                                onItemTap(byId[id]!);
+                                widget.onItemTap(byId[id]!);
                               }
                             },
                           ),
@@ -230,9 +261,11 @@ class MoodboardCollage extends StatelessWidget {
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
                 children: [
                   Text(boardName.toUpperCase(), style: footerStyle),
-                  if (boardNode.createdAtMillis != null)
+                  if (widget.boardNode.createdAtMillis != null)
                     Text(
-                      moodboardCreatedOnLabel(boardNode.createdAtMillis!),
+                      moodboardCreatedOnLabel(
+                        widget.boardNode.createdAtMillis!,
+                      ),
                       style: footerStyle,
                     ),
                 ],
@@ -253,6 +286,7 @@ class _CollageItem extends StatelessWidget {
     required this.cache,
     required this.onTap,
     this.heroTag,
+    this.focusNode,
   });
 
   final CanvasNode node;
@@ -265,6 +299,9 @@ class _CollageItem extends StatelessWidget {
   /// Hero tag when a flight is possible (photo pieces). Null → no endpoint.
   final String? heroTag;
 
+  /// Shell-owned (or item-owned) focus node — one Tab stop per piece.
+  final FocusNode? focusNode;
+
   @override
   Widget build(BuildContext context) {
     Widget thumb = MoodboardThumbnail(node, cache);
@@ -274,14 +311,17 @@ class _CollageItem extends StatelessWidget {
     // Builder scopes the tap context to this piece's subtree so the shell
     // measures this piece's box (its flight-gate rect), not an ancestor's.
     return Builder(
-      builder: (itemContext) => Semantics(
-        button: true,
-        label: moodboardItemTitle(node),
-        child: Material(
-          type: MaterialType.transparency,
-          child: InkWell(
-            onTap: () => onTap(itemContext),
-            child: Transform.rotate(angle: node.rotation, child: thumb),
+      builder: (itemContext) => Focus(
+        focusNode: focusNode,
+        child: Semantics(
+          button: true,
+          label: moodboardItemTitle(node),
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              onTap: () => onTap(itemContext),
+              child: Transform.rotate(angle: node.rotation, child: thumb),
+            ),
           ),
         ),
       ),
