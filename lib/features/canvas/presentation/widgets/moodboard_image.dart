@@ -75,12 +75,19 @@ class BoardImage extends StatefulWidget {
     this.onDelete,
     this.onDuplicate,
     this.bytesLoader,
+    this.heroTag,
   });
   final ImagePayload payload;
   final CanvasImageCache cache;
   final bool detail;
   final ValueChanged<ImagePayload>? onEdit;
   final VoidCallback? onDelete, onDuplicate;
+
+  /// Shared-element Hero tag for the photo in detail mode. When non-null
+  /// and [detail] is true, the photo is wrapped in a [Hero] so the
+  /// tray/collage thumbnail can fly into it. Null (the default, and the
+  /// explorer path) builds no Hero endpoint.
+  final Object? heroTag;
 
   /// Test seam: supplies the original encoded bytes for the detail-only
   /// metadata fetch. Null (the default) uses `cache.loadImageBytes`.
@@ -95,6 +102,10 @@ class _BoardImageState extends State<BoardImage> {
 
   ui.Image? image;
   Future<List<Color>>? colors;
+
+  /// Resolved palette from the [colors] future, cached for the pill's
+  /// copy-dominant-HEX button so it enables exactly when the dots show.
+  List<Color> _resolvedColors = const [];
 
   /// EXIF/ICC metadata parsed lazily from the original bytes (detail only).
   MoodboardImageMetadata? _fileMeta;
@@ -146,7 +157,23 @@ class _BoardImageState extends State<BoardImage> {
 
   void assign(ui.Image? value) {
     image = value;
+    _resolvedColors = const [];
     colors = value != null && widget.detail ? _sample(value) : null;
+    final future = colors;
+    if (future != null) {
+      _cacheResolvedColors(future);
+    }
+  }
+
+  Future<void> _cacheResolvedColors(Future<List<Color>> future) async {
+    try {
+      final resolved = await future;
+      if (!mounted || !identical(colors, future)) return;
+      setState(() => _resolvedColors = resolved);
+    } catch (_) {
+      // Palette sampling is best-effort: a failed sample simply leaves
+      // the copy button disabled and the dots absent.
+    }
   }
 
   void load() {
@@ -329,6 +356,30 @@ class _BoardImageState extends State<BoardImage> {
     if (mounted && ok == true && widget.onDelete != null) action?.call();
   }
 
+  /// Copies the dominant (first) palette color's HEX to the clipboard.
+  /// Falls back to awaiting the sampler future when the resolved cache
+  /// has not landed yet (e.g. a tap faster than the dots).
+  Future<void> copyDominantHex() async {
+    var palette = _resolvedColors;
+    if (palette.isEmpty && colors != null) {
+      try {
+        palette = await colors!;
+      } catch (_) {
+        palette = const [];
+      }
+    }
+    if (palette.isEmpty) return;
+    final hex =
+        '#${palette.first.toARGB32().toRadixString(16).substring(2).toUpperCase()}';
+    await Clipboard.setData(ClipboardData(text: hex));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(content: Text(_label(context, 'Copied $hex', '$hex disalin'))),
+      );
+  }
+
   Future<void> download() async {
     final value = image;
     if (value == null) return;
@@ -376,8 +427,11 @@ class _BoardImageState extends State<BoardImage> {
     if (!widget.detail) return RawImage(image: value, fit: BoxFit.cover);
     final palette = FutureBuilder<List<Color>>(
       future: colors,
-      builder: (context, state) =>
-          Wrap(children: [for (final c in state.data ?? <Color>[]) _swatch(c)]),
+      builder: (context, state) => Wrap(
+        spacing: AppSpacing.sm,
+        runSpacing: AppSpacing.sm,
+        children: [for (final c in state.data ?? <Color>[]) _swatch(c)],
+      ),
     );
     final meta = DefaultTextStyle(
       style: TextStyle(
@@ -426,7 +480,7 @@ class _BoardImageState extends State<BoardImage> {
             math.min(540.0, c.maxHeight * .68 * value.width / value.height),
           ),
         );
-        final photo = SizedBox(
+        Widget photo = SizedBox(
           width: width,
           height: math.min(
             c.maxHeight * .68,
@@ -437,6 +491,18 @@ class _BoardImageState extends State<BoardImage> {
             child: RawImage(image: value, fit: BoxFit.contain),
           ),
         );
+        // Shared-element flight into detail (tray/collage thumbnails carry
+        // the matching tag). Hero inside the InteractiveViewer would fly
+        // with the pan/zoom transform applied; wrapping outside keeps the
+        // flight rect equal to the framed photo.
+        final heroTag = widget.heroTag;
+        if (heroTag != null) {
+          photo = Hero(
+            tag: heroTag,
+            transitionOnUserGestures: true,
+            child: photo,
+          );
+        }
         return Stack(
           alignment: Alignment.bottomCenter,
           children: [
@@ -449,14 +515,19 @@ class _BoardImageState extends State<BoardImage> {
                     mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      if (wide)
+                      if (wide) ...[
+                        // Palette dots column tight against the photo's
+                        // left edge: a 56px column aligned top-right with
+                        // an `sm` gap to the photo (parity §5.4).
                         SizedBox(
-                          width: 168,
+                          width: 56,
                           child: Align(
                             alignment: Alignment.topRight,
-                            child: SizedBox(width: 48, child: palette),
+                            child: SizedBox(width: 56, child: palette),
                           ),
                         ),
+                        const SizedBox(width: AppSpacing.sm),
+                      ],
                       photo,
                       if (wide)
                         SizedBox(
@@ -527,6 +598,18 @@ class _BoardImageState extends State<BoardImage> {
                           ),
                           icon: const Icon(Icons.edit_outlined),
                         ),
+                      // Copy dominant HEX (parity §5.4): disabled until the
+                      // sampler resolves a palette, never hidden — so the
+                      // pill always reads edit/copy/download (+duplicate/
+                      // delete under the standalone guard).
+                      IconButton(
+                        color: context.appTokens.panel,
+                        onPressed: _resolvedColors.isEmpty
+                            ? null
+                            : copyDominantHex,
+                        tooltip: _label(context, 'Copy HEX', 'Salin HEX'),
+                        icon: const Icon(Icons.color_lens_outlined),
+                      ),
                       if (widget.onDuplicate != null)
                         IconButton(
                           color: context.appTokens.panel,

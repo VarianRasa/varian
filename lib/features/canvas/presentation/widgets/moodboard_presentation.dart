@@ -33,6 +33,21 @@ CanvasNode? _findNodeById(List<CanvasNode> nodes, String id) {
   return null;
 }
 
+/// Per-push counter scoping Hero tags to one presentation instance, so
+/// recursive stacks (a moodboard inside a moodboard) can never collide.
+int _presentationSeq = 0;
+
+/// Deterministic Hero-flight gate (spec §5.8): a flight is allowed only
+/// when the tapped source rect is known, intersects the viewport, and is
+/// at least 44x44 on both axes. Otherwise the detail opens with the
+/// explorer's fade+scale and no Hero endpoints are built.
+bool moodboardShouldFly(Rect? source, Size viewport) {
+  if (source == null) return false;
+  if (source.width < 44 || source.height < 44) return false;
+  final view = Rect.fromLTWH(0, 0, viewport.width, viewport.height);
+  return source.overlaps(view);
+}
+
 /// Pushes the moodboard presentation stack (tray -> collage -> detail) for
 /// [boardId], watching `documentNodesProvider` for live collaborator data.
 /// A missing/renamed root shows the same "Item unavailable" scaffold as the
@@ -48,6 +63,12 @@ Future<bool?> showMoodboardPresentation(
   required void Function(CanvasNode) onEditBoard,
 }) {
   final duration = AppMotion.durationFor(context, AppMotion.snappy);
+  // Per-instance Hero scope: board id + a per-push counter (spec §5.8), so
+  // nested/recursive stacks never share a tag. Reduced motion is captured
+  // from the caller's context here because nested routes do not inherit a
+  // MediaQuery override from the home subtree.
+  final heroScope = 'moodboard-$boardId-${++_presentationSeq}';
+  final reduceMotion = MediaQuery.disableAnimationsOf(context);
   return Navigator.of(context).push<bool>(
     PageRouteBuilder<bool>(
       transitionDuration: duration,
@@ -90,6 +111,8 @@ Future<bool?> showMoodboardPresentation(
               cache: cache,
               update: canEdit(root) ? update : null,
               onEditBoard: onEditBoard,
+              heroScope: heroScope,
+              reduceMotion: reduceMotion,
             );
           },
         ),
@@ -98,11 +121,12 @@ Future<bool?> showMoodboardPresentation(
   );
 }
 
-enum _Level { tray, collage, detail }
+enum _Level { tray, collage }
 
 /// Presentation stack shell: bottom tray over the dimmed live canvas, a
-/// collage level (`Browse all`), and item detail. Back pops exactly one
-/// level (Esc, system back, on-screen button).
+/// collage level (`Browse all`), and item detail pushed as its own route
+/// so Hero flights can run tray/collage -> detail (and reverse on back).
+/// Back pops exactly one level (Esc, system back, on-screen button).
 class MoodboardPresentation extends StatefulWidget {
   const MoodboardPresentation({
     super.key,
@@ -110,19 +134,37 @@ class MoodboardPresentation extends StatefulWidget {
     required this.cache,
     required this.update,
     required this.onEditBoard,
+    required this.heroScope,
+    this.reduceMotion = false,
   });
   final String boardId;
   final CanvasImageCache cache;
   final MoodboardUpdate? update;
   final void Function(CanvasNode) onEditBoard;
+
+  /// Per-instance Hero tag scope (see [showMoodboardPresentation]).
+  final String heroScope;
+
+  /// Reduced-motion capture from the presenting context: detail routes
+  /// settle instantly (final states, no flight) when true.
+  final bool reduceMotion;
   @override
   State<MoodboardPresentation> createState() => _MoodboardPresentationState();
 }
 
 class _MoodboardPresentationState extends State<MoodboardPresentation> {
   _Level _level = _Level.tray;
-  _Level _detailFrom = _Level.tray;
   String? _selectedItemId;
+
+  /// Whether the detail route is currently pushed above this shell.
+  bool _detailPushed = false;
+
+  /// Hero tag of the in-flight/open photo detail, or null when no flight
+  /// is active (fallback fade+scale, non-photo detail, or idle). Source
+  /// endpoints in tray/collage are built only for this exact tag, so a
+  /// gated-out tap builds no Hero endpoints at all.
+  String? _detailHeroTag;
+
   final ScrollController _trayScroll = ScrollController();
 
   @override
@@ -133,16 +175,76 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
 
   void _back() {
     switch (_level) {
-      case _Level.detail:
-        setState(() {
-          _level = _detailFrom;
-          _selectedItemId = null;
-        });
       case _Level.collage:
         setState(() => _level = _Level.tray);
       case _Level.tray:
         Navigator.pop(context);
     }
+  }
+
+  String _tagFor(String itemId) => '${widget.heroScope}-$itemId';
+
+  /// Builds a source Hero endpoint only for the item whose flight is
+  /// active (`_detailHeroTag` set at tap time after the [moodboardShouldFly]
+  /// gate passed). Everything else gets no endpoint.
+  String? _flyingTagFor(CanvasNode item) {
+    final tag = _detailHeroTag;
+    if (tag == null || tag != _tagFor(item.id)) return null;
+    return tag;
+  }
+
+  Rect? _rectOf(BuildContext sourceContext) {
+    final box = sourceContext.findRenderObject();
+    if (box is RenderBox && box.hasSize) {
+      return box.localToGlobal(Offset.zero) & box.size;
+    }
+    return null;
+  }
+
+  Duration _detailDuration(Duration base) =>
+      widget.reduceMotion || MediaQuery.disableAnimationsOf(context)
+      ? Duration.zero
+      : base;
+
+  /// Opens [node]'s detail from a tapped tray/collage source. Measures the
+  /// source rect for the flight gate; pushes the detail route (with a Hero
+  /// flight when the gate passes, fade+scale otherwise).
+  void _openFromSource(BuildContext sourceContext, CanvasNode node) {
+    final fly =
+        node.payload is ImagePayload &&
+        moodboardShouldFly(_rectOf(sourceContext), MediaQuery.sizeOf(context));
+    setState(() {
+      _selectedItemId = node.id;
+      _detailHeroTag = fly ? _tagFor(node.id) : null;
+      _detailPushed = true;
+    });
+    _pushDetailRoute();
+  }
+
+  void _pushDetailRoute() {
+    final route = PageRouteBuilder<void>(
+      transitionDuration: _detailDuration(AppMotion.snappy),
+      reverseTransitionDuration: _detailDuration(AppMotion.hover),
+      transitionsBuilder: (context, a, _, child) {
+        final progress = a.drive(CurveTween(curve: AppMotion.smoothCurve));
+        return FadeTransition(
+          opacity: progress,
+          child: ScaleTransition(
+            scale: Tween(begin: .965, end: 1.0).animate(progress),
+            child: child,
+          ),
+        );
+      },
+      pageBuilder: (context, _, _) => _buildDetailPage(),
+    );
+    Navigator.of(context).push(route).then((_) {
+      if (!mounted) return;
+      setState(() {
+        _detailPushed = false;
+        _detailHeroTag = null;
+        _selectedItemId = null;
+      });
+    });
   }
 
   bool _save(CanvasNode original, NodePayload payload) {
@@ -174,10 +276,10 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
     ],
   );
 
-  /// Tap routing from tray/collage (spec §5.5 table). Everything except a
-  /// nested board opens as the hosted `_detail` page; a nested board
-  /// pushes a recursive presentation rooted at that child.
-  void _openItem(CanvasNode node) {
+  /// Tap routing from the collage (spec §5.5 table). Everything except a
+  /// nested board opens as the hosted `_detail` page (a pushed route);
+  /// a nested board pushes a recursive presentation rooted at that child.
+  void _openItem(BuildContext sourceContext, CanvasNode node) {
     if (node.payload is NestedBoardPayload) {
       final container = ProviderScope.containerOf(context);
       showMoodboardPresentation(
@@ -191,11 +293,7 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
       );
       return;
     }
-    setState(() {
-      _detailFrom = _Level.collage;
-      _selectedItemId = node.id;
-      _level = _Level.detail;
-    });
+    _openFromSource(sourceContext, node);
   }
 
   @override
@@ -219,7 +317,7 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
         final board = root.payload as NestedBoardPayload;
         final items = moodboardVisibleItems(board);
         final editable = widget.update != null && !root.locked;
-        final canPop = _level == _Level.tray;
+        final canPop = _level == _Level.tray && !_detailPushed;
         return PopScope<bool>(
           canPop: canPop,
           onPopInvokedWithResult: (didPop, _) {
@@ -245,11 +343,9 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
                           items: items,
                           cache: widget.cache,
                           scrollController: _trayScroll,
-                          onItemTap: (id) => setState(() {
-                            _detailFrom = _Level.tray;
-                            _selectedItemId = id;
-                            _level = _Level.detail;
-                          }),
+                          onItemTap: (_) {},
+                          onItemTapWithContext: _openFromSource,
+                          heroTagFor: _flyingTagFor,
                           onBrowseAll: () =>
                               setState(() => _level = _Level.collage),
                           onClose: () => Navigator.pop(context),
@@ -260,6 +356,9 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
                         ),
                       )
                     else
+                      // Covered tray builds no Hero endpoints: the active
+                      // level (collage) owns the tag, and two same-tag
+                      // Heroes in one route subtree is an error.
                       ExcludeFocus(
                         child: MoodboardTray(
                           board: board,
@@ -290,44 +389,74 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
                                 boardNode: root,
                                 items: items,
                                 cache: widget.cache,
-                                onItemTap: _openItem,
+                                onItemTap: (_) {},
+                                onItemTapWithContext: _openItem,
+                                heroTagFor: _flyingTagFor,
                               ),
                             ),
                           ),
                         ),
                       ),
-                    // Level: item detail. Positioned.fill gives the
-                    // detail Scaffold the full rect (a bare Scaffold in
-                    // a StackFit.expand Stack is sized by the AppBar
-                    // title intrinsic width, squashing the photo leg).
-                    if (_level == _Level.detail)
-                      Positioned.fill(
-                        child: FocusScope(
-                          child: Scaffold(
-                            appBar: AppBar(
-                              backgroundColor: Colors.transparent,
-                              scrolledUnderElevation: 0,
-                              leading: BackButton(onPressed: _back),
-                              title: Text(
-                                _selectedItemId == null
-                                    ? ''
-                                    : (items
-                                              .where(
-                                                (n) => n.id == _selectedItemId,
-                                              )
-                                              .firstOrNull)
-                                          .letItemTitle(),
-                              ),
-                            ),
-                            body: SafeArea(
-                              child: SizedBox.expand(
-                                child: _detailBody(root, board, items),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
+                    // Item detail lives in its own pushed route (see
+                    // _pushDetailRoute) so tray/collage -> detail Hero
+                    // flights run across routes and reverse on back.
                   ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  /// The pushed detail route's page: a full-rect Scaffold (SizedBox.expand
+  /// so the photo leg is not squashed by AppBar intrinsic sizing) hosting
+  /// [_detailBody] live from [documentNodesProvider]. Esc/system back pop
+  /// this route; the flight gate's tag rides into `BoardImage` via
+  /// [_detail] when a Hero flight is active.
+  Widget _buildDetailPage() {
+    return Consumer(
+      builder: (context, ref, _) {
+        final root = _findNodeById(
+          ref.watch(documentNodesProvider),
+          widget.boardId,
+        );
+        if (root == null || root.payload is! NestedBoardPayload) {
+          return Scaffold(
+            appBar: AppBar(),
+            body: Center(
+              child: Text(
+                _label(context, 'Item unavailable', 'Item tidak tersedia'),
+              ),
+            ),
+          );
+        }
+        final board = root.payload as NestedBoardPayload;
+        final items = moodboardVisibleItems(board);
+        final item = items.where((n) => n.id == _selectedItemId).firstOrNull;
+        return CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.escape): () =>
+                Navigator.of(context).pop(),
+          },
+          child: Focus(
+            autofocus: true,
+            child: FocusScope(
+              child: Scaffold(
+                backgroundColor: Colors.transparent,
+                appBar: AppBar(
+                  backgroundColor: Colors.transparent,
+                  scrolledUnderElevation: 0,
+                  leading: BackButton(
+                    onPressed: () => Navigator.of(context).pop(),
+                  ),
+                  title: Text(item.letItemTitle()),
+                ),
+                body: SafeArea(
+                  child: SizedBox.expand(
+                    child: _detailBody(root, board, items),
+                  ),
                 ),
               ),
             ),
@@ -365,6 +494,7 @@ class _MoodboardPresentationState extends State<MoodboardPresentation> {
         payload: p,
         cache: widget.cache,
         detail: true,
+        heroTag: _detailHeroTag,
         onEdit: !editable
             ? null
             : (value) {

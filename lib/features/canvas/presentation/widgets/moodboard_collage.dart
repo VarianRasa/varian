@@ -141,12 +141,25 @@ class MoodboardCollage extends StatelessWidget {
     required this.items,
     required this.cache,
     required this.onItemTap,
+    this.heroTagFor,
+    this.onItemTapWithContext,
   });
 
   final CanvasNode boardNode;
   final List<CanvasNode> items;
   final CanvasImageCache cache;
   final ValueChanged<CanvasNode> onItemTap;
+
+  /// Hero tag for a collage item (photo pieces only). Null (the default)
+  /// builds no Hero endpoints — the shell passes a scoped tag when a
+  /// flight is possible so matching detail pages share the exact string.
+  final String? Function(CanvasNode)? heroTagFor;
+
+  /// Tap handler receiving the item's [BuildContext] so the shell can
+  /// measure the tapped piece's global rect for the flight gate.
+  /// Falls back to [onItemTap] when null.
+  final void Function(BuildContext context, CanvasNode item)?
+  onItemTapWithContext;
 
   @override
   Widget build(BuildContext context) {
@@ -188,7 +201,17 @@ class MoodboardCollage extends StatelessWidget {
                           child: _CollageItem(
                             node: byId[id]!,
                             cache: cache,
-                            onTap: () => onItemTap(byId[id]!),
+                            heroTag: byId[id]!.payload is ImagePayload
+                                ? heroTagFor?.call(byId[id]!)
+                                : null,
+                            onTap: (context) {
+                              final handler = onItemTapWithContext;
+                              if (handler != null) {
+                                handler(context, byId[id]!);
+                              } else {
+                                onItemTap(byId[id]!);
+                              }
+                            },
                           ),
                         ),
                     ],
@@ -229,24 +252,36 @@ class _CollageItem extends StatelessWidget {
     required this.node,
     required this.cache,
     required this.onTap,
+    this.heroTag,
   });
 
   final CanvasNode node;
   final CanvasImageCache cache;
-  final VoidCallback onTap;
+
+  /// Receives this piece's [BuildContext] so the shell can measure the
+  /// tapped piece's global rect for the flight gate.
+  final ValueChanged<BuildContext> onTap;
+
+  /// Hero tag when a flight is possible (photo pieces). Null → no endpoint.
+  final String? heroTag;
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
-      button: true,
-      label: moodboardItemTitle(node),
-      child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          onTap: onTap,
-          child: Transform.rotate(
-            angle: node.rotation,
-            child: MoodboardThumbnail(node, cache),
+    Widget thumb = MoodboardThumbnail(node, cache);
+    if (heroTag != null) {
+      thumb = Hero(tag: heroTag!, child: thumb);
+    }
+    // Builder scopes the tap context to this piece's subtree so the shell
+    // measures this piece's box (its flight-gate rect), not an ancestor's.
+    return Builder(
+      builder: (itemContext) => Semantics(
+        button: true,
+        label: moodboardItemTitle(node),
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            onTap: () => onTap(itemContext),
+            child: Transform.rotate(angle: node.rotation, child: thumb),
           ),
         ),
       ),

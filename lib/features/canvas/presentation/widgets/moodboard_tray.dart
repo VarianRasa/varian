@@ -25,6 +25,8 @@ class MoodboardTray extends StatelessWidget {
     required this.onClose,
     required this.onAddContent,
     required this.canAddContent,
+    this.heroTagFor,
+    this.onItemTapWithContext,
   });
 
   final NestedBoardPayload board;
@@ -36,6 +38,17 @@ class MoodboardTray extends StatelessWidget {
   final VoidCallback onClose;
   final VoidCallback onAddContent;
   final bool canAddContent;
+
+  /// Hero tag for a tray item (photo thumbnails only). Null (the default)
+  /// builds no Hero endpoints — the shell passes a scoped tag when a
+  /// flight is possible so matching detail pages share the exact string.
+  final String? Function(CanvasNode)? heroTagFor;
+
+  /// Tap handler receiving the item's [BuildContext] so the shell can
+  /// measure the tapped thumbnail's global rect for the flight gate.
+  /// Falls back to [onItemTap] when null.
+  final void Function(BuildContext context, CanvasNode item)?
+  onItemTapWithContext;
 
   static double sheetHeight(BuildContext context) {
     final h = MediaQuery.sizeOf(context).height * 0.35;
@@ -140,32 +153,47 @@ class MoodboardTray extends StatelessWidget {
             separatorBuilder: (_, _) => const SizedBox(width: AppSpacing.md),
             itemBuilder: (context, i) {
               final item = items[i];
+              final heroTag = item.payload is ImagePayload
+                  ? heroTagFor?.call(item)
+                  : null;
+              Widget thumb = MoodboardThumbnail(item, cache, stripHeight: 132);
+              if (heroTag != null) {
+                thumb = Hero(tag: heroTag, child: thumb);
+              }
               // Material transparency lets the InkWell paint above the
               // thumbnail (mirrors the explorer card pattern) so taps
-              // land on the button, not the image.
-              return Semantics(
-                button: true,
-                label: moodboardItemTitle(item),
-                child: Material(
-                  type: MaterialType.transparency,
-                  child: InkWell(
-                    onTap: () => onItemTap(item.id),
-                    borderRadius: BorderRadius.circular(AppRadius.control),
-                    child: ClipRRect(
+              // land on the button, not the image. The Builder scopes the
+              // tap context to this item — the ListView itemBuilder context
+              // is the SliverList element, whose render object is not the
+              // thumbnail box the flight gate needs to measure.
+              return Builder(
+                builder: (itemContext) => Semantics(
+                  button: true,
+                  label: moodboardItemTitle(item),
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: InkWell(
+                      onTap: () {
+                        final handler = onItemTapWithContext;
+                        if (handler != null) {
+                          handler(itemContext, item);
+                        } else {
+                          onItemTap(item.id);
+                        }
+                      },
                       borderRadius: BorderRadius.circular(AppRadius.control),
-                      child: SizedBox(
-                        height: 132,
-                        // Width-constrain the strip item: the thumbnail's
-                        // preview branch expands (SizedBox.expand), which
-                        // is infinite inside a horizontal ListView without
-                        // a bounded ratio. Kept in sync with the 132
-                        // stripHeight sizing in MoodboardThumbnail.
-                        child: AspectRatio(
-                          aspectRatio: 200 / 265,
-                          child: MoodboardThumbnail(
-                            item,
-                            cache,
-                            stripHeight: 132,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(AppRadius.control),
+                        child: SizedBox(
+                          height: 132,
+                          // Width-constrain the strip item: the thumbnail's
+                          // preview branch expands (SizedBox.expand), which
+                          // is infinite inside a horizontal ListView without
+                          // a bounded ratio. Kept in sync with the 132
+                          // stripHeight sizing in MoodboardThumbnail.
+                          child: AspectRatio(
+                            aspectRatio: 200 / 265,
+                            child: thumb,
                           ),
                         ),
                       ),
