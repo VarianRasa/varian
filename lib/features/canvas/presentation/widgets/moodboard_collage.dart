@@ -55,7 +55,10 @@ CollageLayout computeCollageLayout({
   required Size viewport,
   required bool narrow,
 }) {
-  final valid = [for (final item in items) if (_hasUsableBounds(item)) item];
+  final valid = [
+    for (final item in items)
+      if (_hasUsableBounds(item)) item,
+  ];
   final paintOrder = _paintOrder(valid);
   if (valid.isEmpty) return CollageLayout(const {}, paintOrder);
   if (narrow) {

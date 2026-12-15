@@ -465,12 +465,7 @@ void main() {
       _putU32BE(ihdr, 10);
       ihdr.add([8, 2, 0, 0, 0]);
       _pngChunk(b, 'IHDR', ihdr.toBytes());
-      _pngChunk(b, 'iCCP', [
-        ...ascii.encode('ICC'),
-        0,
-        0,
-        ...padded,
-      ]);
+      _pngChunk(b, 'iCCP', [...ascii.encode('ICC'), 0, 0, ...padded]);
       _pngChunk(b, 'IEND', const []);
       final bytes = b.toBytes();
       final meta = parseMoodboardImageMetadata(bytes);

@@ -786,41 +786,40 @@ void main() {
     },
   );
 
-  testWidgets(
-    'duplicate subNode ids open tray and collage without exception',
-    (tester) async {
-      final first = duplicateProneChild();
-      final second = duplicateProneChild();
-      final cover = seedBoard().copyWith(
-        payload: NestedBoardPayload(
-          isMoodboard: true,
-          boardName: 'Client 001',
-          subNodes: [first, second],
-        ),
-      );
-      final fx = await pumpCanvas(tester, seed: cover);
-      await tapCoverBody(tester, fx, cover);
-      expect(find.byType(MoodboardTray), findsOneWidget);
-      // First occurrence wins: only one thumb for the duplicated id.
-      expect(
-        find.byWidgetPredicate((w) => w is MoodboardThumbnail),
-        findsNWidgets(1),
-      );
-      await tester.tap(find.text('Browse all'));
-      await tester.pumpAndSettle();
-      expect(find.byType(MoodboardCollage), findsOneWidget);
-      // The covered tray stays mounted underneath (no Hero endpoints),
-      // so scope the count to the active collage level.
-      expect(
-        find.descendant(
-          of: find.byType(MoodboardCollage),
-          matching: find.byWidgetPredicate((w) => w is MoodboardThumbnail),
-        ),
-        findsNWidgets(1),
-      );
-      expect(tester.takeException(), isNull);
-    },
-  );
+  testWidgets('duplicate subNode ids open tray and collage without exception', (
+    tester,
+  ) async {
+    final first = duplicateProneChild();
+    final second = duplicateProneChild();
+    final cover = seedBoard().copyWith(
+      payload: NestedBoardPayload(
+        isMoodboard: true,
+        boardName: 'Client 001',
+        subNodes: [first, second],
+      ),
+    );
+    final fx = await pumpCanvas(tester, seed: cover);
+    await tapCoverBody(tester, fx, cover);
+    expect(find.byType(MoodboardTray), findsOneWidget);
+    // First occurrence wins: only one thumb for the duplicated id.
+    expect(
+      find.byWidgetPredicate((w) => w is MoodboardThumbnail),
+      findsNWidgets(1),
+    );
+    await tester.tap(find.text('Browse all'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MoodboardCollage), findsOneWidget);
+    // The covered tray stays mounted underneath (no Hero endpoints),
+    // so scope the count to the active collage level.
+    expect(
+      find.descendant(
+        of: find.byType(MoodboardCollage),
+        matching: find.byWidgetPredicate((w) => w is MoodboardThumbnail),
+      ),
+      findsNWidgets(1),
+    );
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('double-tap cover body opens explorer, tray not found', (
     tester,

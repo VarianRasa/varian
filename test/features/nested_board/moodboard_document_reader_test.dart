@@ -122,8 +122,14 @@ void main() {
       );
       final toggled = toggleDocumentBlock(doc, 2);
       expect(toggled.blocks[2].checked, isTrue);
-      expect(toggled.deltaJson, contains('"image":"https://example.test/photo.png"'));
-      expect(toggled.deltaJson, contains('"video":"https://example.test/clip.mp4"'));
+      expect(
+        toggled.deltaJson,
+        contains('"image":"https://example.test/photo.png"'),
+      );
+      expect(
+        toggled.deltaJson,
+        contains('"video":"https://example.test/clip.mp4"'),
+      );
       expect(toggled.deltaJson, contains('"list":"checked"'));
       expect(toggled.deltaJson, isNot(contains('"list":"unchecked"')));
       final ops = jsonDecode(toggled.deltaJson!) as List<dynamic>;
