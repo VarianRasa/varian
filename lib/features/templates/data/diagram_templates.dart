@@ -158,6 +158,26 @@ class DiagramTemplates {
     );
   }
 
+  /// Returns the template's raw source nodes/edges with their original
+  /// ids, positions, payloads, and anchors — nothing is cloned, remapped,
+  /// offset, or assigned fresh ids.
+  ///
+  /// This is the read-only projection intended for lightweight previews:
+  /// callers must treat the returned lists as immutable and must never
+  /// insert them into a document (use [instantiate] for that).
+  static DiagramTemplateInstance previewSource(String templateId) {
+    final definition = _definitions.firstWhere(
+      (candidate) => candidate.metadata.id == templateId,
+      orElse: () => throw ArgumentError.value(
+        templateId,
+        'templateId',
+        'Unknown diagram template or reusable kit',
+      ),
+    );
+    final source = definition.source();
+    return DiagramTemplateInstance(nodes: source.nodes, edges: source.edges);
+  }
+
   /// Alias for consumers that prefer property access.
   static List<DiagramTemplateMetadata> get templates => listTemplates();
 

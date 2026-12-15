@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/app/theme.dart';
+import 'package:varian/domain/models/viewport.dart' as canvas_model;
 import 'package:varian/features/templates/data/diagram_templates.dart';
 import 'package:varian/features/templates/presentation/template_picker_dialog.dart';
 
@@ -27,6 +28,15 @@ void main() {
     expect(find.text('FROM VARIAN'), findsOneWidget);
     expect(find.text('Flowchart'), findsOneWidget);
     expect(find.text('Mind Map'), findsOneWidget);
+    // Each visible bundled card renders its real canvas preview.
+    expect(
+      find.byKey(const ValueKey('template-preview-flowchart')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('template-preview-mind-map')),
+      findsOneWidget,
+    );
     final cards = tester.widgetList<Ink>(
       find.byKey(const ValueKey('template-picker-card-surface')),
     );
@@ -233,6 +243,65 @@ void main() {
     expect(find.text('TEMPLATES'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  test(
+    'preview source keeps original ids and preview viewport fits bounds',
+    () {
+      for (final template in DiagramTemplates.listTemplates().where(
+        (item) => !item.isKit,
+      )) {
+        final preview = DiagramTemplates.previewSource(template.id);
+        final instantiated = DiagramTemplates.instantiate(template.id);
+        expect(
+          preview.nodes.length,
+          instantiated.nodes.length,
+          reason: template.id,
+        );
+        expect(
+          preview.edges.length,
+          instantiated.edges.length,
+          reason: template.id,
+        );
+        // Raw source ids are the stable authored ids, never fresh UUIDs.
+        expect(
+          preview.nodes.every((node) => !node.id.contains('-')),
+          isTrue,
+          reason: template.id,
+        );
+        final bounds = templatePreviewBounds(preview);
+        expect(bounds.isEmpty, isFalse, reason: template.id);
+        expect(bounds.width, greaterThan(0), reason: template.id);
+        expect(bounds.height, greaterThan(0), reason: template.id);
+        for (final size in [const Size(320, 176), const Size(160, 88)]) {
+          final viewport = templatePreviewViewport(bounds, size);
+          expect(viewport.zoom, greaterThan(0), reason: template.id);
+          expect(viewport.zoom, lessThanOrEqualTo(1.0), reason: template.id);
+          final fittedWidth = bounds.width * viewport.zoom;
+          final fittedHeight = bounds.height * viewport.zoom;
+          expect(
+            fittedWidth,
+            lessThanOrEqualTo(size.width + 0.01),
+            reason: template.id,
+          );
+          expect(
+            fittedHeight,
+            lessThanOrEqualTo(size.height + 0.01),
+            reason: template.id,
+          );
+        }
+      }
+      expect(
+        templatePreviewBounds(
+          const DiagramTemplateInstance(nodes: [], edges: []),
+        ),
+        Rect.zero,
+      );
+      expect(
+        templatePreviewViewport(Rect.zero, const Size(100, 100)),
+        const canvas_model.Viewport(),
+      );
+    },
+  );
 
   testWidgets('advanced wizard closes the picker and calls its callback', (
     tester,
