@@ -25,7 +25,7 @@ typedef MoodboardUpdate = bool Function(CanvasNode, NodePayload);
 String _label(BuildContext context, String en, String id) =>
     Localizations.localeOf(context).languageCode == 'id' ? id : en;
 
-String _title(CanvasNode node) => switch (node.payload) {
+String moodboardItemTitle(CanvasNode node) => switch (node.payload) {
   NestedBoardPayload p => p.boardName,
   DocumentPayload p => p.title,
   TodoListPayload p => p.title,
@@ -35,11 +35,11 @@ String _title(CanvasNode node) => switch (node.payload) {
   _ => node.name ?? node.type.name,
 };
 
-List<CanvasNode> _items(NestedBoardPayload p) =>
+List<CanvasNode> moodboardVisibleItems(NestedBoardPayload p) =>
     p.subNodes.where((n) => n.visible).toList();
 
 Widget _fan(NestedBoardPayload p, CanvasImageCache cache, VoidCallback open) {
-  final nodes = _items(p);
+  final nodes = moodboardVisibleItems(p);
   return MoodboardFan(
     label: p.boardName,
     onOpen: open,
@@ -61,7 +61,7 @@ Widget _fan(NestedBoardPayload p, CanvasImageCache cache, VoidCallback open) {
         ],
       ),
     ),
-    cards: [for (final item in nodes.take(6)) _Thumbnail(item, cache)],
+    cards: [for (final item in nodes.take(6)) MoodboardThumbnail(item, cache)],
   );
 }
 
@@ -190,7 +190,7 @@ class _MoodboardExplorerState extends State<MoodboardExplorer> {
     final root = widget.root;
     final p = root.payload;
     final board = p is NestedBoardPayload ? p : null;
-    final nodes = board == null ? <CanvasNode>[] : _items(board);
+    final nodes = board == null ? <CanvasNode>[] : moodboardVisibleItems(board);
     final item = board == null
         ? root
         : nodes.where((n) => n.id == selected).firstOrNull;
@@ -390,13 +390,15 @@ class _MoodboardExplorerState extends State<MoodboardExplorer> {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              _Thumbnail(n, widget.cache),
+              MoodboardThumbnail(n, widget.cache),
               Material(
                 type: MaterialType.transparency,
                 child: InkWell(
                   onTap: () => setState(() => selected = n.id),
                   child: Semantics(
-                    label: _title(n).isEmpty ? n.type.name : _title(n),
+                    label: moodboardItemTitle(n).isEmpty
+                        ? n.type.name
+                        : moodboardItemTitle(n),
                     button: true,
                   ),
                 ),
@@ -487,7 +489,7 @@ class _MoodboardExplorerState extends State<MoodboardExplorer> {
                       action.targetFrameId == n.id,
                 ),
           );
-      return _BoardImage(
+      return BoardImage(
         payload: p,
         cache: widget.cache,
         detail: true,
@@ -551,7 +553,7 @@ class _MoodboardExplorerState extends State<MoodboardExplorer> {
           children: [
             if (p is! TextPayload && p is! StickyNotePayload)
               Text(
-                _title(n),
+                moodboardItemTitle(n),
                 style: Theme.of(context).textTheme.headlineLarge?.copyWith(
                   fontWeight: FontWeight.w700,
                 ),
@@ -637,14 +639,20 @@ class _MoodboardExplorerState extends State<MoodboardExplorer> {
   }
 }
 
-class _Thumbnail extends StatelessWidget {
-  const _Thumbnail(this.node, this.cache);
+class MoodboardThumbnail extends StatelessWidget {
+  const MoodboardThumbnail(
+    this.node,
+    this.cache, {
+    super.key,
+    this.stripHeight,
+  });
   final CanvasNode node;
   final CanvasImageCache cache;
+  final double? stripHeight;
   @override
   Widget build(BuildContext context) {
     final p = node.payload;
-    if (p is ImagePayload) return _BoardImage(payload: p, cache: cache);
+    if (p is ImagePayload) return BoardImage(payload: p, cache: cache);
     if (!node.bounds.isEmpty &&
         (p is ShapePayload ||
             switch (node.type) {
@@ -676,18 +684,19 @@ class _Thumbnail extends StatelessWidget {
       NestedBoardPayload b => b.description,
       _ => node.name == null ? '' : node.type.name,
     };
+    final h = stripHeight ?? 265;
     return FittedBox(
       fit: BoxFit.contain,
       child: SizedBox(
-        width: 200,
-        height: 265,
+        width: stripHeight == null ? 200 : h * 200 / 265,
+        height: h,
         child: Padding(
           padding: const EdgeInsets.all(AppSpacing.xl),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                _title(node),
+                moodboardItemTitle(node),
                 maxLines: 3,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(

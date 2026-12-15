@@ -65,8 +65,9 @@ Future<List<Color>> _sample(ui.Image image) async {
   }
 }
 
-class _BoardImage extends StatefulWidget {
-  const _BoardImage({
+class BoardImage extends StatefulWidget {
+  const BoardImage({
+    super.key,
     required this.payload,
     required this.cache,
     this.detail = false,
@@ -80,10 +81,10 @@ class _BoardImage extends StatefulWidget {
   final ValueChanged<ImagePayload>? onEdit;
   final VoidCallback? onDelete, onDuplicate;
   @override
-  State<_BoardImage> createState() => _BoardImageState();
+  State<BoardImage> createState() => _BoardImageState();
 }
 
-class _BoardImageState extends State<_BoardImage> {
+class _BoardImageState extends State<BoardImage> {
   ui.Image? image;
   Future<List<Color>>? colors;
   String? get source {
@@ -104,7 +105,7 @@ class _BoardImageState extends State<_BoardImage> {
   }
 
   @override
-  void didUpdateWidget(_BoardImage old) {
+  void didUpdateWidget(BoardImage old) {
     super.didUpdateWidget(old);
     if (old.cache != widget.cache) {
       old.cache.removeListener(refresh);
