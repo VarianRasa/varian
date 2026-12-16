@@ -4671,7 +4671,10 @@ class NodePainter {
     }
 
     // Caption overlay at bottom
-    if (payload.caption != null && payload.caption!.isNotEmpty) {
+    if (payload.caption != null &&
+        payload.caption!.isNotEmpty &&
+        !(payload.showDescription &&
+            payload.descriptionPlacement == 'inside')) {
       const captionHeight = 24.0;
       final captionBar = Rect.fromLTWH(
         0,
@@ -5718,19 +5721,9 @@ class NodePainter {
       );
     }
 
-    // Center Play Icon Button
-    final center = Offset(node.width / 2, node.height / 2 - 8);
-    final playBgPaint = Paint()..color = const Color(0xFFF97316);
-    canvas.drawCircle(center, 20, playBgPaint);
-
-    final playPath = Path()
-      ..moveTo(center.dx - 5, center.dy - 8)
-      ..lineTo(center.dx + 8, center.dy)
-      ..lineTo(center.dx - 5, center.dy + 8)
-      ..close();
-    canvas.drawPath(playPath, Paint()..color = Colors.white);
-
-    if (payload.caption != null && payload.caption!.trim().isNotEmpty) {
+    if (payload.caption != null &&
+        payload.caption!.trim().isNotEmpty &&
+        !payload.showDescription) {
       final descriptionPainter = TextPainter(
         text: TextSpan(
           text: payload.caption!.trim(),

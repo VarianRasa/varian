@@ -23,6 +23,7 @@ import 'atelier_heading_settings.dart';
 import 'atelier_link_settings.dart';
 import 'canvas_node_context_menu.dart';
 import 'canvas_right_style_panel.dart';
+import 'universal_caption_overlay.dart';
 import 'made_with_varian_badge.dart';
 import 'package:uuid/uuid.dart';
 import 'package:varian/app/responsive.dart';
@@ -8996,40 +8997,61 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         if (n.parentId != null) n.parentId!,
     };
 
-    return [
-      for (final node in orderedNodes)
-        if (!((_editingTodoList ||
-                _editingTableMatrix ||
-                _editingColumn ||
-                _editingNestedBoard ||
-                _editingActionButton ||
-                _editingComponent ||
-                _editingMatrix2x2 ||
-                _editingTimeline ||
-                _editingChart ||
-                _editingMath) &&
-            node.id == _editingNodeId))
-          _buildCanvasNodeLayer(
-            node: node,
-            selected: selectedIds.contains(node.id),
-            viewport: viewport,
-            renderTokens: renderTokens,
-            designTokens: designTokens,
-            clipFrames: CanvasSelectionMath.clippingFrameAncestors(
-              node,
-              nodeMap,
-              parentIds: parentIds,
-            ),
-            useLiveAudio: node.id == liveAudioId,
-            useLiveVideo: node.id == liveVideoId,
-            isAtelierMode: isAtelierMode,
-            showEmptyElements: showEmptyElements,
-            textZoomScale: textZoomScale,
-            nodeMap: nodeMap,
-            hasChildren: parentIdsWithChildren.contains(node.id),
-            moodboardPeekState: moodboardPeekState,
-          ),
-    ];
+    final previewStyle = ref.watch(stackiPreviewStyleProvider);
+    final tokenSet = ref.watch(designTokenSetProvider);
+
+    final layers = <Widget>[];
+    for (final node in orderedNodes) {
+      final isHiddenByInlineEditor =
+          (_editingTodoList ||
+              _editingTableMatrix ||
+              _editingColumn ||
+              _editingNestedBoard ||
+              _editingActionButton ||
+              _editingComponent ||
+              _editingMatrix2x2 ||
+              _editingTimeline ||
+              _editingChart ||
+              _editingMath) &&
+          node.id == _editingNodeId;
+      if (isHiddenByInlineEditor) continue;
+      final selected = selectedIds.contains(node.id);
+      final clipFrames = CanvasSelectionMath.clippingFrameAncestors(
+        node,
+        nodeMap,
+        parentIds: parentIds,
+      );
+      layers.add(
+        _buildCanvasNodeLayer(
+          node: node,
+          selected: selected,
+          viewport: viewport,
+          renderTokens: renderTokens,
+          designTokens: designTokens,
+          clipFrames: clipFrames,
+          useLiveAudio: node.id == liveAudioId,
+          useLiveVideo: node.id == liveVideoId,
+          isAtelierMode: isAtelierMode,
+          showEmptyElements: showEmptyElements,
+          textZoomScale: textZoomScale,
+          nodeMap: nodeMap,
+          hasChildren: parentIdsWithChildren.contains(node.id),
+          moodboardPeekState: moodboardPeekState,
+        ),
+      );
+      final outsideCaptionLayer = _buildUniversalOutsideCaptionLayer(
+        node: node,
+        selected: selected,
+        viewport: viewport,
+        clipFrames: clipFrames,
+        previewStyle: previewStyle,
+        tokenSet: tokenSet,
+      );
+      if (outsideCaptionLayer != null) {
+        layers.add(outsideCaptionLayer);
+      }
+    }
+    return layers;
   }
 
   ChartPayload _resolvedChartPayload(ChartPayload payload) {
@@ -9287,7 +9309,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     } else if (node.type == NodeType.audioCard &&
         payload is AudioPayload &&
         useLiveAudio) {
-      final audioCard = IgnorePointer(
+      child = IgnorePointer(
         ignoring: _collaborationReadOnly,
         child: Transform.rotate(
           angle: node.rotation,
@@ -9318,28 +9340,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             ),
           ),
         ),
-      );
-      child = Stack(
-        clipBehavior: Clip.none,
-        children: [
-          Positioned.fill(child: audioCard),
-          if (payload.description.trim().isNotEmpty)
-            Positioned(
-              left: 8,
-              top: node.height * viewport.zoom + 5,
-              width: (node.width - 16) * viewport.zoom,
-              child: IgnorePointer(
-                child: Text(
-                  payload.description,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.labelSmall!.copyWith(
-                    color: context.appTokens.textMuted,
-                  ),
-                ),
-              ),
-            ),
-        ],
       );
     } else if (node.type == NodeType.model3d && payload is Model3DPayload) {
       child = Transform.rotate(
@@ -9589,11 +9589,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           ),
         ),
       );
+      final hasOutsideUniversalCaption =
+          payload.showDescription && payload.descriptionPlacement != 'inside';
       child = Stack(
         clipBehavior: Clip.none,
         children: [
           Positioned.fill(child: videoCard),
-          if (payload.caption?.trim().isNotEmpty == true)
+          if (!hasOutsideUniversalCaption &&
+              payload.caption?.trim().isNotEmpty == true)
             Positioned(
               left: 0,
               top: node.height * viewport.zoom,
@@ -9783,6 +9786,19 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             stackiTag == 'section' ||
             stackiTag == 'div' ||
             stackiTag == 'a');
+    final universalDesc = isUniversalMediaNode(node)
+        ? extractUniversalDescription(payload)
+        : null;
+    final showInsideCaption =
+        !isContents &&
+        universalDesc != null &&
+        universalDesc.show &&
+        universalDesc.placement == 'inside';
+    final canEditUniversalCaption =
+        !_collaborationReadOnly &&
+        !node.locked &&
+        _canMutateCanvas &&
+        !_stackiInspectBlocksMutation;
     child = isContents
         ? styledChild
         : Stack(
@@ -9815,26 +9831,50 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     ),
                   ),
                 ),
+              if (showInsideCaption)
+                Positioned.fill(
+                  key: ValueKey('canvas-caption-inside-${node.id}'),
+                  child: Transform.rotate(
+                    angle: node.rotation,
+                    child: Align(
+                      alignment: Alignment.bottomCenter,
+                      child: Padding(
+                        padding: EdgeInsets.fromLTRB(
+                          AppSpacing.xs,
+                          0,
+                          AppSpacing.xs,
+                          node.type == NodeType.videoCard &&
+                                  !useLiveVideo &&
+                                  node.height * viewport.zoom >= 72
+                              ? 34
+                              : AppSpacing.xs,
+                        ),
+                        child: Opacity(
+                          opacity: node.opacity,
+                          child: UniversalCaptionOverlay(
+                            node: node,
+                            snapshot: universalDesc,
+                            selected: selected,
+                            canEdit: canEditUniversalCaption,
+                            onSelect: () => ref
+                                .read(selectionProvider.notifier)
+                                .select(node.id),
+                            onUpdateText: (value) =>
+                                _updateUniversalCaption(node, value),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
             ],
           );
-    var clippedChild = child;
-    for (final frame in clipFrames) {
-      final framePayload = frame.payload as FramePayload;
-      clippedChild = ClipPath(
-        clipBehavior: Clip.antiAlias,
-        clipper: _CanvasNodeFrameClipper(
-          frameRect: Rect.fromLTWH(
-            (frame.x - node.x) * viewport.zoom,
-            (frame.y - node.y) * viewport.zoom,
-            frame.width * viewport.zoom,
-            frame.height * viewport.zoom,
-          ),
-          rotation: frame.rotation,
-          cornerRadius: framePayload.cornerRadius * viewport.zoom,
-        ),
-        child: clippedChild,
-      );
-    }
+    final clippedChild = _applyFrameClips(
+      child: child,
+      originWorld: Offset(node.x, node.y),
+      clipFrames: clipFrames,
+      zoom: viewport.zoom,
+    );
 
     return Positioned(
       key: ValueKey('canvas-node-layer-${node.id}'),
@@ -9844,6 +9884,131 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       height: node.height * viewport.zoom,
       child: clippedChild,
     );
+  }
+
+  Widget _applyFrameClips({
+    required Widget child,
+    required Offset originWorld,
+    required List<CanvasNode> clipFrames,
+    required double zoom,
+  }) {
+    var clipped = child;
+    for (final frame in clipFrames) {
+      final framePayload = frame.payload as FramePayload;
+      clipped = ClipPath(
+        clipBehavior: Clip.antiAlias,
+        clipper: _CanvasNodeFrameClipper(
+          frameRect: Rect.fromLTWH(
+            (frame.x - originWorld.dx) * zoom,
+            (frame.y - originWorld.dy) * zoom,
+            frame.width * zoom,
+            frame.height * zoom,
+          ),
+          rotation: frame.rotation,
+          cornerRadius: framePayload.cornerRadius * zoom,
+        ),
+        child: clipped,
+      );
+    }
+    return clipped;
+  }
+
+  Widget? _buildUniversalOutsideCaptionLayer({
+    required CanvasNode node,
+    required bool selected,
+    required canvas_model.Viewport viewport,
+    required List<CanvasNode> clipFrames,
+    required StackiPreviewStyle? previewStyle,
+    required DesignTokenSet tokenSet,
+  }) {
+    if (!isUniversalMediaNode(node)) return null;
+    final snapshot = extractUniversalDescription(node.payload);
+    if (!snapshot.show || snapshot.placement != 'outside') return null;
+    final stackiStyle = _effectivePaintStyle(
+      node,
+      preview: previewStyle,
+      tokenSet: tokenSet,
+    );
+    if (StackiStylePainter.hidesNode(stackiStyle)) return null;
+
+    final viewportNotifier = ref.read(viewportProvider.notifier);
+    final centerWorld = Offset(
+      node.x + node.width / 2,
+      node.y + node.height / 2,
+    );
+    final centerScreen = viewportNotifier.toScreen(centerWorld);
+    final offsetFromCenter = node.height * viewport.zoom / 2 + 6.0;
+    final dx = -offsetFromCenter * math.sin(node.rotation);
+    final dy = offsetFromCenter * math.cos(node.rotation);
+    final captionWidth = math.max(140.0, node.width * viewport.zoom);
+    final screenLeft = centerScreen.dx + dx - captionWidth / 2;
+    final screenTop = centerScreen.dy + dy;
+    final originWorld = viewportNotifier.toWorld(Offset(screenLeft, screenTop));
+
+    final canEdit =
+        !_collaborationReadOnly &&
+        !node.locked &&
+        _canMutateCanvas &&
+        !_stackiInspectBlocksMutation;
+
+    final overlay = Transform.rotate(
+      angle: node.rotation,
+      alignment: Alignment.topCenter,
+      child: Opacity(
+        opacity: node.opacity,
+        child: UniversalCaptionOverlay(
+          node: node,
+          snapshot: snapshot,
+          selected: selected,
+          canEdit: canEdit,
+          onSelect: () => ref.read(selectionProvider.notifier).select(node.id),
+          onUpdateText: (value) => _updateUniversalCaption(node, value),
+        ),
+      ),
+    );
+
+    return Positioned(
+      key: ValueKey('canvas-caption-layer-${node.id}'),
+      left: screenLeft,
+      top: screenTop,
+      width: captionWidth,
+      child: _applyFrameClips(
+        child: overlay,
+        originWorld: originWorld,
+        clipFrames: clipFrames,
+        zoom: viewport.zoom,
+      ),
+    );
+  }
+
+  void _updateUniversalCaption(CanvasNode node, String text) {
+    if (_collaborationReadOnly ||
+        node.locked ||
+        !_canMutateCanvas ||
+        _stackiInspectBlocksMutation) {
+      return;
+    }
+    final current = ref
+        .read(documentNodesProvider)
+        .where((candidate) => candidate.id == node.id)
+        .firstOrNull;
+    if (current == null || !isUniversalMediaNode(current)) return;
+    final snapshot = extractUniversalDescription(current.payload);
+    final nextText = text.isEmpty ? null : text;
+    ref
+        .read(documentNodesProvider.notifier)
+        .updateNode(
+          current.copyWith(
+            payload: applyUniversalDescription(
+              current.payload,
+              snapshot.copyWith(
+                text: nextText,
+                clearText: nextText == null,
+                show: nextText != null ? true : snapshot.show,
+              ),
+            ),
+          ),
+        );
   }
 
   @override

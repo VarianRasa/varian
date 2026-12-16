@@ -2883,26 +2883,32 @@ class CanvasRightStylePanel extends ConsumerWidget {
           ],
         ),
       ]);
-      if (isUniversalMediaNode(node)) {
-        final desc = extractUniversalDescription(p);
+      if (isUniversalMediaNode(node) || p is MapPayload) {
+        final desc = p is MapPayload
+            ? UniversalDescriptionSnapshot(
+                text: p.description,
+                show: p.showDescription,
+                placement: 'inside',
+              )
+            : extractUniversalDescription(p);
         items.addAll([
           const SizedBox(height: AppSpacing.xs),
-          _actionTile(
-            context,
-            tokens,
-            icon: LucideIcons.fileText,
-            label: desc.show ? 'Hide Caption' : 'Show Caption',
-            selected: desc.show,
-            onTap: canEdit
-                ? () => onUpdateNode(
-                    node.copyWith(
-                      payload: applyUniversalDescription(
-                        p,
-                        desc.copyWith(show: !desc.show),
-                      ),
-                    ),
-                  )
-                : null,
+          _RightStyleCaptionSection(
+            nodeId: node.id,
+            snapshot: desc,
+            supportsPlacement: p is! MapPayload,
+            canEdit: canEdit,
+            tokens: tokens,
+            onUpdateSnapshot: (next) {
+              final nextPayload = p is MapPayload
+                  ? p.copyWith(
+                      description: next.text,
+                      clearDescription: next.text == null,
+                      showDescription: next.show,
+                    )
+                  : applyUniversalDescription(p, next);
+              onUpdateNode(node.copyWith(payload: nextPayload));
+            },
           ),
         ]);
       }
@@ -4211,6 +4217,211 @@ class _RoutingGlyphPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _RoutingGlyphPainter old) =>
       old.routing != routing || old.color != color;
+}
+
+class _RightStyleCaptionSection extends StatefulWidget {
+  final String nodeId;
+  final UniversalDescriptionSnapshot snapshot;
+  final bool supportsPlacement;
+  final bool canEdit;
+  final AppTokens tokens;
+  final ValueChanged<UniversalDescriptionSnapshot> onUpdateSnapshot;
+
+  const _RightStyleCaptionSection({
+    required this.nodeId,
+    required this.snapshot,
+    required this.supportsPlacement,
+    required this.canEdit,
+    required this.tokens,
+    required this.onUpdateSnapshot,
+  });
+
+  @override
+  State<_RightStyleCaptionSection> createState() =>
+      _RightStyleCaptionSectionState();
+}
+
+class _RightStyleCaptionSectionState extends State<_RightStyleCaptionSection> {
+  late final TextEditingController _controller;
+  late final FocusNode _focusNode;
+  bool _syncing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: widget.snapshot.text ?? '');
+    _focusNode = FocusNode(debugLabel: 'Right style panel caption')
+      ..addListener(_syncWhenUnfocused);
+  }
+
+  @override
+  void didUpdateWidget(covariant _RightStyleCaptionSection oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.nodeId != widget.nodeId) {
+      _syncController(widget.snapshot.text ?? '');
+    } else {
+      _syncWhenUnfocused();
+    }
+  }
+
+  void _syncWhenUnfocused() {
+    if (_focusNode.hasFocus) return;
+    _syncController(widget.snapshot.text ?? '');
+  }
+
+  void _syncController(String nextText) {
+    if (_controller.text == nextText) return;
+    _syncing = true;
+    try {
+      _controller.value = TextEditingValue(
+        text: nextText,
+        selection: TextSelection.collapsed(offset: nextText.length),
+      );
+    } finally {
+      _syncing = false;
+    }
+  }
+
+  void _toggleShow() {
+    final nextShow = !widget.snapshot.show;
+    widget.onUpdateSnapshot(widget.snapshot.copyWith(show: nextShow));
+    if (nextShow) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _focusNode.requestFocus();
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    _focusNode
+      ..removeListener(_syncWhenUnfocused)
+      ..dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = widget.tokens;
+    final desc = widget.snapshot;
+    final isInside = desc.placement == 'inside';
+    final showInput =
+        desc.show || (desc.text != null && desc.text!.trim().isNotEmpty);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            _buildTile(
+              context,
+              key: const ValueKey('right-style-caption-toggle'),
+              icon: LucideIcons.fileText,
+              label: desc.show ? 'Hide Caption' : 'Show Caption',
+              selected: desc.show,
+              onTap: widget.canEdit ? _toggleShow : null,
+            ),
+            if (widget.supportsPlacement && desc.show)
+              _buildTile(
+                context,
+                key: const ValueKey('right-style-caption-placement'),
+                icon: isInside
+                    ? LucideIcons.arrowDownToLine
+                    : LucideIcons.arrowUpRight,
+                label: isInside ? 'Inside' : 'Outside',
+                selected: isInside,
+                onTap: widget.canEdit
+                    ? () => widget.onUpdateSnapshot(
+                        desc.copyWith(
+                          placement: isInside ? 'outside' : 'inside',
+                        ),
+                      )
+                    : null,
+              ),
+          ],
+        ),
+        if (showInput) ...[
+          const SizedBox(height: AppSpacing.xs),
+          UiTextField(
+            key: const ValueKey('right-style-caption-input'),
+            controller: _controller,
+            focusNode: _focusNode,
+            hint: 'Add caption...',
+            enabled: widget.canEdit,
+            minLines: 1,
+            maxLines: 3,
+            keyboardType: TextInputType.multiline,
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.sm,
+              vertical: AppSpacing.xs,
+            ),
+            textStyle: Theme.of(
+              context,
+            ).textTheme.labelSmall?.copyWith(color: tokens.text),
+            onChanged: (value) {
+              if (_syncing) return;
+              final cleared = value.isEmpty;
+              widget.onUpdateSnapshot(
+                desc.copyWith(
+                  text: cleared ? null : value,
+                  clearText: cleared,
+                  show: cleared ? desc.show : true,
+                ),
+              );
+            },
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildTile(
+    BuildContext context, {
+    required Key key,
+    required IconData icon,
+    required String label,
+    required bool selected,
+    required VoidCallback? onTap,
+  }) {
+    final tokens = widget.tokens;
+    final fg = selected ? tokens.accent : tokens.text;
+    final bg = selected ? tokens.accentSoft : tokens.panel;
+    final border = selected ? tokens.accent : tokens.panelBorder;
+    return UiPressable(
+      key: key,
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(AppRadius.control),
+      child: Container(
+        height: 28,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(AppRadius.control),
+          border: Border.all(color: border, width: AppBorder.thin),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 13, color: fg),
+            const SizedBox(width: 4),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: fg,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _RightStyleScrollBody extends StatefulWidget {

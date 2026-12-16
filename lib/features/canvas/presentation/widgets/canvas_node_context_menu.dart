@@ -2781,7 +2781,7 @@ class _NodeContextMenuOverlayState extends State<_NodeContextMenuOverlay> {
       );
     }
 
-    if (isUniversalMediaNode(node) && p is! FilePayload && p is! MapPayload) {
+    if (isUniversalMediaNode(node) && p is! MapPayload) {
       final desc = extractUniversalDescription(p);
       groups.add(
         _NodeSubmenuGroup(

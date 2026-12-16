@@ -208,6 +208,13 @@ void main() {
       final pixel = await _paintVideoPixel(node, cache);
       expect(pixel.r, greaterThan(0.75));
       expect(pixel.g, lessThan(0.25));
+
+      // Center of the unselected card renders the extracted frame directly
+      // without the orange play button circle overlay.
+      final centerPixel = await _paintVideoPixel(node, cache, x: 120, y: 67);
+      expect(centerPixel.r, greaterThan(0.75));
+      expect(centerPixel.g, lessThan(0.25));
+      expect(centerPixel.b, lessThan(0.25));
     },
   );
 }
