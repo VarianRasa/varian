@@ -2377,6 +2377,7 @@ class _UiSelectState<T> extends State<UiSelect<T>> {
   }
 
   void _selectValue(T value) {
+    _focusNode.unfocus();
     setState(() => _selectedValue = value);
     widget.onChanged(value);
   }
@@ -3770,11 +3771,13 @@ class _UiTabsContent extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
+    final outerRadius = tokens.controlRadius + 2;
+    final innerRadius = tokens.controlRadius;
     final tabBar = Container(
       padding: const EdgeInsets.all(AppSpacing.xxs + AppBorder.thin),
       decoration: BoxDecoration(
         color: tokens.panel,
-        borderRadius: BorderRadius.circular(AppRadius.pill),
+        borderRadius: BorderRadius.circular(outerRadius),
         border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
       ),
       child: scrollable
@@ -3783,14 +3786,15 @@ class _UiTabsContent extends StatelessWidget {
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  for (var i = 0; i < tabs.length; i++) _buildTab(context, i),
+                  for (var i = 0; i < tabs.length; i++)
+                    _buildTab(context, i, innerRadius),
                 ],
               ),
             )
           : Row(
               children: [
                 for (var i = 0; i < tabs.length; i++)
-                  Expanded(child: _buildTab(context, i)),
+                  Expanded(child: _buildTab(context, i, innerRadius)),
               ],
             ),
     );
@@ -3811,7 +3815,7 @@ class _UiTabsContent extends StatelessWidget {
     );
   }
 
-  Widget _buildTab(BuildContext context, int tabIndex) {
+  Widget _buildTab(BuildContext context, int tabIndex, double tabRadius) {
     final selected = tabIndex == index;
     final tokens = context.appTokens;
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -3832,7 +3836,7 @@ class _UiTabsContent extends StatelessWidget {
           ),
           decoration: BoxDecoration(
             color: selected ? tokens.panelElevated : Colors.transparent,
-            borderRadius: BorderRadius.circular(AppRadius.pill),
+            borderRadius: BorderRadius.circular(tabRadius),
             border: selected
                 ? Border.all(
                     color: tokens.panelBorder.withValues(alpha: 0.7),

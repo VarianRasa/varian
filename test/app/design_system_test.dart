@@ -1282,7 +1282,8 @@ void main() {
           .first,
     );
     final indicator = selectedTab.decoration! as BoxDecoration;
-    expect(indicator.borderRadius, BorderRadius.circular(AppRadius.pill));
+    final tokens = tester.element(find.byType(UiTabs)).appTokens;
+    expect(indicator.borderRadius, BorderRadius.circular(tokens.controlRadius));
     expect(indicator.boxShadow, isNotEmpty);
     expect(find.text('Overview body'), findsOneWidget);
 

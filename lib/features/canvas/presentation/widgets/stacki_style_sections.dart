@@ -682,6 +682,10 @@ class StackiNumberRow extends StatefulWidget {
   /// Connect-to-variable trailing affordance (batch 8).
   final Widget? trailing;
 
+  /// When true, renders only the bordered numeric field (for inline
+  /// rows like Opacity slider + numeric readout).
+  final bool inlineFieldOnly;
+
   const StackiNumberRow({
     super.key,
     required this.label,
@@ -692,6 +696,7 @@ class StackiNumberRow extends StatefulWidget {
     this.provenance,
     this.onReset,
     this.trailing,
+    this.inlineFieldOnly = false,
   });
 
   @override
@@ -756,6 +761,36 @@ class _StackiNumberRowState extends State<StackiNumberRow> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
+    final field = DecoratedBox(
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(AppRadius.control),
+        border: _invalid
+            ? Border.all(color: tokens.danger, width: AppBorder.thin)
+            : null,
+      ),
+      child: UiTextField(
+        key: widget.fieldKey != null ? ValueKey(widget.fieldKey!) : null,
+        controller: _controller,
+        focusNode: _focusNode,
+        label: null,
+        showVisibleLabel: false,
+        hint: widget.hint,
+        enabled: widget.onChanged != null,
+        textAlign: TextAlign.end,
+        keyboardType: const TextInputType.numberWithOptions(
+          decimal: true,
+          signed: true,
+        ),
+        onChanged: widget.onChanged != null
+            ? (v) {
+                final ok = double.tryParse(v.trim())?.isFinite ?? false;
+                if (ok == _invalid) setState(() => _invalid = !ok);
+              }
+            : null,
+        onSubmitted: widget.onChanged != null ? _commit : null,
+      ),
+    );
+    if (widget.inlineFieldOnly) return field;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -764,35 +799,7 @@ class _StackiNumberRowState extends State<StackiNumberRow> {
           provenance: widget.provenance,
           onReset: widget.onReset,
           trailing: widget.trailing,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(AppRadius.control),
-              border: _invalid
-                  ? Border.all(color: tokens.danger, width: AppBorder.thin)
-                  : null,
-            ),
-            child: UiTextField(
-              key: widget.fieldKey != null ? ValueKey(widget.fieldKey!) : null,
-              controller: _controller,
-              focusNode: _focusNode,
-              label: null,
-              showVisibleLabel: false,
-              hint: widget.hint,
-              enabled: widget.onChanged != null,
-              textAlign: TextAlign.end,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
-                signed: true,
-              ),
-              onChanged: widget.onChanged != null
-                  ? (v) {
-                      final ok = double.tryParse(v.trim())?.isFinite ?? false;
-                      if (ok == _invalid) setState(() => _invalid = !ok);
-                    }
-                  : null,
-              onSubmitted: widget.onChanged != null ? _commit : null,
-            ),
-          ),
+          child: field,
         ),
         if (_invalid)
           Padding(
@@ -894,14 +901,15 @@ class StackiPictogramRow<T extends Enum> extends StatelessWidget {
     final tokens = context.appTokens;
     final enabled = onChanged != null;
     final entries = icons.entries.toList(growable: false);
-    final isSegmentedStrip = entries.length <= 5;
+    final isSegmentedStrip = entries.length <= 6;
+    final stripGap = entries.length >= 6 ? 2.0 : AppSpacing.xxs;
     return StackiFieldRow(
       label: label,
       provenance: provenance,
       onReset: onReset,
       trailing: trailing,
       child: Container(
-        padding: const EdgeInsets.all(AppSpacing.xxs),
+        padding: EdgeInsets.all(entries.length >= 6 ? 2.0 : AppSpacing.xxs),
         decoration: BoxDecoration(
           color: tokens.panel,
           borderRadius: BorderRadius.circular(AppRadius.control),
@@ -911,7 +919,7 @@ class StackiPictogramRow<T extends Enum> extends StatelessWidget {
             ? Row(
                 children: [
                   for (var i = 0; i < entries.length; i++) ...[
-                    if (i > 0) const SizedBox(width: AppSpacing.xxs),
+                    if (i > 0) SizedBox(width: stripGap),
                     Expanded(
                       child: _PictogramButton<T>(
                         key: miniKey == null

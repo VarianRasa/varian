@@ -3307,4 +3307,100 @@ void main() {
       expect(renamedName, 'Site Header');
     },
   );
+
+  testWidgets(
+    'Multi-page Atelier flow: creating Page 2 scopes inserted sections cleanly and all 3 tabs work on Page 2',
+    (tester) async {
+      final container = await pumpSurface(tester, nodes: const []);
+
+      // Open Pages panel and create Page 2.
+      await tester.tap(find.byKey(const ValueKey('atelier-dock-pages')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('atelier-pages-new')));
+      await tester.pumpAndSettle();
+
+      final dialogInput = find.descendant(
+        of: find.byType(UiDialog),
+        matching: find.byWidgetPredicate(
+          (w) => w.runtimeType.toString().contains('TextField'),
+        ),
+      );
+      await tester.enterText(dialogInput.first, 'About');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      // Insert Hero Section while About (Page 2) is active.
+      container.read(atelierInsertRequestProvider.notifier).state =
+          const AtelierInsertRequest('insertHeroSection', 1);
+      await tester.pumpAndSettle();
+
+      final nodesAfterInsert = container.read(documentNodesProvider);
+      final heroRoot = nodesAfterInsert.firstWhere(
+        (n) => n.name == 'Hero Section',
+      );
+      final heroPageId = heroRoot.pageId;
+      expect(heroPageId, isNotNull);
+      expect(
+        nodesAfterInsert
+            .where((n) => n.parentId == heroRoot.id)
+            .every((child) => child.pageId == heroPageId),
+        isTrue,
+      );
+
+      // Select Hero Root and verify Style, Settings, Interactions tabs all work on Page 2.
+      container.read(selectionProvider.notifier).select(heroRoot.id);
+      await tester.pumpAndSettle();
+
+      // Tab 1: Style -> edit Padding/Margin on Spacing diagram & Apply via docked Review bar.
+      await tester.enterText(
+        find.byKey(const ValueKey('stacki-margin-top')),
+        '16',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('stacki2-review-apply')));
+      await tester.pumpAndSettle();
+
+      // Tab 2: Settings -> set ID & Apply.
+      await tester.tap(find.text('Settings'));
+      await tester.pumpAndSettle();
+      final idEditable = find.descendant(
+        of: find.byKey(const ValueKey('stacki-settings-id')),
+        matching: find.byType(EditableText),
+      );
+      await tester.enterText(idEditable, 'about-hero');
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('stacki2-review-apply')));
+      await tester.pumpAndSettle();
+
+      // Tab 3: Interactions -> Quick Motion Preset works immediately on Page 2 node.
+      await tester.tap(find.text('Interactions'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('stacki-motion-preset-pageLoad')),
+      );
+      await tester.pumpAndSettle();
+
+      final updatedHero = container
+          .read(documentNodesProvider)
+          .firstWhere((n) => n.id == heroRoot.id);
+      expect(
+        updatedHero.payload.effectiveStackiStyle
+            .effectiveAt(width: container.read(stackiContextWidthProvider))
+            .marginTop,
+        16,
+      );
+      expect(
+        updatedHero.payload.effectiveStackiStyle.settingsAttributes.htmlId,
+        'about-hero',
+      );
+      expect(updatedHero.prototypeInteractions, hasLength(1));
+      expect(
+        updatedHero.prototypeInteractions.single.trigger,
+        PrototypeTrigger.pageLoad,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

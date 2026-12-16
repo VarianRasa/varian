@@ -18626,6 +18626,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     required Offset topLeft,
     required Size size,
     String? parentId,
+    String? pageId,
   }) {
     final style = switch (tag) {
       'body' => StackiStyle(
@@ -18654,6 +18655,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       width: size.width,
       height: size.height,
       parentId: parentId,
+      pageId: pageId,
       payload: FramePayload(
         name: name,
         background: const Color(0x00000000),
@@ -19089,8 +19091,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
 
     notifier.beginTransaction(name: txName);
+    final activePageId = _navigationLoaded
+        ? _navigationState.activePageId
+        : null;
     for (final node in nodes) {
-      notifier.addNode(node);
+      notifier.addNode(
+        node.pageId == null && activePageId != null
+            ? node.copyWith(pageId: activePageId)
+            : node,
+      );
     }
     notifier.commitTransaction();
     ref.read(selectionProvider.notifier).select(rootId);
@@ -19116,6 +19125,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       center.dx - bodyWidth / 2,
       center.dy - bodyHeight / 2,
     );
+    final pageId = _navigationLoaded ? _navigationState.activePageId : null;
     final bodyId = const Uuid().v4();
     final headerId = const Uuid().v4();
     final mainId = const Uuid().v4();
@@ -19128,6 +19138,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         tag: 'body',
         topLeft: bodyTopLeft,
         size: Size(bodyWidth, bodyHeight),
+        pageId: pageId,
       ),
     );
     notifier.addNode(
@@ -19138,6 +19149,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         topLeft: bodyTopLeft,
         size: Size(bodyWidth, headerHeight),
         parentId: bodyId,
+        pageId: pageId,
       ),
     );
     notifier.addNode(
@@ -19148,6 +19160,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         topLeft: Offset(bodyTopLeft.dx, bodyTopLeft.dy + headerHeight),
         size: Size(bodyWidth, mainHeight),
         parentId: bodyId,
+        pageId: pageId,
       ),
     );
     notifier.commitTransaction();

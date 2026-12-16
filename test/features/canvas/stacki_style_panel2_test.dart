@@ -2476,4 +2476,145 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'Style tab renders single Decor label, sticky Review bar, single-row Align/Justify self, and Settings commits on blur',
+    (tester) async {
+      final node = _frameNode();
+      final container = _container(node);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: testApp(
+            Scaffold(
+              body: Consumer(
+                builder: (context, ref, _) {
+                  final current = ref.watch(documentNodesProvider).single;
+                  return StackiStylePanel2(selectedNode: current);
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Decor row has exactly one "Decor" label (no duplicate label).
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('stacki-text-decoration-underline')),
+        200,
+        scrollable: find
+            .byWidgetPredicate(
+              (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+            )
+            .first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Decor'), findsOneWidget);
+
+      // Tap underline -> sticky Apply button is immediately visible without scrolling.
+      await tester.tap(
+        find.byKey(const ValueKey('stacki-text-decoration-underline')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('stacki2-review-apply')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('stacki2-review-apply')));
+      await tester.pumpAndSettle();
+
+      // Verify Single-line Align self (all 6 buttons at same top coordinate) in Flex/Grid Child.
+      await tester.scrollUntilVisible(
+        find.text('Align self'),
+        200,
+        scrollable: find
+            .byWidgetPredicate(
+              (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+            )
+            .first,
+      );
+      await tester.pumpAndSettle();
+      final alignSelfRow = find.ancestor(
+        of: find.text('Align self'),
+        matching: find.byWidgetPredicate(
+          (w) => w.runtimeType.toString().startsWith('StackiPictogramRow'),
+        ),
+      );
+      final baselineY = tester
+          .getCenter(
+            find.descendant(
+              of: alignSelfRow,
+              matching: find.byTooltip('Baseline'),
+            ),
+          )
+          .dy;
+      final autoAlignY = tester
+          .getCenter(
+            find.descendant(of: alignSelfRow, matching: find.byTooltip('Auto')),
+          )
+          .dy;
+      expect((baselineY - autoAlignY).abs(), lessThan(4.0));
+
+      // Switch to Settings tab and verify ID + class commit on blur (without Enter).
+      await tester.tap(find.text('Settings'));
+      await tester.pumpAndSettle();
+
+      final idField = find.descendant(
+        of: find.byKey(const ValueKey('stacki-settings-id')),
+        matching: find.byType(EditableText),
+      );
+      await tester.enterText(idField, 'hero-banner');
+      await tester.pumpAndSettle();
+
+      final classField = find.descendant(
+        of: find.byKey(const ValueKey('stacki-settings-class')),
+        matching: find.byType(EditableText),
+      );
+      await tester.enterText(classField, 'lead-section');
+      await tester.pumpAndSettle();
+
+      // Blur by unfocusing primary focus, then tap docked Apply.
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('stacki2-review-apply')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('stacki2-review-apply')));
+      await tester.pumpAndSettle();
+
+      final stored = container.read(documentNodesProvider).single;
+      final attrs = stored.payload.effectiveStackiStyle.settingsAttributes;
+      expect(attrs.htmlId, 'hero-banner');
+      expect(attrs.cssClass, 'lead-section');
+
+      // Insert data opens empty-state hint instead of being dead when 0 tokens.
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('stacki-attr-insert-ID')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('stacki-attr-insert-ID')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('No variables defined yet'), findsOneWidget);
+      // Dismiss dialog
+      await tester.tapAt(const Offset(5, 5));
+      await tester.pumpAndSettle();
+
+      // Toggle Tag expression mode renders editable expression input.
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('stacki-attr-fx-Tag')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('stacki-attr-fx-Tag')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('stacki-settings-tag-expr')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
