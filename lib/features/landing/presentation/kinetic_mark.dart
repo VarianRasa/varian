@@ -251,7 +251,8 @@ class _MarkPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final w = size.width, h = size.height;
-    final progress = reduced || !scroll.hasClients
+    final progress =
+        reduced || !scroll.hasClients || scroll.positions.length != 1
         ? 0.0
         : (scroll.offset / h).clamp(0.0, 1.0);
     if (progress == 1) return;

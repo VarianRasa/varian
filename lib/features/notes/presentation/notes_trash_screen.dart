@@ -236,21 +236,26 @@ class _NotesTrashScreenState extends ConsumerState<NotesTrashScreen> {
                               child: const Text('Restore'),
                             ),
                             const SizedBox(width: AppSpacing.xs),
-                            UiButton(
-                              key: ValueKey(
-                                'delete-permanently-note-${note.id}',
-                              ),
-                              variant: UiButtonVariant.ghost,
-                              size: UiButtonSize.sm,
-                              onPressed: !canModify
-                                  ? null
-                                  : () => _confirmDeletePermanently(
-                                      note,
-                                      accountId,
-                                    ),
-                              child: Text(
-                                'Delete permanently',
-                                style: TextStyle(color: tokens.danger),
+                            Flexible(
+                              fit: FlexFit.loose,
+                              child: UiButton(
+                                key: ValueKey(
+                                  'delete-permanently-note-${note.id}',
+                                ),
+                                variant: UiButtonVariant.ghost,
+                                size: UiButtonSize.sm,
+                                onPressed: !canModify
+                                    ? null
+                                    : () => _confirmDeletePermanently(
+                                        note,
+                                        accountId,
+                                      ),
+                                child: Text(
+                                  'Delete permanently',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(color: tokens.danger),
+                                ),
                               ),
                             ),
                           ],

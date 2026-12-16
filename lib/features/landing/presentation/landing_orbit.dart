@@ -58,8 +58,12 @@ class _LandingOrbitState extends State<LandingOrbit>
   }
 
   void _sync() {
+    // A shared controller can briefly report multiple clients during route
+    // transitions; reading position/offset then throws. Degrade to hidden.
+    final single =
+        widget.scroll.hasClients && widget.scroll.positions.length == 1;
     final visible =
-        !widget.scroll.hasClients ||
+        !single ||
         !widget.scroll.position.hasViewportDimension ||
         widget.scroll.offset < widget.scroll.position.viewportDimension;
     if (_reduce || !visible || _hovered != null || _focused != null) {

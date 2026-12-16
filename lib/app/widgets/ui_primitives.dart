@@ -175,7 +175,6 @@ class UiPageScaffold extends StatelessWidget {
     double viewportWidth,
   ) {
     final compactHeader = viewportWidth < AppBreakpoints.ultraWide;
-    final compactActionLayout = compactHeader;
     final compactMenuEnabled =
         useCompactActionsMenu &&
         (compactActionsMenuAlways || viewportWidth < AppBreakpoints.expanded);
@@ -256,6 +255,9 @@ class UiPageScaffold extends StatelessWidget {
         AppControlSize.minimumHitTarget +
         AppSpacing.sm +
         math.max(0.0, textScale - 1) * AppSpacing.xs;
+    // Unconstrained shrink-wrap Row: its intrinsic width is unbounded, so
+    // the header must never hand it an unbounded parent. The ConstrainedBox
+    // below (maxWidth cap) is the only container allowed for this Row.
     final headerActionsRow = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -265,25 +267,26 @@ class UiPageScaffold extends StatelessWidget {
         ],
       ],
     );
-    final constrainedHeaderActions =
-        compactActionLayout && (actions.isNotEmpty || leadingInActions)
-        ? ConstrainedBox(
-            constraints: BoxConstraints(
-              maxWidth: compactActionsWidth,
-              maxHeight: AppControlSize.minimumHitTarget,
-            ),
-            child: ClipRect(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xxs),
-                child: Align(
-                  alignment: AlignmentDirectional.centerEnd,
-                  child: headerActionsRow,
-                ),
-              ),
-            ),
-          )
-        : headerActionsRow;
+    // Always cap the actions region: at large text scales the buttons'
+    // intrinsic widths exceed the viewport, and an uncapped Row makes the
+    // outer headerContent Row overflow. The inner horizontal scroll view
+    // keeps every action reachable by scrolling/gesture.
+    final constrainedHeaderActions = ConstrainedBox(
+      constraints: BoxConstraints(
+        maxWidth: compactActionsWidth,
+        maxHeight: AppControlSize.minimumHitTarget,
+      ),
+      child: ClipRect(
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xxs),
+          child: Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: headerActionsRow,
+          ),
+        ),
+      ),
+    );
     final headerContent = Row(
       children: [
         if (compactLeadingHeader != null) ...[
@@ -303,12 +306,22 @@ class UiPageScaffold extends StatelessWidget {
             alignment: centerTitle
                 ? Alignment.center
                 : AlignmentDirectional.centerStart,
-            child: headerTitle,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 0),
+              child: headerTitle,
+            ),
           ),
         ),
         if (headerActions.isNotEmpty) ...[
           const SizedBox(width: AppSpacing.sm),
-          constrainedHeaderActions,
+          Flexible(
+            flex: 0,
+            fit: FlexFit.loose,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 0),
+              child: constrainedHeaderActions,
+            ),
+          ),
         ],
       ],
     );

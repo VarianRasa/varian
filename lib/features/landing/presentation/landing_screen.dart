@@ -74,7 +74,11 @@ class _LandingScreenState extends ConsumerState<LandingScreen>
   }
 
   void _syncScroll() {
-    if (!mounted || !_scrollController.hasClients) return;
+    if (!mounted ||
+        !_scrollController.hasClients ||
+        _scrollController.positions.length != 1) {
+      return;
+    }
     final pixels = _scrollController.offset;
     final gallery = _offset(_featureSectionKey);
     // Do not fetch the ring of posters until the showcase approaches.
@@ -101,7 +105,11 @@ class _LandingScreenState extends ConsumerState<LandingScreen>
           : 2,
     );
     revealLandingDestination(context, () {
-      if (!mounted || !_scrollController.hasClients) return;
+      if (!mounted ||
+          !_scrollController.hasClients ||
+          _scrollController.positions.length != 1) {
+        return;
+      }
       _scrollController.jumpTo(
         _offset(key).clamp(0.0, _scrollController.position.maxScrollExtent),
       );
@@ -405,8 +413,12 @@ class _LandingScreenState extends ConsumerState<LandingScreen>
     final shortLabel =
         MediaQuery.sizeOf(context).width < 480 ||
         MediaQuery.textScalerOf(context).scale(16) > 19;
+    // The full TabBar only fits at wide widths; below 1280 the condensed
+    // menu keeps the header inside the viewport at large text scales.
     final condensed =
-        compact || MediaQuery.textScalerOf(context).scale(16) > 19;
+        compact ||
+        MediaQuery.sizeOf(context).width < 1280 ||
+        MediaQuery.textScalerOf(context).scale(16) > 19;
     return Container(
       height: 64,
       margin: EdgeInsets.symmetric(
@@ -1190,7 +1202,8 @@ class _TourState extends State<_Tour> {
     final cue = AnimatedBuilder(
       animation: widget.scroll,
       builder: (context, child) {
-        final opacity = widget.scroll.hasClients
+        final opacity =
+            widget.scroll.hasClients && widget.scroll.positions.length == 1
             ? (1 - widget.scroll.offset / 120).clamp(0.0, 1.0)
             : 1.0;
         return IgnorePointer(

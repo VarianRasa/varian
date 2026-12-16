@@ -130,9 +130,9 @@ test('authenticates a disposable account and saves project edits through library
 
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole('button', { name: 'SKIP FOR NOW', exact: true }).click();
-  await expect(page.getByText('Project library', { exact: true }).last()).toBeVisible();
+  await expect(page.getByText('All Spaces', { exact: true }).last()).toBeVisible();
   await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
-  await page.getByRole('button', { name: 'NEW DOCUMENT', exact: true }).first().click();
+  await page.getByRole('button', { name: 'CREATE A NEW SPACE', exact: true }).first().click();
   // GoRouter 18 intentionally keeps imperative push routes out of the URL by
   // default. Assert the opened project UI, then reload the library and reopen
   // the named project to verify persistence without changing that behavior.
@@ -142,7 +142,7 @@ test('authenticates a disposable account and saves project edits through library
   // can be followed by a deterministic reopen of this same project.
   await page.goto('/library');
   await enableFlutterAccessibility(page);
-  await expect(page.getByText('Project library', { exact: true }).last()).toBeVisible();
+  await expect(page.getByText('All Spaces', { exact: true }).last()).toBeVisible();
   const projectActions = page.getByRole('button', { name: 'Project actions' }).last();
   await expect(projectActions).toBeVisible();
   await projectActions.click();
@@ -209,11 +209,11 @@ test('authenticates a disposable account and saves project edits through library
 
   await page.goto('/library');
   await enableFlutterAccessibility(page);
-  await expect(page.getByText('Project library', { exact: true }).last()).toBeVisible();
+  await expect(page.getByText('All Spaces', { exact: true }).last()).toBeVisible();
   await expect(createdProject).toBeVisible();
   await page.reload();
   await enableFlutterAccessibility(page);
-  await expect(page.getByText('Project library', { exact: true }).last()).toBeVisible();
+  await expect(page.getByText('All Spaces', { exact: true }).last()).toBeVisible();
   await expect(createdProject).toBeVisible();
   await createdProject.click();
   await expect(page.getByRole('button', { name: 'Canvas workspace' })).toBeVisible();
@@ -231,12 +231,12 @@ test('authenticates a disposable account and saves project edits through library
     });
   });
   await page.getByRole('button', { name: 'Refresh projects' }).click();
-  await expect(page.getByText('Project library', { exact: true }).last()).toBeVisible();
+  await expect(page.getByText('All Spaces', { exact: true }).last()).toBeVisible();
   await expect(createdProject).toBeVisible();
   expect(failedCatalogRequests).toBeGreaterThan(0);
 
   await page.unroute('**/rest/v1/**');
   await page.getByRole('button', { name: 'Refresh projects' }).click();
-  await expect(page.getByText('Project library', { exact: true }).last()).toBeVisible();
+  await expect(page.getByText('All Spaces', { exact: true }).last()).toBeVisible();
   await expect(createdProject).toBeVisible();
 });
