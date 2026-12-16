@@ -285,6 +285,7 @@ class NodePainter {
             board,
             renderTokens,
             cache,
+            nestedDepth: nestedDepth,
             peekState: moodboardPeekState,
           );
         } else {
@@ -7044,12 +7045,15 @@ class NodePainter {
   static double moodboardFooterTop(Size size) =>
       size.height - _moodboardFooterHeight * _moodboardScale(size);
 
+  static const int _moodboardMaxStackLayers = 6;
+
   static void _paintMoodboard(
     Canvas canvas,
     CanvasNode node,
     NestedBoardPayload board,
     CanvasRenderTokens tokens,
     CanvasImageCache cache, {
+    int nestedDepth = 0,
     MoodboardPeekState peekState = const MoodboardPeekState.idle(),
   }) {
     if (node.width <= 0 || node.height <= 0) return;
@@ -7069,47 +7073,56 @@ class NodePainter {
     final radius = Radius.circular(tokens.panelRadius);
     final isPeeking = peekState.isPeekingBoard(node.id);
     final peekProgress = isPeeking ? peekState.progress.clamp(0.0, 1.0) : 0.0;
-    final visibleSubNodes = board.subNodes
-        .where((n) => n.visible)
-        .toList(growable: false);
+    final seenIds = <String>{};
+    final visibleSubNodes = [
+      for (final item in board.subNodes)
+        if (item.visible && seenIds.add(item.id)) item,
+    ];
     final remainingSubNodes = isPeeking
         ? visibleSubNodes
               .where((n) => !peekState.peekingItemIds.contains(n.id))
               .toList(growable: false)
         : visibleSubNodes;
-    final images = remainingSubNodes
-        .where((n) => n.payload is ImagePayload)
-        .take(2)
-        .toList();
-    for (var i = 2; i > 0; i--) {
+    final layerCount = math.min(
+      visibleSubNodes.length,
+      _moodboardMaxStackLayers,
+    );
+    final stepX = switch (layerCount) {
+      <= 0 => 0.0,
+      1 => 12.0,
+      2 => 10.0,
+      _ => 20.0 / layerCount,
+    };
+    final stepY = switch (layerCount) {
+      <= 0 => 0.0,
+      1 => 5.0,
+      2 => 4.0,
+      _ => 8.0 / layerCount,
+    };
+    for (var i = layerCount; i > 0; i--) {
       final stackFactor = (isPeeking && remainingSubNodes.length < i)
           ? (1.0 - peekProgress)
           : 1.0;
       if (stackFactor <= 0.001) continue;
       final sheet = face.shift(
-        Offset(i * 10.0 * stackFactor, -i * 4.0 * stackFactor),
+        Offset(i * stepX * stackFactor, -i * stepY * stackFactor),
       );
       _paintShadcnCardShell(canvas, sheet, tokens, hasShadow: board.hasShadow);
-      if (images.length >= i) {
-        canvas.save();
-        canvas.clipRRect(RRect.fromRectAndRadius(sheet, radius));
-        canvas.translate(sheet.left, sheet.top);
-        final image = images[i - 1];
-        _paintImage(
+      if (nestedDepth < 2 && remainingSubNodes.length >= i) {
+        _paintMoodboardSheetPreview(
           canvas,
-          image.copyWith(
-            width: sheet.width,
-            height: sheet.height,
-            payload: (image.payload as ImagePayload).copyWith(fit: 'cover'),
-          ),
-          imageCache: cache,
+          sheet,
+          radius,
+          remainingSubNodes[i - 1],
+          tokens,
+          cache,
+          nestedDepth: nestedDepth,
         );
-        canvas.restore();
       }
     }
     _paintShadcnCardShell(canvas, face, tokens, hasShadow: board.hasShadow);
     _paintLayersIcon(canvas, const Rect.fromLTWH(14, 23, 17, 17), tokens.text);
-    final count = board.subNodes.where((n) => n.visible).length;
+    final count = visibleSubNodes.length;
     _paintCardPillBadge(
       canvas,
       const Offset(38, 22),
@@ -7160,6 +7173,50 @@ class NodePainter {
       Rect.fromLTWH(right - 10, dividerY + 11, 10, 10),
       tokens.textMuted,
     );
+    canvas.restore();
+  }
+
+  static void _paintMoodboardSheetPreview(
+    Canvas canvas,
+    Rect sheet,
+    Radius radius,
+    CanvasNode item,
+    CanvasRenderTokens tokens,
+    CanvasImageCache cache, {
+    required int nestedDepth,
+  }) {
+    if (sheet.isEmpty) return;
+    canvas.save();
+    canvas.clipRRect(RRect.fromRectAndRadius(sheet, radius));
+    if (item.payload is ImagePayload) {
+      canvas.translate(sheet.left, sheet.top);
+      _paintImage(
+        canvas,
+        item.copyWith(
+          width: sheet.width,
+          height: sheet.height,
+          payload: (item.payload as ImagePayload).copyWith(fit: 'cover'),
+        ),
+        imageCache: cache,
+      );
+    } else if (item.width > 0 && item.height > 0) {
+      // Cover-scale non-image tools so their edge fill reaches the exposed
+      // right/top slit instead of leaving blank white padding.
+      final previewScale = math.max(
+        sheet.width / item.width,
+        sheet.height / item.height,
+      );
+      canvas.translate(sheet.center.dx, sheet.center.dy);
+      canvas.scale(previewScale);
+      canvas.translate(-item.width / 2, -item.height / 2);
+      NodePainter.paint(
+        canvas,
+        item.copyWith(x: 0, y: 0, rotation: 0),
+        renderTokens: tokens,
+        imageCache: cache,
+        nestedDepth: nestedDepth + 1,
+      );
+    }
     canvas.restore();
   }
 

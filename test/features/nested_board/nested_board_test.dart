@@ -94,8 +94,10 @@ void main() {
 
       Future<Color> slitPixel(
         List<CanvasNode> items,
-        MoodboardPeekState peekState,
-      ) async {
+        MoodboardPeekState peekState, {
+        int x = 165,
+        int y = 100,
+      }) async {
         final node = CanvasNode(
           id: 'cover',
           type: NodeType.nestedBoard,
@@ -120,9 +122,7 @@ void main() {
         final image = await picture.toImage(180, 232);
         try {
           final bytes = (await image.toByteData())!;
-          // Sample inside backing sheet 1's exposed right slit (x=165, y=100;
-          // face.right is 160 and sheet 1 shifts +10 on x).
-          final offset = 4 * (100 * 180 + 165);
+          final offset = 4 * (y * 180 + x);
           return Color.fromARGB(
             bytes.getUint8(offset + 3),
             bytes.getUint8(offset),
@@ -137,11 +137,77 @@ void main() {
 
       final first = imageItem('img-1', 'source:train');
       final second = imageItem('img-2', 'source:sketch');
+      final video = CanvasNode(
+        id: 'vid-1',
+        type: NodeType.videoCard,
+        x: 0,
+        y: 0,
+        width: 240,
+        height: 150,
+        payload: VideoPayload(title: 'clip.mp4'),
+      );
+      final map = CanvasNode(
+        id: 'map-1',
+        type: NodeType.mapCard,
+        x: 0,
+        y: 0,
+        width: 240,
+        height: 180,
+        payload: MapPayload(locationTitle: 'Ragunan'),
+      );
 
+      // 0 items -> no backing layers behind cover.
+      final emptySlit = await slitPixel(
+        const [],
+        const MoodboardPeekState.idle(),
+      );
+      expect(emptySlit.a, lessThan(0.1));
+
+      // 1 item -> 1 backing layer (shifted +12 on x); x=175 stays clear.
       final resting = await slitPixel([first], const MoodboardPeekState.idle());
       expect(resting.a, greaterThan(0.9));
       expect(resting.r, greaterThan(0.8));
       expect(resting.b, lessThan(0.2));
+      final oneItemOuter = await slitPixel(
+        [first],
+        const MoodboardPeekState.idle(),
+        x: 175,
+      );
+      expect(oneItemOuter.a, lessThan(0.1));
+
+      // 3 items (Image + Video + Map) -> 3 distinct layers, all with previews.
+      final layer1 = await slitPixel(
+        [first, video, map],
+        const MoodboardPeekState.idle(),
+        x: 163,
+      );
+      final layer2 = await slitPixel(
+        [first, video, map],
+        const MoodboardPeekState.idle(),
+        x: 170,
+      );
+      final layer3 = await slitPixel(
+        [first, video, map],
+        const MoodboardPeekState.idle(),
+        x: 176,
+      );
+      expect(layer1.r, greaterThan(0.8)); // Image preview
+      expect(layer2.a, greaterThan(0.9));
+      expect(layer2.b, lessThan(0.3)); // Video dark card (#0F172A), not white
+      expect(layer3.a, greaterThan(0.9));
+      expect(layer3.r, lessThan(0.3)); // Map dark card (#1E293B), not white
+
+      // Hovering all 3 removes every preview and retracts all 3 layers.
+      final peekingAll3 = await slitPixel(
+        [first, video, map],
+        const MoodboardPeekState(
+          boardId: 'cover',
+          progress: 1.0,
+          peekingItemIds: {'img-1', 'vid-1', 'map-1'},
+        ),
+        x: 163,
+      );
+      expect(peekingAll3.a, lessThan(0.1));
 
       final peeking = await slitPixel(
         [first],
