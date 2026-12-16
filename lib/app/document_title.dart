@@ -19,20 +19,22 @@ const int maxDocumentTitleNameLength = 120;
 /// Resolves the document title for [uri].
 ///
 /// Name resolution by path segments:
-/// - `/project/:id` and `/share/:id` -> `projectNamesById[id]` (`/share/:id`'s
-///   id is a projectId).
+/// - `/` and `/canvas/save` (guest workspace canvas) -> [activeWorkspaceName].
+/// - `/project/:id` and `/share/:id` -> `projectNamesById[id]` with fallback
+///   to [activeWorkspaceName].
 /// - `/meeting/...` and `/notes/canvas` -> the `projectId` query parameter
 ///   looked up in [projectNamesById] (both routes carry it as a query).
 /// - other `/notes` routes -> [activeNoteName] (the active notes tab).
-/// - everything else (`/`, `/plus`, `/library`, `/docs`, `/auth`, ...) has no
+/// - everything else (`/plus`, `/library`, `/docs`, `/auth`, ...) has no
 ///   workspace name and falls back to [defaultDocumentTitle].
 String documentTitleFor({
   required Uri uri,
   required Map<String, String> projectNamesById,
   String? activeNoteName,
+  String? activeWorkspaceName,
 }) {
   final sanitized = _sanitizeName(
-    _resolveName(uri, projectNamesById, activeNoteName),
+    _resolveName(uri, projectNamesById, activeNoteName, activeWorkspaceName),
   );
   if (sanitized == null ||
       sanitized.isEmpty ||
@@ -46,12 +48,16 @@ String? _resolveName(
   Uri uri,
   Map<String, String> projectNamesById,
   String? activeNoteName,
+  String? activeWorkspaceName,
 ) {
   final segments = uri.pathSegments;
-  if (segments.isEmpty) return null;
+  if (segments.isEmpty) return activeWorkspaceName;
   return switch (segments.first) {
-    'project' ||
-    'share' => segments.length > 1 ? projectNamesById[segments[1]] : null,
+    'canvas' =>
+      segments.length > 1 && segments[1] == 'save' ? activeWorkspaceName : null,
+    'project' || 'share' =>
+      (segments.length > 1 ? projectNamesById[segments[1]] : null) ??
+          activeWorkspaceName,
     'meeting' => _projectNameFromQuery(uri, projectNamesById),
     'notes' =>
       segments.length > 1 && segments[1] == 'canvas'

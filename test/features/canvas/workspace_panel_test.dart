@@ -1034,6 +1034,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(copiedClipboardText, '[[Design Brief]]');
       expect(find.text('Copied [[Design Brief]]'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
 
       // Rename via StatefulWidget dialog.
       await tester.tap(
@@ -1055,6 +1057,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(workspace.notes.state.notes.single.title, 'Updated Brief');
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
 
       // Delete via confirmation dialog.
       await tester.tap(
@@ -1510,6 +1514,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Could not open note.'), findsOneWidget);
       expect(navigatedRoutes, isEmpty);
+      await tester.pump(const Duration(seconds: 5));
+      await tester.pumpAndSettle();
 
       // Non-owner Delete menu item is disabled and does not trigger deleteNote or dialog.
       final foreignActionsFinder = find.byKey(

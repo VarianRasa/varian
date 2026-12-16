@@ -535,6 +535,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   Offset? _chartPointerDownPosition;
   bool _chartPointerMoved = false;
   bool _documentTitleCommitInProgress = false;
+  final Object _workspaceTitleOwnerToken = Object();
+  StateController<ActiveWorkspaceTitle?>? _activeWorkspaceTitleController;
   CanvasSpatialIndex? _canvasSpatialIndex;
   List<CanvasNode>? _indexedNodes;
   String? _feedbackNodeId;
@@ -1400,6 +1402,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         ? 'Untitled Project'
         : widget.projectName.trim();
     _documentTitleController.text = _documentTitle;
+    _activeWorkspaceTitleController = ref.read(
+      activeWorkspaceTitleProvider.notifier,
+    );
     _imageCache.addListener(_onImageCacheUpdate);
     final storageResolver = ref.read(
       canvasStorageResolverProvider(widget.projectId),
@@ -1435,6 +1440,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
       if (widget.services.showProjectHeader) {
+        _syncActiveWorkspaceTitle();
         await ref
             .read(openDocumentTabsProvider.notifier)
             .open(projectId: widget.projectId, name: _documentTitle);
@@ -3178,6 +3184,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           : widget.projectName.trim();
       _documentTitleController.text = _documentTitle;
       _editingDocumentTitle = false;
+      Future<void>.microtask(() {
+        if (mounted) _syncActiveWorkspaceTitle();
+      });
       _artifactOperationGeneration++;
       _drawingPaperPreviewLoads.clear();
       _imageCache.clear();
@@ -3196,6 +3205,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           ? 'Untitled Project'
           : widget.projectName.trim();
       _documentTitleController.text = _documentTitle;
+      Future<void>.microtask(() {
+        if (mounted) _syncActiveWorkspaceTitle();
+      });
     }
     if (identical(oldWidget.panelController, widget.panelController)) return;
 
@@ -3575,34 +3587,92 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (signedIn || _showEmbeddedWorkspaceAuth)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
-                  if (_showEmbeddedWorkspaceAuth && !signedIn)
-                    UiIconButton(
-                      key: const ValueKey('workspace-auth-back'),
-                      tooltip: 'Back to Notes',
-                      onPressed: () =>
-                          setState(() => _showEmbeddedWorkspaceAuth = false),
-                      icon: LucideIcons.arrowLeft,
-                      iconSize: 18,
-                    ),
-                  if (signedIn) const WorkspaceHelpButton(),
-                  if (signedIn)
-                    UiIconButton(
-                      key: const ValueKey('workspace-sign-out'),
-                      tooltip: 'Sign out',
-                      onPressed: () =>
-                          unawaited(_signOutFromWorkspace(context)),
-                      icon: LucideIcons.logOut,
-                      iconSize: 18,
-                    ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+            child: Row(
+              children: [
+                if (_showEmbeddedWorkspaceAuth && !signedIn) ...[
+                  UiIconButton(
+                    key: const ValueKey('workspace-auth-back'),
+                    tooltip: 'Back to Notes',
+                    onPressed: () =>
+                        setState(() => _showEmbeddedWorkspaceAuth = false),
+                    icon: LucideIcons.arrowLeft,
+                    iconSize: 16,
+                  ),
+                  const SizedBox(width: AppSpacing.xxs),
                 ],
-              ),
+                const Expanded(child: UiSectionHeader(title: 'WORKSPACE')),
+                if (signedIn || notesLocalOnly) ...[
+                  UiMenuButton<String>(
+                    buttonKey: const ValueKey('workspace-global-menu'),
+                    tooltip: 'Workspace options',
+                    icon: LucideIcons.ellipsisVertical,
+                    onSelected: (action) {
+                      switch (action) {
+                        case 'capture_inbox':
+                          unawaited(_openWorkspaceCaptureInbox(context));
+                        case 'join':
+                          context.push('/join');
+                        case 'backend':
+                          showUiDialog(
+                            context: context,
+                            builder: (_) => const BackendSettingsDialog(),
+                          );
+                        case 'profile':
+                          showCollaborationProfileDialog(
+                            context,
+                            projectId: widget.projectId,
+                          );
+                        case 'auth':
+                          context.push('/auth');
+                        case 'sign_out':
+                          unawaited(_signOutFromWorkspace(context));
+                      }
+                    },
+                    items: [
+                      const UiMenuAction(
+                        value: 'capture_inbox',
+                        label: 'Capture Inbox',
+                        icon: LucideIcons.inbox,
+                      ),
+                      UiMenuAction(
+                        value: 'join',
+                        label: CreativeStudioLocalizations.of(
+                          context,
+                        ).homeJoinCollaborationRoom,
+                        icon: LucideIcons.users,
+                      ),
+                      UiMenuAction(
+                        value: 'backend',
+                        label: CreativeStudioLocalizations.of(
+                          context,
+                        ).homeBackendIntegrations,
+                        icon: LucideIcons.settings,
+                      ),
+                      UiMenuAction(
+                        value: 'profile',
+                        label: CreativeStudioLocalizations.of(
+                          context,
+                        ).homeEditCollaborationProfile,
+                        icon: LucideIcons.user,
+                      ),
+                      if (signedIn)
+                        UiMenuAction(
+                          value: 'sign_out',
+                          label: CreativeStudioLocalizations.of(
+                            context,
+                          ).homeSignOut,
+                          icon: LucideIcons.logOut,
+                        ),
+                    ],
+                  ),
+                  const UiThemeModeButton(),
+                ],
+                if (signedIn) const WorkspaceHelpButton(),
+              ],
             ),
+          ),
           Divider(height: 1, color: tokens.panelBorder),
           if (!signedIn && (!notesLocalOnly || _showEmbeddedWorkspaceAuth))
             Expanded(
@@ -3687,98 +3757,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               tokens: tokens,
             ),
           ] else ...[
-            SizedBox(
-              height: 44,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.start,
-                  children: [
-                    UiIconButton(
-                      key: const ValueKey('workspace-refresh-projects'),
-                      tooltip: 'Refresh Canvas',
-                      onPressed: () => unawaited(
-                        ref.read(homeProjectsProvider.notifier).loadProjects(),
-                      ),
-                      icon: LucideIcons.refreshCw,
-                      iconSize: 18,
-                    ),
-                    UiIconButton(
-                      key: const ValueKey('workspace-capture-inbox'),
-                      tooltip: 'Capture Inbox',
-                      onPressed: () =>
-                          unawaited(_openWorkspaceCaptureInbox(context)),
-                      icon: LucideIcons.inbox,
-                      iconSize: 18,
-                    ),
-                    UiMenuButton<String>(
-                      buttonKey: const ValueKey('workspace-global-menu'),
-                      tooltip: 'Workspace options',
-                      icon: LucideIcons.ellipsisVertical,
-                      onSelected: (action) {
-                        switch (action) {
-                          case 'join':
-                            context.push('/join');
-                          case 'capture_inbox':
-                            unawaited(_openWorkspaceCaptureInbox(context));
-                          case 'backend':
-                            showUiDialog(
-                              context: context,
-                              builder: (_) => const BackendSettingsDialog(),
-                            );
-                          case 'profile':
-                            showCollaborationProfileDialog(
-                              context,
-                              projectId: widget.projectId,
-                            );
-                          case 'auth':
-                            context.push('/auth');
-                          case 'sign_out':
-                            unawaited(_signOutFromWorkspace(context));
-                        }
-                      },
-                      items: [
-                        UiMenuAction(
-                          value: 'join',
-                          label: CreativeStudioLocalizations.of(
-                            context,
-                          ).homeJoinCollaborationRoom,
-                          icon: LucideIcons.users,
-                        ),
-                        UiMenuAction(
-                          value: 'backend',
-                          label: CreativeStudioLocalizations.of(
-                            context,
-                          ).homeBackendIntegrations,
-                          icon: LucideIcons.settings,
-                        ),
-                        UiMenuAction(
-                          value: 'profile',
-                          label: CreativeStudioLocalizations.of(
-                            context,
-                          ).homeEditCollaborationProfile,
-                          icon: LucideIcons.user,
-                        ),
-                        UiMenuAction(
-                          value: 'sign_out',
-                          label: CreativeStudioLocalizations.of(
-                            context,
-                          ).homeSignOut,
-                          icon: LucideIcons.logOut,
-                        ),
-                      ],
-                    ),
-                    const UiThemeModeButton(),
-                  ],
-                ),
-              ),
-            ),
             Padding(
               padding: const EdgeInsets.fromLTRB(
                 AppSpacing.md,
-                AppSpacing.sm,
-                AppSpacing.md,
                 AppSpacing.xs,
+                AppSpacing.md,
+                0,
               ),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3789,7 +3773,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                         child: Text(
                           'Canvas',
                           style: Theme.of(context).textTheme.labelLarge
-                              ?.copyWith(fontWeight: FontWeight.w700),
+                              ?.copyWith(fontWeight: FontWeight.w600),
                         ),
                       ),
                       UiMenuButton<ProjectStatus>(
@@ -3797,10 +3781,20 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                           'workspace-canvas-status-menu',
                         ),
                         tooltip: 'Canvas status',
-                        trigger: Padding(
+                        trigger: Container(
                           padding: const EdgeInsets.symmetric(
                             horizontal: AppSpacing.sm,
-                            vertical: AppSpacing.xs,
+                            vertical: AppSpacing.xxs,
+                          ),
+                          decoration: BoxDecoration(
+                            color: tokens.panel,
+                            borderRadius: BorderRadius.circular(
+                              tokens.controlRadius,
+                            ),
+                            border: Border.all(
+                              color: tokens.panelBorder,
+                              width: AppBorder.thin,
+                            ),
                           ),
                           child: Row(
                             mainAxisSize: MainAxisSize.min,
@@ -3808,10 +3802,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                               Text(
                                 statusLabel(_workspaceProjectStatus),
                                 style: Theme.of(context).textTheme.labelSmall
-                                    ?.copyWith(color: tokens.textMuted),
+                                    ?.copyWith(color: tokens.text),
                               ),
                               const SizedBox(width: AppSpacing.xxs),
-                              const Icon(LucideIcons.chevronDown, size: 16),
+                              Icon(
+                                LucideIcons.chevronDown,
+                                size: 14,
+                                color: tokens.textMuted,
+                              ),
                             ],
                           ),
                         ),
@@ -3829,7 +3827,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       ),
                     ],
                   ),
-                  const SizedBox(height: AppSpacing.xxs),
                   Row(
                     children: [
                       UiIconButton(
@@ -3838,7 +3835,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                         onPressed: () =>
                             unawaited(_createCanvasFromWorkspace(context)),
                         icon: LucideIcons.plus,
-                        iconSize: 19,
+                        iconSize: 16,
                       ),
                       UiIconButton(
                         key: const ValueKey('workspace-canvas-template'),
@@ -3846,7 +3843,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                         onPressed: () =>
                             unawaited(_showWorkspaceTemplatePicker(context)),
                         icon: LucideIcons.gitBranch,
-                        iconSize: 18,
+                        iconSize: 16,
                       ),
                       UiMenuButton<ProjectSort>(
                         buttonKey: const ValueKey('workspace-canvas-sort'),
@@ -3886,6 +3883,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                           ),
                         ],
                       ),
+                      UiIconButton(
+                        key: const ValueKey('workspace-refresh-projects'),
+                        tooltip: 'Refresh Canvas',
+                        onPressed: () => unawaited(
+                          ref
+                              .read(homeProjectsProvider.notifier)
+                              .loadProjects(),
+                        ),
+                        icon: LucideIcons.refreshCw,
+                        iconSize: 15,
+                      ),
                       const Spacer(),
                       UiIconButton(
                         key: const ValueKey('workspace-canvas-bulk-trash'),
@@ -3896,10 +3904,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                         onPressed: () => unawaited(
                           _confirmWorkspaceCanvasBulkAction(context),
                         ),
-                        icon: _workspaceProjectStatus == ProjectStatus.trashed
-                            ? LucideIcons.trash2
-                            : LucideIcons.trash2,
-                        iconSize: 18,
+                        icon: LucideIcons.trash2,
+                        iconSize: 15,
                       ),
                     ],
                   ),
@@ -3912,7 +3918,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                 key: const ValueKey('workspace-canvas-search'),
                 controller: _workspaceProjectSearchController,
                 hint: 'Search Canvas',
-                prefix: const Icon(LucideIcons.search, size: 18),
+                prefix: Icon(
+                  LucideIcons.search,
+                  size: 15,
+                  color: tokens.textMuted,
+                ),
                 clearable: true,
                 onChanged: (value) =>
                     setState(() => _workspaceProjectQuery = value),
@@ -4023,9 +4033,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       Padding(
         padding: const EdgeInsets.fromLTRB(
           AppSpacing.md,
-          AppSpacing.sm,
-          AppSpacing.md,
           AppSpacing.xs,
+          AppSpacing.md,
+          AppSpacing.xxs,
         ),
         child: Row(
           children: [
@@ -4034,7 +4044,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                 'Notes',
                 style: Theme.of(
                   context,
-                ).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w700),
+                ).textTheme.labelLarge?.copyWith(fontWeight: FontWeight.w600),
               ),
             ),
             if (notesLocalOnly)
@@ -4042,12 +4052,20 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                 message: accountId == localNotesGuestAccountId
                     ? 'Local Notes Vault · Saved on this device (Guest)'
                     : 'Local Notes Vault · Saved on this device for this account',
-                child: const Icon(LucideIcons.hardDrive, size: 16),
+                child: Icon(
+                  LucideIcons.hardDrive,
+                  size: 15,
+                  color: tokens.textMuted,
+                ),
               )
             else if (accountId == null)
-              const Tooltip(
+              Tooltip(
                 message: 'Private Notes require a signed-in account.',
-                child: Icon(LucideIcons.cloud, size: 16),
+                child: Icon(
+                  LucideIcons.cloud,
+                  size: 15,
+                  color: tokens.textMuted,
+                ),
               )
             else if (notes.error != null)
               Tooltip(
@@ -4056,31 +4074,39 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   accountId: accountId,
                   cloudReady: notesCloudReady,
                 ),
-                child: const Icon(LucideIcons.cloud, size: 16),
+                child: Icon(LucideIcons.cloud, size: 15, color: tokens.danger),
               )
             else if (notes.loading)
-              const Tooltip(
+              Tooltip(
                 message: 'Loading private Notes from cloud.',
-                child: Icon(LucideIcons.cloud, size: 16),
+                child: Icon(
+                  LucideIcons.cloud,
+                  size: 15,
+                  color: tokens.textMuted,
+                ),
               )
             else
-              const Tooltip(
+              Tooltip(
                 message: 'Private Notes are stored in cloud.',
-                child: Icon(LucideIcons.cloud, size: 16),
+                child: Icon(
+                  LucideIcons.cloud,
+                  size: 15,
+                  color: tokens.textMuted,
+                ),
               ),
             UiIconButton(
               key: const ValueKey('workspace-notes-open-vault'),
               tooltip: 'Open Notes Vault',
               onPressed: () => GoRouter.maybeOf(context)?.push('/notes'),
               icon: LucideIcons.bookOpen,
-              iconSize: 18,
+              iconSize: 16,
             ),
             UiIconButton(
               key: const ValueKey('workspace-notes-create'),
               tooltip: 'Create Note',
               onPressed: () => unawaited(_createBlankNote(context)),
               icon: LucideIcons.plus,
-              iconSize: 18,
+              iconSize: 16,
             ),
             UiIconButton(
               key: const ValueKey('workspace-notes-refresh'),
@@ -4088,7 +4114,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               onPressed: () =>
                   unawaited(ref.read(workspaceNotesProvider.notifier).load()),
               icon: LucideIcons.refreshCw,
-              iconSize: 18,
+              iconSize: 16,
             ),
           ],
         ),
@@ -4100,7 +4126,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             key: const ValueKey('workspace-notes-search'),
             controller: _workspaceNoteSearchController,
             hint: 'Search Notes',
-            prefix: const Icon(LucideIcons.search, size: 16),
+            prefix: Icon(LucideIcons.search, size: 15, color: tokens.textMuted),
             clearable: true,
             onChanged: (value) => setState(() => _workspaceNoteQuery = value),
           ),
@@ -4121,13 +4147,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   trigger: Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: AppSpacing.sm,
-                      vertical: AppSpacing.xs,
+                      vertical: AppSpacing.xxs + 1,
                     ),
                     decoration: BoxDecoration(
                       color: activeFolder != null
                           ? tokens.accentSoft
                           : tokens.panel,
-                      borderRadius: BorderRadius.circular(AppRadius.pill),
+                      borderRadius: BorderRadius.circular(tokens.controlRadius),
                       border: Border.all(
                         color: activeFolder != null
                             ? tokens.accent.withValues(alpha: 0.45)
@@ -4200,17 +4226,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   onTap: () => setState(
                     () => _workspaceNotePinnedOnly = !_workspaceNotePinnedOnly,
                   ),
-                  borderRadius: BorderRadius.circular(AppRadius.pill),
+                  borderRadius: BorderRadius.circular(tokens.controlRadius),
                   child: Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: AppSpacing.sm,
-                      vertical: AppSpacing.xs,
+                      vertical: AppSpacing.xxs + 1,
                     ),
                     decoration: BoxDecoration(
                       color: _workspaceNotePinnedOnly
                           ? tokens.accentSoft
                           : tokens.panel,
-                      borderRadius: BorderRadius.circular(AppRadius.pill),
+                      borderRadius: BorderRadius.circular(tokens.controlRadius),
                       border: Border.all(
                         color: _workspaceNotePinnedOnly
                             ? tokens.accent.withValues(alpha: 0.45)
@@ -6976,6 +7002,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         _editingDocumentTitle = false;
         _documentTitleCommitInProgress = false;
       });
+      _syncActiveWorkspaceTitle();
     } catch (error) {
       if (!mounted) return;
       _documentTitleFocusNode.unfocus();
@@ -7983,7 +8010,32 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     _inlineTextScrollController.dispose();
     _aiPromptFocusNode.dispose();
     _exportQueue.dispose();
+    final titleController = _activeWorkspaceTitleController;
+    final ownerToken = _workspaceTitleOwnerToken;
+    if (titleController != null) {
+      Future<void>.microtask(() {
+        if (titleController.mounted &&
+            identical(titleController.state?.owner, ownerToken)) {
+          titleController.state = null;
+        }
+      });
+    }
     super.dispose();
+  }
+
+  void _syncActiveWorkspaceTitle() {
+    if (!widget.services.showProjectHeader) return;
+    final controller = _activeWorkspaceTitleController;
+    final next = ActiveWorkspaceTitle(
+      projectId: widget.projectId,
+      title: _documentTitle,
+      owner: _workspaceTitleOwnerToken,
+    );
+    if (controller != null && controller.mounted) {
+      controller.state = next;
+    } else if (mounted) {
+      ref.read(activeWorkspaceTitleProvider.notifier).state = next;
+    }
   }
 
   void _moveNodeByDelta(CanvasNode node, Offset delta, double zoom) {

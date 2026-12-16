@@ -332,8 +332,8 @@ class _AIPanelState extends ConsumerState<AIPanel> {
                       Container(
                         key: const ValueKey('ai-panel-header'),
                         padding: const EdgeInsets.symmetric(
-                          horizontal: AppSpacing.sm + AppSpacing.xxs,
-                          vertical: AppSpacing.sm,
+                          horizontal: AppSpacing.md,
+                          vertical: AppSpacing.xs,
                         ),
                         decoration: BoxDecoration(
                           border: Border(
@@ -343,180 +343,159 @@ class _AIPanelState extends ConsumerState<AIPanel> {
                             ),
                           ),
                         ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
+                        child: Row(
                           children: [
-                            Row(
-                              children: [
-                                Icon(
-                                  LucideIcons.hexagon,
-                                  color: tokens.accent,
-                                  size: 18,
-                                ),
-                                const SizedBox(width: AppSpacing.xs),
-                                Expanded(
-                                  child: Text(
-                                    'AI AGENT',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .labelSmall!
-                                        .copyWith(
-                                          color: tokens.text,
-                                          fontWeight: FontWeight.w600,
-                                          letterSpacing:
-                                              AppTypography.overlineTracking,
-                                        ),
-                                  ),
-                                ),
-                                UiIconButton(
-                                  key: const ValueKey('ai-new-chat-button'),
-                                  icon: LucideIcons.square,
-                                  tooltip: 'New chat',
-                                  size: UiButtonSize.xs,
-                                  onPressed: aiState.isProcessing
-                                      ? null
-                                      : () async {
-                                          _promptController.clear();
-                                          setState(() {
-                                            _attachment = null;
-                                            _attachmentError = null;
-                                            _useCanvasImageForPrompt = false;
-                                          });
-                                          await notifier.clearChatHistory(
-                                            widget.projectId,
-                                          );
-                                          widget.promptFocusNode
-                                              ?.requestFocus();
-                                        },
-                                ),
-                                if (widget.onClose != null) ...[
-                                  const SizedBox(width: AppSpacing.xxs),
-                                  UiIconButton(
-                                    icon: LucideIcons.x,
-                                    tooltip: 'Close AI panel',
-                                    size: UiButtonSize.xs,
-                                    onPressed: widget.onClose,
-                                  ),
-                                ],
-                              ],
+                            Icon(
+                              LucideIcons.hexagon,
+                              color: tokens.textMuted,
+                              size: 15,
                             ),
-                            const SizedBox(height: AppSpacing.xs),
-                            Row(
-                              mainAxisAlignment: MainAxisAlignment.end,
-                              children: [
-                                UiIconButton(
-                                  key: const ValueKey('ai-governance-button'),
-                                  icon: LucideIcons.shieldHalf,
-                                  tooltip: 'AI governance policy',
-                                  size: UiButtonSize.xs,
-                                  onPressed: () async {
-                                    final service = ref.read(aiServiceProvider);
-                                    await showUiDialog<void>(
-                                      context: context,
-                                      builder: (_) => AIGovernancePolicyDialog(
-                                        initialPolicy: service.governancePolicy,
-                                        onSave: (policy) =>
-                                            service.saveGovernancePolicy(
-                                              projectId: widget.projectId,
-                                              policy: policy,
-                                            ),
-                                      ),
-                                    );
-                                  },
-                                ),
-                                const SizedBox(width: AppSpacing.xxs),
-                                Consumer(
-                                  builder: (context, ref, _) {
-                                    final cfg = ref.watch(
-                                      backendConfigProvider,
-                                    );
-                                    final agentState = ref.watch(
-                                      aiAgentSettingsProvider,
-                                    );
-                                    final selectedAgent = aiAgentDefinitionById(
-                                      agentState.selectedProviderId,
-                                    );
-                                    final isAgentMode =
-                                        aiState.activeCategory ==
-                                        AICreativeCategory.aiAssistant;
-                                    final usesLocalAgent =
-                                        selectedAgent != null &&
-                                        selectedAgent.id !=
-                                            openAICompatibleAgentId;
-                                    final isConfigured = cfg.isOpenAiConfigured;
-                                    final badgeText = usesLocalAgent
-                                        ? agentState.isConnected
-                                              ? 'ACP CONNECTED'
-                                              : 'LOCAL AGENT'
-                                        : isConfigured
-                                        ? 'BYOK SET: ${cfg.openAiModel}'
-                                        : isAgentMode
-                                        ? 'PROVIDER REQUIRED'
-                                        : 'SIMULATION MODE';
-                                    final badgeVariant = usesLocalAgent
-                                        ? UiBadgeVariant.info
-                                        : isConfigured
-                                        ? UiBadgeVariant.info
-                                        : UiBadgeVariant.warning;
+                            const SizedBox(width: AppSpacing.xs),
+                            Expanded(
+                              child: Text(
+                                'AI AGENT',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.labelSmall!
+                                    .copyWith(
+                                      color: tokens.text,
+                                      fontWeight: FontWeight.w600,
+                                      letterSpacing:
+                                          AppTypography.overlineTracking,
+                                    ),
+                              ),
+                            ),
+                            Consumer(
+                              builder: (context, ref, _) {
+                                final cfg = ref.watch(backendConfigProvider);
+                                final agentState = ref.watch(
+                                  aiAgentSettingsProvider,
+                                );
+                                final selectedAgent = aiAgentDefinitionById(
+                                  agentState.selectedProviderId,
+                                );
+                                final isAgentMode =
+                                    aiState.activeCategory ==
+                                    AICreativeCategory.aiAssistant;
+                                final usesLocalAgent =
+                                    selectedAgent != null &&
+                                    selectedAgent.id != openAICompatibleAgentId;
+                                final isConfigured = cfg.isOpenAiConfigured;
+                                final badgeText = usesLocalAgent
+                                    ? agentState.isConnected
+                                          ? 'ACP CONNECTED'
+                                          : 'LOCAL AGENT'
+                                    : isConfigured
+                                    ? 'BYOK SET: ${cfg.openAiModel}'
+                                    : isAgentMode
+                                    ? 'PROVIDER REQUIRED'
+                                    : 'SIMULATION MODE';
+                                final badgeVariant = usesLocalAgent
+                                    ? UiBadgeVariant.info
+                                    : isConfigured
+                                    ? UiBadgeVariant.info
+                                    : UiBadgeVariant.warning;
 
-                                    return Tooltip(
-                                      message: usesLocalAgent
-                                          ? agentState.isConnected
-                                                ? 'ACP is connected to ${agentState.connectedAgentName ?? selectedAgent.name}. Provider sign-in and model access are checked when the agent replies.'
-                                                : kIsWeb
-                                                ? 'Local ACP agents run in the desktop app. Click to open Agent mode.'
-                                                : 'Click to open Agent mode and connect ${selectedAgent.name}.'
-                                          : isConfigured
-                                          ? 'An AI endpoint and API key are saved. Authentication is confirmed only after the provider accepts a request.'
-                                          : isAgentMode
-                                          ? 'Configure a chat API provider or choose a local agent to use canvas AI.'
-                                          : 'Simulation mode. Click to configure an API key.',
-                                      child: UiButton(
-                                        key: const ValueKey(
-                                          'ai-backend-settings-button',
-                                        ),
-                                        variant: UiButtonVariant.ghost,
-                                        onPressed: () {
-                                          if (usesLocalAgent) {
-                                            ref
-                                                .read(
-                                                  aiCreativeEngineProvider
-                                                      .notifier,
-                                                )
-                                                .setCapability(
-                                                  AICapability.understandCanvas,
-                                                );
-                                            setState(() => _showOptions = true);
-                                          } else {
-                                            showUiDialog(
-                                              context: context,
-                                              builder: (_) =>
-                                                  const BackendSettingsDialog(),
+                                return Tooltip(
+                                  message: usesLocalAgent
+                                      ? agentState.isConnected
+                                            ? 'ACP is connected to ${agentState.connectedAgentName ?? selectedAgent.name}. Provider sign-in and model access are checked when the agent replies.'
+                                            : kIsWeb
+                                            ? 'Local ACP agents run in the desktop app. Click to open Agent mode.'
+                                            : 'Click to open Agent mode and connect ${selectedAgent.name}.'
+                                      : isConfigured
+                                      ? 'An AI endpoint and API key are saved. Authentication is confirmed only after the provider accepts a request.'
+                                      : isAgentMode
+                                      ? 'Configure a chat API provider or choose a local agent to use canvas AI.'
+                                      : 'Simulation mode. Click to configure an API key.',
+                                  child: UiButton(
+                                    key: const ValueKey(
+                                      'ai-backend-settings-button',
+                                    ),
+                                    variant: UiButtonVariant.ghost,
+                                    onPressed: () {
+                                      if (usesLocalAgent) {
+                                        ref
+                                            .read(
+                                              aiCreativeEngineProvider.notifier,
+                                            )
+                                            .setCapability(
+                                              AICapability.understandCanvas,
                                             );
-                                          }
-                                        },
-                                        semanticsLabel: usesLocalAgent
-                                            ? 'Open AI agent settings: $badgeText'
-                                            : 'Open AI backend settings: $badgeText',
-                                        mainAxisSize: MainAxisSize.min,
-                                        size: UiButtonSize.xs,
-                                        child: ConstrainedBox(
-                                          constraints: const BoxConstraints(
-                                            maxWidth: 150,
-                                          ),
-                                          child: UiBadge(
-                                            badgeText,
-                                            variant: badgeVariant,
-                                          ),
-                                        ),
+                                        setState(() => _showOptions = true);
+                                      } else {
+                                        showUiDialog(
+                                          context: context,
+                                          builder: (_) =>
+                                              const BackendSettingsDialog(),
+                                        );
+                                      }
+                                    },
+                                    semanticsLabel: usesLocalAgent
+                                        ? 'Open AI agent settings: $badgeText'
+                                        : 'Open AI backend settings: $badgeText',
+                                    mainAxisSize: MainAxisSize.min,
+                                    size: UiButtonSize.xs,
+                                    child: ConstrainedBox(
+                                      constraints: const BoxConstraints(
+                                        maxWidth: 132,
                                       ),
-                                    );
-                                  },
-                                ),
-                              ],
+                                      child: UiBadge(
+                                        badgeText,
+                                        variant: badgeVariant,
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
                             ),
+                            UiIconButton(
+                              key: const ValueKey('ai-governance-button'),
+                              icon: LucideIcons.shieldHalf,
+                              tooltip: 'AI governance policy',
+                              size: UiButtonSize.xs,
+                              onPressed: () async {
+                                final service = ref.read(aiServiceProvider);
+                                await showUiDialog<void>(
+                                  context: context,
+                                  builder: (_) => AIGovernancePolicyDialog(
+                                    initialPolicy: service.governancePolicy,
+                                    onSave: (policy) =>
+                                        service.saveGovernancePolicy(
+                                          projectId: widget.projectId,
+                                          policy: policy,
+                                        ),
+                                  ),
+                                );
+                              },
+                            ),
+                            UiIconButton(
+                              key: const ValueKey('ai-new-chat-button'),
+                              icon: LucideIcons.squarePen,
+                              tooltip: 'New chat',
+                              size: UiButtonSize.xs,
+                              onPressed: aiState.isProcessing
+                                  ? null
+                                  : () async {
+                                      _promptController.clear();
+                                      setState(() {
+                                        _attachment = null;
+                                        _attachmentError = null;
+                                        _useCanvasImageForPrompt = false;
+                                      });
+                                      await notifier.clearChatHistory(
+                                        widget.projectId,
+                                      );
+                                      widget.promptFocusNode?.requestFocus();
+                                    },
+                            ),
+                            if (widget.onClose != null)
+                              UiIconButton(
+                                icon: LucideIcons.x,
+                                tooltip: 'Close AI panel',
+                                size: UiButtonSize.xs,
+                                onPressed: widget.onClose,
+                              ),
                           ],
                         ),
                       ),
@@ -1675,6 +1654,7 @@ class _AIPanelState extends ConsumerState<AIPanel> {
       key: compact ? const ValueKey('ai-prompt-field') : null,
       controller: _promptController,
       focusNode: widget.promptFocusNode,
+      minimal: isAssistant && !compact,
       minLines: isAssistant
           ? 2
           : compact
@@ -4960,38 +4940,33 @@ class _AIPanelState extends ConsumerState<AIPanel> {
 
   Widget _buildAssistantEmptyState() {
     final tokens = context.appTokens;
-    const starterItems = <({String label, String prompt, IconData icon, Color color})>[
+    const starterItems = <({String label, String prompt, IconData icon})>[
       (
         label: 'Map a process or flowchart',
         prompt:
             'Map a 4-step product launch flowchart on the canvas and connect the steps',
         icon: LucideIcons.gitBranch,
-        color: Color(0xFFEA580C),
       ),
       (
         label: 'Prep a workshop',
         prompt:
             'Create a workshop board with a 2x2 prioritization matrix, a team poll, and a spinner wheel',
         icon: LucideIcons.layoutGrid,
-        color: Color(0xFFCA8A04),
       ),
       (
         label: 'Generate an image on canvas',
         prompt: 'Generate an image of ',
         icon: LucideIcons.image,
-        color: Color(0xFF6366F1),
       ),
       (
         label: 'Create a 3D model on canvas',
         prompt: 'Generate a 3D model of ',
         icon: LucideIcons.package,
-        color: Color(0xFF0D9488),
       ),
       (
         label: 'Summarize & tidy this canvas',
         prompt: 'Summarize this canvas and organize the notes cleanly',
-        icon: LucideIcons.sparkles,
-        color: Color(0xFF16A34A),
+        icon: LucideIcons.listChecks,
       ),
     ];
 
@@ -5008,14 +4983,14 @@ class _AIPanelState extends ConsumerState<AIPanel> {
         ),
         const SizedBox(height: AppSpacing.xs),
         Text(
-          'Ask naturally—build canvas tools, edit objects, or generate images, 3D models, and video directly.',
+          'Ask naturally: build canvas tools, edit objects, or generate images, 3D models, and video directly.',
           style: Theme.of(
             context,
           ).textTheme.bodySmall?.copyWith(color: tokens.textMuted, height: 1.4),
         ),
         const SizedBox(height: AppSpacing.md),
         for (var index = 0; index < starterItems.length; index++) ...[
-          if (index > 0) const SizedBox(height: AppSpacing.xxs),
+          if (index > 0) const SizedBox(height: AppSpacing.xs),
           Material(
             color: Colors.transparent,
             child: UiPressable(
@@ -5045,15 +5020,19 @@ class _AIPanelState extends ConsumerState<AIPanel> {
                       width: 24,
                       height: 24,
                       decoration: BoxDecoration(
-                        color: starterItems[index].color.withValues(
-                          alpha: 0.14,
+                        color: tokens.panel,
+                        borderRadius: BorderRadius.circular(
+                          tokens.controlRadius * 0.75,
                         ),
-                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: tokens.panelBorder,
+                          width: AppBorder.thin,
+                        ),
                       ),
                       child: Icon(
                         starterItems[index].icon,
-                        size: 14,
-                        color: starterItems[index].color,
+                        size: 13,
+                        color: tokens.textMuted,
                       ),
                     ),
                     const SizedBox(width: AppSpacing.sm),
@@ -5071,12 +5050,6 @@ class _AIPanelState extends ConsumerState<AIPanel> {
                               ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: AppSpacing.xs),
-                    Icon(
-                      LucideIcons.arrowUpLeft,
-                      size: 13,
-                      color: tokens.textMuted,
                     ),
                   ],
                 ),

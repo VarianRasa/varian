@@ -279,8 +279,8 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
             padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
             child: Row(
               children: [
-                Icon(LucideIcons.layers, color: tokens.accent, size: 16),
-                const SizedBox(width: AppSpacing.sm),
+                Icon(LucideIcons.layers, color: tokens.textMuted, size: 15),
+                const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
                 const Expanded(child: UiSectionHeader(title: 'OBJECT TREE')),
                 UiMenuButton<String>(
                   key: const Key('layers-selection-mode-menu'),
@@ -427,6 +427,12 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
                     key: const Key('layers-filter-field'),
                     controller: _filterController,
                     hint: 'Filter layers...',
+                    prefix: Icon(
+                      LucideIcons.search,
+                      size: 15,
+                      color: tokens.textMuted,
+                    ),
+                    clearable: true,
                     onChanged: (value) => setState(() => _filterQuery = value),
                   ),
                 ),
@@ -570,8 +576,8 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
           size: 15,
           color: isSelected ? tokens.accent : tokens.textMuted,
         ),
+      const SizedBox(width: AppSpacing.xs),
       if (node.layerColor != null) ...[
-        const SizedBox(width: AppSpacing.xs),
         Container(
           width: 8,
           height: 8,
@@ -580,8 +586,11 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
             shape: BoxShape.circle,
           ),
         ),
+        const SizedBox(width: AppSpacing.xs),
       ],
     ];
+    final textScale = MediaQuery.textScalerOf(context).scale(1);
+    final isNarrowOrScaled = textScale >= 1.4;
     final selectionLabel = Expanded(
       child: Focus(
         key: ValueKey('layer-focus-${node.id}'),
@@ -608,6 +617,8 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
                   Expanded(
                     child: Text(
                       _nodeLabel(node),
+                      maxLines: isNarrowOrScaled ? null : 1,
+                      overflow: isNarrowOrScaled ? null : TextOverflow.ellipsis,
                       semanticsLabel: node.locked
                           ? '${_nodeLabel(node)} (${_typeLabel(node.type)}), locked'
                           : '${_nodeLabel(node)} (${_typeLabel(node.type)})',
@@ -783,7 +794,7 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
             ),
             child: LayoutBuilder(
               builder: (context, constraints) {
-                if (constraints.maxWidth < AppBreakpoints.compact) {
+                if (constraints.maxWidth < 300 || isNarrowOrScaled) {
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
@@ -803,6 +814,8 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
                   children: [
                     ...leadingControls,
                     selectionLabel,
+                    if (actionControls.isNotEmpty)
+                      const SizedBox(width: AppSpacing.xxs),
                     ...actionControls,
                   ],
                 );

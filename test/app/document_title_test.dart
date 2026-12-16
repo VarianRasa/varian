@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:flutter/material.dart' show Navigator;
+import 'package:flutter/material.dart' show Navigator, Title;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -22,12 +22,16 @@ void main() {
   };
 
   group('documentTitleFor', () {
-    String titleFor(String location, {String? activeNoteName}) =>
-        documentTitleFor(
-          uri: Uri.parse(location),
-          projectNamesById: names,
-          activeNoteName: activeNoteName,
-        );
+    String titleFor(
+      String location, {
+      String? activeNoteName,
+      String? activeWorkspaceName,
+    }) => documentTitleFor(
+      uri: Uri.parse(location),
+      projectNamesById: names,
+      activeNoteName: activeNoteName,
+      activeWorkspaceName: activeWorkspaceName,
+    );
 
     test('non-workspace routes fall back to the app name', () {
       for (final location in [
@@ -42,6 +46,25 @@ void main() {
       ]) {
         expect(titleFor(location), 'Varian', reason: location);
       }
+    });
+
+    test('guest canvas routes follow activeWorkspaceName', () {
+      expect(
+        titleFor('/', activeWorkspaceName: 'Untitled Project'),
+        'Untitled Project — Varian',
+      );
+      expect(
+        titleFor('/canvas/save', activeWorkspaceName: 'Draft Board'),
+        'Draft Board — Varian',
+      );
+      expect(
+        titleFor('/library', activeWorkspaceName: 'Untitled Project'),
+        'Varian',
+      );
+      expect(
+        titleFor('/plus', activeWorkspaceName: 'Untitled Project'),
+        'Varian',
+      );
     });
 
     test('project route uses the stored workspace name', () {
@@ -148,27 +171,40 @@ void main() {
       return GoRouter.of(tester.element(navigationHost));
     }
 
+    String activeWidgetTitle(WidgetTester tester) =>
+        tester.widget<Title>(find.byType(Title)).title;
+
     testWidgets('tab title follows the open workspace and renames', (
       tester,
     ) async {
       final container = await pumpApp(tester);
       final router = appRouter(tester);
 
+      // Apex guest workspace opens at '/' with Untitled Project.
+      expect(generatedTitle(tester), 'Untitled Project — Varian');
+      expect(activeWidgetTitle(tester), 'Untitled Project — Varian');
+
+      router.go('/library');
+      await pumpBounded(tester);
       expect(generatedTitle(tester), 'Varian');
+      expect(activeWidgetTitle(tester), 'Varian');
 
       router.go('/project/seeded-local-project');
       await pumpBounded(tester);
       expect(generatedTitle(tester), 'Audit Sample Canvas — Varian');
+      expect(activeWidgetTitle(tester), 'Audit Sample Canvas — Varian');
 
       await container
           .read(homeProjectsProvider.notifier)
           .renameProject('seeded-local-project', 'Renamed Workspace');
       await pumpBounded(tester);
       expect(generatedTitle(tester), 'Renamed Workspace — Varian');
+      expect(activeWidgetTitle(tester), 'Renamed Workspace — Varian');
 
       router.go('/library');
       await pumpBounded(tester);
       expect(generatedTitle(tester), 'Varian');
+      expect(activeWidgetTitle(tester), 'Varian');
       expect(tester.takeException(), isNull);
     });
   });

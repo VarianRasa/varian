@@ -60,6 +60,34 @@ class OpenDocumentTab {
       Object.hash(type, documentId, ownerAccountId, noteProjectId, name);
 }
 
+@immutable
+class ActiveWorkspaceTitle {
+  final String projectId;
+  final String title;
+  final Object? owner;
+
+  const ActiveWorkspaceTitle({
+    required this.projectId,
+    required this.title,
+    this.owner,
+  });
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is ActiveWorkspaceTitle &&
+          other.projectId == projectId &&
+          other.title == title &&
+          identical(other.owner, owner);
+
+  @override
+  int get hashCode => Object.hash(projectId, title, identityHashCode(owner));
+}
+
+final activeWorkspaceTitleProvider = StateProvider<ActiveWorkspaceTitle?>(
+  (ref) => null,
+);
+
 final activeDocumentTabProvider = StateProvider<OpenDocumentTab?>(
   (ref) => null,
 );

@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:mix/mix.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
@@ -561,11 +562,40 @@ class _ShadcnFallback
   bool shouldReload(_ShadcnFallback old) => false;
 }
 
-class CreativeCanvasApp extends ConsumerWidget {
+class CreativeCanvasApp extends ConsumerStatefulWidget {
   const CreativeCanvasApp({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<CreativeCanvasApp> createState() => _CreativeCanvasAppState();
+}
+
+class _CreativeCanvasAppState extends ConsumerState<CreativeCanvasApp> {
+  String _lastRouteUri = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _lastRouteUri = _router.routerDelegate.currentConfiguration.uri.toString();
+    _router.routerDelegate.addListener(_handleRouteChange);
+  }
+
+  @override
+  void dispose() {
+    _router.routerDelegate.removeListener(_handleRouteChange);
+    super.dispose();
+  }
+
+  void _handleRouteChange() {
+    final nextUri = _router.routerDelegate.currentConfiguration.uri.toString();
+    if (nextUri == _lastRouteUri) return;
+    _lastRouteUri = nextUri;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final colorTheme = ref.watch(appColorThemeProvider);
     final themeMode = ref.watch(themeModeProvider);
     final radius = ref.watch(appThemeRadiusProvider);
@@ -594,13 +624,24 @@ class CreativeCanvasApp extends ConsumerWidget {
     );
     final accessibility = ref.watch(accessibilitySettingsProvider);
     final callback = ref.watch(authCallbackCoordinatorProvider);
-    // Browser tab title follows the open workspace: the projects list is the
-    // canonical name source (renames update it immediately), and the active
-    // tab only supplies the notes-branch name. Watching both rebuilds this
-    // app with a fresh onGenerateTitle closure whenever either changes.
+    // Browser tab title follows the open workspace: open canvas tabs and the
+    // active editor header title resolve cold/guest/collab routes immediately,
+    // while homeProjectsProvider provides canonical library project names and
+    // updates on renames. Listening to the router delegate ensures route changes
+    // always refresh WidgetsApp's Title -> web document.title.
     final projects = ref.watch(homeProjectsProvider).asData?.value;
+    final openTabs = ref.watch(openDocumentTabsProvider);
     final activeTab = ref.watch(activeDocumentTabProvider);
+    final activeWorkspace = ref.watch(activeWorkspaceTitleProvider);
     final projectNamesById = <String, String>{
+      for (final tab in openTabs)
+        if (tab.isCanvas && tab.projectId.isNotEmpty) tab.projectId: tab.name,
+      if (activeTab != null &&
+          activeTab.isCanvas &&
+          activeTab.projectId.isNotEmpty)
+        activeTab.projectId: activeTab.name,
+      if (activeWorkspace != null && activeWorkspace.projectId.isNotEmpty)
+        activeWorkspace.projectId: activeWorkspace.title,
       if (projects != null)
         for (final project in projects)
           if (project.status != ProjectStatus.trashed) project.id: project.name,
@@ -632,6 +673,7 @@ class CreativeCanvasApp extends ConsumerWidget {
         uri: _router.routerDelegate.currentConfiguration.uri,
         projectNamesById: projectNamesById,
         activeNoteName: activeTab?.isNote == true ? activeTab!.name : null,
+        activeWorkspaceName: activeWorkspace?.title,
       ),
       builder: (context, child) {
         final brightness = _resolveActiveBrightness(
