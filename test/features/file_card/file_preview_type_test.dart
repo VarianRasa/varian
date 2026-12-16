@@ -27,6 +27,8 @@ void main() {
       'jpeg': FilePreviewType.image,
       'webp': FilePreviewType.image,
       'gif': FilePreviewType.image,
+      'bmp': FilePreviewType.image,
+      'svg': FilePreviewType.image,
       'txt': FilePreviewType.text,
       'md': FilePreviewType.text,
       'json': FilePreviewType.text,

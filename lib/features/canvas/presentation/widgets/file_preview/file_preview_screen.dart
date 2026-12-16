@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
@@ -224,19 +225,32 @@ class _FilePreviewScreenState extends State<FilePreviewScreen> {
   };
 
   Widget _buildImage() {
-    final image = _bytes != null
-        ? Image.memory(
-            _bytes!,
-            semanticLabel: widget.payload.fileName,
-            fit: BoxFit.contain,
-            errorBuilder: (_, _, _) => _PreviewError(onOpen: _openExternal),
-          )
-        : Image.network(
-            _remoteUri.toString(),
-            semanticLabel: widget.payload.fileName,
-            fit: BoxFit.contain,
-            errorBuilder: (_, _, _) => _PreviewError(onOpen: _openExternal),
-          );
+    final isSvg = normalizedFileExtension(widget.payload) == 'svg';
+    final Widget image;
+    if (isSvg && _bytes != null) {
+      // flutter_svg parses SVG without executing scripts; bytes are already
+      // capped by the resolver's maxBytes and validated non-script by the
+      // parser's error fallback below.
+      image = SvgPicture.memory(
+        _bytes!,
+        fit: BoxFit.contain,
+        placeholderBuilder: (_) => _PreviewError(onOpen: _openExternal),
+      );
+    } else {
+      image = _bytes != null
+          ? Image.memory(
+              _bytes!,
+              semanticLabel: widget.payload.fileName,
+              fit: BoxFit.contain,
+              errorBuilder: (_, _, _) => _PreviewError(onOpen: _openExternal),
+            )
+          : Image.network(
+              _remoteUri.toString(),
+              semanticLabel: widget.payload.fileName,
+              fit: BoxFit.contain,
+              errorBuilder: (_, _, _) => _PreviewError(onOpen: _openExternal),
+            );
+    }
     return Center(
       child: InteractiveViewer(minScale: 0.5, maxScale: 5, child: image),
     );

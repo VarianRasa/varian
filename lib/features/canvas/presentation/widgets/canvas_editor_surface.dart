@@ -1,3 +1,4 @@
+import '../../../media/image_ingest_converter.dart';
 import '../../../media/universal_media_classifier.dart';
 import '../../../media/video_ingest_converter.dart';
 import 'dart:async';
@@ -14987,7 +14988,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         );
       } else if (isImage) {
         try {
-          final bytes = await _readDroppedBytes(
+          var bytes = await _readDroppedBytes(
             xfile,
             maxBytes: maxImageArtifactBytes,
           );
@@ -15000,6 +15001,37 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           }
 
           if (bytes == null || bytes.isEmpty) continue;
+
+          // GIF cannot live in the PNG/JPEG/WebP image artifact store;
+          // keep it as an animated file card preview instead of dropping.
+          if (isGifBytes(bytes)) {
+            await _saveDroppedFileCard(
+              xfile,
+              bytes,
+              worldPos + dropOffset,
+              operationGeneration: operationGeneration,
+              projectId: projectId,
+              accountId: accountId,
+            );
+            continue;
+          }
+          // BMP is re-encoded to PNG for the image artifact store.
+          if (isBmpBytes(bytes)) {
+            final pngBytes = reencodeBmpToPng(bytes);
+            if (pngBytes != null) {
+              bytes = pngBytes;
+            } else {
+              await _saveDroppedFileCard(
+                xfile,
+                bytes,
+                worldPos + dropOffset,
+                operationGeneration: operationGeneration,
+                projectId: projectId,
+                accountId: accountId,
+              );
+              continue;
+            }
+          }
 
           final artifact = await _imageArtifactStore.save(
             bytes,
@@ -24156,6 +24188,21 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           bytes != null &&
           !assetBytesMatchMimeSignature(bytes, audioMime)) {
         kind = UniversalFileKind.file;
+      }
+      // GIF cannot live in the PNG/JPEG/WebP image artifact store; keep it
+      // as an animated file card. BMP is re-encoded to PNG for the store.
+      if (bytes != null && bytes.isNotEmpty) {
+        if (isGifBytes(bytes)) {
+          kind = UniversalFileKind.file;
+        } else if (isBmpBytes(bytes)) {
+          final pngBytes = reencodeBmpToPng(bytes);
+          if (pngBytes != null) {
+            bytes = pngBytes;
+            kind = UniversalFileKind.image;
+          } else {
+            kind = UniversalFileKind.file;
+          }
+        }
       }
       // WebM/MKV/AVI cannot live in the MP4-only video artifact store.
       // Transcode to playable MP4 when an encoder is available; otherwise

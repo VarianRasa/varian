@@ -11,7 +11,16 @@ enum FilePreviewType {
   external,
 }
 
-const _imageExtensions = {'png', 'jpg', 'jpeg', 'webp', 'gif'};
+const _imageExtensions = {
+  'png',
+  'jpg',
+  'jpeg',
+  'webp',
+  'gif',
+  'bmp',
+  'svg',
+  'avif',
+};
 const _textExtensions = {
   'txt',
   'md',

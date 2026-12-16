@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'file_preview/document_preview_parser.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:varian/app/theme.dart';
@@ -87,6 +88,13 @@ class _InlineFileCardWidgetState extends State<InlineFileCardWidget> {
     );
     if (bytes == null || bytes.isEmpty) return null;
     if (type == FilePreviewType.image) {
+      if (normalizedFileExtension(payload) == 'svg') {
+        return SvgPicture.memory(
+          bytes,
+          fit: BoxFit.contain,
+          placeholderBuilder: (_) => const Icon(LucideIcons.file),
+        );
+      }
       return Image.memory(
         bytes,
         fit: BoxFit.contain,
