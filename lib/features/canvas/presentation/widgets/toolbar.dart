@@ -1739,9 +1739,8 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
           final flyoutCategory = hasFlyoutCategory ? expandedCategory : null;
           final showLauncherPanel = _toolLauncherOpen && !widget.aiActive;
           // Atelier dock panel (merge plan, batch 2): one follower branch
-          // below launcher/flyout precedence, gated like the launcher.
-          final showAtelierPanel =
-              isAtelier && atelierPanel != null && !widget.aiActive;
+          // below launcher/flyout precedence; stays usable alongside docked AI.
+          final showAtelierPanel = isAtelier && atelierPanel != null;
           final isDrawTool =
               studioMode == WorkspaceStudioMode.drawing &&
               (activeTool == CanvasTool.brush ||

@@ -556,14 +556,11 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
             Container(
               color: tokens.panel,
               padding: const EdgeInsets.all(AppSpacing.sm),
-              constraints: const BoxConstraints(maxHeight: 220),
-              child: SingleChildScrollView(
-                child: _ReviewSection(
-                  plan: pendingPlan,
-                  rejection: _rejection,
-                  onApply: _rejection == null ? _applyPendingPlan : null,
-                  onCancel: _dismissPendingPlan,
-                ),
+              child: _ReviewSection(
+                plan: pendingPlan,
+                rejection: _rejection,
+                onApply: _rejection == null ? _applyPendingPlan : null,
+                onCancel: _dismissPendingPlan,
               ),
             ),
           ],
@@ -870,7 +867,8 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
         StackiSectionShell(
           heading: 'Settings',
           children: [
-            if (attrs.tag == 'a' && widget.onEditLink != null)
+            if ((attrs.tag == 'a' || node.payload is LinkPayload) &&
+                widget.onEditLink != null)
               UiButton(
                 onPressed: widget.onEditLink,
                 variant: UiButtonVariant.outline,
@@ -1474,10 +1472,17 @@ class _ElementSpecificSettings extends StatelessWidget {
           _AttrTextRow(
             key: const ValueKey('stacki-settings-form-action'),
             label: 'Action URL',
-            value: _tagAttrValue(attrs, 'action'),
+            value: _tagAttrValue(attrs, 'data-action').isNotEmpty
+                ? _tagAttrValue(attrs, 'data-action')
+                : _tagAttrValue(attrs, 'action'),
             isExpression: false,
             hint: '/api/submit',
-            onChanged: editable ? (v) => _setAttr('action', v) : null,
+            onChanged: editable
+                ? (v) => _setAttr(
+                    'data-action',
+                    StackiSettingsAttributes.safeLinkDestination(v) ?? '',
+                  )
+                : null,
             onToggleExpression: null,
           ),
           Padding(
@@ -1774,6 +1779,217 @@ class _ElementSpecificSettings extends StatelessWidget {
             label: 'Open by default',
             value: _tagHasBoolAttr(attrs, 'open'),
             onChanged: (v) => _setBoolAttr('open', v),
+          ),
+        ],
+      );
+    }
+
+    if (tag == 'a' || node.payload is LinkPayload) {
+      final linkPayload = node.payload is LinkPayload
+          ? node.payload as LinkPayload
+          : null;
+      final currentHref = attrs.linkDestination.isNotEmpty
+          ? attrs.linkDestination
+          : (linkPayload?.url ?? '');
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          sectionHeading('Link settings'),
+          _AttrTextRow(
+            key: const ValueKey('stacki-settings-link-href'),
+            label: 'URL',
+            value: currentHref,
+            isExpression: false,
+            hint: 'https://example.com or #section',
+            onChanged: editable
+                ? (v) => onUpdate!(attrs.copyWith(linkDestination: v))
+                : null,
+            onToggleExpression: null,
+          ),
+          boolRow(
+            rowKey: const ValueKey('stacki-settings-link-newtab'),
+            label: 'Open in new tab',
+            value: attrs.linkOpenInNewTab,
+            onChanged: (v) =>
+                onUpdate?.call(attrs.copyWith(linkOpenInNewTab: v)),
+          ),
+        ],
+      );
+    }
+
+    if (tag == 'video' || node.payload is VideoPayload) {
+      final videoPayload = node.payload is VideoPayload
+          ? node.payload as VideoPayload
+          : null;
+      final currentSrc = _tagAttrValue(attrs, 'data-src').isNotEmpty
+          ? _tagAttrValue(attrs, 'data-src')
+          : (_tagAttrValue(attrs, 'src').isNotEmpty
+                ? _tagAttrValue(attrs, 'src')
+                : (videoPayload?.videoUrl ?? ''));
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          sectionHeading('Video settings'),
+          _AttrTextRow(
+            key: const ValueKey('stacki-settings-video-src'),
+            label: 'Source URL',
+            value: currentSrc,
+            isExpression: false,
+            hint: 'https://cdn.example.com/demo.mp4',
+            onChanged: editable
+                ? (v) => _setAttr(
+                    'data-src',
+                    StackiSettingsAttributes.safeLinkDestination(v) ?? '',
+                  )
+                : null,
+            onToggleExpression: null,
+          ),
+          boolRow(
+            rowKey: const ValueKey('stacki-settings-video-controls'),
+            label: 'Show controls',
+            value: _tagHasBoolAttr(attrs, 'controls'),
+            onChanged: (v) => _setBoolAttr('controls', v),
+          ),
+          boolRow(
+            rowKey: const ValueKey('stacki-settings-video-autoplay'),
+            label: 'Autoplay',
+            value: _tagHasBoolAttr(attrs, 'autoplay'),
+            onChanged: (v) => _setBoolAttr('autoplay', v),
+          ),
+          boolRow(
+            rowKey: const ValueKey('stacki-settings-video-loop'),
+            label: 'Loop playback',
+            value: _tagHasBoolAttr(attrs, 'loop'),
+            onChanged: (v) => _setBoolAttr('loop', v),
+          ),
+          boolRow(
+            rowKey: const ValueKey('stacki-settings-video-muted'),
+            label: 'Muted',
+            value: _tagHasBoolAttr(attrs, 'muted'),
+            onChanged: (v) => _setBoolAttr('muted', v),
+          ),
+        ],
+      );
+    }
+
+    if (tag == 'audio' || node.payload is AudioPayload) {
+      final audioPayload = node.payload is AudioPayload
+          ? node.payload as AudioPayload
+          : null;
+      final currentSrc = _tagAttrValue(attrs, 'data-src').isNotEmpty
+          ? _tagAttrValue(attrs, 'data-src')
+          : (_tagAttrValue(attrs, 'src').isNotEmpty
+                ? _tagAttrValue(attrs, 'src')
+                : (audioPayload?.audioUrl ?? ''));
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          sectionHeading('Audio settings'),
+          _AttrTextRow(
+            key: const ValueKey('stacki-settings-audio-src'),
+            label: 'Source URL',
+            value: currentSrc,
+            isExpression: false,
+            hint: 'https://cdn.example.com/audio.mp3',
+            onChanged: editable
+                ? (v) => _setAttr(
+                    'data-src',
+                    StackiSettingsAttributes.safeLinkDestination(v) ?? '',
+                  )
+                : null,
+            onToggleExpression: null,
+          ),
+          boolRow(
+            rowKey: const ValueKey('stacki-settings-audio-controls'),
+            label: 'Show controls',
+            value: _tagHasBoolAttr(attrs, 'controls'),
+            onChanged: (v) => _setBoolAttr('controls', v),
+          ),
+          boolRow(
+            rowKey: const ValueKey('stacki-settings-audio-loop'),
+            label: 'Loop audio',
+            value: _tagHasBoolAttr(attrs, 'loop'),
+            onChanged: (v) => _setBoolAttr('loop', v),
+          ),
+        ],
+      );
+    }
+
+    if (tag == 'iframe' ||
+        node.payload is MapPayload ||
+        node.payload is EmbedPayload) {
+      final mapPayload = node.payload is MapPayload
+          ? node.payload as MapPayload
+          : null;
+      if (mapPayload != null) {
+        final location = _tagAttrValue(attrs, 'data-location').isNotEmpty
+            ? _tagAttrValue(attrs, 'data-location')
+            : mapPayload.locationTitle;
+        final address = _tagAttrValue(attrs, 'data-address').isNotEmpty
+            ? _tagAttrValue(attrs, 'data-address')
+            : mapPayload.address;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            sectionHeading('Map settings'),
+            _AttrTextRow(
+              key: const ValueKey('stacki-settings-map-location'),
+              label: 'Location',
+              value: location,
+              isExpression: false,
+              hint: 'Design Headquarters',
+              onChanged: editable ? (v) => _setAttr('data-location', v) : null,
+              onToggleExpression: null,
+            ),
+            _AttrTextRow(
+              key: const ValueKey('stacki-settings-map-address'),
+              label: 'Address',
+              value: address,
+              isExpression: false,
+              hint: 'Jakarta, Indonesia',
+              onChanged: editable ? (v) => _setAttr('data-address', v) : null,
+              onToggleExpression: null,
+            ),
+          ],
+        );
+      }
+      final embedPayload = node.payload is EmbedPayload
+          ? node.payload as EmbedPayload
+          : null;
+      final currentSrc = _tagAttrValue(attrs, 'data-embed-src').isNotEmpty
+          ? _tagAttrValue(attrs, 'data-embed-src')
+          : (_tagAttrValue(attrs, 'src').isNotEmpty
+                ? _tagAttrValue(attrs, 'src')
+                : (embedPayload?.url ?? ''));
+      final currentTitle = _tagAttrValue(attrs, 'title').isNotEmpty
+          ? _tagAttrValue(attrs, 'title')
+          : (embedPayload?.title ?? '');
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          sectionHeading('Embed settings'),
+          _AttrTextRow(
+            key: const ValueKey('stacki-settings-embed-src'),
+            label: 'Source URL',
+            value: currentSrc,
+            isExpression: false,
+            hint: 'https://www.youtube.com/embed/...',
+            onChanged: editable
+                ? (v) => _setAttr(
+                    'data-embed-src',
+                    StackiSettingsAttributes.safeLinkDestination(v) ?? '',
+                  )
+                : null,
+            onToggleExpression: null,
+          ),
+          _AttrTextRow(
+            key: const ValueKey('stacki-settings-embed-title'),
+            label: 'Title',
+            value: currentTitle,
+            isExpression: false,
+            hint: 'Product walkthrough video',
+            onChanged: editable ? (v) => _setAttr('title', v) : null,
+            onToggleExpression: null,
           ),
         ],
       );
@@ -8116,7 +8332,7 @@ class _AttrTextRowState extends State<_AttrTextRow> {
           showVisibleLabel: false,
           enabled: onChanged != null,
           onSubmitted: onChanged != null ? _commit : null,
-          onChanged: null,
+          onChanged: onChanged != null ? _commit : null,
         ),
       ],
     );
@@ -8532,6 +8748,7 @@ class _ReviewSection extends StatelessWidget {
       key: const ValueKey('stacki2-review-panel'),
       padding: const EdgeInsets.all(AppSpacing.md),
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Row(
@@ -8559,37 +8776,50 @@ class _ReviewSection extends StatelessWidget {
             ],
           ),
           const SizedBox(height: AppSpacing.sm),
-          for (var index = 0; index < plan.entries.length; index++) ...[
-            if (index > 0) const SizedBox(height: AppSpacing.xs),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    plan.entries[index].path,
-                    style: TextStyle(
-                      color: tokens.textMuted,
-                      fontSize: AppTypography.labelSize,
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 96),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (var index = 0; index < plan.entries.length; index++) ...[
+                    if (index > 0) const SizedBox(height: AppSpacing.xs),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            plan.entries[index].path,
+                            style: TextStyle(
+                              color: tokens.textMuted,
+                              fontSize: AppTypography.labelSize,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.md),
+                        Flexible(
+                          child: Text(
+                            '${_valueText(plan.entries[index].before)} → ${_valueText(plan.entries[index].after)}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            textAlign: TextAlign.end,
+                            style: TextStyle(
+                              color: tokens.text,
+                              fontSize: AppTypography.labelSize,
+                              fontWeight: FontWeight.w500,
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
-                  ),
-                ),
-                const SizedBox(width: AppSpacing.md),
-                Flexible(
-                  child: Text(
-                    '${_valueText(plan.entries[index].before)} → ${_valueText(plan.entries[index].after)}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    textAlign: TextAlign.end,
-                    style: TextStyle(
-                      color: tokens.text,
-                      fontSize: AppTypography.labelSize,
-                      fontWeight: FontWeight.w500,
-                      fontFeatures: const [FontFeature.tabularFigures()],
-                    ),
-                  ),
-                ),
-              ],
+                  ],
+                ],
+              ),
             ),
-          ],
+          ),
           if (rejection case final reason?) ...[
             const SizedBox(height: AppSpacing.sm),
             Text(

@@ -394,25 +394,31 @@ class _InlineAudioCardWidgetState extends State<InlineAudioCardWidget> {
 
   Widget _errorView(BuildContext context) {
     final tokens = context.appTokens;
-    return Row(
-      children: [
-        Icon(LucideIcons.circleAlert, color: tokens.danger, size: 18),
-        const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
-        Expanded(
-          child: Text(
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      alignment: Alignment.centerLeft,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(LucideIcons.circleAlert, color: tokens.danger, size: 18),
+          const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
+          Text(
             'Audio unavailable',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: Theme.of(
               context,
             ).textTheme.labelSmall!.copyWith(color: tokens.danger),
           ),
-        ),
-        UiIconButton(
-          icon: LucideIcons.refreshCw,
-          tooltip: 'Retry',
-          size: UiButtonSize.sm,
-          onPressed: _init,
-        ),
-      ],
+          const SizedBox(width: AppSpacing.xs),
+          UiIconButton(
+            icon: LucideIcons.refreshCw,
+            tooltip: 'Retry',
+            size: UiButtonSize.sm,
+            onPressed: _init,
+          ),
+        ],
+      ),
     );
   }
 

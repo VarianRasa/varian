@@ -5721,9 +5721,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     // canvas mutations, so inspect mode must gate it here — this is
     // the single funnel for the toolbar toggle, the empty-canvas
     // `openAiPrompt` action, and the Atelier Code panel entry.
-    if (_collaborationReadOnly ||
-        _stackiInspectBlocksMutation ||
-        !widget.services.enableAiStudio) {
+    if (_collaborationReadOnly || _stackiInspectBlocksMutation) {
+      return;
+    }
+    if (!widget.services.enableAiStudio) {
+      showUiToast(context, 'AI Studio is disabled for this session.');
       return;
     }
     if (!_showAiComposer) {
@@ -18292,6 +18294,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     required Size size,
     required Offset center,
     required NodePayload payload,
+    bool preserveIntrinsicWidth = false,
   }) {
     if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
     final pageId = _activeCanvasPage?.id;
@@ -18371,7 +18374,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                 (padding?.paddingLeft ?? 0) -
                 (padding?.paddingRight ?? 0),
           );
-    final width = block ? available : math.min(size.width, available);
+    final width = block && !preserveIntrinsicWidth
+        ? available
+        : math.min(size.width, available);
     if (payload is TextPayload) {
       final surface = parent == null
           ? null
@@ -18392,7 +18397,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         ? style.settingsAttributes.tag
         : info?.tag;
     final styled = style.copyWith(
-      widthCss: block && parent != null ? '100%' : style.widthCss,
+      widthCss: block && !preserveIntrinsicWidth && parent != null
+          ? '100%'
+          : style.widthCss,
       settingsAttributes: style.settingsAttributes.copyWith(tag: tag),
     );
     final node = CanvasNode(
@@ -18437,8 +18444,334 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   bool _isAtelierLink(CanvasNode node) =>
-      (node.payload is LinkPayload || node.payload is FramePayload) &&
-      node.payload.effectiveStackiStyle.settingsAttributes.tag == 'a';
+      node.payload is LinkPayload ||
+      (node.payload is FramePayload &&
+          node.payload.effectiveStackiStyle.settingsAttributes.tag == 'a');
+
+  void _spawnPaletteToolOnPage(
+    CanvasEmptyContextAction action,
+    bool fromPanel,
+    Offset worldPos, {
+    required CanvasTool tool,
+  }) {
+    final defaults = _canvasObjectDefaults;
+    switch (action) {
+      case CanvasEmptyContextAction.addDrawingPaper:
+        final preset = _selectedDrawingPaperPreset;
+        const targetWidth = 360.0;
+        final targetHeight =
+            (targetWidth * preset.pixelHeight / preset.pixelWidth).clamp(
+              160.0,
+              420.0,
+            );
+        _spawnInsertPresetNode(
+          action,
+          fromPanel,
+          type: NodeType.drawingPaper,
+          size: Size(targetWidth, targetHeight),
+          center: worldPos,
+          preserveIntrinsicWidth: true,
+          payload: DrawingPaperPayload(
+            presetName: preset.name,
+            dpi: preset.defaultDpi,
+            pixelWidth: preset.pixelWidth.toDouble(),
+            pixelHeight: preset.pixelHeight.toDouble(),
+            paperColor: Colors.white,
+          ),
+        );
+        return;
+      case CanvasEmptyContextAction.addRectangle:
+        _spawnInsertPresetNode(
+          action,
+          fromPanel,
+          type: NodeType.rectangle,
+          size: const Size(160, 100),
+          center: worldPos,
+          preserveIntrinsicWidth: true,
+          payload: ShapePayload(
+            fill: defaults.shapeFill,
+            stroke: defaults.shapeStroke,
+            strokeWidth: defaults.shapeStrokeWidth,
+            labelColor: defaults.shapeLabelInk,
+          ),
+        );
+        return;
+      case CanvasEmptyContextAction.addEllipse:
+        _spawnInsertPresetNode(
+          action,
+          fromPanel,
+          type: NodeType.ellipse,
+          size: const Size(120, 120),
+          center: worldPos,
+          preserveIntrinsicWidth: true,
+          payload: ShapePayload(
+            fill: defaults.shapeFillElevated,
+            stroke: defaults.shapeStroke,
+            strokeWidth: defaults.shapeStrokeWidth,
+            labelColor: defaults.shapeLabelInk,
+          ),
+        );
+        return;
+      case CanvasEmptyContextAction.addDiamond:
+        _spawnInsertPresetNode(
+          action,
+          fromPanel,
+          type: NodeType.diamond,
+          size: const Size(140, 100),
+          center: worldPos,
+          preserveIntrinsicWidth: true,
+          payload: ShapePayload(
+            fill: defaults.shapeFillElevated,
+            stroke: defaults.shapeStroke,
+            strokeWidth: defaults.shapeStrokeWidth,
+            labelColor: defaults.shapeLabelInk,
+          ),
+        );
+        return;
+      case CanvasEmptyContextAction.addCylinder:
+        _spawnInsertPresetNode(
+          action,
+          fromPanel,
+          type: NodeType.cylinder,
+          size: const Size(140, 110),
+          center: worldPos,
+          preserveIntrinsicWidth: true,
+          payload: ShapePayload(
+            fill: defaults.shapeFillElevated,
+            stroke: defaults.shapeStroke,
+            strokeWidth: defaults.shapeStrokeWidth,
+            labelColor: defaults.shapeLabelInk,
+          ),
+        );
+        return;
+      case CanvasEmptyContextAction.addDiagramShape:
+        final shape = ref.read(activeDiagramShapeProvider);
+        final nodeType = switch (shape.nodeKind) {
+          DiagramShapeNodeKind.ellipse => NodeType.ellipse,
+          DiagramShapeNodeKind.diamond => NodeType.diamond,
+          DiagramShapeNodeKind.cylinder => NodeType.cylinder,
+          DiagramShapeNodeKind.parallelogram => NodeType.parallelogram,
+          DiagramShapeNodeKind.rectangle => NodeType.rectangle,
+        };
+        _spawnInsertPresetNode(
+          action,
+          fromPanel,
+          type: nodeType,
+          size: shape.defaultSize,
+          center: worldPos,
+          preserveIntrinsicWidth: true,
+          payload: ShapePayload(
+            diagramShapeId: shape.id,
+            cornerRadius: shape.defaultCornerRadius,
+            label: '',
+            fill: defaults.shapeFill,
+            stroke: defaults.shapeStroke,
+            strokeWidth: defaults.shapeStrokeWidth,
+            labelColor: defaults.shapeLabelInk,
+          ),
+        );
+        return;
+      case CanvasEmptyContextAction.addStickyNote:
+        _spawnInsertPresetNode(
+          action,
+          fromPanel,
+          type: NodeType.stickyNote,
+          size: const Size(220, 180),
+          center: worldPos,
+          preserveIntrinsicWidth: true,
+          payload: StickyNotePayload(
+            text: 'Landing page note',
+            backgroundColor: defaults.stickyNoteBackground,
+            textColor: defaults.stickyNoteText,
+          ),
+        );
+        return;
+      case CanvasEmptyContextAction.addDocument:
+        _spawnInsertPresetNode(
+          action,
+          fromPanel,
+          type: NodeType.document,
+          size: const Size(480, 220),
+          center: worldPos,
+          payload: DocumentPayload(
+            backgroundColor: defaults.cardBackground,
+            borderColor: defaults.ink,
+          ),
+        );
+        return;
+      case CanvasEmptyContextAction.addCodeBlock:
+        _spawnInsertPresetNode(
+          action,
+          fromPanel,
+          type: NodeType.codeBlock,
+          size: const Size(480, 160),
+          center: worldPos,
+          payload: CodeBlockPayload().withStackiStyle(
+            const StackiStyle(
+              settingsAttributes: StackiSettingsAttributes(tag: 'pre'),
+            ),
+          ),
+        );
+        return;
+      case CanvasEmptyContextAction.addMathNode:
+        _spawnInsertPresetNode(
+          action,
+          fromPanel,
+          type: NodeType.mathNode,
+          size: const Size(340, 120),
+          center: worldPos,
+          preserveIntrinsicWidth: true,
+          payload: MathNodePayload.formula(),
+        );
+        return;
+      case CanvasEmptyContextAction.addTodoList:
+        _spawnInsertPresetNode(
+          action,
+          fromPanel,
+          type: NodeType.todoList,
+          size: const Size(300, 170),
+          center: worldPos,
+          preserveIntrinsicWidth: true,
+          payload: TodoListPayload(
+            title: 'Launch Checklist',
+            backgroundColor: defaults.cardBackground,
+            accentColor: defaults.ink,
+            borderColor: defaults.ink,
+            items: [
+              TodoItem(id: '1', text: 'Hero copy reviewed', isDone: true),
+              TodoItem(
+                id: '2',
+                text: 'Responsive breakpoints checked',
+                isDone: false,
+              ),
+            ],
+          ),
+        );
+        return;
+      case CanvasEmptyContextAction.addTableGrid:
+        _spawnInsertPresetNode(
+          action,
+          fromPanel,
+          type: NodeType.tableGrid,
+          size: const Size(480, 170),
+          center: worldPos,
+          payload: TablePayload(
+            columns: const ['Plan', 'Limit', 'SLA'],
+            rows: const [
+              ['Starter', '10k visits', '99.9%'],
+              ['Growth', '100k visits', '99.95%'],
+              ['Scale', 'Unlimited', '99.99%'],
+            ],
+            headerBgColor: defaults.cardHeaderBackground,
+            headerTextColor: defaults.ink,
+            backgroundColor: defaults.cardBackground,
+            zebraColor: defaults.cardZebraBackground,
+            borderColor: defaults.inkMuted,
+          ),
+        );
+        return;
+      case CanvasEmptyContextAction.addMoodboard:
+        _spawnInsertPresetNode(
+          action,
+          fromPanel,
+          type: NodeType.nestedBoard,
+          size: const Size(240, 220),
+          center: worldPos,
+          preserveIntrinsicWidth: true,
+          payload: NestedBoardPayload(
+            isMoodboard: true,
+            boardName: 'Moodboard',
+            backgroundColor: defaults.cardBackground,
+            borderColor: defaults.ink,
+            accentColor: defaults.ink,
+          ),
+        );
+        return;
+      case CanvasEmptyContextAction.addColumnContainer:
+        _spawnInsertPresetNode(
+          action,
+          fromPanel,
+          type: NodeType.columnContainer,
+          size: const Size(260, 220),
+          center: worldPos,
+          preserveIntrinsicWidth: true,
+          payload: ColumnPayload(
+            headerTitle: 'Highlights',
+            headerColor: defaults.ink,
+            backgroundColor: defaults.cardBackground,
+            borderColor: defaults.ink,
+            itemTitles: const [
+              'Visual layout system',
+              'Multi-page routing',
+              'Motion presets',
+            ],
+          ),
+        );
+        return;
+      case CanvasEmptyContextAction.addChart:
+        _spawnInsertPresetNode(
+          action,
+          fromPanel,
+          type: NodeType.chart,
+          size: const Size(380, 240),
+          center: worldPos,
+          preserveIntrinsicWidth: true,
+          payload: _defaultChartPayload(ref.read(activeChartTypeProvider)),
+        );
+        return;
+      case CanvasEmptyContextAction.addColorSwatch:
+        _spawnInsertPresetNode(
+          action,
+          fromPanel,
+          type: NodeType.colorSwatch,
+          size: const Size(140, 140),
+          center: worldPos,
+          preserveIntrinsicWidth: true,
+          payload: _buildColorSwatchPayloadAt(worldPos),
+        );
+        return;
+      case CanvasEmptyContextAction.addFileCard:
+        _spawnInsertPresetNode(
+          action,
+          fromPanel,
+          type: NodeType.fileCard,
+          size: const Size(320, 140),
+          center: worldPos,
+          preserveIntrinsicWidth: true,
+          payload: FilePayload(
+            fileName: 'brand-kit.pdf',
+            fileExtension: 'pdf',
+            fileSizeText: '2.4 MB',
+            backgroundColor: defaults.cardBackground,
+            borderColor: defaults.ink,
+          ),
+        );
+        return;
+      case CanvasEmptyContextAction.addLinkCard:
+        _spawnInsertPresetNode(
+          action,
+          fromPanel,
+          type: NodeType.linkCard,
+          size: const Size(320, 140),
+          center: worldPos,
+          preserveIntrinsicWidth: true,
+          payload:
+              LinkPayload(
+                title: 'Link Bookmark',
+                url: 'https://varian.studio',
+                description: 'Reference resource card',
+              ).withStackiStyle(
+                const StackiStyle(
+                  settingsAttributes: StackiSettingsAttributes(tag: 'a'),
+                ),
+              ),
+        );
+        return;
+      default:
+        unawaited(_spawnNodeAt(tool, worldPos));
+        return;
+    }
+  }
 
   Future<void> _editAtelierLink(String id) async {
     CanvasNode? currentLink() {
@@ -19090,19 +19423,84 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         return;
     }
 
-    notifier.beginTransaction(name: txName);
     final activePageId = _navigationLoaded
         ? _navigationState.activePageId
         : null;
-    for (final node in nodes) {
-      notifier.addNode(
-        node.pageId == null && activePageId != null
-            ? node.copyWith(pageId: activePageId)
-            : node,
-      );
+    final pageNodes = CanvasNavigationMath.nodesForPage(
+      ref.read(documentNodesProvider),
+      activePageId,
+    );
+    final byId = {for (final n in pageNodes) n.id: n};
+    final selected = byId[ref.read(selectionProvider).firstOrNull];
+    CanvasNode? targetContainer;
+    if (selected != null &&
+        selected.type == NodeType.frame &&
+        _editableAtelierPath(selected, byId)) {
+      final selectedTag =
+          selected.payload.effectiveStackiStyle.settingsAttributes.tag;
+      if (selectedTag == 'body' ||
+          selectedTag == 'main' ||
+          selectedTag == 'section' ||
+          selected.width >= 400) {
+        targetContainer = selected;
+      }
     }
-    notifier.commitTransaction();
+    targetContainer ??= pageNodes
+        .where((n) => _isProtectedBodyRoot(n) && _editableAtelierPath(n, byId))
+        .firstOrNull;
+
+    final rootNodes = pageNodes.where((n) => n.parentId == null).toList();
+    final baseRoot = nodes.first;
+    final double targetTop;
+    final double targetLeft;
+    if (targetContainer != null) {
+      final containerPayload = targetContainer.payload is FramePayload
+          ? targetContainer.payload as FramePayload
+          : null;
+      final padL = containerPayload?.paddingLeft ?? 0.0;
+      final padT = containerPayload?.paddingTop ?? 0.0;
+      final containerChildren = pageNodes
+          .where((n) => n.parentId == targetContainer!.id && n.visible)
+          .toList();
+      targetLeft = targetContainer.x + padL;
+      targetTop = containerChildren.isEmpty
+          ? targetContainer.y + padT
+          : containerChildren.map((n) => n.bounds.bottom).reduce(math.max) +
+                (containerPayload?.itemSpacing ?? 0.0);
+    } else if (rootNodes.isNotEmpty) {
+      targetLeft = rootNodes.first.x;
+      targetTop = rootNodes.map((n) => n.bounds.bottom).reduce(math.max) + 24.0;
+    } else {
+      targetLeft = baseRoot.x;
+      targetTop = baseRoot.y;
+    }
+    final dx = targetLeft - baseRoot.x;
+    final dy = targetTop - baseRoot.y;
+    final placedNodes = <CanvasNode>[
+      for (final node in nodes)
+        node.id == rootId && targetContainer != null
+            ? node.copyWith(
+                parentId: targetContainer.id,
+                pageId: activePageId,
+                x: node.x + dx,
+                y: node.y + dy,
+                payload: node.payload.withStackiStyle(
+                  node.payload.effectiveStackiStyle.copyWith(widthCss: '100%'),
+                ),
+              )
+            : node.copyWith(
+                pageId: node.pageId ?? activePageId,
+                x: node.x + dx,
+                y: node.y + dy,
+              ),
+    ];
+    notifier.insertSectionTree(
+      placedNodes,
+      transactionName: txName,
+      activePageId: activePageId,
+    );
     ref.read(selectionProvider.notifier).select(rootId);
+    _revealAtelierElement(rootId);
   }
 
   /// Seed the page in a single undo step. Select Body so the first
@@ -19121,49 +19519,54 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final headerHeight = 96.0;
     final mainHeight = 720.0;
     final bodyHeight = headerHeight + mainHeight;
-    final bodyTopLeft = Offset(
-      center.dx - bodyWidth / 2,
-      center.dy - bodyHeight / 2,
-    );
     final pageId = _navigationLoaded ? _navigationState.activePageId : null;
+    final pageNodes = CanvasNavigationMath.nodesForPage(
+      ref.read(documentNodesProvider),
+      pageId,
+    );
+    final rootNodes = pageNodes.where((n) => n.parentId == null).toList();
+    final bodyTopLeft = rootNodes.isEmpty
+        ? Offset(center.dx - bodyWidth / 2, center.dy - bodyHeight / 2)
+        : Offset(
+            rootNodes.first.x,
+            rootNodes.map((n) => n.bounds.bottom).reduce(math.max) + 40.0,
+          );
     final bodyId = const Uuid().v4();
     final headerId = const Uuid().v4();
     final mainId = const Uuid().v4();
     final notifier = ref.read(documentNodesProvider.notifier);
-    notifier.beginTransaction(name: 'Insert page structure');
-    notifier.addNode(
-      _pageStructureBlock(
-        id: bodyId,
-        name: 'Body',
-        tag: 'body',
-        topLeft: bodyTopLeft,
-        size: Size(bodyWidth, bodyHeight),
-        pageId: pageId,
-      ),
+    notifier.insertSectionTree(
+      [
+        _pageStructureBlock(
+          id: bodyId,
+          name: 'Body',
+          tag: 'body',
+          topLeft: bodyTopLeft,
+          size: Size(bodyWidth, bodyHeight),
+          pageId: pageId,
+        ),
+        _pageStructureBlock(
+          id: headerId,
+          name: 'Header',
+          tag: 'header',
+          topLeft: bodyTopLeft,
+          size: Size(bodyWidth, headerHeight),
+          parentId: bodyId,
+          pageId: pageId,
+        ),
+        _pageStructureBlock(
+          id: mainId,
+          name: 'Main',
+          tag: 'main',
+          topLeft: Offset(bodyTopLeft.dx, bodyTopLeft.dy + headerHeight),
+          size: Size(bodyWidth, mainHeight),
+          parentId: bodyId,
+          pageId: pageId,
+        ),
+      ],
+      transactionName: 'Insert page structure',
+      activePageId: pageId,
     );
-    notifier.addNode(
-      _pageStructureBlock(
-        id: headerId,
-        name: 'Header',
-        tag: 'header',
-        topLeft: bodyTopLeft,
-        size: Size(bodyWidth, headerHeight),
-        parentId: bodyId,
-        pageId: pageId,
-      ),
-    );
-    notifier.addNode(
-      _pageStructureBlock(
-        id: mainId,
-        name: 'Main',
-        tag: 'main',
-        topLeft: Offset(bodyTopLeft.dx, bodyTopLeft.dy + headerHeight),
-        size: Size(bodyWidth, mainHeight),
-        parentId: bodyId,
-        pageId: pageId,
-      ),
-    );
-    notifier.commitTransaction();
     ref.read(selectionProvider.notifier).select(bodyId);
   }
 
@@ -19430,27 +19833,95 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         break;
       case CanvasEmptyContextAction.addDrawingPaper:
         if (_collaborationReadOnly) break;
-        ref.read(activeToolProvider.notifier).setTool(CanvasTool.drawingPaper);
+        if (fromPanel ||
+            ref.read(workspaceStudioModeProvider) ==
+                WorkspaceStudioMode.atelier) {
+          _spawnPaletteToolOnPage(
+            choice,
+            fromPanel,
+            worldPos,
+            tool: CanvasTool.drawingPaper,
+          );
+        } else {
+          ref
+              .read(activeToolProvider.notifier)
+              .setTool(CanvasTool.drawingPaper);
+        }
         break;
       case CanvasEmptyContextAction.addRectangle:
         if (_collaborationReadOnly) break;
-        _spawnNodeAt(CanvasTool.rectangle, worldPos);
+        if (fromPanel ||
+            ref.read(workspaceStudioModeProvider) ==
+                WorkspaceStudioMode.atelier) {
+          _spawnPaletteToolOnPage(
+            choice,
+            fromPanel,
+            worldPos,
+            tool: CanvasTool.rectangle,
+          );
+        } else {
+          _spawnNodeAt(CanvasTool.rectangle, worldPos);
+        }
         break;
       case CanvasEmptyContextAction.addEllipse:
         if (_collaborationReadOnly) break;
-        _spawnNodeAt(CanvasTool.ellipse, worldPos);
+        if (fromPanel ||
+            ref.read(workspaceStudioModeProvider) ==
+                WorkspaceStudioMode.atelier) {
+          _spawnPaletteToolOnPage(
+            choice,
+            fromPanel,
+            worldPos,
+            tool: CanvasTool.ellipse,
+          );
+        } else {
+          _spawnNodeAt(CanvasTool.ellipse, worldPos);
+        }
         break;
       case CanvasEmptyContextAction.addDiamond:
         if (_collaborationReadOnly) break;
-        _spawnNodeAt(CanvasTool.diamond, worldPos);
+        if (fromPanel ||
+            ref.read(workspaceStudioModeProvider) ==
+                WorkspaceStudioMode.atelier) {
+          _spawnPaletteToolOnPage(
+            choice,
+            fromPanel,
+            worldPos,
+            tool: CanvasTool.diamond,
+          );
+        } else {
+          _spawnNodeAt(CanvasTool.diamond, worldPos);
+        }
         break;
       case CanvasEmptyContextAction.addCylinder:
         if (_collaborationReadOnly) break;
-        _spawnNodeAt(CanvasTool.cylinder, worldPos);
+        if (fromPanel ||
+            ref.read(workspaceStudioModeProvider) ==
+                WorkspaceStudioMode.atelier) {
+          _spawnPaletteToolOnPage(
+            choice,
+            fromPanel,
+            worldPos,
+            tool: CanvasTool.cylinder,
+          );
+        } else {
+          _spawnNodeAt(CanvasTool.cylinder, worldPos);
+        }
         break;
       case CanvasEmptyContextAction.addDiagramShape:
         if (_collaborationReadOnly) break;
-        _spawnNodeAt(CanvasTool.diagramShape, worldPos);
+        if (fromPanel ||
+            ref.read(workspaceStudioModeProvider) ==
+                WorkspaceStudioMode.atelier) {
+          _spawnPaletteToolOnPage(
+            choice,
+            fromPanel,
+            worldPos,
+            tool: CanvasTool.diagramShape,
+          );
+        } else {
+          _spawnNodeAt(CanvasTool.diagramShape, worldPos);
+        }
         break;
       case CanvasEmptyContextAction.addText:
         if (_collaborationReadOnly) break;
@@ -19470,19 +19941,63 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         break;
       case CanvasEmptyContextAction.addStickyNote:
         if (_collaborationReadOnly) break;
-        _spawnNodeAt(CanvasTool.stickyNote, worldPos);
+        if (fromPanel ||
+            ref.read(workspaceStudioModeProvider) ==
+                WorkspaceStudioMode.atelier) {
+          _spawnPaletteToolOnPage(
+            choice,
+            fromPanel,
+            worldPos,
+            tool: CanvasTool.stickyNote,
+          );
+        } else {
+          _spawnNodeAt(CanvasTool.stickyNote, worldPos);
+        }
         break;
       case CanvasEmptyContextAction.addDocument:
         if (_collaborationReadOnly) break;
-        _spawnNodeAt(CanvasTool.document, worldPos);
+        if (fromPanel ||
+            ref.read(workspaceStudioModeProvider) ==
+                WorkspaceStudioMode.atelier) {
+          _spawnPaletteToolOnPage(
+            choice,
+            fromPanel,
+            worldPos,
+            tool: CanvasTool.document,
+          );
+        } else {
+          _spawnNodeAt(CanvasTool.document, worldPos);
+        }
         break;
       case CanvasEmptyContextAction.addCodeBlock:
         if (_collaborationReadOnly) break;
-        _spawnNodeAt(CanvasTool.codeBlock, worldPos);
+        if (fromPanel ||
+            ref.read(workspaceStudioModeProvider) ==
+                WorkspaceStudioMode.atelier) {
+          _spawnPaletteToolOnPage(
+            choice,
+            fromPanel,
+            worldPos,
+            tool: CanvasTool.codeBlock,
+          );
+        } else {
+          _spawnNodeAt(CanvasTool.codeBlock, worldPos);
+        }
         break;
       case CanvasEmptyContextAction.addMathNode:
         if (_collaborationReadOnly) break;
-        _spawnNodeAt(CanvasTool.mathNode, worldPos);
+        if (fromPanel ||
+            ref.read(workspaceStudioModeProvider) ==
+                WorkspaceStudioMode.atelier) {
+          _spawnPaletteToolOnPage(
+            choice,
+            fromPanel,
+            worldPos,
+            tool: CanvasTool.mathNode,
+          );
+        } else {
+          _spawnNodeAt(CanvasTool.mathNode, worldPos);
+        }
         break;
       case CanvasEmptyContextAction.addFrame:
         if (_collaborationReadOnly) break;
@@ -19498,58 +20013,162 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               }
               final w = preset.getWidth(isLandscape);
               final h = preset.getHeight(isLandscape);
-              final frameNode = CanvasNode(
-                id: const Uuid().v4(),
-                type: NodeType.frame,
-                x: worldPos.dx - w / 2,
-                y: worldPos.dy - h / 2,
-                width: w,
-                height: h,
-                payload: FramePayload(
-                  name: preset.name,
-                  presetId: preset.id,
-                  isLandscape: isLandscape,
-                  background: _canvasObjectDefaults.frameBackground,
-                  borderColor: _canvasObjectDefaults.frameBorder,
-                ),
+              final framePayload = FramePayload(
+                name: preset.name,
+                presetId: preset.id,
+                isLandscape: isLandscape,
+                background: _canvasObjectDefaults.frameBackground,
+                borderColor: _canvasObjectDefaults.frameBorder,
               );
-              ref.read(documentNodesProvider.notifier).addNode(frameNode);
-              ref.read(selectionProvider.notifier).select(frameNode.id);
+              if (fromPanel ||
+                  ref.read(workspaceStudioModeProvider) ==
+                      WorkspaceStudioMode.atelier) {
+                _spawnInsertPresetNode(
+                  choice,
+                  fromPanel,
+                  type: NodeType.frame,
+                  size: Size(w, h),
+                  center: worldPos,
+                  preserveIntrinsicWidth: true,
+                  payload: framePayload,
+                );
+              } else {
+                final frameNode = CanvasNode(
+                  id: const Uuid().v4(),
+                  type: NodeType.frame,
+                  x: worldPos.dx - w / 2,
+                  y: worldPos.dy - h / 2,
+                  width: w,
+                  height: h,
+                  pageId: _activeCanvasPage?.id,
+                  payload: framePayload,
+                );
+                ref.read(documentNodesProvider.notifier).addNode(frameNode);
+                ref.read(selectionProvider.notifier).select(frameNode.id);
+              }
             },
           ),
         );
         break;
       case CanvasEmptyContextAction.addTodoList:
         if (_collaborationReadOnly) break;
-        _spawnNodeAt(CanvasTool.todoList, worldPos);
+        if (fromPanel ||
+            ref.read(workspaceStudioModeProvider) ==
+                WorkspaceStudioMode.atelier) {
+          _spawnPaletteToolOnPage(
+            choice,
+            fromPanel,
+            worldPos,
+            tool: CanvasTool.todoList,
+          );
+        } else {
+          _spawnNodeAt(CanvasTool.todoList, worldPos);
+        }
         break;
       case CanvasEmptyContextAction.addTableGrid:
         if (_collaborationReadOnly) break;
-        _spawnNodeAt(CanvasTool.tableGrid, worldPos);
+        if (fromPanel ||
+            ref.read(workspaceStudioModeProvider) ==
+                WorkspaceStudioMode.atelier) {
+          _spawnPaletteToolOnPage(
+            choice,
+            fromPanel,
+            worldPos,
+            tool: CanvasTool.tableGrid,
+          );
+        } else {
+          _spawnNodeAt(CanvasTool.tableGrid, worldPos);
+        }
         break;
       case CanvasEmptyContextAction.addMoodboard:
         if (_collaborationReadOnly) break;
-        _spawnNodeAt(CanvasTool.moodboard, worldPos);
+        if (fromPanel ||
+            ref.read(workspaceStudioModeProvider) ==
+                WorkspaceStudioMode.atelier) {
+          _spawnPaletteToolOnPage(
+            choice,
+            fromPanel,
+            worldPos,
+            tool: CanvasTool.moodboard,
+          );
+        } else {
+          _spawnNodeAt(CanvasTool.moodboard, worldPos);
+        }
         break;
       case CanvasEmptyContextAction.addColumnContainer:
         if (_collaborationReadOnly) break;
-        _spawnNodeAt(CanvasTool.columnContainer, worldPos);
+        if (fromPanel ||
+            ref.read(workspaceStudioModeProvider) ==
+                WorkspaceStudioMode.atelier) {
+          _spawnPaletteToolOnPage(
+            choice,
+            fromPanel,
+            worldPos,
+            tool: CanvasTool.columnContainer,
+          );
+        } else {
+          _spawnNodeAt(CanvasTool.columnContainer, worldPos);
+        }
         break;
       case CanvasEmptyContextAction.addChart:
         if (_collaborationReadOnly) break;
-        _spawnNodeAt(CanvasTool.chart, worldPos);
+        if (fromPanel ||
+            ref.read(workspaceStudioModeProvider) ==
+                WorkspaceStudioMode.atelier) {
+          _spawnPaletteToolOnPage(
+            choice,
+            fromPanel,
+            worldPos,
+            tool: CanvasTool.chart,
+          );
+        } else {
+          _spawnNodeAt(CanvasTool.chart, worldPos);
+        }
         break;
       case CanvasEmptyContextAction.addColorSwatch:
         if (_collaborationReadOnly) break;
-        _spawnNodeAt(CanvasTool.colorSwatch, worldPos);
+        if (fromPanel ||
+            ref.read(workspaceStudioModeProvider) ==
+                WorkspaceStudioMode.atelier) {
+          _spawnPaletteToolOnPage(
+            choice,
+            fromPanel,
+            worldPos,
+            tool: CanvasTool.colorSwatch,
+          );
+        } else {
+          _spawnNodeAt(CanvasTool.colorSwatch, worldPos);
+        }
         break;
       case CanvasEmptyContextAction.addFileCard:
         if (_collaborationReadOnly) break;
-        _spawnNodeAt(CanvasTool.fileCard, worldPos);
+        if (fromPanel ||
+            ref.read(workspaceStudioModeProvider) ==
+                WorkspaceStudioMode.atelier) {
+          _spawnPaletteToolOnPage(
+            choice,
+            fromPanel,
+            worldPos,
+            tool: CanvasTool.fileCard,
+          );
+        } else {
+          _spawnNodeAt(CanvasTool.fileCard, worldPos);
+        }
         break;
       case CanvasEmptyContextAction.addLinkCard:
         if (_collaborationReadOnly) break;
-        _spawnNodeAt(CanvasTool.linkCard, worldPos);
+        if (fromPanel ||
+            ref.read(workspaceStudioModeProvider) ==
+                WorkspaceStudioMode.atelier) {
+          _spawnPaletteToolOnPage(
+            choice,
+            fromPanel,
+            worldPos,
+            tool: CanvasTool.linkCard,
+          );
+        } else {
+          _spawnNodeAt(CanvasTool.linkCard, worldPos);
+        }
         break;
       // Webflow-mirror insert presets (merge plan, batch 9): same
       // surface-mediated spawn path, preset sizes/payloads. All are
@@ -31362,12 +31981,39 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (_stackiInspectBlocksMutation) return;
     // Batch 12 round 4: combined predicate (see _pasteClipboard).
     if (!_canMutateCanvas) return;
+    final activePageId = _navigationLoaded
+        ? _navigationState.activePageId
+        : null;
     final (tplNodes, tplEdges) = DiagramTemplates.createFlowchart();
-    for (final node in tplNodes) {
+    final pageNodes = CanvasNavigationMath.nodesForPage(
+      ref.read(documentNodesProvider),
+      activePageId,
+    );
+    final rootNodes = pageNodes.where((n) => n.parentId == null).toList();
+    var dx = 0.0;
+    var dy = 0.0;
+    if (rootNodes.isNotEmpty && tplNodes.isNotEmpty) {
+      final minX = tplNodes.map((n) => n.x).reduce(math.min);
+      final minY = tplNodes.map((n) => n.y).reduce(math.min);
+      final maxBottom = rootNodes.map((n) => n.bounds.bottom).reduce(math.max);
+      dx = rootNodes.first.x - minX;
+      dy = (maxBottom + 40.0) - minY;
+    }
+    final placedNodes = [
+      for (final node in tplNodes)
+        node.copyWith(pageId: activePageId, x: node.x + dx, y: node.y + dy),
+    ];
+    for (final node in placedNodes) {
       ref.read(documentNodesProvider.notifier).addNode(node);
     }
     for (final edge in tplEdges) {
       ref.read(documentEdgesProvider.notifier).addEdge(edge);
+    }
+    if (placedNodes.isNotEmpty) {
+      ref
+          .read(selectionProvider.notifier)
+          .selectAll(placedNodes.map((n) => n.id).toList(growable: false));
+      _revealAtelierElement(placedNodes.first.id);
     }
     showUiToast(context, 'Flowchart template inserted into canvas.');
   }
@@ -31492,13 +32138,32 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       showUiToast(context, 'Template has no insertable canvas nodes.');
       return;
     }
+    final activePageId = _navigationLoaded
+        ? _navigationState.activePageId
+        : null;
+    final pageNodes = CanvasNavigationMath.nodesForPage(
+      ref.read(documentNodesProvider),
+      activePageId,
+    );
+    final rootNodes = pageNodes.where((n) => n.parentId == null).toList();
     final bounds = instance.nodes
         .map((node) => node.bounds)
         .reduce((a, b) => a.expandToInclude(b));
-    final offset = worldPosition - bounds.center;
+    final offset = rootNodes.isNotEmpty
+        ? Offset(
+            rootNodes.first.x - bounds.left,
+            rootNodes.map((n) => n.bounds.bottom).reduce(math.max) +
+                24.0 -
+                bounds.top,
+          )
+        : worldPosition - bounds.center;
     final nodes = [
       for (final node in instance.nodes)
-        node.copyWith(x: node.x + offset.dx, y: node.y + offset.dy),
+        node.copyWith(
+          pageId: activePageId,
+          x: node.x + offset.dx,
+          y: node.y + offset.dy,
+        ),
     ];
     final nodesNotifier = ref.read(documentNodesProvider.notifier);
     for (final node in nodes) {

@@ -185,133 +185,142 @@ class _ChartNodeWidgetState extends State<ChartNodeWidget> {
       padding: EdgeInsets.zero,
       child: ClipRRect(
         borderRadius: BorderRadius.circular(tokens.panelRadius),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (widget.showHeader && payload.title.isNotEmpty)
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.sm,
-                  vertical: AppSpacing.xs,
-                ),
-                decoration: BoxDecoration(
-                  color: tokens.accentSoft,
-                  border: Border(
-                    bottom: BorderSide(
-                      color: tokens.panelBorder,
-                      width: AppBorder.thin,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final compactZoom =
+                constraints.maxHeight < 88 || constraints.maxWidth < 140;
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (widget.showHeader &&
+                    payload.title.isNotEmpty &&
+                    !compactZoom)
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                      vertical: AppSpacing.xs,
                     ),
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      chartTypeIcon(payload.chartType),
-                      size: AppIconSize.small,
-                      color: tokens.textMuted,
-                    ),
-                    const SizedBox(width: AppSpacing.xs),
-                    Expanded(
-                      child: Tooltip(
-                        message: payload.title,
-                        child: Text(
-                          payload.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(
-                                color: tokens.text,
-                                fontSize: 12,
-                                fontWeight: FontWeight.w600,
-                              ),
+                    decoration: BoxDecoration(
+                      color: tokens.accentSoft,
+                      border: Border(
+                        bottom: BorderSide(
+                          color: tokens.panelBorder,
+                          width: AppBorder.thin,
                         ),
                       ),
                     ),
-                    const SizedBox(width: AppSpacing.xs),
-                    UiBadge(
-                      chartTypeShortLabel(payload.chartType),
-                      variant: UiBadgeVariant.outline,
-                    ),
-                  ],
-                ),
-              ),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.sm,
-                  AppSpacing.sm,
-                  AppSpacing.sm,
-                  AppSpacing.xs,
-                ),
-                child: _buildChart(),
-              ),
-            ),
-            if (_sourceLoading)
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.sm,
-                  vertical: AppSpacing.xxs,
-                ),
-                child: Semantics(
-                  container: true,
-                  liveRegion: true,
-                  label: 'Refreshing chart data',
-                  child: ExcludeSemantics(
-                    child: Text(
-                      'Refreshing data…',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(
-                        context,
-                      ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
+                    child: Row(
+                      children: [
+                        Icon(
+                          chartTypeIcon(payload.chartType),
+                          size: AppIconSize.small,
+                          color: tokens.textMuted,
+                        ),
+                        const SizedBox(width: AppSpacing.xs),
+                        Expanded(
+                          child: Tooltip(
+                            message: payload.title,
+                            child: Text(
+                              payload.title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(
+                                    color: tokens.text,
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.xs),
+                        UiBadge(
+                          chartTypeShortLabel(payload.chartType),
+                          variant: UiBadgeVariant.outline,
+                        ),
+                      ],
                     ),
                   ),
-                ),
-              )
-            else if (_sourceError != null)
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.sm,
-                  vertical: AppSpacing.xxs,
-                ),
-                child: Semantics(
-                  container: true,
-                  liveRegion: true,
-                  label: 'Chart source unavailable. Using saved chart data.',
-                  child: ExcludeSemantics(
-                    child: Text(
-                      'Using saved chart data',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: Theme.of(
-                        context,
-                      ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
+                Expanded(
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      compactZoom ? AppSpacing.xxs : AppSpacing.sm,
+                      compactZoom ? AppSpacing.xxs : AppSpacing.sm,
+                      compactZoom ? AppSpacing.xxs : AppSpacing.sm,
+                      AppSpacing.xs,
                     ),
+                    child: _buildChart(),
                   ),
                 ),
-              ),
-            if (payload.showLegend && payload.series.isNotEmpty)
-              Container(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.sm,
-                  AppSpacing.xxs,
-                  AppSpacing.sm,
-                  AppSpacing.xs,
-                ),
-                decoration: BoxDecoration(
-                  border: Border(
-                    top: BorderSide(
-                      color: tokens.panelBorder.withValues(alpha: 0.6),
-                      width: AppBorder.thin,
+                if (_sourceLoading && !compactZoom)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                      vertical: AppSpacing.xxs,
+                    ),
+                    child: Semantics(
+                      container: true,
+                      liveRegion: true,
+                      label: 'Refreshing chart data',
+                      child: ExcludeSemantics(
+                        child: Text(
+                          'Refreshing data…',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.labelSmall!
+                              .copyWith(color: tokens.textMuted),
+                        ),
+                      ),
+                    ),
+                  )
+                else if (_sourceError != null && !compactZoom)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                      vertical: AppSpacing.xxs,
+                    ),
+                    child: Semantics(
+                      container: true,
+                      liveRegion: true,
+                      label:
+                          'Chart source unavailable. Using saved chart data.',
+                      child: ExcludeSemantics(
+                        child: Text(
+                          'Using saved chart data',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.labelSmall!
+                              .copyWith(color: tokens.textMuted),
+                        ),
+                      ),
                     ),
                   ),
-                ),
-                child: _ChartLegend(
-                  payload: payload,
-                  themePalette: _themePalette,
-                ),
-              ),
-          ],
+                if (payload.showLegend &&
+                    payload.series.isNotEmpty &&
+                    !compactZoom)
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.sm,
+                      AppSpacing.xxs,
+                      AppSpacing.sm,
+                      AppSpacing.xs,
+                    ),
+                    decoration: BoxDecoration(
+                      border: Border(
+                        top: BorderSide(
+                          color: tokens.panelBorder.withValues(alpha: 0.6),
+                          width: AppBorder.thin,
+                        ),
+                      ),
+                    ),
+                    child: _ChartLegend(
+                      payload: payload,
+                      themePalette: _themePalette,
+                    ),
+                  ),
+              ],
+            );
+          },
         ),
       ),
     );

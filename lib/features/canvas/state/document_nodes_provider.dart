@@ -1245,6 +1245,71 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
     );
   }
 
+  /// Grows block-flow ancestor frames vertically so newly inserted
+  /// content remains visible inside its containing sections.
+  void _expandBlockAncestors(CanvasNode node) {
+    var parentId = node.parentId;
+    final seen = <String>{};
+    while (parentId != null && seen.add(parentId)) {
+      final parent = state.where((n) => n.id == parentId).firstOrNull;
+      if (parent == null || parent.locked || parent.payload is! FramePayload) {
+        break;
+      }
+      final style = parent.payload.effectiveStackiStyle;
+      if (style.display != StackiDisplay.block || style.heightCss != null) {
+        break;
+      }
+      final frame = parent.payload as FramePayload;
+      final siblings = state
+          .where((n) => n.parentId == parentId && n.visible)
+          .toList();
+      final gap = style.gridGapY ?? style.gridGap ?? frame.itemSpacing;
+      final height =
+          siblings.fold<double>(frame.paddingTop + frame.paddingBottom, (
+            sum,
+            child,
+          ) {
+            final css = child.payload.effectiveStackiStyle;
+            return sum + child.height + css.marginTop + css.marginBottom;
+          }) +
+          math.max(0, siblings.length - 1) * gap;
+      if (height <= parent.height) break;
+      executeCommand(
+        UpdateNodeCommand(
+          oldNode: parent,
+          newNode: parent.copyWith(height: height),
+        ),
+      );
+      parentId = parent.parentId;
+    }
+  }
+
+  /// Inserts a pre-built multi-node hierarchy (e.g., Hero/Navbar/Feature Grid)
+  /// without geometric reparenting, reflowing enclosing frames cleanly.
+  void insertSectionTree(
+    List<CanvasNode> nodes, {
+    String transactionName = 'Insert section',
+    String? activePageId,
+  }) {
+    if (nodes.isEmpty) return;
+    var z = state.fold<int>(-1, (acc, n) => math.max(acc, n.zIndex));
+    final ownsTransaction = _transactionCommands == null;
+    if (ownsTransaction) beginTransaction(name: transactionName);
+    CanvasNode? root;
+    for (final node in nodes) {
+      root ??= node;
+      final resolvedPage = node.pageId ?? activePageId ?? _activePageId;
+      executeCommand(
+        CreateNodeCommand(node.copyWith(zIndex: ++z, pageId: resolvedPage)),
+      );
+    }
+    if (root != null) {
+      _expandBlockAncestors(root);
+    }
+    _reflowAutoLayoutFrames();
+    if (ownsTransaction) commitTransaction();
+  }
+
   /// Insert into an explicit page hierarchy. Geometric capture here would
   /// reparent overlapping siblings when adding a new container.
   void insertPageElement(
@@ -1280,41 +1345,7 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
         ),
       );
     }
-    // Size block containers from inside out so appended content stays visible.
-    var parentId = node.parentId;
-    final seen = <String>{};
-    while (parentId != null && seen.add(parentId)) {
-      final parent = state.where((n) => n.id == parentId).firstOrNull;
-      if (parent == null || parent.locked || parent.payload is! FramePayload) {
-        break;
-      }
-      final style = parent.payload.effectiveStackiStyle;
-      if (style.display != StackiDisplay.block || style.heightCss != null) {
-        break;
-      }
-      final frame = parent.payload as FramePayload;
-      final siblings = state
-          .where((n) => n.parentId == parentId && n.visible)
-          .toList();
-      final gap = style.gridGapY ?? style.gridGap ?? frame.itemSpacing;
-      final height =
-          siblings.fold<double>(frame.paddingTop + frame.paddingBottom, (
-            sum,
-            child,
-          ) {
-            final css = child.payload.effectiveStackiStyle;
-            return sum + child.height + css.marginTop + css.marginBottom;
-          }) +
-          math.max(0, siblings.length - 1) * gap;
-      if (height <= parent.height) break;
-      executeCommand(
-        UpdateNodeCommand(
-          oldNode: parent,
-          newNode: parent.copyWith(height: height),
-        ),
-      );
-      parentId = parent.parentId;
-    }
+    _expandBlockAncestors(node);
     _reflowAutoLayoutFrames();
     if (ownsTransaction) commitTransaction();
   }

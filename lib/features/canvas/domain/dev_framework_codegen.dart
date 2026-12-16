@@ -786,6 +786,12 @@ struct ${componentName}View: View {
     'ul',
     'ol',
     'li',
+    'table',
+    'thead',
+    'tbody',
+    'tr',
+    'th',
+    'td',
     'code',
     'pre',
     'form',
@@ -1131,6 +1137,9 @@ struct ${componentName}View: View {
         NodeType.linkCard => 'a',
         NodeType.image => 'img',
         NodeType.codeBlock => 'pre',
+        NodeType.videoCard => 'video',
+        NodeType.audioCard => 'audio',
+        NodeType.tableGrid => 'table',
         _ => 'div',
       };
     }
@@ -1455,12 +1464,13 @@ struct ${componentName}View: View {
         (payload is LinkPayload ||
             payload is FramePayload ||
             payload is TextPayload)) {
+      final rawHref = payload is LinkPayload
+          ? (attrs.linkDestination.trim().isNotEmpty
+                ? attrs.linkDestination
+                : payload.url)
+          : attrs.linkDestination;
       final safeHref = _sanitizeSafeUrl(
-        payload is LinkPayload
-            ? payload.url
-            : StackiSettingsAttributes.safeLinkDestination(
-                attrs.linkDestination,
-              ),
+        StackiSettingsAttributes.safeLinkDestination(rawHref),
       );
       if (safeHref != null) {
         parts.add('href="${_escapeAttr(safeHref)}"');
@@ -1516,11 +1526,12 @@ struct ${componentName}View: View {
     }
 
     if (tag == 'form') {
-      final rawAction = _attrValueOf(attrs, 'action');
+      final rawAction =
+          _attrValueOf(attrs, 'data-action') ?? _attrValueOf(attrs, 'action');
       final safeAction = _sanitizeSafeUrl(rawAction);
       if (safeAction != null) {
         parts.add('action="${_escapeAttr(safeAction)}"');
-        emittedAttrs.add('action');
+        emittedAttrs.addAll(const ['action', 'data-action']);
       }
       final rawMethod = _attrValueOf(attrs, 'method')?.toLowerCase();
       if (rawMethod == 'get' || rawMethod == 'post') {
@@ -1538,6 +1549,64 @@ struct ${componentName}View: View {
       if (loading == 'lazy' || loading == 'eager') {
         parts.add('loading="$loading"');
         emittedAttrs.add('loading');
+      }
+    }
+    if (tag == 'video') {
+      final rawSrc =
+          _attrValueOf(attrs, 'data-src') ??
+          _attrValueOf(attrs, 'src') ??
+          (payload is VideoPayload ? payload.videoUrl : null);
+      final safeSrc = _sanitizeSafeUrl(rawSrc);
+      if (safeSrc != null) {
+        parts.add('src="${_escapeAttr(safeSrc)}"');
+        emittedAttrs.addAll(const ['src', 'data-src']);
+      }
+      for (final flag in const ['controls', 'autoplay', 'loop', 'muted']) {
+        if (_hasBoolAttr(attrs, flag)) {
+          parts.add(flag);
+          emittedAttrs.add(flag);
+        }
+      }
+    }
+    if (tag == 'audio') {
+      final rawSrc =
+          _attrValueOf(attrs, 'data-src') ??
+          _attrValueOf(attrs, 'src') ??
+          (payload is AudioPayload ? payload.audioUrl : null);
+      final safeSrc = _sanitizeSafeUrl(rawSrc);
+      if (safeSrc != null) {
+        parts.add('src="${_escapeAttr(safeSrc)}"');
+        emittedAttrs.addAll(const ['src', 'data-src']);
+      }
+      for (final flag in const ['controls', 'loop']) {
+        if (_hasBoolAttr(attrs, flag)) {
+          parts.add(flag);
+          emittedAttrs.add(flag);
+        }
+      }
+    }
+    if (payload is EmbedPayload) {
+      final rawSrc =
+          _attrValueOf(attrs, 'data-embed-src') ??
+          _attrValueOf(attrs, 'src') ??
+          payload.url;
+      final safeSrc = _sanitizeSafeUrl(rawSrc);
+      if (safeSrc != null) {
+        parts.add('data-embed-src="${_escapeAttr(safeSrc)}"');
+        emittedAttrs.add('data-embed-src');
+      }
+    }
+    if (payload is MapPayload) {
+      final location =
+          _attrValueOf(attrs, 'data-location') ?? payload.locationTitle;
+      if (location.trim().isNotEmpty && _isSafeHtmlAttrValue(location)) {
+        parts.add('data-location="${_escapeAttr(location.trim())}"');
+        emittedAttrs.add('data-location');
+      }
+      final address = _attrValueOf(attrs, 'data-address') ?? payload.address;
+      if (address.trim().isNotEmpty && _isSafeHtmlAttrValue(address)) {
+        parts.add('data-address="${_escapeAttr(address.trim())}"');
+        emittedAttrs.add('data-address');
       }
     }
     if (tag == 'dialog' && _hasBoolAttr(attrs, 'open')) {
@@ -1581,6 +1650,18 @@ struct ${componentName}View: View {
       return payload.rows
           .map((row) => '<li>${_escapeHtml(row.join('  •  '))}</li>')
           .join();
+    }
+    if (payload is TablePayload && tag == 'table' && !hasChildren) {
+      final cols = payload.columns
+          .map((c) => '<th>${_escapeHtml(c)}</th>')
+          .join();
+      final rows = payload.rows
+          .map(
+            (r) =>
+                '<tr>${r.map((cell) => '<td>${_escapeHtml(cell)}</td>').join()}</tr>',
+          )
+          .join();
+      return '<thead><tr>$cols</tr></thead><tbody>$rows</tbody>';
     }
     if (payload is LinkPayload && !hasChildren) {
       final safeHref = _sanitizeSafeUrl(payload.url);

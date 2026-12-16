@@ -608,35 +608,42 @@ class _InlineVideoCardWidgetState extends State<InlineVideoCardWidget> {
                     ? Center(
                         child: Padding(
                           padding: const EdgeInsets.all(AppSpacing.sm),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              if (widget.onPickVideo != null) ...[
-                                Icon(
-                                  LucideIcons.video,
-                                  size: 20,
-                                  color: tokens.textMuted,
-                                ),
-                                const SizedBox(height: AppSpacing.xs),
-                                UiButton(
-                                  key: const ValueKey('video-card-choose-file'),
-                                  variant: UiButtonVariant.outline,
-                                  size: UiButtonSize.sm,
-                                  prefix: const Icon(
-                                    LucideIcons.folderOpen,
-                                    size: 13,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (widget.onPickVideo != null) ...[
+                                  Icon(
+                                    LucideIcons.video,
+                                    size: 20,
+                                    color: tokens.textMuted,
                                   ),
-                                  onPressed: widget.onPickVideo,
-                                  child: const Text('Choose Video File'),
-                                ),
-                              ] else
-                                Text(
-                                  _error!,
-                                  textAlign: TextAlign.center,
-                                  style: Theme.of(context).textTheme.labelSmall!
-                                      .copyWith(color: tokens.danger),
-                                ),
-                            ],
+                                  const SizedBox(height: AppSpacing.xs),
+                                  UiButton(
+                                    key: const ValueKey(
+                                      'video-card-choose-file',
+                                    ),
+                                    variant: UiButtonVariant.outline,
+                                    size: UiButtonSize.sm,
+                                    prefix: const Icon(
+                                      LucideIcons.folderOpen,
+                                      size: 13,
+                                    ),
+                                    onPressed: widget.onPickVideo,
+                                    child: const Text('Choose Video File'),
+                                  ),
+                                ] else
+                                  Text(
+                                    _error!,
+                                    textAlign: TextAlign.center,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelSmall!
+                                        .copyWith(color: tokens.danger),
+                                  ),
+                              ],
+                            ),
                           ),
                         ),
                       )

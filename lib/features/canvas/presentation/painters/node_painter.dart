@@ -253,7 +253,12 @@ class NodePainter {
         _paintModel3D(canvas, node);
         break;
       case NodeType.linkCard:
-        _paintLinkCard(canvas, node, renderTokens: renderTokens);
+        _paintLinkCard(
+          canvas,
+          node,
+          renderTokens: renderTokens,
+          stackiStyle: stackiStyle,
+        );
         break;
       case NodeType.videoCard:
         _paintVideoCard(canvas, node, imageCache: cache);
@@ -5777,17 +5782,86 @@ class NodePainter {
     Canvas canvas,
     CanvasNode node, {
     CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
+    StackiStyle? stackiStyle,
   }) {
     final payload = node.payload as LinkPayload;
+    final style = stackiStyle ?? StackiStylePainter.styleOf(node);
+    final isWebControl =
+        style.backgroundColor != null ||
+        style.textColor != null ||
+        style.fontSizeCss != null ||
+        style.fontWeight != null ||
+        style.textDecoration != StackiTextDecorationMode.none ||
+        ((payload.url.isEmpty || payload.url == '#') &&
+            (payload.description == null || payload.description!.isEmpty));
+    if (isWebControl) {
+      final hasFill =
+          style.backgroundColor != null && style.backgroundColor!.a > 0;
+      final labelColor =
+          style.textColor ??
+          (hasFill
+              ? (style.backgroundColor!.computeLuminance() > 0.5
+                    ? const Color(0xFF0F172A)
+                    : Colors.white)
+              : renderTokens.text);
+      final rawWeight = style.fontWeight ?? (hasFill ? 600 : 500);
+      final fontWeight =
+          FontWeight.values.where((w) => w.value == rawWeight).firstOrNull ??
+          FontWeight.w600;
+      final decoration = switch (style.textDecoration) {
+        StackiTextDecorationMode.underline => TextDecoration.underline,
+        StackiTextDecorationMode.strikethrough => TextDecoration.lineThrough,
+        StackiTextDecorationMode.overline => TextDecoration.overline,
+        StackiTextDecorationMode.none => null,
+      };
+      final textAlign = hasFill && style.textAlign == StackiTextAlignMode.left
+          ? TextAlign.center
+          : switch (style.textAlign) {
+              StackiTextAlignMode.center => TextAlign.center,
+              StackiTextAlignMode.right => TextAlign.right,
+              StackiTextAlignMode.justify => TextAlign.justify,
+              StackiTextAlignMode.left => TextAlign.left,
+            };
+      final textPainter =
+          TextPainter(
+            text: TextSpan(
+              text: payload.title.isEmpty ? 'Link' : payload.title,
+              style: TextStyle(
+                color: labelColor,
+                fontSize: style.fontSizeCss ?? (hasFill ? 14.0 : 15.0),
+                fontWeight: fontWeight,
+                fontFamily: style.fontFamilyCss,
+                decoration: decoration,
+                decorationColor: labelColor,
+              ),
+            ),
+            textDirection: TextDirection.ltr,
+            textAlign: textAlign,
+            maxLines: 2,
+            ellipsis: '..',
+          )..layout(
+            minWidth: max(10, node.width - 24),
+            maxWidth: max(10, node.width - 24),
+          );
+      final dy = ((node.height - textPainter.height) / 2).clamp(
+        4.0,
+        node.height,
+      );
+      textPainter.paint(canvas, Offset(12, dy));
+      return;
+    }
+
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
     final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(6));
     final isBlueprint = renderTokens.text.computeLuminance() > 0.7;
 
-    final bgPaint = Paint()
-      ..color = isBlueprint
-          ? CanvasBlueprintDefaults.cardBackground
-          : const Color(0xFF1E293B);
-    canvas.drawRRect(rrect, bgPaint);
+    if (style.backgroundColor == null) {
+      final bgPaint = Paint()
+        ..color = isBlueprint
+            ? CanvasBlueprintDefaults.cardBackground
+            : const Color(0xFF1E293B);
+      canvas.drawRRect(rrect, bgPaint);
+    }
 
     final borderPaint = Paint()
       ..color = isBlueprint
