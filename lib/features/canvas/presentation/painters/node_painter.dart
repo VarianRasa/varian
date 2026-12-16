@@ -5666,13 +5666,14 @@ class NodePainter {
     final bgPaint = Paint()..color = const Color(0xFF0F172A);
     canvas.drawRRect(rrect, bgPaint);
 
+    ui.Image? poster;
     final posterKey =
         payload.posterArtifactReference ??
         payload.posterStoragePath ??
         payload.posterPath ??
         payload.posterUrl;
     if (posterKey != null && posterKey.isNotEmpty) {
-      final poster = imageCache.getImage(posterKey);
+      poster = imageCache.getImage(posterKey);
       if (poster == null) {
         imageCache.requestImage(
           storagePath: payload.posterStoragePath,
@@ -5680,19 +5681,25 @@ class NodePainter {
           url: payload.posterUrl,
           imageArtifactReference: payload.posterArtifactReference,
         );
-      } else {
-        canvas.save();
-        canvas.clipRRect(rrect);
-        final src = Rect.fromLTWH(
-          0,
-          0,
-          poster.width.toDouble(),
-          poster.height.toDouble(),
-        );
-        final dst = _applyBoxFit('cover', src.size, rect.size);
-        canvas.drawImageRect(poster, src, dst, Paint());
-        canvas.restore();
       }
+    } else {
+      poster = imageCache.getVideoThumbnail(payload);
+      if (poster == null) {
+        imageCache.requestVideoThumbnail(payload);
+      }
+    }
+    if (poster != null) {
+      canvas.save();
+      canvas.clipRRect(rrect);
+      final src = Rect.fromLTWH(
+        0,
+        0,
+        poster.width.toDouble(),
+        poster.height.toDouble(),
+      );
+      final dst = _applyBoxFit('cover', src.size, rect.size);
+      canvas.drawImageRect(poster, src, dst, Paint());
+      canvas.restore();
     }
 
     if (payload.sourceError != null && payload.sourceError!.isNotEmpty) {

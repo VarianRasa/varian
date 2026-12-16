@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'video_frame_thumbnailer_stub.dart'
+    if (dart.library.js_interop) 'video_frame_thumbnailer_web.dart'
     if (dart.library.io) 'video_frame_thumbnailer_io.dart'
     as platform;
 

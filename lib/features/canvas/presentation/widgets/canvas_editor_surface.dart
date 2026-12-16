@@ -1417,6 +1417,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         fileArtifactStore: _fileArtifactStore,
       ),
     );
+    if (widget.services.trackVideoObjectUrls) {
+      _imageCache.configureVideoSourceResolver(_mediaSourceResolver);
+    }
     _portableAssetCollector = PortableAssetCollector(
       imageArtifactStore: _imageArtifactStore,
       fileArtifactStore: _fileArtifactStore,
@@ -14759,6 +14762,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             ref.read(selectionProvider.notifier).select(node.id);
           },
         );
+        if (widget.services.trackVideoObjectUrls &&
+            node.payload is VideoPayload) {
+          unawaited(
+            _imageCache.primeVideoThumbnail(
+              node.payload as VideoPayload,
+              sourceBytes: bytes,
+              sourceFileName: fileName,
+            ),
+          );
+        }
         continue;
       }
 
@@ -14880,6 +14893,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             ref.read(selectionProvider.notifier).select(node.id);
           },
         );
+        if (widget.services.trackVideoObjectUrls &&
+            node.payload is VideoPayload) {
+          unawaited(
+            _imageCache.primeVideoThumbnail(
+              node.payload as VideoPayload,
+              sourceBytes: bytes,
+              sourceFileName: fileName,
+            ),
+          );
+        }
       } else if (isVideo) {
         var bytes = await _readDroppedBytes(
           xfile,
@@ -15012,6 +15035,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             ref.read(selectionProvider.notifier).select(node.id);
           },
         );
+        if (widget.services.trackVideoObjectUrls &&
+            node.payload is VideoPayload) {
+          unawaited(
+            _imageCache.primeVideoThumbnail(
+              node.payload as VideoPayload,
+              sourceBytes: bytes,
+              sourceFileName: fileName,
+            ),
+          );
+        }
       } else if (isImage) {
         try {
           var bytes = await _readDroppedBytes(
@@ -24612,6 +24645,18 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         publishNode: () =>
             ref.read(documentNodesProvider.notifier).updateNode(updatedNode),
       );
+      if (widget.services.trackVideoObjectUrls &&
+          payload is VideoPayload &&
+          bytes != null &&
+          bytes.isNotEmpty) {
+        unawaited(
+          _imageCache.primeVideoThumbnail(
+            payload,
+            sourceBytes: bytes,
+            sourceFileName: fileName,
+          ),
+        );
+      }
       ref.read(selectionProvider.notifier).select(updatedNode.id);
     } catch (error) {
       if (!_isArtifactOperationCurrent(

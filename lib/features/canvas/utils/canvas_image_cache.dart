@@ -9,9 +9,20 @@ import 'package:http/http.dart' as http;
 import '../../../data/remote/external_url_policy.dart';
 import '../../../data/remote/supabase_storage_path_resolver.dart';
 import '../../../domain/models/durable_asset_reference.dart';
+import '../../../domain/models/node_payload.dart';
 import '../../ai/data/image_artifact_store.dart';
 import '../../ai/data/video_media_validation.dart';
+import '../../media/data/transient_media_source_resolver.dart';
+import '../../media/data/transient_media_source_types.dart';
+import '../../media/data/video_frame_thumbnailer.dart';
 import 'canvas_image_file_loader.dart';
+
+typedef VideoThumbnailLoader =
+    Future<Uint8List?> Function(
+      VideoPayload payload, {
+      Uint8List? sourceBytes,
+      String? sourceFileName,
+    });
 
 class CanvasImageCache {
   CanvasImageCache({ImageArtifactStore? imageArtifactStore})
@@ -35,8 +46,11 @@ class CanvasImageCache {
   final Map<String, int> _requestTickets = {};
   int _nextRequestTicket = 0;
   final Set<String> _loadingKeys = {};
+  final Set<String> _attemptedVideoThumbKeys = {};
   final List<VoidCallback> _listeners = [];
   SupabaseStoragePathResolver? _storageResolver;
+  TransientMediaSourceResolver? _videoSourceResolver;
+  VideoThumbnailLoader? _videoThumbnailLoader;
   String? _projectId;
   String? _expectedUserId;
   int _generation = 0;
@@ -77,11 +91,28 @@ class CanvasImageCache {
       _cache.clear();
       _requestTickets.clear();
       _loadingKeys.clear();
+      _attemptedVideoThumbKeys.clear();
       _notifyRepaint();
     }
     _storageResolver = resolver;
     _projectId = projectId;
     _expectedUserId = expectedUserId;
+  }
+
+  /// Configures lazy poster-frame extraction for unselected video cards.
+  void configureVideoSourceResolver(
+    TransientMediaSourceResolver? resolver, {
+    VideoThumbnailLoader? thumbnailLoader,
+  }) {
+    final changed =
+        !identical(_videoSourceResolver, resolver) ||
+        !identical(_videoThumbnailLoader, thumbnailLoader);
+    _videoSourceResolver = resolver;
+    _videoThumbnailLoader = thumbnailLoader;
+    if (changed) {
+      _attemptedVideoThumbKeys.clear();
+      _notifyRepaint();
+    }
   }
 
   void addListener(VoidCallback listener) {
@@ -105,6 +136,190 @@ class CanvasImageCache {
     final canonicalKey = _canonicalKey(key);
     if (canonicalKey == null) return null;
     return _cache[canonicalKey];
+  }
+
+  String? videoThumbnailCacheKey(VideoPayload payload) {
+    final artifactRef = validVideoArtifactReference(
+      payload.videoArtifactReference?.trim(),
+    );
+    if (artifactRef != null) return 'vthumb:artifact:$artifactRef';
+
+    final storagePath = payload.storagePath?.trim();
+    if (storagePath != null &&
+        storagePath.isNotEmpty &&
+        !storagePath.contains('?') &&
+        !storagePath.contains('#')) {
+      final resolver = _storageResolver;
+      final projectId = _projectId;
+      if (resolver != null && projectId != null && projectId.isNotEmpty) {
+        final reference = resolver.parseReference(
+          path: storagePath,
+          projectId: projectId,
+        );
+        if (reference != null) return 'vthumb:storage:${reference.cacheKey}';
+      }
+      return 'vthumb:storage:$storagePath';
+    }
+
+    final localPath = payload.videoPath?.trim();
+    if (localPath != null && localPath.isNotEmpty) {
+      final canonical = _canonicalKey(localPath);
+      if (canonical != null) return 'vthumb:$canonical';
+      if (!kIsWeb && !localPath.contains('?') && !localPath.contains('#')) {
+        return 'vthumb:local:$localPath';
+      }
+    }
+
+    final videoUrl = payload.videoUrl?.trim();
+    if (videoUrl != null && videoUrl.isNotEmpty) {
+      final uri = Uri.tryParse(videoUrl);
+      if (uri != null &&
+          (uri.scheme == 'http' || uri.scheme == 'https') &&
+          uri.query.isEmpty &&
+          uri.fragment.isEmpty) {
+        final publicUri = ExternalUrlPolicy.publicUri(videoUrl);
+        if (publicUri != null) return 'vthumb:url:${publicUri.toString()}';
+      }
+    }
+    return null;
+  }
+
+  ui.Image? getVideoThumbnail(VideoPayload payload) {
+    final key = videoThumbnailCacheKey(payload);
+    if (key == null) return null;
+    return _cache[key];
+  }
+
+  void requestVideoThumbnail(VideoPayload payload) {
+    if (_disposed) return;
+    if (_videoSourceResolver == null && _videoThumbnailLoader == null) return;
+    final key = videoThumbnailCacheKey(payload);
+    if (key == null) return;
+    if (_cache.containsKey(key) ||
+        _loadingKeys.contains(key) ||
+        _attemptedVideoThumbKeys.contains(key)) {
+      return;
+    }
+
+    final requestGeneration = _generation;
+    final requestTicket = ++_nextRequestTicket;
+    _requestTickets[key] = requestTicket;
+    _loadingKeys.add(key);
+    _decodeVideoThumbnail(payload)
+        .then((image) {
+          final currentTicket = _requestTickets[key];
+          if (currentTicket == requestTicket) _loadingKeys.remove(key);
+          if (_disposed ||
+              requestGeneration != _generation ||
+              currentTicket != requestTicket) {
+            image?.dispose();
+            return;
+          }
+          if (image == null) {
+            _attemptedVideoThumbKeys.add(key);
+            return;
+          }
+          _cacheCanonicalImage(key, image);
+        })
+        .catchError((_) {
+          if (_requestTickets[key] == requestTicket) {
+            _loadingKeys.remove(key);
+            _attemptedVideoThumbKeys.add(key);
+          }
+          debugPrint('[CanvasImageCache] Video thumbnail generation failed.');
+        });
+  }
+
+  /// Pre-extracts and caches a poster frame from in-memory video bytes.
+  Future<void> primeVideoThumbnail(
+    VideoPayload payload, {
+    required Uint8List sourceBytes,
+    String? sourceFileName,
+  }) async {
+    if (_disposed || sourceBytes.isEmpty) return;
+    if (_videoSourceResolver == null && _videoThumbnailLoader == null) return;
+    final key = videoThumbnailCacheKey(payload);
+    if (key == null || _cache.containsKey(key)) return;
+    final generation = _generation;
+    final ticket = ++_nextRequestTicket;
+    _requestTickets[key] = ticket;
+    _loadingKeys.add(key);
+    ui.Codec? codec;
+    try {
+      final pngBytes = await (_videoThumbnailLoader != null
+          ? _videoThumbnailLoader!(
+              payload,
+              sourceBytes: sourceBytes,
+              sourceFileName: sourceFileName ?? payload.title,
+            )
+          : createVideoFrameThumbnail(
+              sourceKey: sourceFileName ?? payload.title,
+              sourceBytes: sourceBytes,
+              sourceFileName: sourceFileName ?? payload.title,
+              positionMs: 150,
+              maxDimension: 640,
+            ));
+      if (_disposed ||
+          generation != _generation ||
+          _requestTickets[key] != ticket) {
+        return;
+      }
+      if (pngBytes == null || pngBytes.isEmpty) {
+        _attemptedVideoThumbKeys.add(key);
+        return;
+      }
+      codec = await ui.instantiateImageCodec(pngBytes);
+      final frameInfo = await codec.getNextFrame();
+      final image = frameInfo.image;
+      if (_disposed ||
+          generation != _generation ||
+          _requestTickets[key] != ticket) {
+        image.dispose();
+        return;
+      }
+      _cacheCanonicalImage(key, image);
+    } catch (_) {
+      _attemptedVideoThumbKeys.add(key);
+    } finally {
+      if (_requestTickets[key] == ticket) _loadingKeys.remove(key);
+      codec?.dispose();
+    }
+  }
+
+  Future<ui.Image?> _decodeVideoThumbnail(VideoPayload payload) async {
+    TransientMediaSource? resolved;
+    ui.Codec? codec;
+    try {
+      Uint8List? bytes;
+      String sourceKey = payload.videoPath ?? payload.videoUrl ?? '';
+      if (_videoSourceResolver != null) {
+        resolved = await _videoSourceResolver!.resolveVideo(payload);
+        bytes = await resolved.readBytes();
+        sourceKey = resolved.uri?.toString() ?? resolved.path ?? sourceKey;
+      }
+      final pngBytes = await (_videoThumbnailLoader != null
+          ? _videoThumbnailLoader!(
+              payload,
+              sourceBytes: bytes,
+              sourceFileName: payload.title,
+            )
+          : createVideoFrameThumbnail(
+              sourceKey: sourceKey,
+              sourceBytes: bytes,
+              sourceFileName: payload.title,
+              positionMs: 150,
+              maxDimension: 640,
+            ));
+      if (pngBytes == null || pngBytes.isEmpty) return null;
+      codec = await ui.instantiateImageCodec(pngBytes);
+      final frameInfo = await codec.getNextFrame();
+      return frameInfo.image;
+    } catch (_) {
+      return null;
+    } finally {
+      codec?.dispose();
+      await resolved?.dispose();
+    }
   }
 
   /// Converts a render source into a non-secret cache identity.
@@ -430,6 +645,7 @@ class CanvasImageCache {
     }
     _cache.clear();
     _loadingKeys.clear();
+    _attemptedVideoThumbKeys.clear();
     _notifyRepaint();
   }
 
@@ -443,6 +659,7 @@ class CanvasImageCache {
     _cache.clear();
     _requestTickets.clear();
     _loadingKeys.clear();
+    _attemptedVideoThumbKeys.clear();
     _listeners.clear();
   }
 }
