@@ -844,10 +844,19 @@ void main() {
     await tester.pumpAndSettle();
     expect(container.read(stackiGuidesVisibleProvider), isTrue);
 
-    // Navigator rows single-select the node.
+    // Navigator rows single-select the node, without overlapping the floating
+    // Show studio panel toggle button when the studio rail is collapsed.
     await tester.tap(find.byKey(const ValueKey('stacki-toggle-navigator')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('stacki-navigator')), findsOneWidget);
+    final navRect = tester.getRect(
+      find.byKey(const ValueKey('stacki-navigator')),
+    );
+    final studioToggleRect = tester.getRect(
+      find.byKey(const ValueKey('canvas-panel-toggle-layers')),
+    );
+    expect(navRect.overlaps(studioToggleRect), isFalse);
+    expect(studioToggleRect.left, greaterThanOrEqualTo(navRect.right));
     expect(
       find.byKey(const ValueKey('stacki-navigator-row-stacki-chrome-frame')),
       findsOneWidget,

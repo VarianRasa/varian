@@ -11569,14 +11569,22 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               final leftPanelRailWidth = studioVisible && !compactPanels
                   ? studioWidth
                   : 0.0;
+              final navigatorLeftRailWidth =
+                  stackiNavigatorVisible && !compactPanels
+                  ? navigatorWidth
+                  : 0.0;
               final showFloatingToggle =
                   !studioVisible &&
                   tabs.isNotEmpty &&
                   widget.services.showProjectHeader &&
                   !focusMode;
+              final floatingToggleLeftInset =
+                  navigatorLeftRailWidth + panelInset;
               final canvasNoticeLeftInset = showFloatingToggle
-                  ? panelInset + AppControlSize.minimumHitTarget + AppSpacing.sm
-                  : leftPanelRailWidth + panelInset;
+                  ? floatingToggleLeftInset +
+                        AppControlSize.minimumHitTarget +
+                        AppSpacing.sm
+                  : leftPanelRailWidth + navigatorLeftRailWidth + panelInset;
               final canvasNoticeRightInset = panelInset.toDouble();
 
               return Stack(
@@ -14264,7 +14272,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                         AppMotion.settle,
                       ),
                       curve: AppMotion.settleCurve,
-                      left: panelInset,
+                      left: Directionality.of(context) == TextDirection.rtl
+                          ? null
+                          : floatingToggleLeftInset,
+                      right: Directionality.of(context) == TextDirection.rtl
+                          ? floatingToggleLeftInset
+                          : null,
                       top: leftPanelContentTopInset,
                       child: Row(
                         key: const ValueKey(
