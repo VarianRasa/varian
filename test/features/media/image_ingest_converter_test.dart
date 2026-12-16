@@ -27,6 +27,43 @@ void main() {
       expect(png!.sublist(0, 8), <int>[137, 80, 78, 71, 13, 10, 26, 10]);
     });
 
+    test('rejects BMP headers declaring absurd dimensions', () {
+      // BITMAPFILEHEADER(14) + BITMAPINFOHEADER(40): width/height at
+      // offsets 18/22 set to 100k x 100k = 10 Gpx, over the 50 MP budget.
+      final header = Uint8List(54);
+      header.setAll(0, 'BM'.codeUnits);
+      final data = ByteData.sublistView(header);
+      data.setUint32(2, 54, Endian.little);
+      data.setUint32(10, 54, Endian.little);
+      data.setUint32(14, 40, Endian.little);
+      data.setInt32(18, 100000, Endian.little);
+      data.setInt32(22, 100000, Endian.little);
+      data.setUint16(26, 1, Endian.little);
+      data.setUint16(28, 24, Endian.little);
+      expect(reencodeBmpToPng(header), isNull);
+    });
+
+    test('sniffs SVG content and rejects scripts/external refs', () {
+      const ok =
+          '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
+          '<rect width="10" height="10"/></svg>';
+      expect(isSafeSvgBytes(Uint8List.fromList(ok.codeUnits)), isTrue);
+      const withScript =
+          '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>';
+      expect(isSafeSvgBytes(Uint8List.fromList(withScript.codeUnits)), isFalse);
+      const withEntity =
+          '<?xml version="1.0"?><!DOCTYPE svg [<!ENTITY x "y">]><svg></svg>';
+      expect(isSafeSvgBytes(Uint8List.fromList(withEntity.codeUnits)), isFalse);
+      const withHref =
+          '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><image xlink:href="https://evil.example.com/x.png"/></svg>';
+      expect(isSafeSvgBytes(Uint8List.fromList(withHref.codeUnits)), isFalse);
+      expect(
+        isSafeSvgBytes(Uint8List.fromList('<div>not svg</div>'.codeUnits)),
+        isFalse,
+      );
+      expect(isSafeSvgBytes(Uint8List(0)), isFalse);
+    });
+
     test('re-encode returns null for non-BMP junk', () {
       expect(
         reencodeBmpToPng(Uint8List.fromList(<int>[9, 9, 9, 9, 9, 9])),

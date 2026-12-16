@@ -24107,7 +24107,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       }
       return;
     }
-    final artifact = await _model3DArtifactStore.save(bytes, fileName: title);
+    final safeTitle = sanitizeModel3DFileName(title);
+    final artifact = await _model3DArtifactStore.save(
+      bytes,
+      fileName: safeTitle,
+    );
     if (!_isArtifactOperationCurrent(
       generation: operationGeneration,
       projectId: projectId,
@@ -24137,15 +24141,52 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         latest.payload is! FilePayload) {
       return;
     }
+    final previousId = (latest.payload as FilePayload).assetId;
+    final originalManifest = ref.read(documentAssetsProvider);
+    final assetId = stableDocumentAssetId(
+      candidate: previousId ?? latest.id,
+      manifest: originalManifest,
+      nodes: ref.read(documentNodesProvider),
+      ownerNodeId: latest.id,
+      fallback: latest.id,
+    );
+    final asset = buildDocumentAsset(
+      id: assetId,
+      kind: DocumentAssetKind.model3d,
+      name: safeTitle,
+      mimeType: 'model/gltf-binary',
+      artifactReference: artifactReference,
+      storagePath: null,
+      declaredSize: bytes.lengthInBytes,
+      bytes: bytes,
+      existing: originalManifest[assetId],
+    );
+    if (asset == null) {
+      if (mounted) {
+        showUiToast(
+          context,
+          'The GLB model could not be registered in the asset manifest.',
+          variant: UiToastVariant.error,
+        );
+      }
+      return;
+    }
     final payload = Model3DPayload(
-      fileName: title,
+      fileName: safeTitle,
       fileSizeText:
           '${(bytes.lengthInBytes / (1024 * 1024)).toStringAsFixed(1)} MB',
+      assetId: assetId,
       artifactReference: artifactReference,
     );
-    ref
-        .read(documentNodesProvider.notifier)
-        .updateNode(_withMediaPayload(latest, payload));
+    final updatedNode = _withMediaPayload(latest, payload);
+    publishDocumentAssetAndNode(
+      originalManifest: originalManifest,
+      committedManifest: originalManifest.upsert(asset),
+      setManifest: (next) =>
+          ref.read(documentAssetsProvider.notifier).setManifest(next),
+      publishNode: () =>
+          ref.read(documentNodesProvider.notifier).updateNode(updatedNode),
+    );
     ref.read(selectionProvider.notifier).select(latest.id);
   }
 

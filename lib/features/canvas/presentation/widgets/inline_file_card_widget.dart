@@ -13,6 +13,7 @@ import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/presentation/widgets/file_preview/file_preview_type.dart';
 import 'package:varian/features/canvas/presentation/widgets/file_preview/transient_file_source_resolver.dart';
+import 'package:varian/features/media/image_ingest_converter.dart';
 
 /// Interactive canvas card for [FilePayload] with inline scrollable PDF preview,
 /// page navigation, and direct file/URL attachment right on the card.
@@ -88,7 +89,7 @@ class _InlineFileCardWidgetState extends State<InlineFileCardWidget> {
     );
     if (bytes == null || bytes.isEmpty) return null;
     if (type == FilePreviewType.image) {
-      if (normalizedFileExtension(payload) == 'svg') {
+      if (normalizedFileExtension(payload) == 'svg' && isSafeSvgBytes(bytes)) {
         return SvgPicture.memory(
           bytes,
           fit: BoxFit.contain,

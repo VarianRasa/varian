@@ -663,6 +663,19 @@ void main() {
       },
     );
 
+    test('returns null when the stored URL fails policy', () {
+      final bad = _node(
+        NodeType.linkCard,
+        LinkPayload(url: 'javascript:alert(1)', title: 'x'),
+      );
+      expect(toggleMediaLinkEmbedNode(bad), isNull);
+      final badEmbed = _node(
+        NodeType.embed,
+        EmbedPayload(url: 'file:///etc/passwd', provider: 'Website'),
+      );
+      expect(toggleMediaLinkEmbedNode(badEmbed), isNull);
+    });
+
     test('returns null for non-link/embed nodes', () {
       expect(
         toggleMediaLinkEmbedNode(_node(NodeType.image, ImagePayload())),

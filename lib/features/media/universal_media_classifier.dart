@@ -375,6 +375,9 @@ CanvasNode? toggleMediaLinkEmbedNode(CanvasNode node) {
   final snapshot = extractUniversalDescription(payload);
 
   if (payload is EmbedPayload) {
+    // Fail closed in both directions: an invalid stored URL stays put
+    // instead of toggling into any other payload shape.
+    if (tryNormalizeLinkUrl(payload.url) == null) return null;
     final trimmedTitle = payload.title?.trim();
     final nextTitle = (trimmedTitle != null && trimmedTitle.isNotEmpty)
         ? trimmedTitle
@@ -396,6 +399,9 @@ CanvasNode? toggleMediaLinkEmbedNode(CanvasNode node) {
   }
 
   if (payload is LinkPayload) {
+    // Fail closed: a stored URL that fails policy must never become a
+    // JS-enabled embed. Keep the bookmark node unchanged.
+    if (tryNormalizeLinkUrl(payload.url) == null) return null;
     EmbedUrlInfo? info;
     if (payload.url.trim().isNotEmpty) {
       try {
@@ -518,6 +524,7 @@ String _deriveUrlTitle(
 }
 
 String _linkMediaTypeForUrl(String url) {
+  if (isDirectGlbUrl(url)) return 'model3d';
   if (isDirectVideoUrl(url)) return 'video';
   if (isDirectAudioUrl(url)) return 'audio';
   if (isDirectImageUrl(url)) return 'image';

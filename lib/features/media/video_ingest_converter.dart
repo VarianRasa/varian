@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:varian/features/ai/data/video_artifact_store_types.dart';
 import 'package:varian/features/ai/data/video_media_validation.dart';
 
 import 'data/media_video_proxy_transcoder.dart';
@@ -80,6 +81,7 @@ Future<VideoIngestConversion> convertVideoBytesForIngest(
     final convertedBytes = result.bytes;
     if (result.isAvailable &&
         convertedBytes != null &&
+        convertedBytes.length <= maxVideoArtifactBytes &&
         isValidMp4Bytes(convertedBytes)) {
       return VideoIngestConversion(bytes: convertedBytes, converted: true);
     }

@@ -10,6 +10,7 @@ import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/export/data/export_file_saver.dart';
+import 'package:varian/features/media/image_ingest_converter.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/presentation/widgets/file_preview/document_preview_parser.dart';
 import 'package:varian/features/canvas/presentation/widgets/file_preview/file_preview_type.dart';
@@ -225,12 +226,13 @@ class _FilePreviewScreenState extends State<FilePreviewScreen> {
   };
 
   Widget _buildImage() {
-    final isSvg = normalizedFileExtension(widget.payload) == 'svg';
+    final isSvg =
+        normalizedFileExtension(widget.payload) == 'svg' &&
+        _bytes != null &&
+        isSafeSvgBytes(_bytes!);
     final Widget image;
-    if (isSvg && _bytes != null) {
-      // flutter_svg parses SVG without executing scripts; bytes are already
-      // capped by the resolver's maxBytes and validated non-script by the
-      // parser's error fallback below.
+    if (isSvg) {
+      // Content-sniffed above; flutter_svg never executes scripts.
       image = SvgPicture.memory(
         _bytes!,
         fit: BoxFit.contain,

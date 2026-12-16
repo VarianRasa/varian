@@ -58,6 +58,32 @@ class _FakeTranscoder implements MediaVideoProxyTranscoder {
   }
 }
 
+/// Fake transcoder that returns an MP4-header payload larger than the
+/// video artifact cap (header + padding past 100 MiB).
+class _OversizedTranscoder implements MediaVideoProxyTranscoder {
+  final void Function() _onCall;
+  _OversizedTranscoder(this._onCall);
+
+  @override
+  Future<MediaVideoProxyResult> transcode({
+    required String sourceKey,
+    required Uint8List sourceBytes,
+    required String? sourceMimeType,
+    required String? sourceFileName,
+    required String? formatHint,
+    required String outputFormat,
+    required List<dynamic> clips,
+  }) async {
+    _onCall();
+    final big = Uint8List((100 * 1024 * 1024) + 1);
+    big.setAll(4, _mp4Bytes());
+    return MediaVideoProxyResult(
+      status: MediaVideoProxyStatus.supported,
+      bytes: big,
+    );
+  }
+}
+
 /// Fake transcoder that reports the platform has no encoder (web stub).
 class _UnsupportedTranscoder implements MediaVideoProxyTranscoder {
   @override
@@ -132,6 +158,18 @@ void main() {
         fileName: 'clip.webm',
         transcoder: _UnsupportedTranscoder(),
       );
+      expect(result.converted, isFalse);
+      expect(result.bytes, isNull);
+    });
+
+    test('rejects oversized transcoder output', () async {
+      int calls = 0;
+      final result = await convertVideoBytesForIngest(
+        _ebmlBytes(),
+        fileName: 'clip.webm',
+        transcoder: _OversizedTranscoder(() => calls++),
+      );
+      expect(calls, 1);
       expect(result.converted, isFalse);
       expect(result.bytes, isNull);
     });
