@@ -140,6 +140,7 @@ void main() {
       final cache = CanvasImageCache.scoped();
       addTearDown(cache.dispose);
       var calls = 0;
+      final attempted = Completer<void>();
       cache.configureVideoSourceResolver(
         TransientMediaSourceResolver(
           artifactStore: MemoryMediaArtifactStore(),
@@ -147,6 +148,7 @@ void main() {
         ),
         thumbnailLoader: (payload, {sourceBytes, sourceFileName}) async {
           calls++;
+          if (!attempted.isCompleted) attempted.complete();
           return null;
         },
       );
@@ -165,6 +167,7 @@ void main() {
       );
 
       await _paintVideoPixel(node, cache);
+      await attempted.future.timeout(const Duration(seconds: 5));
       await Future<void>.delayed(const Duration(milliseconds: 50));
       await _paintVideoPixel(node, cache);
       expect(calls, 1);
