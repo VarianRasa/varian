@@ -22,6 +22,7 @@ bool isValidGlbBytes(Uint8List bytes) {
   final jsonChunkType = header.getUint32(16, Endian.little);
   if (jsonChunkType != 0x4E4F534A ||
       jsonChunkLength <= 0 ||
+      jsonChunkLength % 4 != 0 ||
       20 + jsonChunkLength > bytes.length) {
     return false;
   }
@@ -49,6 +50,9 @@ bool glbHasExternalResourceUri(Uint8List bytes) {
     while (offset + 8 <= bytes.length) {
       final chunkLength = view.getUint32(offset, Endian.little);
       final chunkType = view.getUint32(offset + 4, Endian.little);
+      // GLB chunk lengths are 4-byte aligned; anything else desyncs the
+      // validator from loaders that walk by declared lengths.
+      if (chunkLength % 4 != 0) return true;
       final payloadStart = offset + 8;
       final payloadEnd = payloadStart + chunkLength;
       if (payloadEnd > bytes.length) return true;
@@ -76,15 +80,19 @@ bool glbHasExternalResourceUri(Uint8List bytes) {
 
 bool _jsonDeclaresExternalUri(Map decoded) {
   for (final key in const ['buffers', 'images']) {
+    if (!decoded.containsKey(key)) continue;
     final entries = decoded[key];
-    if (entries is! List) continue;
+    if (entries is! List) return true;
     for (final entry in entries) {
-      if (entry is! Map) continue;
+      if (entry is! Map) return true;
+      // Absent uri = bufferView-backed (embedded). An explicit null or
+      // non-string uri is malformed and fails closed.
+      if (!entry.containsKey('uri')) continue;
       final uri = entry['uri'];
-      if (uri == null) continue; // bufferView-backed: embedded.
       if (uri is! String) return true;
-      final trimmed = uri.trim().toLowerCase();
-      if (!trimmed.startsWith('data:')) return true;
+      // Strict raw check: no trimming/casing normalization that a loader
+      // might not recognize as embedded data.
+      if (!uri.startsWith('data:')) return true;
     }
   }
   return false;
@@ -113,6 +121,7 @@ void validateGlbBytes(Uint8List bytes) {
     throw const Model3DValidationException('GLB file length is invalid.');
   }
   if (header.getUint32(12, Endian.little) <= 0 ||
+      header.getUint32(12, Endian.little) % 4 != 0 ||
       header.getUint32(16, Endian.little) != 0x4E4F534A ||
       20 + header.getUint32(12, Endian.little) > bytes.length) {
     throw const Model3DValidationException('GLB JSON chunk is invalid.');

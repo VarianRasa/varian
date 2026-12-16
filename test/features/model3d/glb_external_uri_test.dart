@@ -4,6 +4,41 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/features/model3d/data/model3d_validation.dart';
 
+Uint8List _glbWithChunks(List<Uint8List> chunks) {
+  var total = 12;
+  for (final chunk in chunks) {
+    total += chunk.length;
+  }
+  final bytes = Uint8List(total);
+  final view = ByteData.sublistView(bytes);
+  view.setUint32(0, 0x46546C67, Endian.little);
+  view.setUint32(4, 2, Endian.little);
+  view.setUint32(8, total, Endian.little);
+  var offset = 12;
+  for (final chunk in chunks) {
+    bytes.setRange(offset, offset + chunk.length, chunk);
+    offset += chunk.length;
+  }
+  return bytes;
+}
+
+Uint8List _chunk(String type, List<int> payload, {int? declaredLength}) {
+  final paddedLen = (payload.length + 3) & ~3;
+  final out = Uint8List(8 + paddedLen);
+  final view = ByteData.sublistView(out);
+  view.setUint32(0, declaredLength ?? paddedLen, Endian.little);
+  view.setUint32(
+    4,
+    type.codeUnits.reduce((a, b) => a | (b << 8)),
+    Endian.little,
+  );
+  out.setRange(8, 8 + payload.length, payload);
+  for (var i = 8 + payload.length; i < out.length; i++) {
+    out[i] = 0x20;
+  }
+  return out;
+}
+
 Uint8List _glbWithJson(String json) {
   final jsonBytes = utf8.encode(json);
   final paddedLen = (jsonBytes.length + 3) & ~3;
@@ -124,6 +159,44 @@ void main() {
       bytes.setRange(12 + json1.length, total, json2);
       expect(glbHasExternalResourceUri(bytes), isTrue);
       expect(isValidGlbBytes(bytes), isFalse);
+    });
+
+    test('fails closed on malformed buffers/images structures', () {
+      final cases = <String>[
+        '{"asset":{"version":"2.0"},"buffers":{"byteLength":4}}',
+        '{"asset":{"version":"2.0"},"buffers":["nope"]}',
+        '{"asset":{"version":"2.0"},"buffers":[{"byteLength":4,"uri":null}]}',
+        '{"asset":{"version":"2.0"},"images":[{"uri":123}]}',
+      ];
+      for (final json in cases) {
+        expect(
+          glbHasExternalResourceUri(_glbWithJson(json)),
+          isTrue,
+          reason: json,
+        );
+      }
+    });
+
+    test('fails closed on unaligned chunk length', () {
+      final json = utf8.encode('{"asset":{"version":"2.0"}}');
+      final bytes = _glbWithChunks(<Uint8List>[
+        _chunk('JSON', json, declaredLength: json.length + 1),
+      ]);
+      expect(glbHasExternalResourceUri(bytes), isTrue);
+      expect(isValidGlbBytes(bytes), isFalse);
+    });
+
+    test('rejects data uri with leading whitespace or uppercase scheme', () {
+      final spaced = _glbWithJson(
+        '{"asset":{"version":"2.0"},'
+        '"buffers":[{"byteLength":4,"uri":" data:application/octet-stream;base64,AAAA"}]}',
+      );
+      expect(glbHasExternalResourceUri(spaced), isTrue);
+      final upper = _glbWithJson(
+        '{"asset":{"version":"2.0"},'
+        '"buffers":[{"byteLength":4,"uri":"DATA:application/octet-stream;base64,AAAA"}]}',
+      );
+      expect(glbHasExternalResourceUri(upper), isTrue);
     });
 
     test('allows embedded data: uri', () {
