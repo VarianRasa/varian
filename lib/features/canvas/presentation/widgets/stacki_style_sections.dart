@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
+import 'package:varian/domain/models/design_tokens.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/domain/models/stacki_style.dart';
 import 'package:varian/features/canvas/state/design_token_provider.dart';
@@ -128,7 +129,8 @@ class StackiFieldRow extends StatelessWidget {
                       key: ValueKey(
                         'stacki-provenance-${provenance!.fieldKey}',
                       ),
-                      onTap: () => _showProvenancePopover(context, provenance!),
+                      onTap: () =>
+                          showStackiProvenancePopover(context, provenance!),
                       borderRadius: BorderRadius.circular(AppRadius.control),
                       child: Padding(
                         padding: const EdgeInsets.all(4),
@@ -210,7 +212,7 @@ class StackiFieldRow extends StatelessWidget {
 /// Contributors popover (batch 9 completion): every cascade layer
 /// that sets the field, winner highlighted, unset layers struck
 /// through — the panel-side analogue of Stacki's provenance list.
-Future<void> _showProvenancePopover(
+Future<void> showStackiProvenancePopover(
   BuildContext context,
   StackiFieldProvenance provenance,
 ) {
@@ -316,16 +318,126 @@ class StackiConnectButton extends ConsumerWidget {
     required this.onUpdate,
   });
 
+  static Set<DesignTokenType> _preferredTypesFor(String fieldKey) {
+    final key = fieldKey.toLowerCase();
+    if (key.contains('color')) return const {DesignTokenType.color};
+    if (key.contains('fontfamily')) return const {DesignTokenType.fontFamily};
+    if (key.contains('opacity') || key.contains('zindex')) {
+      return const {DesignTokenType.number, DesignTokenType.percentage};
+    }
+    if (key.contains('htmlid')) return const {DesignTokenType.string};
+    if (key.contains('width') ||
+        key.contains('height') ||
+        key.contains('inset') ||
+        key.contains('radius') ||
+        key.contains('size') ||
+        key.contains('spacing') ||
+        key.contains('indent')) {
+      return const {
+        DesignTokenType.size,
+        DesignTokenType.percentage,
+        DesignTokenType.number,
+      };
+    }
+    return const {};
+  }
+
+  static Color? _tryParseHexColor(String raw) {
+    final trimmed = raw.trim();
+    if (!trimmed.startsWith('#')) return null;
+    final hex = trimmed.substring(1);
+    if (hex.length == 3) {
+      final r = int.tryParse(hex[0] * 2, radix: 16);
+      final g = int.tryParse(hex[1] * 2, radix: 16);
+      final b = int.tryParse(hex[2] * 2, radix: 16);
+      if (r != null && g != null && b != null) {
+        return Color.fromARGB(255, r, g, b);
+      }
+    } else if (hex.length == 6) {
+      final value = int.tryParse('FF$hex', radix: 16);
+      if (value != null) return Color(value);
+    } else if (hex.length == 8) {
+      final value = int.tryParse(hex, radix: 16);
+      if (value != null) return Color(value);
+    }
+    return null;
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final appTokens = context.appTokens;
     final tokenSet = ref.watch(designTokenSetProvider);
-    final isBound = current.variableBindings.containsKey(fieldKey);
+    final activeBinding = current.variableBindings[fieldKey];
+    final isBound = activeBinding != null;
+    final boundToken = isBound ? tokenSet.entries[activeBinding.tokenId] : null;
+    final preferredTypes = _preferredTypesFor(fieldKey);
+
+    PopupMenuItem<String> buildItem(DesignToken token, {required bool isBest}) {
+      final isSelected = activeBinding?.tokenId == token.id;
+      final cssVal = token.cssValue(tokenSet.activeMode);
+      final swatch = token.type == DesignTokenType.color
+          ? _tryParseHexColor(cssVal)
+          : null;
+      return PopupMenuItem<String>(
+        value: token.id,
+        child: Row(
+          children: [
+            if (swatch != null)
+              Container(
+                width: 12,
+                height: 12,
+                margin: const EdgeInsets.only(right: AppSpacing.xs),
+                decoration: BoxDecoration(
+                  color: swatch,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: appTokens.panelBorder),
+                ),
+              )
+            else
+              Padding(
+                padding: const EdgeInsets.only(right: AppSpacing.xs),
+                child: Icon(
+                  isSelected ? LucideIcons.check : LucideIcons.variable,
+                  size: AppIconSize.small,
+                  color: isSelected
+                      ? appTokens.accent
+                      : (isBest ? appTokens.text : appTokens.textMuted),
+                ),
+              ),
+            Expanded(
+              child: Text(
+                token.name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
+                  color: isSelected ? appTokens.accent : appTokens.text,
+                ),
+              ),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            Text(
+              cssVal,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: appTokens.textMuted,
+                fontSize: AppTypography.metadataSize,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
     return PopupMenuButton<String>(
       key: ValueKey('stacki-connect-$fieldKey'),
-      tooltip: isBound
-          ? 'Variable connected ($fieldKey)'
-          : 'Connect $fieldKey to a variable',
+      tooltip: boundToken != null
+          ? 'Bound to ${boundToken.name} (${boundToken.cssValue(tokenSet.activeMode)})'
+          : (isBound
+                ? 'Variable connected ($fieldKey)'
+                : 'Connect $fieldKey to a variable'),
       padding: EdgeInsets.zero,
       constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
       icon: Container(
@@ -358,13 +470,73 @@ class StackiConnectButton extends ConsumerWidget {
             ),
           ];
         }
+        final matching = preferredTypes.isEmpty
+            ? entries
+            : entries
+                  .where((t) => preferredTypes.contains(t.type))
+                  .toList(growable: false);
+        final others = preferredTypes.isEmpty
+            ? const <DesignToken>[]
+            : entries
+                  .where((t) => !preferredTypes.contains(t.type))
+                  .toList(growable: false);
         return [
-          for (final token in entries)
-            PopupMenuItem<String>(value: token.id, child: Text(token.name)),
-          const PopupMenuItem<String>(
-            value: '__unbind__',
-            child: Text('Remove binding'),
-          ),
+          if (matching.isNotEmpty) ...[
+            if (others.isNotEmpty)
+              PopupMenuItem<String>(
+                enabled: false,
+                height: 24,
+                child: Text(
+                  'MATCHING',
+                  style: TextStyle(
+                    color: appTokens.textMuted,
+                    fontSize: AppTypography.metadataSize,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: AppTypography.menuSectionTracking,
+                  ),
+                ),
+              ),
+            for (final token in matching) buildItem(token, isBest: true),
+          ],
+          if (others.isNotEmpty) ...[
+            if (matching.isNotEmpty) const PopupMenuDivider(),
+            if (matching.isNotEmpty)
+              PopupMenuItem<String>(
+                enabled: false,
+                height: 24,
+                child: Text(
+                  'OTHER VARIABLES',
+                  style: TextStyle(
+                    color: appTokens.textMuted,
+                    fontSize: AppTypography.metadataSize,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: AppTypography.menuSectionTracking,
+                  ),
+                ),
+              ),
+            for (final token in others) buildItem(token, isBest: false),
+          ],
+          if (isBound) ...[
+            const PopupMenuDivider(),
+            PopupMenuItem<String>(
+              value: '__unbind__',
+              child: Row(
+                children: [
+                  Icon(
+                    LucideIcons.unlink,
+                    size: AppIconSize.small,
+                    color: appTokens.danger,
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                  const Text('Remove binding'),
+                ],
+              ),
+            ),
+          ] else
+            const PopupMenuItem<String>(
+              value: '__unbind__',
+              child: Text('Remove binding'),
+            ),
         ];
       },
       onSelected: (value) {
@@ -1080,42 +1252,271 @@ class _SpacingLinkToggle extends StatelessWidget {
   }
 }
 
-/// Visual nested rings for the spacing diagram (W1): outer margin
-/// ring (warning tint, thickness ∝ max margin), padding ring
-/// (selection tint, thickness ∝ max padding), inner content box.
-/// Per-side numeric readouts (tabular) sit on the rings. The center
-/// handle is interactive only when the element is horizontally
-/// centered (tapping returns it to normal flow); otherwise it is a
-/// passive content glyph. Pure presentation — writes go through
-/// [onUpdate] into the review plan.
-class _SpacingRings extends StatelessWidget {
-  final StackiStyle style;
-  final StackiStyleUpdate? onUpdate;
+/// Direct-manipulation inline numeric pill inside [_SpacingRings].
+/// Supports typing + Enter/blur commit as well as dragging vertically or
+/// horizontally on its edge band to scrub the value smoothly.
+class _SpacingBoxCell extends StatefulWidget {
+  final String fieldKey;
+  final String semanticLabel;
+  final double value;
+  final Color accentColor;
+  final bool verticalScrub;
+  final ValueChanged<double>? onChanged;
 
-  const _SpacingRings({required this.style, required this.onUpdate});
+  const _SpacingBoxCell({
+    required this.fieldKey,
+    required this.semanticLabel,
+    required this.value,
+    required this.accentColor,
+    this.verticalScrub = true,
+    required this.onChanged,
+  });
 
-  static double _thickness(double v) {
-    if (!v.isFinite || v <= 0) return 0;
-    // Log-ish scale so 0..320px maps to 0..14px ring thickness.
-    final scaled = v <= 8 ? v * 0.8 : 6.4 + (v - 8) * 0.035;
-    return scaled.clamp(0.0, 14.0).toDouble();
+  @override
+  State<_SpacingBoxCell> createState() => _SpacingBoxCellState();
+}
+
+class _SpacingBoxCellState extends State<_SpacingBoxCell> {
+  late final TextEditingController _controller;
+  final FocusNode _focusNode = FocusNode();
+  bool _editing = false;
+  bool _invalid = false;
+  double _lastCommitted = 0;
+  double _dragStartVal = 0;
+  double _dragAccum = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastCommitted = widget.value;
+    _controller = TextEditingController(text: _fmt(widget.value));
+    _focusNode.addListener(_handleFocus);
   }
 
-  String _fmt(double v) =>
+  @override
+  void didUpdateWidget(covariant _SpacingBoxCell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_editing && oldWidget.value != widget.value) {
+      _lastCommitted = widget.value;
+      _controller.text = _fmt(widget.value);
+      _invalid = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _focusNode.removeListener(_handleFocus);
+    _focusNode.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  static String _fmt(double v) =>
       v == v.truncateToDouble() ? '${v.toInt()}' : v.toStringAsFixed(1);
+
+  void _handleFocus() {
+    final has = _focusNode.hasFocus;
+    if (_editing == has) return;
+    setState(() => _editing = has);
+    if (!has) {
+      _commit(_controller.text);
+    } else {
+      _controller.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: _controller.text.length,
+      );
+    }
+  }
+
+  void _commit(String raw) {
+    final parsed = double.tryParse(raw.trim());
+    if (parsed == null || !parsed.isFinite) {
+      setState(() => _invalid = true);
+      return;
+    }
+    setState(() => _invalid = false);
+    if (parsed == _lastCommitted) return;
+    _lastCommitted = parsed;
+    widget.onChanged?.call(parsed);
+  }
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
-    final mT = _thickness(style.marginTop);
-    final mR = _thickness(style.marginRight);
-    final mB = _thickness(style.marginBottom);
-    final mL = _thickness(style.marginLeft);
-    final pT = _thickness(style.paddingTop);
-    final pR = _thickness(style.paddingRight);
-    final pB = _thickness(style.paddingBottom);
-    final pL = _thickness(style.paddingLeft);
+    final enabled = widget.onChanged != null;
+    final nonZero = widget.value != 0;
+    return Semantics(
+      label: widget.semanticLabel,
+      child: Tooltip(
+        message: '${widget.semanticLabel} (click to edit or drag to scrub)',
+        child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onPanStart: enabled
+              ? (_) {
+                  _dragStartVal = widget.value;
+                  _dragAccum = 0;
+                }
+              : null,
+          onPanUpdate: enabled
+              ? (details) {
+                  _dragAccum += widget.verticalScrub
+                      ? -details.delta.dy
+                      : details.delta.dx;
+                  final next = (_dragStartVal + (_dragAccum / 2.0))
+                      .roundToDouble()
+                      .clamp(-512.0, 2048.0);
+                  if (_controller.text != _fmt(next)) {
+                    _controller.text = _fmt(next);
+                  }
+                }
+              : null,
+          onPanEnd: enabled ? (_) => _commit(_controller.text) : null,
+          child: Container(
+            constraints: const BoxConstraints(minWidth: 34, maxWidth: 46),
+            height: 22,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: _editing
+                  ? tokens.panelElevated
+                  : nonZero
+                  ? widget.accentColor.withValues(alpha: 0.14)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(AppRadius.control - 2),
+              border: Border.all(
+                color: _invalid
+                    ? tokens.danger
+                    : _editing
+                    ? tokens.accent
+                    : nonZero
+                    ? widget.accentColor.withValues(alpha: 0.45)
+                    : Colors.transparent,
+                width: AppBorder.thin,
+              ),
+            ),
+            child: TextField(
+              key: ValueKey(widget.fieldKey),
+              controller: _controller,
+              focusNode: _focusNode,
+              enabled: enabled,
+              textAlign: TextAlign.center,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+                signed: true,
+              ),
+              style: TextStyle(
+                color: !enabled
+                    ? tokens.textMuted.withValues(alpha: 0.55)
+                    : nonZero
+                    ? widget.accentColor
+                    : tokens.text,
+                fontSize: AppTypography.metadataSize,
+                fontWeight: nonZero ? FontWeight.w600 : FontWeight.w500,
+                fontFeatures: const [FontFeature.tabularFigures()],
+              ),
+              decoration: const InputDecoration(
+                isDense: true,
+                border: InputBorder.none,
+                enabledBorder: InputBorder.none,
+                focusedBorder: InputBorder.none,
+                contentPadding: EdgeInsets.symmetric(
+                  horizontal: 2,
+                  vertical: 2,
+                ),
+              ),
+              onChanged: enabled
+                  ? (v) {
+                      final ok = double.tryParse(v.trim())?.isFinite ?? false;
+                      if (ok == _invalid) setState(() => _invalid = !ok);
+                    }
+                  : null,
+              onSubmitted: enabled ? _commit : null,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Interactive Webflow-inspired nested Spacing Box Diagram:
+/// Outer MARGIN box (warning tint) + Inner PADDING box (accent tint) +
+/// Center content/uncenter handle. Every side carries a live editable
+/// numeric pill with drag-scrubbing and link/unlink chains.
+class _SpacingRings extends StatelessWidget {
+  final StackiStyle style;
+  final StackiStyleUpdate? onUpdate;
+  final bool marginLinked;
+  final bool paddingLinked;
+  final VoidCallback? onToggleMarginLink;
+  final VoidCallback? onTogglePaddingLink;
+
+  const _SpacingRings({
+    required this.style,
+    required this.onUpdate,
+    required this.marginLinked,
+    required this.paddingLinked,
+    required this.onToggleMarginLink,
+    required this.onTogglePaddingLink,
+  });
+
+  String _fmt(double v) =>
+      v == v.truncateToDouble() ? '${v.toInt()}' : v.toStringAsFixed(1);
+
+  void _setMargin({double? top, double? right, double? bottom, double? left}) {
+    final update = onUpdate;
+    if (update == null) return;
+    if (marginLinked) {
+      final v = top ?? right ?? bottom ?? left ?? 0;
+      update(
+        style.copyWith(
+          marginTop: v,
+          marginRight: v,
+          marginBottom: v,
+          marginLeft: v,
+        ),
+      );
+      return;
+    }
+    update(
+      style.copyWith(
+        marginTop: top ?? style.marginTop,
+        marginRight: right ?? style.marginRight,
+        marginBottom: bottom ?? style.marginBottom,
+        marginLeft: left ?? style.marginLeft,
+      ),
+    );
+  }
+
+  void _setPadding({double? top, double? right, double? bottom, double? left}) {
+    final update = onUpdate;
+    if (update == null) return;
+    if (paddingLinked) {
+      final v = top ?? right ?? bottom ?? left ?? 0;
+      update(
+        style.copyWith(
+          paddingTop: v,
+          paddingRight: v,
+          paddingBottom: v,
+          paddingLeft: v,
+        ),
+      );
+      return;
+    }
+    update(
+      style.copyWith(
+        paddingTop: top ?? style.paddingTop,
+        paddingRight: right ?? style.paddingRight,
+        paddingBottom: bottom ?? style.paddingBottom,
+        paddingLeft: left ?? style.paddingLeft,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
     final centered = style.centerHorizontally && onUpdate != null;
+    final editable = onUpdate != null;
 
     return Semantics(
       label:
@@ -1126,181 +1527,239 @@ class _SpacingRings extends StatelessWidget {
           '${_fmt(style.paddingLeft)}.',
       child: Container(
         key: const ValueKey('stacki-spacing-rings'),
-        padding: const EdgeInsets.all(AppSpacing.sm),
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.xs,
+          AppSpacing.xs,
+          AppSpacing.xs,
+          AppSpacing.xs,
+        ),
         decoration: BoxDecoration(
-          color: tokens.panelElevated,
+          color: tokens.warning.withValues(alpha: 0.08),
           borderRadius: BorderRadius.circular(AppRadius.control),
-          border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
+          border: Border.all(
+            color: tokens.warning.withValues(alpha: 0.35),
+            width: AppBorder.thin,
+          ),
         ),
         child: Column(
+          mainAxisSize: MainAxisSize.min,
           children: [
-            if (style.marginTop != 0)
-              Text(
-                _fmt(style.marginTop),
-                style: TextStyle(
-                  color: tokens.warning,
-                  fontSize: AppTypography.metadataSize,
-                  fontWeight: FontWeight.w600,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-              ),
             Row(
               children: [
-                if (style.marginLeft != 0)
-                  SizedBox(
-                    width: AppSpacing.md,
-                    child: Text(
-                      _fmt(style.marginLeft),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: tokens.warning,
-                        fontSize: AppTypography.metadataSize,
-                        fontWeight: FontWeight.w600,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  )
-                else
-                  const SizedBox(width: AppSpacing.md),
+                Text(
+                  'MARGIN',
+                  style: TextStyle(
+                    color: tokens.textMuted,
+                    fontSize: 9.5,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: AppTypography.inspectorSectionLabelTracking,
+                  ),
+                ),
+                const Spacer(),
+                _SpacingBoxCell(
+                  fieldKey: 'stacki-margin-top',
+                  semanticLabel: 'Margin top',
+                  value: style.marginTop,
+                  accentColor: tokens.warning,
+                  verticalScrub: true,
+                  onChanged: editable ? (v) => _setMargin(top: v) : null,
+                ),
+                const Spacer(),
+                _SpacingLinkToggle(
+                  keyId: 'stacki-spacing-margin-link',
+                  linked: marginLinked,
+                  label: 'Link margin sides',
+                  onToggle: editable ? (_) => onToggleMarginLink?.call() : null,
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.xxs),
+            Row(
+              children: [
+                _SpacingBoxCell(
+                  fieldKey: 'stacki-margin-left',
+                  semanticLabel: 'Margin left',
+                  value: style.marginLeft,
+                  accentColor: tokens.warning,
+                  verticalScrub: false,
+                  onChanged: editable ? (v) => _setMargin(left: v) : null,
+                ),
+                const SizedBox(width: AppSpacing.xxs),
                 Expanded(
                   child: Container(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.xs,
+                      AppSpacing.xs,
+                      AppSpacing.xs,
+                      AppSpacing.xs,
+                    ),
                     decoration: BoxDecoration(
-                      color: tokens.warning.withValues(alpha: 0.18),
-                      border: Border(
-                        top: BorderSide(
-                          color: mT > 0 ? tokens.warning : tokens.panelBorder,
-                          width: mT > 0 ? mT : AppBorder.thin,
-                        ),
-                        right: BorderSide(
-                          color: mR > 0 ? tokens.warning : tokens.panelBorder,
-                          width: mR > 0 ? mR : AppBorder.thin,
-                        ),
-                        bottom: BorderSide(
-                          color: mB > 0 ? tokens.warning : tokens.panelBorder,
-                          width: mB > 0 ? mB : AppBorder.thin,
-                        ),
-                        left: BorderSide(
-                          color: mL > 0 ? tokens.warning : tokens.panelBorder,
-                          width: mL > 0 ? mL : AppBorder.thin,
-                        ),
+                      color: tokens.accentSoft,
+                      borderRadius: BorderRadius.circular(
+                        AppRadius.control - 1,
+                      ),
+                      border: Border.all(
+                        color: tokens.accent.withValues(alpha: 0.38),
+                        width: AppBorder.thin,
                       ),
                     ),
-                    padding: EdgeInsets.fromLTRB(
-                      mL + AppSpacing.xs,
-                      mT + AppSpacing.xs,
-                      mR + AppSpacing.xs,
-                      mB + AppSpacing.xs,
-                    ),
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: tokens.accentSoft,
-                        border: Border(
-                          top: BorderSide(
-                            color: pT > 0 ? tokens.accent : tokens.panelBorder,
-                            width: pT > 0 ? pT : AppBorder.thin,
-                          ),
-                          right: BorderSide(
-                            color: pR > 0 ? tokens.accent : tokens.panelBorder,
-                            width: pR > 0 ? pR : AppBorder.thin,
-                          ),
-                          bottom: BorderSide(
-                            color: pB > 0 ? tokens.accent : tokens.panelBorder,
-                            width: pB > 0 ? pB : AppBorder.thin,
-                          ),
-                          left: BorderSide(
-                            color: pL > 0 ? tokens.accent : tokens.panelBorder,
-                            width: pL > 0 ? pL : AppBorder.thin,
-                          ),
-                        ),
-                      ),
-                      padding: EdgeInsets.fromLTRB(
-                        pL + AppSpacing.sm,
-                        pT + AppSpacing.sm,
-                        pR + AppSpacing.sm,
-                        pB + AppSpacing.sm,
-                      ),
-                      child: Center(
-                        child: Semantics(
-                          button: centered,
-                          label: centered
-                              ? 'Centered horizontally. Tap to return to normal flow.'
-                              : 'Content box',
-                          child: Tooltip(
-                            message: centered
-                                ? 'Centered — tap to uncenter'
-                                : 'Content',
-                            child: InkWell(
-                              key: const ValueKey('stacki-spacing-center'),
-                              borderRadius: BorderRadius.circular(
-                                AppRadius.control,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: [
+                            Text(
+                              'PADDING',
+                              style: TextStyle(
+                                color: tokens.textMuted,
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.w700,
+                                letterSpacing:
+                                    AppTypography.inspectorSectionLabelTracking,
                               ),
-                              onTap: centered
-                                  ? () => onUpdate!(
-                                      style.copyWith(centerHorizontally: false),
-                                    )
+                            ),
+                            const Spacer(),
+                            _SpacingBoxCell(
+                              fieldKey: 'stacki-padding-top',
+                              semanticLabel: 'Padding top',
+                              value: style.paddingTop,
+                              accentColor: tokens.accent,
+                              verticalScrub: true,
+                              onChanged: editable
+                                  ? (v) => _setPadding(top: v)
                                   : null,
-                              child: Container(
-                                constraints: const BoxConstraints(
-                                  minWidth: AppControlSize.minimumHitTarget,
-                                  minHeight: AppControlSize.minimumHitTarget,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: tokens.panel,
-                                  borderRadius: BorderRadius.circular(
-                                    AppRadius.control,
-                                  ),
-                                  border: Border.all(
-                                    color: centered
-                                        ? tokens.accent
-                                        : tokens.panelBorder,
-                                    width: AppBorder.thin,
-                                  ),
-                                ),
-                                child: Center(
-                                  child: Icon(
-                                    LucideIcons.moveHorizontal,
-                                    size: AppIconSize.compact,
-                                    color: centered
-                                        ? tokens.accent
-                                        : tokens.textMuted,
+                            ),
+                            const Spacer(),
+                            _SpacingLinkToggle(
+                              keyId: 'stacki-spacing-padding-link',
+                              linked: paddingLinked,
+                              label: 'Link padding sides',
+                              onToggle: editable
+                                  ? (_) => onTogglePaddingLink?.call()
+                                  : null,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: AppSpacing.xxs),
+                        Row(
+                          children: [
+                            _SpacingBoxCell(
+                              fieldKey: 'stacki-padding-left',
+                              semanticLabel: 'Padding left',
+                              value: style.paddingLeft,
+                              accentColor: tokens.accent,
+                              verticalScrub: false,
+                              onChanged: editable
+                                  ? (v) => _setPadding(left: v)
+                                  : null,
+                            ),
+                            const SizedBox(width: AppSpacing.xxs),
+                            Expanded(
+                              child: Center(
+                                child: Semantics(
+                                  button: centered,
+                                  label: centered
+                                      ? 'Centered horizontally. Tap to return to normal flow.'
+                                      : 'Content box',
+                                  child: Tooltip(
+                                    message: centered
+                                        ? 'Centered — tap to uncenter'
+                                        : 'Content',
+                                    child: InkWell(
+                                      key: const ValueKey(
+                                        'stacki-spacing-center',
+                                      ),
+                                      borderRadius: BorderRadius.circular(
+                                        AppRadius.control,
+                                      ),
+                                      onTap: centered
+                                          ? () => onUpdate!(
+                                              style.copyWith(
+                                                centerHorizontally: false,
+                                              ),
+                                            )
+                                          : null,
+                                      child: Container(
+                                        height: 26,
+                                        decoration: BoxDecoration(
+                                          color: tokens.panelElevated,
+                                          borderRadius: BorderRadius.circular(
+                                            AppRadius.control - 2,
+                                          ),
+                                          border: Border.all(
+                                            color: centered
+                                                ? tokens.accent
+                                                : tokens.panelBorder,
+                                            width: AppBorder.thin,
+                                          ),
+                                        ),
+                                        child: Center(
+                                          child: Icon(
+                                            LucideIcons.moveHorizontal,
+                                            size: AppIconSize.small,
+                                            color: centered
+                                                ? tokens.accent
+                                                : tokens.textMuted,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
+                            const SizedBox(width: AppSpacing.xxs),
+                            _SpacingBoxCell(
+                              fieldKey: 'stacki-padding-right',
+                              semanticLabel: 'Padding right',
+                              value: style.paddingRight,
+                              accentColor: tokens.accent,
+                              verticalScrub: false,
+                              onChanged: editable
+                                  ? (v) => _setPadding(right: v)
+                                  : null,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: AppSpacing.xxs),
+                        Center(
+                          child: _SpacingBoxCell(
+                            fieldKey: 'stacki-padding-bottom',
+                            semanticLabel: 'Padding bottom',
+                            value: style.paddingBottom,
+                            accentColor: tokens.accent,
+                            verticalScrub: true,
+                            onChanged: editable
+                                ? (v) => _setPadding(bottom: v)
+                                : null,
                           ),
                         ),
-                      ),
+                      ],
                     ),
                   ),
                 ),
-                if (style.marginRight != 0)
-                  SizedBox(
-                    width: AppSpacing.md,
-                    child: Text(
-                      _fmt(style.marginRight),
-                      textAlign: TextAlign.center,
-                      style: TextStyle(
-                        color: tokens.warning,
-                        fontSize: AppTypography.metadataSize,
-                        fontWeight: FontWeight.w600,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  )
-                else
-                  const SizedBox(width: AppSpacing.md),
+                const SizedBox(width: AppSpacing.xxs),
+                _SpacingBoxCell(
+                  fieldKey: 'stacki-margin-right',
+                  semanticLabel: 'Margin right',
+                  value: style.marginRight,
+                  accentColor: tokens.warning,
+                  verticalScrub: false,
+                  onChanged: editable ? (v) => _setMargin(right: v) : null,
+                ),
               ],
             ),
-            if (style.marginBottom != 0)
-              Text(
-                _fmt(style.marginBottom),
-                style: TextStyle(
-                  color: tokens.warning,
-                  fontSize: AppTypography.metadataSize,
-                  fontWeight: FontWeight.w600,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
+            const SizedBox(height: AppSpacing.xxs),
+            Center(
+              child: _SpacingBoxCell(
+                fieldKey: 'stacki-margin-bottom',
+                semanticLabel: 'Margin bottom',
+                value: style.marginBottom,
+                accentColor: tokens.warning,
+                verticalScrub: true,
+                onChanged: editable ? (v) => _setMargin(bottom: v) : null,
               ),
+            ),
           ],
         ),
       ),
@@ -1328,17 +1787,9 @@ class StackiSpacingLinkState {
       );
 }
 
-/// Spacing box diagram (study §5.13 photo: outer MARGIN triangle handles,
-/// inner PADDING corners, center content box) with eight stepper fields
-/// and the center-horizontally switch.
-///
-/// Merge plan batch 6 (W1): the bordered box becomes a true nested
-/// box diagram — Outer margin ring (warning tint) wraps the padding
-/// ring (selection tint) wraps the content box — with per-group
-/// link/unlink chains (Webflow parity) and a center content handle
-/// that recenters a horizontally-centered element back into flow.
-/// All writes go through the same [onUpdate] plan path; the rows
-/// remain the precise-input fallback beside the visual rings.
+/// Interactive Spacing box model inspired by Webflow's Margin/Padding box:
+/// outer MARGIN box, inner PADDING box, per-group link chains, and center-auto
+/// toggle. All writes route through [onUpdate] into the review plan.
 class StackiSpacingDiagram extends StatefulWidget {
   final StackiStyle style;
   final StackiStyleUpdate? onUpdate;
@@ -1364,277 +1815,46 @@ class _StackiSpacingDiagramState extends State<StackiSpacingDiagram> {
     final tokens = context.appTokens;
     return StackiSectionShell(
       heading: 'Spacing',
-      children: [
-        if (onUpdate != null)
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  'Center horizontally',
+      trailing: onUpdate == null
+          ? null
+          : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Center',
                   style: TextStyle(
                     color: tokens.textMuted,
-                    fontSize: AppTypography.labelSize,
+                    fontSize: AppTypography.metadataSize,
                   ),
                 ),
-              ),
-              UiSwitch(
-                key: const ValueKey('stacki-center-horizontal'),
-                value: style.centerHorizontally,
-                semanticsLabel:
-                    'Center horizontally (margin left and right auto)',
-                onChange: (v) =>
-                    onUpdate?.call(style.copyWith(centerHorizontally: v)),
-              ),
-            ],
-          ),
+                const SizedBox(width: AppSpacing.xs),
+                UiSwitch(
+                  key: const ValueKey('stacki-center-horizontal'),
+                  value: style.centerHorizontally,
+                  semanticsLabel:
+                      'Center horizontally (margin left and right auto)',
+                  onChange: (v) =>
+                      onUpdate?.call(style.copyWith(centerHorizontally: v)),
+                ),
+              ],
+            ),
+      children: [
         Column(
           key: const ValueKey('stacki-spacing-diagram'),
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            // Margin ring: label + link chain + top row.
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'MARGIN',
-                    style: TextStyle(
-                      color: tokens.textMuted,
-                      fontSize: AppTypography.metadataSize,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing:
-                          AppTypography.inspectorSectionLabelTracking,
-                    ),
-                  ),
-                ),
-                _SpacingLinkToggle(
-                  keyId: 'stacki-spacing-margin-link',
-                  linked: _link.marginLinked,
-                  label: 'Link margin sides',
-                  onToggle: onUpdate == null
-                      ? null
-                      : (_) => setState(
-                          () => _link = _link.copyWith(
-                            marginLinked: !_link.marginLinked,
-                          ),
-                        ),
-                ),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            StackiNumberRow(
-              label: 'Margin top',
-              value: style.marginTop,
-              fieldKey: 'stacki-margin-top',
-              onChanged: onUpdate == null
-                  ? null
-                  : (v) => onUpdate!(
-                      style.copyWith(
-                        marginTop: v,
-                        marginRight: _link.marginLinked ? v : style.marginRight,
-                        marginBottom: _link.marginLinked
-                            ? v
-                            : style.marginBottom,
-                        marginLeft: _link.marginLinked ? v : style.marginLeft,
-                      ),
-                    ),
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            Row(
-              children: [
-                Expanded(
-                  child: StackiNumberRow(
-                    label: 'Margin left',
-                    value: style.marginLeft,
-                    fieldKey: 'stacki-margin-left',
-                    onChanged: onUpdate == null
-                        ? null
-                        : (v) => onUpdate!(
-                            style.copyWith(
-                              marginLeft: v,
-                              marginTop: _link.marginLinked
-                                  ? v
-                                  : style.marginTop,
-                              marginRight: _link.marginLinked
-                                  ? v
-                                  : style.marginRight,
-                              marginBottom: _link.marginLinked
-                                  ? v
-                                  : style.marginBottom,
-                            ),
-                          ),
-                  ),
-                ),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: StackiNumberRow(
-                    label: 'Margin right',
-                    value: style.marginRight,
-                    fieldKey: 'stacki-margin-right',
-                    onChanged: onUpdate == null
-                        ? null
-                        : (v) => onUpdate!(
-                            style.copyWith(
-                              marginRight: v,
-                              marginTop: _link.marginLinked
-                                  ? v
-                                  : style.marginTop,
-                              marginBottom: _link.marginLinked
-                                  ? v
-                                  : style.marginBottom,
-                              marginLeft: _link.marginLinked
-                                  ? v
-                                  : style.marginLeft,
-                            ),
-                          ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            StackiNumberRow(
-              label: 'Margin bottom',
-              value: style.marginBottom,
-              fieldKey: 'stacki-margin-bottom',
-              onChanged: onUpdate == null
-                  ? null
-                  : (v) => onUpdate!(
-                      style.copyWith(
-                        marginBottom: v,
-                        marginTop: _link.marginLinked ? v : style.marginTop,
-                        marginRight: _link.marginLinked ? v : style.marginRight,
-                        marginLeft: _link.marginLinked ? v : style.marginLeft,
-                      ),
-                    ),
-            ),
-            const SizedBox(height: AppSpacing.md),
-            // Visual nested rings (W1): margin (warning) → padding
-            // (selection) → content. The center handle only acts
-            // when the element is horizontally centered: tapping it
-            // returns the element to normal flow.
-            _SpacingRings(style: style, onUpdate: onUpdate),
-            const SizedBox(height: AppSpacing.md),
-            // Padding ring: label + link chain + rows.
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    'PADDING',
-                    style: TextStyle(
-                      color: tokens.textMuted,
-                      fontSize: AppTypography.metadataSize,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing:
-                          AppTypography.inspectorSectionLabelTracking,
-                    ),
-                  ),
-                ),
-                _SpacingLinkToggle(
-                  keyId: 'stacki-spacing-padding-link',
-                  linked: _link.paddingLinked,
-                  label: 'Link padding sides',
-                  onToggle: onUpdate == null
-                      ? null
-                      : (_) => setState(
-                          () => _link = _link.copyWith(
-                            paddingLinked: !_link.paddingLinked,
-                          ),
-                        ),
-                ),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            StackiNumberRow(
-              label: 'Padding top',
-              value: style.paddingTop,
-              fieldKey: 'stacki-padding-top',
-              onChanged: onUpdate == null
-                  ? null
-                  : (v) => onUpdate!(
-                      style.copyWith(
-                        paddingTop: v,
-                        paddingRight: _link.paddingLinked
-                            ? v
-                            : style.paddingRight,
-                        paddingBottom: _link.paddingLinked
-                            ? v
-                            : style.paddingBottom,
-                        paddingLeft: _link.paddingLinked
-                            ? v
-                            : style.paddingLeft,
-                      ),
-                    ),
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            Row(
-              children: [
-                Expanded(
-                  child: StackiNumberRow(
-                    label: 'Padding left',
-                    value: style.paddingLeft,
-                    fieldKey: 'stacki-padding-left',
-                    onChanged: onUpdate == null
-                        ? null
-                        : (v) => onUpdate!(
-                            style.copyWith(
-                              paddingLeft: v,
-                              paddingTop: _link.paddingLinked
-                                  ? v
-                                  : style.paddingTop,
-                              paddingRight: _link.paddingLinked
-                                  ? v
-                                  : style.paddingRight,
-                              paddingBottom: _link.paddingLinked
-                                  ? v
-                                  : style.paddingBottom,
-                            ),
-                          ),
-                  ),
-                ),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: StackiNumberRow(
-                    label: 'Padding right',
-                    value: style.paddingRight,
-                    fieldKey: 'stacki-padding-right',
-                    onChanged: onUpdate == null
-                        ? null
-                        : (v) => onUpdate!(
-                            style.copyWith(
-                              paddingRight: v,
-                              paddingTop: _link.paddingLinked
-                                  ? v
-                                  : style.paddingTop,
-                              paddingBottom: _link.paddingLinked
-                                  ? v
-                                  : style.paddingBottom,
-                              paddingLeft: _link.paddingLinked
-                                  ? v
-                                  : style.paddingLeft,
-                            ),
-                          ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            StackiNumberRow(
-              label: 'Padding bottom',
-              value: style.paddingBottom,
-              fieldKey: 'stacki-padding-bottom',
-              onChanged: onUpdate == null
-                  ? null
-                  : (v) => onUpdate!(
-                      style.copyWith(
-                        paddingBottom: v,
-                        paddingTop: _link.paddingLinked ? v : style.paddingTop,
-                        paddingRight: _link.paddingLinked
-                            ? v
-                            : style.paddingRight,
-                        paddingLeft: _link.paddingLinked
-                            ? v
-                            : style.paddingLeft,
-                      ),
-                    ),
+            _SpacingRings(
+              style: style,
+              onUpdate: onUpdate,
+              marginLinked: _link.marginLinked,
+              paddingLinked: _link.paddingLinked,
+              onToggleMarginLink: () => setState(
+                () => _link = _link.copyWith(marginLinked: !_link.marginLinked),
+              ),
+              onTogglePaddingLink: () => setState(
+                () =>
+                    _link = _link.copyWith(paddingLinked: !_link.paddingLinked),
+              ),
             ),
           ],
         ),

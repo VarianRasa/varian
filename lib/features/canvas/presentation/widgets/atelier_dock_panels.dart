@@ -1,5 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -29,6 +31,7 @@ import '../../../canvas/state/motion_timeline_provider.dart';
 import '../../../canvas/state/open_document_tabs_provider.dart';
 import '../../../canvas/state/selection_provider.dart';
 import '../../../canvas/state/stacki_preview_provider.dart';
+import '../../../export/data/export_file_saver.dart';
 
 /// Atelier dock follower panels (merge plan, batch 4).
 ///
@@ -1027,6 +1030,8 @@ List<AtelierSelectorInfo> deriveSelectorRegistry(
   return infos;
 }
 
+enum _SelectorUsageFilter { all, used, unused }
+
 class AtelierSelectorsPanel extends ConsumerStatefulWidget {
   /// True when mutations are blocked (inspect || collaboration).
   final bool readOnly;
@@ -1042,12 +1047,17 @@ class AtelierSelectorsPanel extends ConsumerStatefulWidget {
   /// (surface callback, gated & transacted).
   final ValueChanged<String>? onRenameSelector;
 
+  /// Applies the selector to currently selected element(s)
+  /// (surface callback, gated & transacted).
+  final ValueChanged<String>? onApplySelector;
+
   const AtelierSelectorsPanel({
     super.key,
     required this.readOnly,
     required this.onSelectSelector,
     required this.onNewSelector,
     this.onRenameSelector,
+    this.onApplySelector,
   });
 
   @override
@@ -1058,6 +1068,7 @@ class AtelierSelectorsPanel extends ConsumerStatefulWidget {
 class _AtelierSelectorsPanelState extends ConsumerState<AtelierSelectorsPanel> {
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
+  _SelectorUsageFilter _filter = _SelectorUsageFilter.all;
   String? _cleanupFeedback;
 
   @override
@@ -1070,6 +1081,7 @@ class _AtelierSelectorsPanelState extends ConsumerState<AtelierSelectorsPanel> {
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
     final nodes = ref.watch(documentNodesProvider);
+    final selectedCount = ref.watch(selectionProvider).length;
     final tokenSet = ref.watch(designTokenSetProvider);
     final notifier = ref.read(designTokenSetProvider.notifier);
     final registry = deriveSelectorRegistry(nodes, tokenSet.stackiProject);
@@ -1077,10 +1089,23 @@ class _AtelierSelectorsPanelState extends ConsumerState<AtelierSelectorsPanel> {
     final unusedKeptSelectors = [
       for (final s in tokenSet.stackiProject.selectorKeepList)
         if (!usedSelectors.contains(s)) s,
+    ]..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+
+    final allEntries = <AtelierSelectorInfo>[
+      ...registry,
+      for (final s in unusedKeptSelectors)
+        AtelierSelectorInfo(selector: s, usageCount: 0, kept: true),
     ];
+    final byFilter = switch (_filter) {
+      _SelectorUsageFilter.all => allEntries,
+      _SelectorUsageFilter.used =>
+        allEntries.where((s) => s.usageCount > 0).toList(growable: false),
+      _SelectorUsageFilter.unused =>
+        allEntries.where((s) => s.usageCount == 0).toList(growable: false),
+    };
     final filtered = _query.isEmpty
-        ? registry
-        : registry
+        ? byFilter
+        : byFilter
               .where(
                 (s) => s.selector.toLowerCase().contains(_query.toLowerCase()),
               )
@@ -1101,14 +1126,41 @@ class _AtelierSelectorsPanelState extends ConsumerState<AtelierSelectorsPanel> {
             ),
             onChanged: (v) => setState(() => _query = v.trim()),
           ),
+          const SizedBox(height: AppSpacing.xs),
+          Wrap(
+            spacing: AppSpacing.xs,
+            runSpacing: AppSpacing.xxs,
+            children: [
+              _PanelFilterPill(
+                key: const ValueKey('atelier-selectors-filter-all'),
+                label: 'All (${allEntries.length})',
+                selected: _filter == _SelectorUsageFilter.all,
+                onTap: () => setState(() => _filter = _SelectorUsageFilter.all),
+              ),
+              _PanelFilterPill(
+                key: const ValueKey('atelier-selectors-filter-used'),
+                label: 'Used (${registry.length})',
+                selected: _filter == _SelectorUsageFilter.used,
+                onTap: () =>
+                    setState(() => _filter = _SelectorUsageFilter.used),
+              ),
+              _PanelFilterPill(
+                key: const ValueKey('atelier-selectors-filter-unused'),
+                label: 'Unused (${unusedKeptSelectors.length})',
+                selected: _filter == _SelectorUsageFilter.unused,
+                onTap: () =>
+                    setState(() => _filter = _SelectorUsageFilter.unused),
+              ),
+            ],
+          ),
           const SizedBox(height: AppSpacing.sm),
           if (filtered.isEmpty)
             _PanelEmptyState(
               icon: LucideIcons.hash,
-              message: registry.isEmpty
+              message: allEntries.isEmpty
                   ? 'No selectors in this document yet. Select an '
                         'element and set its selector in the Style panel.'
-                  : 'No selectors match your search.',
+                  : 'No selectors match this filter.',
             )
           else
             for (final info in filtered)
@@ -1121,7 +1173,17 @@ class _AtelierSelectorsPanelState extends ConsumerState<AtelierSelectorsPanel> {
                 trailingAction: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    if (widget.onRenameSelector != null)
+                    if (widget.onApplySelector != null)
+                      _PanelRowAction(
+                        keyId: 'atelier-selectors-apply-${info.selector}',
+                        icon: LucideIcons.wandSparkles,
+                        tooltip: selectedCount > 0
+                            ? 'Apply to selection'
+                            : 'Select an element to apply',
+                        enabled: !widget.readOnly && selectedCount > 0,
+                        onTap: () => widget.onApplySelector!(info.selector),
+                      ),
+                    if (widget.onRenameSelector != null && info.usageCount > 0)
                       _PanelRowAction(
                         keyId: 'atelier-selectors-rename-${info.selector}',
                         icon: LucideIcons.pencil,
@@ -1145,7 +1207,9 @@ class _AtelierSelectorsPanelState extends ConsumerState<AtelierSelectorsPanel> {
                     ),
                   ],
                 ),
-                onTap: () => widget.onSelectSelector(info.selector),
+                onTap: info.usageCount > 0
+                    ? () => widget.onSelectSelector(info.selector)
+                    : null,
               ),
           const Divider(height: AppSpacing.lg),
           UiButton(
@@ -1265,6 +1329,55 @@ class _PanelEmptyState extends StatelessWidget {
   }
 }
 
+/// Shared filter pill used by Selectors & Audit panels.
+class _PanelFilterPill extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _PanelFilterPill({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return Material(
+      color: selected ? tokens.accentSoft : tokens.panel,
+      borderRadius: BorderRadius.circular(AppRadius.pill),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+        child: Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.sm,
+            vertical: AppSpacing.xxs,
+          ),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(AppRadius.pill),
+            border: Border.all(
+              color: selected ? tokens.accent : tokens.panelBorder,
+              width: AppBorder.thin,
+            ),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: selected ? tokens.accent : tokens.textMuted,
+              fontSize: AppTypography.metadataSize,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Count badge with tabular figures (Tabular Readout Rule).
 class _CountBadge extends StatelessWidget {
   final int count;
@@ -1357,6 +1470,7 @@ class _PanelRow extends StatelessWidget {
   final String keyId;
   final IconData icon;
   final String label;
+  final String? subtitle;
   final bool monospace;
   final bool selected;
   final bool enabled;
@@ -1368,6 +1482,7 @@ class _PanelRow extends StatelessWidget {
     required this.keyId,
     required this.icon,
     required this.label,
+    this.subtitle,
     this.monospace = false,
     this.selected = false,
     this.enabled = true,
@@ -1382,6 +1497,7 @@ class _PanelRow extends StatelessWidget {
     final labelColor = !enabled
         ? tokens.textMuted.withValues(alpha: 0.55)
         : tokens.text;
+    final sub = subtitle?.trim();
     return Semantics(
       button: onTap != null,
       enabled: enabled && onTap != null,
@@ -1398,7 +1514,10 @@ class _PanelRow extends StatelessWidget {
             constraints: const BoxConstraints(
               minHeight: AppControlSize.minimumHitTarget,
             ),
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.xs,
+              vertical: AppSpacing.xxs,
+            ),
             child: Row(
               children: [
                 Icon(
@@ -1408,16 +1527,35 @@ class _PanelRow extends StatelessWidget {
                 ),
                 const SizedBox(width: AppSpacing.sm),
                 Expanded(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: labelColor,
-                      fontSize: AppTypography.bodySmallSize,
-                      fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                      fontFamily: monospace ? 'monospace' : null,
-                    ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: labelColor,
+                          fontSize: AppTypography.bodySmallSize,
+                          fontWeight: selected
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                          fontFamily: monospace ? 'monospace' : null,
+                        ),
+                      ),
+                      if (sub != null && sub.isNotEmpty)
+                        Text(
+                          sub,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: tokens.textMuted,
+                            fontSize: AppTypography.metadataSize,
+                            height: 1.25,
+                          ),
+                        ),
+                    ],
                   ),
                 ),
                 if (trailing != null) ...[
@@ -1474,12 +1612,17 @@ class AtelierAssetsPanel extends ConsumerStatefulWidget {
   ConsumerState<AtelierAssetsPanel> createState() => _AtelierAssetsPanelState();
 }
 
+enum _AssetDocSort { name, usage }
+
 class _AtelierAssetsPanelState extends ConsumerState<AtelierAssetsPanel> {
   static const String _allFoldersFilter = '__all__';
   static const String _unfiledFilter = '__unfiled__';
 
   bool _libraryTab = false;
   String _folderFilter = _allFoldersFilter;
+  final TextEditingController _docSearchController = TextEditingController();
+  String _docQuery = '';
+  _AssetDocSort _docSort = _AssetDocSort.name;
   final TextEditingController _searchController = TextEditingController();
   String _query = '';
   int _catalogRequest = 0;
@@ -1499,6 +1642,7 @@ class _AtelierAssetsPanelState extends ConsumerState<AtelierAssetsPanel> {
 
   @override
   void dispose() {
+    _docSearchController.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -1770,7 +1914,7 @@ class _AtelierAssetsPanelState extends ConsumerState<AtelierAssetsPanel> {
     final validFilter = filterItems.values.contains(effectiveFilter)
         ? effectiveFilter
         : _allFoldersFilter;
-    final entries = switch (validFilter) {
+    final folderFiltered = switch (validFilter) {
       _allFoldersFilter => allEntries,
       _unfiledFilter =>
         allEntries
@@ -1781,25 +1925,83 @@ class _AtelierAssetsPanelState extends ConsumerState<AtelierAssetsPanel> {
             .where((a) => a.folderId?.trim() == selectedFolderName)
             .toList(growable: false),
     };
+    final q = _docQuery.toLowerCase();
+    final entries =
+        (q.isEmpty
+                ? folderFiltered
+                : folderFiltered
+                      .where(
+                        (a) =>
+                            a.name.toLowerCase().contains(q) ||
+                            (a.metadata['alt']
+                                    ?.toString()
+                                    .toLowerCase()
+                                    .contains(q) ??
+                                false),
+                      )
+                      .toList(growable: false))
+            .toList();
+    if (_docSort == _AssetDocSort.usage) {
+      entries.sort((a, b) {
+        final byCount = (usage[b.id] ?? 0).compareTo(usage[a.id] ?? 0);
+        if (byCount != 0) return byCount;
+        return a.name.toLowerCase().compareTo(b.name.toLowerCase());
+      });
+    }
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        UiSelect<String>(
-          key: const ValueKey('atelier-assets-folder-filter'),
-          label: 'Folder',
-          items: filterItems,
-          value: validFilter,
-          onChanged: (value) {
-            if (value == null) return;
-            setState(() => _folderFilter = value);
-          },
+        TextField(
+          key: const ValueKey('atelier-assets-doc-search'),
+          controller: _docSearchController,
+          decoration: const InputDecoration(
+            isDense: true,
+            hintText: 'Search document assets',
+            prefixIcon: Icon(LucideIcons.search, size: 16),
+          ),
+          onChanged: (v) => setState(() => _docQuery = v.trim()),
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        Row(
+          children: [
+            Expanded(
+              child: UiSelect<String>(
+                key: const ValueKey('atelier-assets-folder-filter'),
+                label: 'Folder',
+                items: filterItems,
+                value: validFilter,
+                onChanged: (value) {
+                  if (value == null) return;
+                  setState(() => _folderFilter = value);
+                },
+              ),
+            ),
+            const SizedBox(width: AppSpacing.xs),
+            Expanded(
+              child: UiSelect<_AssetDocSort>(
+                key: const ValueKey('atelier-assets-doc-sort'),
+                label: 'Sort',
+                items: const {
+                  'Name': _AssetDocSort.name,
+                  'Most used': _AssetDocSort.usage,
+                },
+                value: _docSort,
+                onChanged: (value) {
+                  if (value == null) return;
+                  setState(() => _docSort = value);
+                },
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: AppSpacing.xs),
         if (entries.isEmpty)
-          const _PanelEmptyState(
+          _PanelEmptyState(
             icon: LucideIcons.folder,
-            message: 'No assets in this folder.',
+            message: _docQuery.isNotEmpty
+                ? 'No document assets match your search.'
+                : 'No assets in this folder.',
           )
         else ...[
           for (final asset in entries)
@@ -2008,11 +2210,65 @@ class AtelierInteractionsPanel extends ConsumerWidget {
   /// Opens the prototype editor for [nodeId] (surface-mediated).
   final ValueChanged<String> onEditInteractions;
 
+  /// Optional trigger-targeted editor entry.
+  final void Function(String nodeId, PrototypeTrigger trigger)?
+  onEditInteractionTrigger;
+
+  /// Optional quick preset applier (e.g. Fade In on Load / Reveal on Scroll).
+  final void Function(String nodeId, PrototypeInteraction preset)?
+  onQuickAddInteraction;
+
+  /// Optional toggle / remove callbacks for configured triggers.
+  final void Function(String nodeId, String interactionId, bool enabled)?
+  onToggleInteractionEnabled;
+  final void Function(String nodeId, String interactionId)? onRemoveInteraction;
+
   const AtelierInteractionsPanel({
     super.key,
     required this.readOnly,
     required this.onEditInteractions,
+    this.onEditInteractionTrigger,
+    this.onQuickAddInteraction,
+    this.onToggleInteractionEnabled,
+    this.onRemoveInteraction,
   });
+
+  static List<({String label, PrototypeInteraction preset})> _motionPresets() =>
+      [
+        (
+          label: 'Fade In on Load',
+          preset: PrototypeInteraction(
+            id: 'preset-fade-load-${DateTime.now().microsecondsSinceEpoch}',
+            trigger: PrototypeTrigger.pageLoad,
+            action: PrototypeAction.setState,
+            stateId: 'visible',
+            transition: PrototypeTransition.dissolve,
+            durationMs: 360,
+          ),
+        ),
+        (
+          label: 'Reveal on Scroll',
+          preset: PrototypeInteraction(
+            id: 'preset-reveal-scroll-${DateTime.now().microsecondsSinceEpoch}',
+            trigger: PrototypeTrigger.scrollIntoView,
+            action: PrototypeAction.setState,
+            stateId: 'revealed',
+            transition: PrototypeTransition.smartAnimate,
+            durationMs: 420,
+          ),
+        ),
+        (
+          label: 'Hover Lift',
+          preset: PrototypeInteraction(
+            id: 'preset-hover-lift-${DateTime.now().microsecondsSinceEpoch}',
+            trigger: PrototypeTrigger.hover,
+            action: PrototypeAction.setState,
+            stateId: 'elevated',
+            transition: PrototypeTransition.smartAnimate,
+            durationMs: 220,
+          ),
+        ),
+      ];
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -2020,73 +2276,117 @@ class AtelierInteractionsPanel extends ConsumerWidget {
     final nodes = ref.watch(documentNodesProvider);
     final selected = ref.watch(selectionProvider);
     final selectedNode = _singleSelected(selected, nodes);
+    final canEditNode =
+        selectedNode != null && !readOnly && !selectedNode.locked;
 
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        _PanelSectionLabel('Selection'),
-        if (selectedNode == null)
-          const _PanelEmptyState(
-            icon: LucideIcons.mousePointerClick,
-            message: 'Select one element to see its prototype interactions.',
-          )
-        else ...[
-          _PanelRow(
-            keyId: 'atelier-interactions-node-${selectedNode.id}',
-            icon: LucideIcons.zap,
-            label: selectedNode.name ?? 'Element',
-            enabled: !readOnly && !selectedNode.locked,
-            trailing: _CountBadge(
-              count: selectedNode.prototypeInteractions.length,
-            ),
-            onTap: (!readOnly && !selectedNode.locked)
-                ? () => onEditInteractions(selectedNode.id)
-                : null,
-          ),
-          const SizedBox(height: AppSpacing.xs),
-          const _PanelSectionLabel('Triggers'),
-          if (selectedNode.prototypeInteractions.isEmpty)
+    return SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _PanelSectionLabel('Selection'),
+          if (selectedNode == null)
             const _PanelEmptyState(
-              icon: LucideIcons.zap,
-              message:
-                  'No triggers configured. Tap the element above to '
-                  'open the interaction editor.',
+              icon: LucideIcons.mousePointerClick,
+              message: 'Select one element to see its prototype interactions.',
             )
-          else
-            for (var i = 0; i < selectedNode.prototypeInteractions.length; i++)
-              _interactionRow(selectedNode.prototypeInteractions[i], i),
-        ],
-        const Divider(height: AppSpacing.lg),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
-          child: Text(
-            'Triggers: tap, hover, press, drag, page load, and scroll into view. '
-            'Actions: navigate, overlay, set state, open URL, and back — '
-            'exported to web CSS & JS motion.',
-            style: TextStyle(
-              color: tokens.textMuted,
-              fontSize: AppTypography.metadataSize,
-              height: 1.35,
+          else ...[
+            _PanelRow(
+              keyId: 'atelier-interactions-node-${selectedNode.id}',
+              icon: LucideIcons.zap,
+              label: selectedNode.name ?? 'Element',
+              enabled: canEditNode,
+              trailing: _CountBadge(
+                count: selectedNode.prototypeInteractions.length,
+              ),
+              onTap: canEditNode
+                  ? () => onEditInteractions(selectedNode.id)
+                  : null,
             ),
-          ),
-        ),
-        if (readOnly)
+            const SizedBox(height: AppSpacing.xs),
+            const _PanelSectionLabel('Triggers'),
+            if (selectedNode.prototypeInteractions.isEmpty)
+              const _PanelEmptyState(
+                icon: LucideIcons.zap,
+                message:
+                    'No triggers configured. Tap the element above or pick a '
+                    'motion preset below.',
+              )
+            else
+              for (
+                var i = 0;
+                i < selectedNode.prototypeInteractions.length;
+                i++
+              )
+                _interactionRow(
+                  selectedNode,
+                  selectedNode.prototypeInteractions[i],
+                  i,
+                  canEditNode: canEditNode,
+                ),
+            if (onQuickAddInteraction != null) ...[
+              const SizedBox(height: AppSpacing.xs),
+              const _PanelSectionLabel('Quick motion presets'),
+              Wrap(
+                spacing: AppSpacing.xs,
+                runSpacing: AppSpacing.xs,
+                children: [
+                  for (final entry in _motionPresets())
+                    UiButton(
+                      key: ValueKey(
+                        'atelier-interactions-preset-${entry.preset.trigger.name}',
+                      ),
+                      variant: UiButtonVariant.outline,
+                      size: UiButtonSize.sm,
+                      prefix: const Icon(LucideIcons.sparkles, size: 14),
+                      onPressed: canEditNode
+                          ? () => onQuickAddInteraction!(
+                              selectedNode.id,
+                              entry.preset,
+                            )
+                          : null,
+                      child: Text(entry.label),
+                    ),
+                ],
+              ),
+            ],
+          ],
+          const Divider(height: AppSpacing.lg),
           Padding(
-            padding: const EdgeInsets.only(top: AppSpacing.xs),
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
             child: Text(
-              'Inspecting — editing is disabled.',
+              'Triggers: tap, hover, press, drag, page load, and scroll into view. '
+              'Actions: navigate, overlay, set state, open URL, and back — '
+              'exported to web CSS & JS motion.',
               style: TextStyle(
                 color: tokens.textMuted,
                 fontSize: AppTypography.metadataSize,
+                height: 1.35,
               ),
             ),
           ),
-      ],
+          if (readOnly)
+            Padding(
+              padding: const EdgeInsets.only(top: AppSpacing.xs),
+              child: Text(
+                'Inspecting — editing is disabled.',
+                style: TextStyle(
+                  color: tokens.textMuted,
+                  fontSize: AppTypography.metadataSize,
+                ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 
-  Widget _interactionRow(PrototypeInteraction interaction, int index) {
+  Widget _interactionRow(
+    CanvasNode node,
+    PrototypeInteraction interaction,
+    int index, {
+    required bool canEditNode,
+  }) {
     final valid = interaction.isValid;
     return _PanelRow(
       keyId: 'atelier-interactions-item-$index',
@@ -2095,6 +2395,43 @@ class AtelierInteractionsPanel extends ConsumerWidget {
           '${interaction.trigger.name} → ${interaction.action.name}'
           '${valid ? '' : ' · incomplete'}',
       enabled: interaction.enabled,
+      onTap: canEditNode
+          ? () {
+              if (onEditInteractionTrigger != null) {
+                onEditInteractionTrigger!(node.id, interaction.trigger);
+              } else {
+                onEditInteractions(node.id);
+              }
+            }
+          : null,
+      trailingAction: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (onToggleInteractionEnabled != null)
+            _PanelRowAction(
+              keyId: 'atelier-interactions-toggle-$index',
+              icon: interaction.enabled ? LucideIcons.eye : LucideIcons.eyeOff,
+              tooltip: interaction.enabled
+                  ? 'Disable trigger'
+                  : 'Enable trigger',
+              selected: interaction.enabled,
+              enabled: canEditNode,
+              onTap: () => onToggleInteractionEnabled!(
+                node.id,
+                interaction.id,
+                !interaction.enabled,
+              ),
+            ),
+          if (onRemoveInteraction != null)
+            _PanelRowAction(
+              keyId: 'atelier-interactions-remove-$index',
+              icon: LucideIcons.trash2,
+              tooltip: 'Remove trigger',
+              enabled: canEditNode,
+              onTap: () => onRemoveInteraction!(node.id, interaction.id),
+            ),
+        ],
+      ),
     );
   }
 
@@ -2193,6 +2530,7 @@ class _AtelierCodeAttributesPanelState
     extends ConsumerState<AtelierCodeAttributesPanel> {
   bool _previewExpanded = true;
   bool _copied = false;
+  String? _downloadMessage;
   Timer? _copiedResetTimer;
 
   @override
@@ -2204,11 +2542,53 @@ class _AtelierCodeAttributesPanelState
   void _copyHtmlCss(String code) {
     unawaited(Clipboard.setData(ClipboardData(text: code)));
     _copiedResetTimer?.cancel();
-    setState(() => _copied = true);
+    setState(() {
+      _copied = true;
+      _downloadMessage = null;
+    });
     _copiedResetTimer = Timer(const Duration(seconds: 2), () {
       if (!mounted) return;
       setState(() => _copied = false);
     });
+  }
+
+  Future<void> _downloadHtmlCss(String code) async {
+    final base = (widget.pageTitle?.trim().isNotEmpty ?? false)
+        ? widget.pageTitle!.trim().toLowerCase().replaceAll(
+            RegExp(r'[^a-z0-9_-]+'),
+            '-',
+          )
+        : 'atelier-page';
+    final fileName = '${base.isEmpty ? 'atelier-page' : base}.html';
+    try {
+      final outcome = await ExportFileSaver().save(
+        fileName: fileName,
+        bytes: Uint8List.fromList(utf8.encode(code)),
+        mimeType: 'text/html',
+        dialogTitle: 'Export HTML & CSS',
+      );
+      if (!mounted) return;
+      setState(() {
+        _downloadMessage = switch (outcome) {
+          ExportSaveOutcome.saved => 'Saved $fileName',
+          ExportSaveOutcome.canceled => 'Export canceled',
+          ExportSaveOutcome.failed => 'Could not save $fileName',
+        };
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _downloadMessage = 'Could not save $fileName');
+    }
+  }
+
+  Future<void> _openExpandedCodeDialog(String code) async {
+    await showUiDialog<void>(
+      context: context,
+      builder: (_) => _ExpandedCodePreviewDialog(
+        code: code,
+        onCopy: () => _copyHtmlCss(code),
+      ),
+    );
   }
 
   @override
@@ -2422,13 +2802,34 @@ class _AtelierCodeAttributesPanelState
                     child: const Text('Copy HTML & CSS'),
                   ),
                 ),
+                const SizedBox(width: AppSpacing.xs),
+                UiButton(
+                  key: const ValueKey('atelier-code-expand-preview'),
+                  onPressed: () => _openExpandedCodeDialog(generatedHtmlCss),
+                  variant: UiButtonVariant.outline,
+                  size: UiButtonSize.sm,
+                  iconOnly: true,
+                  semanticsLabel: 'Expand HTML & CSS preview',
+                  child: const Icon(LucideIcons.maximize2, size: 16),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                UiButton(
+                  key: const ValueKey('atelier-code-download-html'),
+                  onPressed: () => _downloadHtmlCss(generatedHtmlCss),
+                  variant: UiButtonVariant.outline,
+                  size: UiButtonSize.sm,
+                  iconOnly: true,
+                  semanticsLabel: 'Download HTML file',
+                  child: const Icon(LucideIcons.download, size: 16),
+                ),
               ],
             ),
-            if (_copied)
+            if (_copied || _downloadMessage != null)
               Padding(
                 padding: const EdgeInsets.only(top: AppSpacing.xxs),
                 child: Text(
-                  'Copied HTML & CSS',
+                  _copied ? 'Copied HTML & CSS' : (_downloadMessage ?? ''),
+                  key: const ValueKey('atelier-code-action-feedback'),
                   style: TextStyle(
                     color: tokens.accent,
                     fontSize: AppTypography.metadataSize,
@@ -2946,6 +3347,7 @@ class _AtelierAuditPanelState extends ConsumerState<AtelierAuditPanel> {
   DocumentAssetManifest? _cachedManifest;
   CanvasPage? _cachedActivePage;
   List<PageAuditIssue>? _cachedIssues;
+  PageAuditSeverity? _severityFilter;
 
   List<PageAuditIssue> _issuesFor(
     List<CanvasNode> nodes,
@@ -3004,6 +3406,7 @@ class _AtelierAuditPanelState extends ConsumerState<AtelierAuditPanel> {
               keyId: 'atelier-audit-${issue.id}',
               icon: _iconForIssue(issue),
               label: issue.message,
+              subtitle: issue.suggestion,
               enabled: issue.nodeId != null,
               onTap: issue.nodeId == null
                   ? null
@@ -3013,6 +3416,17 @@ class _AtelierAuditPanelState extends ConsumerState<AtelierAuditPanel> {
         ],
       );
     }
+
+    final showErrors =
+        _severityFilter == null || _severityFilter == PageAuditSeverity.error;
+    final showWarnings =
+        _severityFilter == null || _severityFilter == PageAuditSeverity.warning;
+    final showInfos =
+        _severityFilter == null || _severityFilter == PageAuditSeverity.info;
+    final hasFilteredIssues =
+        (showErrors && errors.isNotEmpty) ||
+        (showWarnings && warnings.isNotEmpty) ||
+        (showInfos && infos.isNotEmpty);
 
     return SingleChildScrollView(
       child: Column(
@@ -3035,15 +3449,51 @@ class _AtelierAuditPanelState extends ConsumerState<AtelierAuditPanel> {
             ],
           ),
           const SizedBox(height: AppSpacing.xs),
-          if (issues.isEmpty)
-            const _PanelEmptyState(
+          Wrap(
+            spacing: AppSpacing.xs,
+            runSpacing: AppSpacing.xxs,
+            children: [
+              _PanelFilterPill(
+                key: const ValueKey('atelier-audit-filter-all'),
+                label: 'All (${issues.length})',
+                selected: _severityFilter == null,
+                onTap: () => setState(() => _severityFilter = null),
+              ),
+              _PanelFilterPill(
+                key: const ValueKey('atelier-audit-filter-error'),
+                label: 'Errors (${errors.length})',
+                selected: _severityFilter == PageAuditSeverity.error,
+                onTap: () =>
+                    setState(() => _severityFilter = PageAuditSeverity.error),
+              ),
+              _PanelFilterPill(
+                key: const ValueKey('atelier-audit-filter-warning'),
+                label: 'Warnings (${warnings.length})',
+                selected: _severityFilter == PageAuditSeverity.warning,
+                onTap: () =>
+                    setState(() => _severityFilter = PageAuditSeverity.warning),
+              ),
+              _PanelFilterPill(
+                key: const ValueKey('atelier-audit-filter-info'),
+                label: 'Info (${infos.length})',
+                selected: _severityFilter == PageAuditSeverity.info,
+                onTap: () =>
+                    setState(() => _severityFilter = PageAuditSeverity.info),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          if (!hasFilteredIssues)
+            _PanelEmptyState(
               icon: LucideIcons.shieldCheck,
-              message: 'No findings. This page passes the audit checks.',
+              message: issues.isEmpty
+                  ? 'No findings. This page passes the audit checks.'
+                  : 'No findings match this severity filter.',
             )
           else ...[
-            group('Errors', errors),
-            group('Warnings', warnings),
-            group('Info', infos),
+            if (showErrors) group('Errors', errors),
+            if (showWarnings) group('Warnings', warnings),
+            if (showInfos) group('Info', infos),
           ],
           const Divider(height: AppSpacing.lg),
           Padding(
@@ -3089,6 +3539,8 @@ class AtelierHelpPanel extends ConsumerWidget {
       (label: 'Command palette', keys: 'F2 / Ctrl+E'),
       (label: 'Style tab', keys: 'S'),
       (label: 'Settings tab', keys: 'D'),
+      (label: 'Interactions tab', keys: 'I'),
+      (label: 'Create component', keys: 'Ctrl+Shift+A'),
       (label: 'Focus style panel', keys: 'Ctrl/Cmd+Enter'),
       (label: 'Device contexts', keys: '1–5'),
       (label: 'Toggle guides', keys: 'Shift+G'),
@@ -3260,6 +3712,131 @@ class _AssetDetailsDialogState extends State<_AssetDetailsDialog> {
                   child: const Text('Save'),
                 ),
               ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ExpandedCodePreviewDialog extends StatefulWidget {
+  final String code;
+  final VoidCallback onCopy;
+
+  const _ExpandedCodePreviewDialog({required this.code, required this.onCopy});
+
+  @override
+  State<_ExpandedCodePreviewDialog> createState() =>
+      _ExpandedCodePreviewDialogState();
+}
+
+class _ExpandedCodePreviewDialogState
+    extends State<_ExpandedCodePreviewDialog> {
+  int _tab = 0; // 0 = Full, 1 = HTML, 2 = CSS
+
+  String get _displayCode {
+    if (_tab == 0) return widget.code;
+    final styleMatch = RegExp(
+      r'<style[^>]*>([\s\S]*?)</style>',
+    ).firstMatch(widget.code);
+    if (_tab == 2) {
+      return styleMatch?.group(1)?.trim() ?? '/* No embedded <style> block */';
+    }
+    return widget.code
+        .replaceAll(RegExp(r'<style[^>]*>[\s\S]*?</style>'), '')
+        .trim();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return UiDialog(
+      key: const ValueKey('atelier-expanded-code-dialog'),
+      semanticsLabel: 'Expanded HTML & CSS preview',
+      constraints: const BoxConstraints(maxWidth: 720, maxHeight: 560),
+      builder: (dialogContext, style) => Padding(
+        padding: const EdgeInsets.all(AppSpacing.lg),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'HTML & CSS Preview',
+                    style: style.titleTextStyle,
+                  ),
+                ),
+                UiButton(
+                  key: const ValueKey('atelier-expanded-code-copy'),
+                  variant: UiButtonVariant.outline,
+                  size: UiButtonSize.sm,
+                  prefix: const Icon(LucideIcons.copy, size: 14),
+                  onPressed: widget.onCopy,
+                  child: const Text('Copy all'),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                UiButton(
+                  key: const ValueKey('atelier-expanded-code-close'),
+                  variant: UiButtonVariant.ghost,
+                  size: UiButtonSize.sm,
+                  iconOnly: true,
+                  semanticsLabel: 'Close code preview',
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: const Icon(LucideIcons.x, size: 16),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            Wrap(
+              spacing: AppSpacing.xs,
+              children: [
+                _PanelFilterPill(
+                  key: const ValueKey('atelier-expanded-code-tab-full'),
+                  label: 'Full Document',
+                  selected: _tab == 0,
+                  onTap: () => setState(() => _tab = 0),
+                ),
+                _PanelFilterPill(
+                  key: const ValueKey('atelier-expanded-code-tab-html'),
+                  label: 'HTML',
+                  selected: _tab == 1,
+                  onTap: () => setState(() => _tab = 1),
+                ),
+                _PanelFilterPill(
+                  key: const ValueKey('atelier-expanded-code-tab-css'),
+                  label: 'CSS',
+                  selected: _tab == 2,
+                  onTap: () => setState(() => _tab = 2),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            Expanded(
+              child: Container(
+                padding: const EdgeInsets.all(AppSpacing.sm),
+                decoration: BoxDecoration(
+                  color: tokens.panel,
+                  borderRadius: BorderRadius.circular(tokens.controlRadius),
+                  border: Border.all(
+                    color: tokens.panelBorder,
+                    width: AppBorder.thin,
+                  ),
+                ),
+                child: SingleChildScrollView(
+                  child: SelectionArea(
+                    child: Text(
+                      _displayCode,
+                      style: AppTypography.mono(
+                        context,
+                        fontSize: 11.5,
+                        color: tokens.text,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ),
           ],
         ),

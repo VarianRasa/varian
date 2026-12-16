@@ -1333,4 +1333,136 @@ void main() {
       expect(output, contains('  --body-font: Inter, sans-serif;'));
     },
   );
+
+  test(
+    'emits safe form action/method, input required, img lazy loading, and interactive tabs/dropdown/modal widgets',
+    () {
+      final form = _frameNode(
+        id: 'contact-form',
+        style: const StackiStyle(
+          settingsAttributes: StackiSettingsAttributes(
+            tag: 'form',
+            attributes: [
+              MapEntry('action', 'https://example.org/submit'),
+              MapEntry('method', 'post'),
+            ],
+          ),
+        ),
+      );
+      final unsafeForm = _frameNode(
+        id: 'bad-form',
+        style: const StackiStyle(
+          settingsAttributes: StackiSettingsAttributes(
+            tag: 'form',
+            attributes: [MapEntry('action', 'javascript:alert(1)')],
+          ),
+        ),
+      );
+      final emailInput = _frameNode(
+        id: 'email-in',
+        style: const StackiStyle(
+          settingsAttributes: StackiSettingsAttributes(
+            tag: 'input',
+            attributes: [
+              MapEntry('type', 'email'),
+              MapEntry('required', 'true'),
+            ],
+          ),
+        ),
+      );
+      final lazyImg = CanvasNode(
+        id: 'hero-img',
+        type: NodeType.image,
+        name: 'Hero Photo',
+        x: 0,
+        y: 0,
+        width: 320,
+        height: 200,
+        payload:
+            ImagePayload(
+              url: 'https://example.org/hero.png',
+              caption: 'Hero scene',
+            ).withStackiStyle(
+              const StackiStyle(
+                settingsAttributes: StackiSettingsAttributes(
+                  tag: 'img',
+                  attributes: [MapEntry('loading', 'lazy')],
+                ),
+              ),
+            ),
+      );
+      final tabsWidget = _frameNode(
+        id: 'tabs-widget',
+        style: const StackiStyle(
+          settingsAttributes: StackiSettingsAttributes(
+            tag: 'div',
+            attributes: [
+              MapEntry('data-atelier-widget', 'tabs'),
+              MapEntry('data-tab-labels', 'Overview, Specs, FAQ'),
+              MapEntry('data-default-tab', '2'),
+            ],
+          ),
+        ),
+      );
+      final dropdownWidget = _frameNode(
+        id: 'dropdown-widget',
+        style: const StackiStyle(
+          settingsAttributes: StackiSettingsAttributes(
+            tag: 'div',
+            attributes: [
+              MapEntry('data-atelier-widget', 'dropdown'),
+              MapEntry('data-toggle-label', 'Account'),
+              MapEntry('data-menu-items', 'Profile, Billing'),
+            ],
+          ),
+        ),
+      );
+      final modalWidget = _frameNode(
+        id: 'modal-widget',
+        style: const StackiStyle(
+          settingsAttributes: StackiSettingsAttributes(
+            tag: 'dialog',
+            attributes: [
+              MapEntry('aria-modal', 'true'),
+              MapEntry('data-atelier-widget', 'modal'),
+              MapEntry('data-modal-title', 'Confirm Plan'),
+              MapEntry('open', 'true'),
+            ],
+          ),
+        ),
+      );
+
+      final html = DevFrameworkCodegen.generateAtelierPageHtmlCss(
+        nodes: [
+          form,
+          unsafeForm,
+          emailInput,
+          lazyImg,
+          tabsWidget,
+          dropdownWidget,
+          modalWidget,
+        ],
+      );
+
+      expect(
+        html,
+        contains('action="https://example.org/submit" method="post"'),
+      );
+      expect(html, isNot(contains('javascript:alert(1)')));
+      expect(
+        html,
+        contains('<input class="el-email-in" required type="email">'),
+      );
+      expect(html, contains('loading="lazy"'));
+      expect(html, contains('role="tablist"'));
+      expect(html, contains('role="tab"'));
+      expect(html, contains('role="tabpanel"'));
+      expect(html, contains('aria-selected="true"'));
+      expect(html, contains('aria-haspopup="menu"'));
+      expect(html, contains('role="menu"'));
+      expect(html, contains('Confirm Plan'));
+      expect(html, contains('atelier-modal-close'));
+      expect(html, contains('<script>'));
+    },
+  );
 }

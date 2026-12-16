@@ -108,6 +108,11 @@ class StackiStylePanel2 extends ConsumerStatefulWidget {
   /// Interactions-tab editor callback: opens the prototype
   /// interaction editor dialog for the selected node.
   final VoidCallback? onEditInteractions;
+  final ValueChanged<PrototypeTrigger>? onEditInteractionTrigger;
+  final ValueChanged<PrototypeInteraction>? onQuickAddInteraction;
+  final void Function(String interactionId, bool enabled)?
+  onToggleInteractionEnabled;
+  final ValueChanged<String>? onRemoveInteraction;
   final VoidCallback? onEditLink;
 
   /// Settings-tab Page settings callback: opens the active page's
@@ -124,6 +129,10 @@ class StackiStylePanel2 extends ConsumerStatefulWidget {
     this.onPreviewStyle,
     this.onToggleNodeVisible,
     this.onEditInteractions,
+    this.onEditInteractionTrigger,
+    this.onQuickAddInteraction,
+    this.onToggleInteractionEnabled,
+    this.onRemoveInteraction,
     this.onEditLink,
     this.onOpenPageSettings,
     this.onOpenVariables,
@@ -684,24 +693,6 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
         ),
         const _SectionDivider(),
         KeyedSubtree(
-          key: _sectionKeys['CSS Code'],
-          child: _CssCodeSection(
-            style: scopedStyle,
-            upd: upd,
-            update: scopedUpdate,
-          ),
-        ),
-        const _SectionDivider(),
-        KeyedSubtree(
-          key: _sectionKeys['Flex/Grid Child'],
-          child: _FlexGridChildSection(
-            style: scopedStyle,
-            upd: upd,
-            update: scopedUpdate,
-          ),
-        ),
-        const _SectionDivider(),
-        KeyedSubtree(
           key: _sectionKeys['Layout'],
           child: _LayoutSection(
             style: scopedStyle,
@@ -775,6 +766,25 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
         KeyedSubtree(
           key: _sectionKeys['Effects'],
           child: _EffectsSection(
+            style: scopedStyle,
+            upd: upd,
+            update: scopedUpdate,
+          ),
+        ),
+        const _SectionDivider(),
+        KeyedSubtree(
+          key: _sectionKeys['Flex/Grid Child'],
+          child: _FlexGridChildSection(
+            style: scopedStyle,
+            upd: upd,
+            update: scopedUpdate,
+            initiallyExpanded: true,
+          ),
+        ),
+        const _SectionDivider(),
+        KeyedSubtree(
+          key: _sectionKeys['CSS Code'],
+          child: _CssCodeSection(
             style: scopedStyle,
             upd: upd,
             update: scopedUpdate,
@@ -951,6 +961,11 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
                     ],
                   ),
                 ),
+              _ElementSpecificSettings(
+                node: node,
+                attrs: attrs,
+                onUpdate: update == null ? null : su,
+              ),
               _AttrTextRow(
                 key: const ValueKey('stacki-settings-class'),
                 label: 'class',
@@ -1114,7 +1129,27 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
               for (var i = 0; i < interactions.length; i++)
                 _ConfiguredInteractionRow(
                   interaction: interactions[i],
-                  onTap: canEdit ? widget.onEditInteractions : null,
+                  onTap: _editable
+                      ? () {
+                          if (widget.onEditInteractionTrigger != null) {
+                            widget.onEditInteractionTrigger!(
+                              interactions[i].trigger,
+                            );
+                          } else {
+                            widget.onEditInteractions?.call();
+                          }
+                        }
+                      : null,
+                  onToggleEnabled:
+                      _editable && widget.onToggleInteractionEnabled != null
+                      ? () => widget.onToggleInteractionEnabled!(
+                          interactions[i].id,
+                          !interactions[i].enabled,
+                        )
+                      : null,
+                  onRemove: _editable && widget.onRemoveInteraction != null
+                      ? () => widget.onRemoveInteraction!(interactions[i].id)
+                      : null,
                 ),
             ],
           ),
@@ -1129,10 +1164,82 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
                 count: interactions
                     .where((item) => item.trigger == trigger)
                     .length,
-                onTap: canEdit ? widget.onEditInteractions : null,
+                onTap: _editable
+                    ? () {
+                        if (widget.onEditInteractionTrigger != null) {
+                          widget.onEditInteractionTrigger!(trigger);
+                        } else {
+                          widget.onEditInteractions?.call();
+                        }
+                      }
+                    : null,
               ),
           ],
         ),
+        if (widget.onQuickAddInteraction != null) ...[
+          const _SectionDivider(),
+          StackiSectionShell(
+            heading: 'Quick motion presets',
+            children: [
+              Wrap(
+                spacing: AppSpacing.xs,
+                runSpacing: AppSpacing.xs,
+                children: [
+                  for (final entry in <(String, PrototypeInteraction)>[
+                    (
+                      'Fade In on Load',
+                      PrototypeInteraction(
+                        id: 'preset-fade-load-${DateTime.now().microsecondsSinceEpoch}',
+                        trigger: PrototypeTrigger.pageLoad,
+                        action: PrototypeAction.setState,
+                        stateId: 'visible',
+                        transition: PrototypeTransition.dissolve,
+                        durationMs: 360,
+                      ),
+                    ),
+                    (
+                      'Reveal on Scroll',
+                      PrototypeInteraction(
+                        id: 'preset-reveal-scroll-${DateTime.now().microsecondsSinceEpoch}',
+                        trigger: PrototypeTrigger.scrollIntoView,
+                        action: PrototypeAction.setState,
+                        stateId: 'revealed',
+                        transition: PrototypeTransition.smartAnimate,
+                        durationMs: 420,
+                      ),
+                    ),
+                    (
+                      'Hover Lift',
+                      PrototypeInteraction(
+                        id: 'preset-hover-lift-${DateTime.now().microsecondsSinceEpoch}',
+                        trigger: PrototypeTrigger.hover,
+                        action: PrototypeAction.setState,
+                        stateId: 'elevated',
+                        transition: PrototypeTransition.smartAnimate,
+                        durationMs: 220,
+                      ),
+                    ),
+                  ])
+                    UiButton(
+                      key: ValueKey(
+                        'stacki-motion-preset-${entry.$2.trigger.name}',
+                      ),
+                      variant: UiButtonVariant.outline,
+                      size: UiButtonSize.sm,
+                      prefix: const Icon(
+                        LucideIcons.sparkles,
+                        size: AppIconSize.compact,
+                      ),
+                      onPressed: _editable
+                          ? () => widget.onQuickAddInteraction!(entry.$2)
+                          : null,
+                      child: Text(entry.$1),
+                    ),
+                ],
+              ),
+            ],
+          ),
+        ],
         const SizedBox(height: AppSpacing.lg),
         UiButton(
           key: const ValueKey('stacki-interactions-edit'),
@@ -1219,15 +1326,44 @@ String _capitalizeTag(String tag) =>
 String _tagSettingsHeading(String tag) =>
     '${_capitalizeTag(tag.toLowerCase())} settings';
 
-/// Reads the per-tag Text value (batch 10) back from the stored
-/// `data-text` attribute — the same source the field writes, so
-/// the shown value always equals the stored value.
-String _tagTextValue(StackiSettingsAttributes attrs) {
+String _tagAttrValue(StackiSettingsAttributes attrs, String key) {
+  final lower = key.trim().toLowerCase();
   for (final entry in attrs.attributes) {
-    if (entry.key.toLowerCase() == 'data-text') return entry.value;
+    if (entry.key.trim().toLowerCase() == lower) return entry.value;
   }
   return '';
 }
+
+bool _tagHasBoolAttr(StackiSettingsAttributes attrs, String key) {
+  final lower = key.trim().toLowerCase();
+  for (final entry in attrs.attributes) {
+    if (entry.key.trim().toLowerCase() == lower) {
+      final v = entry.value.trim().toLowerCase();
+      return v.isEmpty || v == 'true' || v == '1' || v == lower;
+    }
+  }
+  return false;
+}
+
+List<MapEntry<String, String>> _withTagAttribute(
+  StackiSettingsAttributes attrs,
+  String key,
+  String value,
+) {
+  final lower = key.trim().toLowerCase();
+  final kept = attrs.attributes
+      .where((e) => e.key.trim().toLowerCase() != lower)
+      .toList();
+  final cleaned = value.trim();
+  if (cleaned.isEmpty) return kept;
+  return [...kept, MapEntry(key.trim(), cleaned)];
+}
+
+/// Reads the per-tag Text value (batch 10) back from the stored
+/// `data-text` attribute — the same source the field writes, so
+/// the shown value always equals the stored value.
+String _tagTextValue(StackiSettingsAttributes attrs) =>
+    _tagAttrValue(attrs, 'data-text');
 
 /// Stores the per-tag Text value (batch 10) as a `data-text`
 /// attribute so it round-trips through the sanitized attributes
@@ -1235,13 +1371,414 @@ String _tagTextValue(StackiSettingsAttributes attrs) {
 List<MapEntry<String, String>> _withTagTextAttribute(
   StackiSettingsAttributes attrs,
   String value,
-) {
-  final kept = attrs.attributes
-      .where((e) => e.key.toLowerCase() != 'data-text')
-      .toList();
-  final text = value.trim();
-  if (text.isEmpty) return kept;
-  return [...kept, MapEntry('data-text', text)];
+) => _withTagAttribute(attrs, 'data-text', value);
+
+/// Element-specific Settings controls for Web primitives (`form`, `input`,
+/// `textarea`, `select`, `img`, `tabs`, `dropdown`, `modal`) stored safely
+/// in [StackiSettingsAttributes.attributes] through the plan -> Apply path.
+class _ElementSpecificSettings extends StatelessWidget {
+  final CanvasNode node;
+  final StackiSettingsAttributes attrs;
+  final ValueChanged<StackiSettingsAttributes>? onUpdate;
+
+  const _ElementSpecificSettings({
+    required this.node,
+    required this.attrs,
+    required this.onUpdate,
+  });
+
+  void _setAttr(String key, String value) {
+    final update = onUpdate;
+    if (update == null) return;
+    update(attrs.copyWith(attributes: _withTagAttribute(attrs, key, value)));
+  }
+
+  void _setBoolAttr(String key, bool enabled) {
+    _setAttr(key, enabled ? 'true' : '');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tag = attrs.tag.trim().toLowerCase();
+    final widgetKind = _tagAttrValue(
+      attrs,
+      'data-atelier-widget',
+    ).toLowerCase();
+    final isImage = tag == 'img' || node.payload is ImagePayload;
+    final editable = onUpdate != null;
+    final tokens = context.appTokens;
+
+    Widget sectionHeading(String title) => Padding(
+      padding: const EdgeInsets.only(top: AppSpacing.md, bottom: AppSpacing.xs),
+      child: Text(
+        title.toUpperCase(),
+        style: TextStyle(
+          color: tokens.textMuted,
+          fontSize: AppTypography.metadataSize,
+          fontWeight: FontWeight.w600,
+          letterSpacing: AppTypography.menuSectionTracking,
+        ),
+      ),
+    );
+
+    Widget boolRow({
+      required Key rowKey,
+      required String label,
+      required bool value,
+      required ValueChanged<bool> onChanged,
+    }) {
+      return Padding(
+        padding: const EdgeInsets.only(top: AppSpacing.xs),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                label,
+                style: TextStyle(
+                  color: tokens.textMuted,
+                  fontSize: AppTypography.labelSize,
+                ),
+              ),
+            ),
+            UiSwitch(
+              key: rowKey,
+              value: value,
+              enabled: editable,
+              semanticsLabel: label,
+              onChange: editable ? onChanged : null,
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (tag == 'form') {
+      final method = _tagAttrValue(attrs, 'method').toLowerCase() == 'get'
+          ? 'get'
+          : 'post';
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          sectionHeading('Form settings'),
+          _AttrTextRow(
+            key: const ValueKey('stacki-settings-form-name'),
+            label: 'Form name',
+            value: _tagAttrValue(attrs, 'name'),
+            isExpression: false,
+            hint: 'contact-form',
+            onChanged: editable ? (v) => _setAttr('name', v) : null,
+            onToggleExpression: null,
+          ),
+          _AttrTextRow(
+            key: const ValueKey('stacki-settings-form-action'),
+            label: 'Action URL',
+            value: _tagAttrValue(attrs, 'action'),
+            isExpression: false,
+            hint: '/api/submit',
+            onChanged: editable ? (v) => _setAttr('action', v) : null,
+            onToggleExpression: null,
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.xs),
+            child: StackiFieldRow(
+              label: 'Method',
+              child: UiSelect<String>(
+                key: const ValueKey('stacki-settings-form-method'),
+                value: method,
+                enabled: editable,
+                items: const {'POST': 'post', 'GET': 'get'},
+                onChanged: (v) {
+                  if (v != null) _setAttr('method', v);
+                },
+              ),
+            ),
+          ),
+          _AttrTextRow(
+            key: const ValueKey('stacki-settings-form-success'),
+            label: 'Success message',
+            value: _tagAttrValue(attrs, 'data-success-message'),
+            isExpression: false,
+            hint: 'Thank you! Submission received.',
+            onChanged: editable
+                ? (v) => _setAttr('data-success-message', v)
+                : null,
+            onToggleExpression: null,
+          ),
+        ],
+      );
+    }
+
+    if (tag == 'input') {
+      const inputTypes = <String, String>{
+        'Text': 'text',
+        'Email': 'email',
+        'Password': 'password',
+        'Number': 'number',
+        'Phone': 'tel',
+        'URL': 'url',
+        'Search': 'search',
+        'Date': 'date',
+        'Checkbox': 'checkbox',
+        'Radio': 'radio',
+      };
+      final rawType = _tagAttrValue(attrs, 'type').toLowerCase();
+      final currentType = inputTypes.values.contains(rawType)
+          ? rawType
+          : 'text';
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          sectionHeading('Input settings'),
+          _AttrTextRow(
+            key: const ValueKey('stacki-settings-input-name'),
+            label: 'Name',
+            value: _tagAttrValue(attrs, 'name'),
+            isExpression: false,
+            hint: 'email',
+            onChanged: editable ? (v) => _setAttr('name', v) : null,
+            onToggleExpression: null,
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.xs),
+            child: StackiFieldRow(
+              label: 'Input type',
+              child: UiSelect<String>(
+                key: const ValueKey('stacki-settings-input-type'),
+                value: currentType,
+                enabled: editable,
+                items: inputTypes,
+                onChanged: (v) {
+                  if (v != null) _setAttr('type', v);
+                },
+              ),
+            ),
+          ),
+          _AttrTextRow(
+            key: const ValueKey('stacki-settings-input-placeholder'),
+            label: 'Placeholder',
+            value: _tagAttrValue(attrs, 'placeholder'),
+            isExpression: false,
+            hint: 'Enter text...',
+            onChanged: editable ? (v) => _setAttr('placeholder', v) : null,
+            onToggleExpression: null,
+          ),
+          boolRow(
+            rowKey: const ValueKey('stacki-settings-input-required'),
+            label: 'Required field',
+            value: _tagHasBoolAttr(attrs, 'required'),
+            onChanged: (v) => _setBoolAttr('required', v),
+          ),
+        ],
+      );
+    }
+
+    if (tag == 'textarea') {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          sectionHeading('Textarea settings'),
+          _AttrTextRow(
+            key: const ValueKey('stacki-settings-textarea-name'),
+            label: 'Name',
+            value: _tagAttrValue(attrs, 'name'),
+            isExpression: false,
+            hint: 'message',
+            onChanged: editable ? (v) => _setAttr('name', v) : null,
+            onToggleExpression: null,
+          ),
+          _AttrTextRow(
+            key: const ValueKey('stacki-settings-textarea-placeholder'),
+            label: 'Placeholder',
+            value: _tagAttrValue(attrs, 'placeholder'),
+            isExpression: false,
+            hint: 'Write a message...',
+            onChanged: editable ? (v) => _setAttr('placeholder', v) : null,
+            onToggleExpression: null,
+          ),
+          _AttrTextRow(
+            key: const ValueKey('stacki-settings-textarea-rows'),
+            label: 'Rows',
+            value: _tagAttrValue(attrs, 'rows'),
+            isExpression: false,
+            hint: '4',
+            onChanged: editable
+                ? (v) {
+                    final n = int.tryParse(v.trim());
+                    _setAttr('rows', n == null ? '' : '${n.clamp(1, 32)}');
+                  }
+                : null,
+            onToggleExpression: null,
+          ),
+          boolRow(
+            rowKey: const ValueKey('stacki-settings-textarea-required'),
+            label: 'Required field',
+            value: _tagHasBoolAttr(attrs, 'required'),
+            onChanged: (v) => _setBoolAttr('required', v),
+          ),
+        ],
+      );
+    }
+
+    if (tag == 'select') {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          sectionHeading('Select settings'),
+          _AttrTextRow(
+            key: const ValueKey('stacki-settings-select-name'),
+            label: 'Name',
+            value: _tagAttrValue(attrs, 'name'),
+            isExpression: false,
+            hint: 'plan',
+            onChanged: editable ? (v) => _setAttr('name', v) : null,
+            onToggleExpression: null,
+          ),
+          _AttrTextRow(
+            key: const ValueKey('stacki-settings-select-options'),
+            label: 'Options',
+            value: _tagAttrValue(attrs, 'data-options'),
+            isExpression: false,
+            hint: 'Starter, Pro, Enterprise',
+            onChanged: editable ? (v) => _setAttr('data-options', v) : null,
+            onToggleExpression: null,
+          ),
+          boolRow(
+            rowKey: const ValueKey('stacki-settings-select-required'),
+            label: 'Required field',
+            value: _tagHasBoolAttr(attrs, 'required'),
+            onChanged: (v) => _setBoolAttr('required', v),
+          ),
+        ],
+      );
+    }
+
+    if (isImage) {
+      final loadingRaw = _tagAttrValue(attrs, 'loading').toLowerCase();
+      final loadingVal = loadingRaw == 'lazy' || loadingRaw == 'eager'
+          ? loadingRaw
+          : '';
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          sectionHeading('Image settings'),
+          _AttrTextRow(
+            key: const ValueKey('stacki-settings-img-alt'),
+            label: 'Alt text',
+            value: _tagAttrValue(attrs, 'alt'),
+            isExpression: false,
+            hint: 'Describe image for accessibility',
+            onChanged: editable ? (v) => _setAttr('alt', v) : null,
+            onToggleExpression: null,
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: AppSpacing.xs),
+            child: StackiFieldRow(
+              label: 'Loading',
+              child: UiSelect<String>(
+                key: const ValueKey('stacki-settings-img-loading'),
+                value: loadingVal,
+                enabled: editable,
+                items: const {'Auto': '', 'Lazy': 'lazy', 'Eager': 'eager'},
+                onChanged: (v) {
+                  if (v != null) _setAttr('loading', v);
+                },
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+
+    if (widgetKind == 'tabs') {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          sectionHeading('Tabs settings'),
+          _AttrTextRow(
+            key: const ValueKey('stacki-settings-tabs-labels'),
+            label: 'Tab labels',
+            value: _tagAttrValue(attrs, 'data-tab-labels'),
+            isExpression: false,
+            hint: 'Tab 1, Tab 2, Tab 3',
+            onChanged: editable ? (v) => _setAttr('data-tab-labels', v) : null,
+            onToggleExpression: null,
+          ),
+          _AttrTextRow(
+            key: const ValueKey('stacki-settings-tabs-default'),
+            label: 'Active index',
+            value: _tagAttrValue(attrs, 'data-default-tab'),
+            isExpression: false,
+            hint: '0',
+            onChanged: editable
+                ? (v) {
+                    final n = int.tryParse(v.trim());
+                    _setAttr(
+                      'data-default-tab',
+                      n == null ? '' : '${n.clamp(0, 20)}',
+                    );
+                  }
+                : null,
+            onToggleExpression: null,
+          ),
+        ],
+      );
+    }
+
+    if (widgetKind == 'dropdown') {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          sectionHeading('Dropdown settings'),
+          _AttrTextRow(
+            key: const ValueKey('stacki-settings-dropdown-label'),
+            label: 'Trigger label',
+            value: _tagAttrValue(attrs, 'data-toggle-label'),
+            isExpression: false,
+            hint: 'Dropdown',
+            onChanged: editable
+                ? (v) => _setAttr('data-toggle-label', v)
+                : null,
+            onToggleExpression: null,
+          ),
+          _AttrTextRow(
+            key: const ValueKey('stacki-settings-dropdown-items'),
+            label: 'Menu items',
+            value: _tagAttrValue(attrs, 'data-menu-items'),
+            isExpression: false,
+            hint: 'Action 1, Action 2, Action 3',
+            onChanged: editable ? (v) => _setAttr('data-menu-items', v) : null,
+            onToggleExpression: null,
+          ),
+        ],
+      );
+    }
+
+    if (widgetKind == 'modal' || tag == 'dialog') {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          sectionHeading('Modal settings'),
+          _AttrTextRow(
+            key: const ValueKey('stacki-settings-modal-title'),
+            label: 'Modal title',
+            value: _tagAttrValue(attrs, 'data-modal-title'),
+            isExpression: false,
+            hint: 'Modal title',
+            onChanged: editable ? (v) => _setAttr('data-modal-title', v) : null,
+            onToggleExpression: null,
+          ),
+          boolRow(
+            rowKey: const ValueKey('stacki-settings-modal-open'),
+            label: 'Open by default',
+            value: _tagHasBoolAttr(attrs, 'open'),
+            onChanged: (v) => _setBoolAttr('open', v),
+          ),
+        ],
+      );
+    }
+
+    return const SizedBox.shrink();
+  }
 }
 
 class _SettingsVisibilityToggle extends StatelessWidget {
@@ -1372,10 +1909,14 @@ class _VisibilitySegment extends StatelessWidget {
 class _ConfiguredInteractionRow extends StatelessWidget {
   final PrototypeInteraction interaction;
   final VoidCallback? onTap;
+  final VoidCallback? onToggleEnabled;
+  final VoidCallback? onRemove;
 
   const _ConfiguredInteractionRow({
     required this.interaction,
     required this.onTap,
+    this.onToggleEnabled,
+    this.onRemove,
   });
 
   @override
@@ -1435,6 +1976,31 @@ class _ConfiguredInteractionRow extends StatelessWidget {
                   ? UiBadgeVariant.success
                   : UiBadgeVariant.warning,
             ),
+            if (onToggleEnabled != null) ...[
+              const SizedBox(width: AppSpacing.xxs),
+              IconButton(
+                key: ValueKey('stacki-interaction-toggle-${interaction.id}'),
+                tooltip: interaction.enabled ? 'Disable' : 'Enable',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                iconSize: AppIconSize.compact,
+                icon: Icon(
+                  interaction.enabled ? LucideIcons.eye : LucideIcons.eyeOff,
+                  color: tokens.textMuted,
+                ),
+                onPressed: onToggleEnabled,
+              ),
+            ],
+            if (onRemove != null)
+              IconButton(
+                key: ValueKey('stacki-interaction-remove-${interaction.id}'),
+                tooltip: 'Remove interaction',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                iconSize: AppIconSize.compact,
+                icon: Icon(LucideIcons.trash2, color: tokens.textMuted),
+                onPressed: onRemove,
+              ),
           ],
         ),
       ),
@@ -2793,11 +3359,13 @@ class _FlexGridChildSection extends StatelessWidget {
   final StackiStyle style;
   final void Function(StackiStyle Function(StackiStyle)) upd;
   final StackiStyleUpdate? update;
+  final bool initiallyExpanded;
 
   const _FlexGridChildSection({
     required this.style,
     required this.upd,
     required this.update,
+    this.initiallyExpanded = false,
   });
 
   @override
@@ -2805,7 +3373,7 @@ class _FlexGridChildSection extends StatelessWidget {
     final editable = update != null;
     return StackiDisclosure(
       title: 'Flex/Grid Child',
-      initiallyExpanded: true,
+      initiallyExpanded: initiallyExpanded,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -3772,29 +4340,39 @@ class _SizeSection extends StatelessWidget {
     return StackiSectionShell(
       heading: 'Size',
       children: [
-        StackiCssTextRow(
-          label: 'Width',
-          value: style.widthCss,
-          hint: 'auto',
-          fieldKey: 'stacki-width',
-          provenance: provenanceOf?.call('widthCss'),
-          onReset: resetFor?.call('widthCss'),
-          trailing: connectFor?.call('widthCss'),
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(widthCss: v))
-              : null,
-        ),
-        StackiCssTextRow(
-          label: 'Height',
-          value: style.heightCss,
-          hint: 'auto',
-          fieldKey: 'stacki-height',
-          provenance: provenanceOf?.call('heightCss'),
-          onReset: resetFor?.call('heightCss'),
-          trailing: connectFor?.call('heightCss'),
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(heightCss: v))
-              : null,
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: _CompactSizeCell(
+                label: 'Width',
+                value: style.widthCss,
+                hint: 'auto',
+                fieldKey: 'stacki-width',
+                provenance: provenanceOf?.call('widthCss'),
+                onReset: resetFor?.call('widthCss'),
+                trailing: connectFor?.call('widthCss'),
+                onChanged: editable
+                    ? (v) => upd((s) => s.copyWith(widthCss: v))
+                    : null,
+              ),
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
+              child: _CompactSizeCell(
+                label: 'Height',
+                value: style.heightCss,
+                hint: 'auto',
+                fieldKey: 'stacki-height',
+                provenance: provenanceOf?.call('heightCss'),
+                onReset: resetFor?.call('heightCss'),
+                trailing: connectFor?.call('heightCss'),
+                onChanged: editable
+                    ? (v) => upd((s) => s.copyWith(heightCss: v))
+                    : null,
+              ),
+            ),
+          ],
         ),
         // Overflow eye pictograms (batch 9; per-axis rows batch 9
         // completion): the unified row drives `overflow`; the X/Y
@@ -3926,56 +4504,74 @@ class _SizeSection extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              StackiCssTextRow(
-                label: 'Min W',
-                value: style.minWidthCss,
-                hint: '0px',
-                fieldKey: 'stacki-min-width',
-                provenance: provenanceOf?.call('minWidthCss'),
-                onReset: resetFor?.call('minWidthCss'),
-                trailing: connectFor?.call('minWidthCss'),
-                onChanged: editable
-                    ? (v) => upd((s) => s.copyWith(minWidthCss: v))
-                    : null,
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: _CompactSizeCell(
+                      label: 'Min W',
+                      value: style.minWidthCss,
+                      hint: '0px',
+                      fieldKey: 'stacki-min-width',
+                      provenance: provenanceOf?.call('minWidthCss'),
+                      onReset: resetFor?.call('minWidthCss'),
+                      trailing: connectFor?.call('minWidthCss'),
+                      onChanged: editable
+                          ? (v) => upd((s) => s.copyWith(minWidthCss: v))
+                          : null,
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: _CompactSizeCell(
+                      label: 'Min H',
+                      value: style.minHeightCss,
+                      hint: '0px',
+                      fieldKey: 'stacki-min-height',
+                      provenance: provenanceOf?.call('minHeightCss'),
+                      onReset: resetFor?.call('minHeightCss'),
+                      trailing: connectFor?.call('minHeightCss'),
+                      onChanged: editable
+                          ? (v) => upd((s) => s.copyWith(minHeightCss: v))
+                          : null,
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: AppSpacing.xs),
-              StackiCssTextRow(
-                label: 'Min H',
-                value: style.minHeightCss,
-                hint: '0px',
-                fieldKey: 'stacki-min-height',
-                provenance: provenanceOf?.call('minHeightCss'),
-                onReset: resetFor?.call('minHeightCss'),
-                trailing: connectFor?.call('minHeightCss'),
-                onChanged: editable
-                    ? (v) => upd((s) => s.copyWith(minHeightCss: v))
-                    : null,
-              ),
-              const SizedBox(height: AppSpacing.xs),
-              StackiCssTextRow(
-                label: 'Max W',
-                value: style.maxWidthCss,
-                hint: 'None',
-                fieldKey: 'stacki-max-width',
-                provenance: provenanceOf?.call('maxWidthCss'),
-                onReset: resetFor?.call('maxWidthCss'),
-                trailing: connectFor?.call('maxWidthCss'),
-                onChanged: editable
-                    ? (v) => upd((s) => s.copyWith(maxWidthCss: v))
-                    : null,
-              ),
-              const SizedBox(height: AppSpacing.xs),
-              StackiCssTextRow(
-                label: 'Max H',
-                value: style.maxHeightCss,
-                hint: 'None',
-                fieldKey: 'stacki-max-height',
-                provenance: provenanceOf?.call('maxHeightCss'),
-                onReset: resetFor?.call('maxHeightCss'),
-                trailing: connectFor?.call('maxHeightCss'),
-                onChanged: editable
-                    ? (v) => upd((s) => s.copyWith(maxHeightCss: v))
-                    : null,
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: _CompactSizeCell(
+                      label: 'Max W',
+                      value: style.maxWidthCss,
+                      hint: 'None',
+                      fieldKey: 'stacki-max-width',
+                      provenance: provenanceOf?.call('maxWidthCss'),
+                      onReset: resetFor?.call('maxWidthCss'),
+                      trailing: connectFor?.call('maxWidthCss'),
+                      onChanged: editable
+                          ? (v) => upd((s) => s.copyWith(maxWidthCss: v))
+                          : null,
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: _CompactSizeCell(
+                      label: 'Max H',
+                      value: style.maxHeightCss,
+                      hint: 'None',
+                      fieldKey: 'stacki-max-height',
+                      provenance: provenanceOf?.call('maxHeightCss'),
+                      onReset: resetFor?.call('maxHeightCss'),
+                      trailing: connectFor?.call('maxHeightCss'),
+                      onChanged: editable
+                          ? (v) => upd((s) => s.copyWith(maxHeightCss: v))
+                          : null,
+                    ),
+                  ),
+                ],
               ),
               const SizedBox(height: AppSpacing.xs),
               StackiPictogramRow<StackiOverflow>(
@@ -4080,6 +4676,168 @@ class _SizeSection extends StatelessWidget {
               ),
             ],
           ),
+        ),
+      ],
+    );
+  }
+}
+
+class _CompactSizeCell extends StatefulWidget {
+  final String label;
+  final String? value;
+  final String hint;
+  final String fieldKey;
+  final StackiFieldProvenance? provenance;
+  final VoidCallback? onReset;
+  final Widget? trailing;
+  final ValueChanged<String?>? onChanged;
+
+  const _CompactSizeCell({
+    required this.label,
+    required this.value,
+    required this.hint,
+    required this.fieldKey,
+    this.provenance,
+    this.onReset,
+    this.trailing,
+    required this.onChanged,
+  });
+
+  @override
+  State<_CompactSizeCell> createState() => _CompactSizeCellState();
+}
+
+class _CompactSizeCellState extends State<_CompactSizeCell> {
+  late final TextEditingController _controller;
+  final FocusNode _focusNode = FocusNode();
+  bool _editing = false;
+  String? _lastCommitted;
+
+  @override
+  void initState() {
+    super.initState();
+    _lastCommitted = widget.value;
+    _controller = TextEditingController(text: widget.value ?? '');
+    _focusNode.addListener(_handleFocus);
+  }
+
+  @override
+  void didUpdateWidget(covariant _CompactSizeCell oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_editing && oldWidget.value != widget.value) {
+      _lastCommitted = widget.value;
+      _controller.text = widget.value ?? '';
+    }
+  }
+
+  @override
+  void dispose() {
+    _focusNode.removeListener(_handleFocus);
+    _focusNode.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  void _handleFocus() {
+    final has = _focusNode.hasFocus;
+    if (_editing == has) return;
+    setState(() => _editing = has);
+    if (!has) _commit(_controller.text);
+  }
+
+  void _commit(String raw) {
+    final trimmed = raw.trim();
+    final next = trimmed.isEmpty ? null : trimmed;
+    if (next == _lastCommitted) return;
+    _lastCommitted = next;
+    widget.onChanged?.call(next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final prov = widget.provenance;
+    final dotColor = switch (prov?.source) {
+      StackiProvenance.own => tokens.accent,
+      StackiProvenance.inherited => tokens.warning,
+      StackiProvenance.bound => tokens.success,
+      StackiProvenance.unset || null => null,
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Row(
+          children: [
+            if (dotColor != null) ...[
+              if (prov!.contributors.isNotEmpty)
+                InkWell(
+                  key: ValueKey('stacki-provenance-${prov.fieldKey}'),
+                  onTap: () => showStackiProvenancePopover(context, prov),
+                  borderRadius: BorderRadius.circular(AppRadius.control),
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: Container(
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: dotColor,
+                      ),
+                    ),
+                  ),
+                )
+              else
+                Container(
+                  width: 6,
+                  height: 6,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: dotColor,
+                  ),
+                ),
+              const SizedBox(width: AppSpacing.xxs),
+            ],
+            Expanded(
+              child: Text(
+                widget.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: tokens.textMuted,
+                  fontSize: AppTypography.metadataSize,
+                  letterSpacing: AppTypography.labelTracking,
+                ),
+              ),
+            ),
+            if (widget.onReset != null && prov != null && prov.isSet)
+              InkWell(
+                key: ValueKey('stacki-reset-${prov.fieldKey}'),
+                onTap: widget.onReset,
+                borderRadius: BorderRadius.circular(AppRadius.control),
+                child: Padding(
+                  padding: const EdgeInsets.all(2),
+                  child: Icon(
+                    LucideIcons.x,
+                    size: AppIconSize.small,
+                    color: tokens.textMuted,
+                  ),
+                ),
+              ),
+            if (widget.trailing != null) widget.trailing!,
+          ],
+        ),
+        const SizedBox(height: 2),
+        UiTextField(
+          key: ValueKey(widget.fieldKey),
+          controller: _controller,
+          focusNode: _focusNode,
+          label: null,
+          showVisibleLabel: false,
+          hint: widget.hint,
+          enabled: widget.onChanged != null,
+          textAlign: TextAlign.end,
+          onSubmitted: widget.onChanged != null ? _commit : null,
         ),
       ],
     );
@@ -5933,30 +6691,32 @@ class _EffectsSection extends StatelessWidget {
               ? (v) => upd((s) => s.copyWith(outlineStyle: v))
               : null,
         ),
-        StackiNumberRow(
-          label: 'Outline width',
-          value: style.outlineWidth,
-          fieldKey: 'stacki-outline-width',
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(outlineWidth: v))
-              : null,
-        ),
-        StackiNumberRow(
-          label: 'Outline offset',
-          value: style.outlineOffset,
-          fieldKey: 'stacki-outline-offset',
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(outlineOffset: v))
-              : null,
-        ),
-        StackiColorRow(
-          label: 'Outline color',
-          color: style.outlineColor,
-          emptyText: 'currentColor',
-          onChanged: editable
-              ? (v) => upd((s) => s.copyWith(outlineColor: v))
-              : null,
-        ),
+        if (style.outlineStyle != StackiOutlineStyleMode.none) ...[
+          StackiNumberRow(
+            label: 'Outline width',
+            value: style.outlineWidth,
+            fieldKey: 'stacki-outline-width',
+            onChanged: editable
+                ? (v) => upd((s) => s.copyWith(outlineWidth: v))
+                : null,
+          ),
+          StackiNumberRow(
+            label: 'Outline offset',
+            value: style.outlineOffset,
+            fieldKey: 'stacki-outline-offset',
+            onChanged: editable
+                ? (v) => upd((s) => s.copyWith(outlineOffset: v))
+                : null,
+          ),
+          StackiColorRow(
+            label: 'Outline color',
+            color: style.outlineColor,
+            emptyText: 'currentColor',
+            onChanged: editable
+                ? (v) => upd((s) => s.copyWith(outlineColor: v))
+                : null,
+          ),
+        ],
         _ShadowEditor(
           label: 'Box shadow',
           css: style.boxShadowCss,

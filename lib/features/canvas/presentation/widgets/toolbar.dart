@@ -9,6 +9,7 @@ import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/domain/models/drawing_payload.dart';
+import 'package:varian/domain/models/prototype_interaction.dart';
 import 'package:varian/features/canvas/domain/canvas_navigation.dart';
 import 'package:varian/features/canvas/domain/tool_registry.dart';
 import 'package:varian/features/canvas/presentation/widgets/atelier_dock_panels.dart';
@@ -484,6 +485,7 @@ class CanvasToolbar extends ConsumerStatefulWidget {
   final ValueChanged<String>? onAtelierInsertComponent;
   final ValueChanged<String>? onAtelierSelectSelector;
   final ValueChanged<String>? onAtelierRenameSelector;
+  final ValueChanged<String>? onAtelierApplySelector;
 
   /// Atelier secondary-panel callbacks (merge plan, batch 5). All
   /// surface-mediated; the toolbar only forwards intents.
@@ -492,6 +494,14 @@ class CanvasToolbar extends ConsumerStatefulWidget {
   final bool atelierAiEnabled;
   final VoidCallback? onAtelierOpenAiPanel;
   final ValueChanged<String>? onAtelierEditInteractions;
+  final void Function(String nodeId, PrototypeTrigger trigger)?
+  onAtelierEditInteractionTrigger;
+  final void Function(String nodeId, PrototypeInteraction preset)?
+  onAtelierQuickAddInteraction;
+  final void Function(String nodeId, String interactionId, bool enabled)?
+  onAtelierToggleInteractionEnabled;
+  final void Function(String nodeId, String interactionId)?
+  onAtelierRemoveInteraction;
   final VoidCallback? onAtelierOpenShortcutHelp;
   final ValueChanged<String>? onAtelierFocusIssueNode;
   final VoidCallback? onAtelierOpenStyleSettings;
@@ -534,11 +544,16 @@ class CanvasToolbar extends ConsumerStatefulWidget {
     this.onAtelierInsertComponent,
     this.onAtelierSelectSelector,
     this.onAtelierRenameSelector,
+    this.onAtelierApplySelector,
     this.onAtelierInsertAsset,
     this.atelierProjectId = '',
     this.atelierAiEnabled = false,
     this.onAtelierOpenAiPanel,
     this.onAtelierEditInteractions,
+    this.onAtelierEditInteractionTrigger,
+    this.onAtelierQuickAddInteraction,
+    this.onAtelierToggleInteractionEnabled,
+    this.onAtelierRemoveInteraction,
     this.onAtelierOpenShortcutHelp,
     this.onAtelierFocusIssueNode,
     this.onAtelierOpenStyleSettings,
@@ -2137,372 +2152,292 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                                       maxWidth: launcherPanelWidth,
                                       maxHeight: launcherPanelHeight,
                                     ),
-                                    child: atelierPanel == AtelierPanel.pages
-                                        ? AtelierPagesPanel(
-                                            readOnly:
-                                                widget.atelierPanelReadOnly,
-                                            navigation:
-                                                widget.atelierNavigation ??
-                                                const CanvasNavigationState(),
-                                            onCreatePage: () {
-                                              _closeAtelierPanel();
-                                              widget.onAtelierCreatePage
-                                                  ?.call();
-                                            },
-                                            onOpenDocument: (tab) {
-                                              _closeAtelierPanel();
-                                              widget.onAtelierOpenDocument
-                                                  ?.call(tab);
-                                            },
-                                            onSelectPage: (pageId) {
-                                              _closeAtelierPanel();
-                                              widget.onAtelierSelectPage?.call(
-                                                pageId,
-                                              );
-                                            },
-                                            onRenamePage: (pageId) {
-                                              _closeAtelierPanel();
-                                              widget.onAtelierRenamePage?.call(
-                                                pageId,
-                                              );
-                                            },
-                                            onDuplicatePage: (pageId) {
-                                              _closeAtelierPanel();
-                                              widget.onAtelierDuplicatePage
-                                                  ?.call(pageId);
-                                            },
-                                            onOpenPageSettings: (pageId) {
-                                              _closeAtelierPanel();
-                                              widget.onAtelierOpenPageSettings
-                                                  ?.call(pageId);
-                                            },
-                                            onArchivePage: (pageId) {
-                                              _closeAtelierPanel();
-                                              widget.onAtelierArchivePage?.call(
-                                                pageId,
-                                              );
-                                            },
-                                            onFocusFrame: (nodeId) {
-                                              _closeAtelierPanel();
-                                              widget.onAtelierFocusFrame?.call(
-                                                nodeId,
-                                              );
-                                            },
-                                          )
-                                        : atelierPanel ==
-                                              AtelierPanel.components
-                                        ? AtelierComponentsPanel(
-                                            readOnly:
-                                                widget.atelierPanelReadOnly,
-                                            onCreateFromSelection: () {
-                                              _closeAtelierPanel();
-                                              widget.onAtelierCreateComponent
-                                                  ?.call();
-                                            },
-                                            onEditMaster: (masterId) {
-                                              _closeAtelierPanel();
-                                              widget.onAtelierEditComponent
-                                                  ?.call(masterId);
-                                            },
-                                            onOpenLibrary: () {
-                                              _closeAtelierPanel();
-                                              widget
-                                                  .onAtelierOpenComponentLibrary
-                                                  ?.call();
-                                            },
-                                            onInsertMaster: (masterId) {
-                                              _closeAtelierPanel();
-                                              widget.onAtelierInsertComponent
-                                                  ?.call(masterId);
-                                            },
-                                            onEditSelectedComponent:
-                                                widget.onAtelierEditSelectedComponent ==
-                                                    null
-                                                ? null
-                                                : (nodeId) {
-                                                    _closeAtelierPanel();
-                                                    widget
-                                                        .onAtelierEditSelectedComponent
-                                                        ?.call(nodeId);
-                                                  },
-                                            onResetSelectedComponentProps: widget
-                                                .onAtelierResetSelectedComponentProps,
-                                          )
-                                        : atelierPanel == AtelierPanel.selectors
-                                        ? AtelierSelectorsPanel(
-                                            readOnly:
-                                                widget.atelierPanelReadOnly,
-                                            onSelectSelector: (selector) {
-                                              _closeAtelierPanel();
-                                              widget.onAtelierSelectSelector
-                                                  ?.call(selector);
-                                            },
-                                            onRenameSelector:
-                                                widget.onAtelierRenameSelector ==
-                                                    null
-                                                ? null
-                                                : (selector) {
-                                                    _closeAtelierPanel();
-                                                    widget
-                                                        .onAtelierRenameSelector
-                                                        ?.call(selector);
-                                                  },
-                                            onNewSelector: () {
-                                              _closeAtelierPanel();
-                                              _revealAtelierStylePanel(context);
-                                            },
-                                          )
-                                        : atelierPanel == AtelierPanel.assets
-                                        ? AtelierAssetsPanel(
-                                            readOnly:
-                                                widget.atelierPanelReadOnly,
-                                            projectId: widget.atelierProjectId,
-                                            onInsertAsset: (itemId, fromDoc) {
-                                              _closeAtelierPanel();
-                                              widget.onAtelierInsertAsset?.call(
-                                                itemId,
-                                                fromDoc,
-                                              );
-                                            },
-                                            onUpload: () {
-                                              _closeAtelierPanel();
-                                              // Upload lives in the full
-                                              // library dialog (picker +
-                                              // progress); open it.
-                                              widget.onAtelierOpenFullLibrary
-                                                  ?.call();
-                                            },
-                                            onOpenFullLibrary: () {
-                                              _closeAtelierPanel();
-                                              widget.onAtelierOpenFullLibrary
-                                                  ?.call();
-                                            },
-                                          )
-                                        : atelierPanel ==
-                                              AtelierPanel.interactions
-                                        ? AtelierInteractionsPanel(
-                                            readOnly:
-                                                widget.atelierPanelReadOnly,
-                                            onEditInteractions: (nodeId) {
-                                              _closeAtelierPanel();
-                                              widget.onAtelierEditInteractions
-                                                  ?.call(nodeId);
-                                            },
-                                          )
-                                        : atelierPanel ==
-                                              AtelierPanel.codeAttributes
-                                        ? () {
-                                            final activePage =
-                                                _activeAtelierPage();
-                                            return AtelierCodeAttributesPanel(
-                                              readOnly:
-                                                  widget.atelierPanelReadOnly,
-                                              aiEnabled:
-                                                  widget.atelierAiEnabled,
-                                              activePageId: widget
-                                                  .atelierNavigation
-                                                  ?.activePageId,
-                                              pageTitle:
-                                                  _activeAtelierPageTitle(
-                                                    activePage,
-                                                  ),
-                                              excludePageFromSearch:
-                                                  activePage
-                                                      ?.excludeFromSearch ??
-                                                  false,
-                                              pageMetaDescription:
-                                                  activePage?.metaDescription ??
-                                                  '',
-                                              pageSchemaJsonLd:
-                                                  activePage?.schemaJsonLd ??
-                                                  '',
-                                              pageHeadCode:
-                                                  activePage?.headCode ?? '',
-                                              pageFooterCode:
-                                                  activePage?.footerCode ?? '',
-                                              onOpenAiPanel: () {
-                                                _closeAtelierPanel();
-                                                widget.onAtelierOpenAiPanel
-                                                    ?.call();
-                                              },
-                                              onInsertCodeBlock: () {
-                                                _closeAtelierPanel();
-                                                widget.onAtelierInsertRequested
-                                                    ?.call('addCodeBlock');
-                                              },
-                                              onOpenStyleSettings: () {
-                                                _closeAtelierPanel();
-                                                widget
-                                                    .onAtelierOpenStyleSettings
-                                                    ?.call();
-                                              },
-                                              onImportHtmlCss:
-                                                  widget.onAtelierImportHtmlCss ==
-                                                      null
-                                                  ? null
-                                                  : () {
-                                                      _closeAtelierPanel();
-                                                      widget
-                                                          .onAtelierImportHtmlCss
-                                                          ?.call();
-                                                    },
+                                    child: switch (atelierPanel) {
+                                      AtelierPanel.pages => AtelierPagesPanel(
+                                        readOnly: widget.atelierPanelReadOnly,
+                                        navigation:
+                                            widget.atelierNavigation ??
+                                            const CanvasNavigationState(),
+                                        onCreatePage: () {
+                                          _closeAtelierPanel();
+                                          widget.onAtelierCreatePage?.call();
+                                        },
+                                        onOpenDocument: (tab) {
+                                          _closeAtelierPanel();
+                                          widget.onAtelierOpenDocument?.call(
+                                            tab,
+                                          );
+                                        },
+                                        onSelectPage: (pageId) {
+                                          _closeAtelierPanel();
+                                          widget.onAtelierSelectPage?.call(
+                                            pageId,
+                                          );
+                                        },
+                                        onRenamePage: (pageId) {
+                                          _closeAtelierPanel();
+                                          widget.onAtelierRenamePage?.call(
+                                            pageId,
+                                          );
+                                        },
+                                        onDuplicatePage: (pageId) {
+                                          _closeAtelierPanel();
+                                          widget.onAtelierDuplicatePage?.call(
+                                            pageId,
+                                          );
+                                        },
+                                        onOpenPageSettings: (pageId) {
+                                          _closeAtelierPanel();
+                                          widget.onAtelierOpenPageSettings
+                                              ?.call(pageId);
+                                        },
+                                        onArchivePage: (pageId) {
+                                          _closeAtelierPanel();
+                                          widget.onAtelierArchivePage?.call(
+                                            pageId,
+                                          );
+                                        },
+                                        onFocusFrame: (nodeId) {
+                                          _closeAtelierPanel();
+                                          widget.onAtelierFocusFrame?.call(
+                                            nodeId,
+                                          );
+                                        },
+                                      ),
+                                      AtelierPanel.components =>
+                                        AtelierComponentsPanel(
+                                          readOnly: widget.atelierPanelReadOnly,
+                                          onCreateFromSelection: () {
+                                            _closeAtelierPanel();
+                                            widget.onAtelierCreateComponent
+                                                ?.call();
+                                          },
+                                          onEditMaster: (masterId) {
+                                            _closeAtelierPanel();
+                                            widget.onAtelierEditComponent?.call(
+                                              masterId,
                                             );
-                                          }()
-                                        : atelierPanel ==
-                                              AtelierPanel.projectSettings
-                                        ? AtelierProjectSettingsPanel(
-                                            readOnly:
-                                                widget.atelierPanelReadOnly,
-                                          )
-                                        : atelierPanel == AtelierPanel.audit
-                                        ? AtelierAuditPanel(
-                                            activePage: _activeAtelierPage(),
-                                            onFocusNode: (nodeId) {
-                                              _closeAtelierPanel();
-                                              widget.onAtelierFocusIssueNode
-                                                  ?.call(nodeId);
-                                            },
-                                          )
-                                        : atelierPanel == AtelierPanel.help
-                                        ? AtelierHelpPanel(
-                                            onOpenShortcutHelp: () {
-                                              _closeAtelierPanel();
-                                              widget.onAtelierOpenShortcutHelp
-                                                  ?.call();
-                                            },
-                                          )
-                                        : atelierPanel == AtelierPanel.insert
-                                        ? StackiInsertPalette(
-                                            key: const ValueKey(
-                                              'atelier-insert-palette',
-                                            ),
-                                            // Security review (batch 8
-                                            // follow-up): fail closed —
-                                            // tiles/drag sources disable
-                                            // under inspect||collab like
-                                            // every sibling panel; the
-                                            // surface re-vetoes at
-                                            // consume time regardless.
-                                            mutationsDisabled:
-                                                widget.atelierPanelReadOnly,
-                                            autofocusSearch: false,
-                                            onAiSection:
-                                                widget.atelierAiEnabled &&
-                                                    widget.onAtelierOpenAiPanel !=
-                                                        null
-                                                ? () {
-                                                    _closeAtelierPanel();
-                                                    widget
-                                                        .onAtelierInsertRequested
-                                                        ?.call('addSection');
-                                                    widget.onAtelierOpenAiPanel
-                                                        ?.call();
-                                                  }
-                                                : null,
-                                            onInsert: (action) {
-                                              _closeAtelierPanel();
-                                              widget.onAtelierInsertRequested
-                                                  ?.call(action.name);
-                                            },
-                                            onFooterAction: (id) {
-                                              for (final panel
-                                                  in AtelierPanel.values) {
-                                                if (panel.name == id) {
-                                                  ref
-                                                          .read(
-                                                            atelierPanelProvider
-                                                                .notifier,
-                                                          )
-                                                          .state =
-                                                      panel;
-                                                  break;
-                                                }
-                                              }
-                                            },
-                                          )
-                                        : SingleChildScrollView(
-                                            child: SizedBox(
-                                              width: launcherPanelWidth,
-                                              child: Column(
-                                                mainAxisSize: MainAxisSize.min,
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.stretch,
-                                                children: [
-                                                  Row(
-                                                    children: [
-                                                      Icon(
-                                                        LucideIcons.sparkles,
-                                                        size:
-                                                            AppIconSize.regular,
-                                                        color: tokens.accent,
-                                                      ),
-                                                      const SizedBox(
-                                                        width: AppSpacing.xs,
-                                                      ),
-                                                      Expanded(
-                                                        child: Text(
-                                                          atelierPanel.label,
-                                                          maxLines: 1,
-                                                          overflow: TextOverflow
-                                                              .ellipsis,
-                                                          style: Theme.of(context)
-                                                              .textTheme
-                                                              .labelLarge
-                                                              ?.copyWith(
-                                                                color:
-                                                                    tokens.text,
-                                                                fontWeight:
-                                                                    FontWeight
-                                                                        .w600,
-                                                              ),
-                                                        ),
-                                                      ),
-                                                      UiFollowerSafeTooltip(
-                                                        message:
-                                                            'Close ${atelierPanel.label}',
-                                                        child: UiButton(
-                                                          onPressed:
-                                                              _closeAtelierPanel,
-                                                          variant:
-                                                              UiButtonVariant
-                                                                  .ghost,
-                                                          size: UiButtonSize.sm,
-                                                          semanticsLabel:
-                                                              'Close ${atelierPanel.label}',
-                                                          iconOnly: true,
-                                                          child: const Padding(
-                                                            padding:
-                                                                EdgeInsets.symmetric(
-                                                                  vertical:
-                                                                      AppSpacing
-                                                                          .xs,
-                                                                ),
-                                                            child: Icon(
-                                                              LucideIcons.x,
-                                                              size: 16,
-                                                            ),
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    ],
-                                                  ),
-                                                  const SizedBox(
-                                                    height: AppSpacing.xs,
-                                                  ),
-                                                  Text(
-                                                    'This panel arrives in the next milestones of the Atelier merge.',
-                                                    style: Theme.of(context)
-                                                        .textTheme
-                                                        .labelSmall
-                                                        ?.copyWith(
-                                                          color:
-                                                              tokens.textMuted,
-                                                        ),
-                                                  ),
-                                                ],
-                                              ),
-                                            ),
+                                          },
+                                          onOpenLibrary: () {
+                                            _closeAtelierPanel();
+                                            widget.onAtelierOpenComponentLibrary
+                                                ?.call();
+                                          },
+                                          onInsertMaster: (masterId) {
+                                            _closeAtelierPanel();
+                                            widget.onAtelierInsertComponent
+                                                ?.call(masterId);
+                                          },
+                                          onEditSelectedComponent:
+                                              widget.onAtelierEditSelectedComponent ==
+                                                  null
+                                              ? null
+                                              : (nodeId) {
+                                                  _closeAtelierPanel();
+                                                  widget
+                                                      .onAtelierEditSelectedComponent
+                                                      ?.call(nodeId);
+                                                },
+                                          onResetSelectedComponentProps: widget
+                                              .onAtelierResetSelectedComponentProps,
+                                        ),
+                                      AtelierPanel.selectors =>
+                                        AtelierSelectorsPanel(
+                                          readOnly: widget.atelierPanelReadOnly,
+                                          onSelectSelector: (selector) {
+                                            _closeAtelierPanel();
+                                            widget.onAtelierSelectSelector
+                                                ?.call(selector);
+                                          },
+                                          onApplySelector:
+                                              widget.onAtelierApplySelector ==
+                                                  null
+                                              ? null
+                                              : (selector) {
+                                                  _closeAtelierPanel();
+                                                  widget.onAtelierApplySelector
+                                                      ?.call(selector);
+                                                },
+                                          onRenameSelector:
+                                              widget.onAtelierRenameSelector ==
+                                                  null
+                                              ? null
+                                              : (selector) {
+                                                  _closeAtelierPanel();
+                                                  widget.onAtelierRenameSelector
+                                                      ?.call(selector);
+                                                },
+                                          onNewSelector: () {
+                                            _closeAtelierPanel();
+                                            _revealAtelierStylePanel(context);
+                                          },
+                                        ),
+                                      AtelierPanel.assets => AtelierAssetsPanel(
+                                        readOnly: widget.atelierPanelReadOnly,
+                                        projectId: widget.atelierProjectId,
+                                        onInsertAsset: (itemId, fromDoc) {
+                                          _closeAtelierPanel();
+                                          widget.onAtelierInsertAsset?.call(
+                                            itemId,
+                                            fromDoc,
+                                          );
+                                        },
+                                        onUpload: () {
+                                          _closeAtelierPanel();
+                                          // Upload lives in the full
+                                          // library dialog (picker +
+                                          // progress); open it.
+                                          widget.onAtelierOpenFullLibrary
+                                              ?.call();
+                                        },
+                                        onOpenFullLibrary: () {
+                                          _closeAtelierPanel();
+                                          widget.onAtelierOpenFullLibrary
+                                              ?.call();
+                                        },
+                                      ),
+                                      AtelierPanel.interactions =>
+                                        AtelierInteractionsPanel(
+                                          readOnly: widget.atelierPanelReadOnly,
+                                          onEditInteractions: (nodeId) {
+                                            _closeAtelierPanel();
+                                            widget.onAtelierEditInteractions
+                                                ?.call(nodeId);
+                                          },
+                                          onEditInteractionTrigger:
+                                              widget.onAtelierEditInteractionTrigger ==
+                                                  null
+                                              ? null
+                                              : (nodeId, trigger) {
+                                                  _closeAtelierPanel();
+                                                  widget
+                                                      .onAtelierEditInteractionTrigger
+                                                      ?.call(nodeId, trigger);
+                                                },
+                                          onQuickAddInteraction: widget
+                                              .onAtelierQuickAddInteraction,
+                                          onToggleInteractionEnabled: widget
+                                              .onAtelierToggleInteractionEnabled,
+                                          onRemoveInteraction:
+                                              widget.onAtelierRemoveInteraction,
+                                        ),
+                                      AtelierPanel.codeAttributes => () {
+                                        final activePage = _activeAtelierPage();
+                                        return AtelierCodeAttributesPanel(
+                                          readOnly: widget.atelierPanelReadOnly,
+                                          aiEnabled: widget.atelierAiEnabled,
+                                          activePageId: widget
+                                              .atelierNavigation
+                                              ?.activePageId,
+                                          pageTitle: _activeAtelierPageTitle(
+                                            activePage,
                                           ),
+                                          excludePageFromSearch:
+                                              activePage?.excludeFromSearch ??
+                                              false,
+                                          pageMetaDescription:
+                                              activePage?.metaDescription ?? '',
+                                          pageSchemaJsonLd:
+                                              activePage?.schemaJsonLd ?? '',
+                                          pageHeadCode:
+                                              activePage?.headCode ?? '',
+                                          pageFooterCode:
+                                              activePage?.footerCode ?? '',
+                                          onOpenAiPanel: () {
+                                            _closeAtelierPanel();
+                                            widget.onAtelierOpenAiPanel?.call();
+                                          },
+                                          onInsertCodeBlock: () {
+                                            _closeAtelierPanel();
+                                            widget.onAtelierInsertRequested
+                                                ?.call('addCodeBlock');
+                                          },
+                                          onOpenStyleSettings: () {
+                                            _closeAtelierPanel();
+                                            widget.onAtelierOpenStyleSettings
+                                                ?.call();
+                                          },
+                                          onImportHtmlCss:
+                                              widget.onAtelierImportHtmlCss ==
+                                                  null
+                                              ? null
+                                              : () {
+                                                  _closeAtelierPanel();
+                                                  widget.onAtelierImportHtmlCss
+                                                      ?.call();
+                                                },
+                                        );
+                                      }(),
+                                      AtelierPanel.projectSettings =>
+                                        AtelierProjectSettingsPanel(
+                                          readOnly: widget.atelierPanelReadOnly,
+                                        ),
+                                      AtelierPanel.audit => AtelierAuditPanel(
+                                        activePage: _activeAtelierPage(),
+                                        onFocusNode: (nodeId) {
+                                          _closeAtelierPanel();
+                                          widget.onAtelierFocusIssueNode?.call(
+                                            nodeId,
+                                          );
+                                        },
+                                      ),
+                                      AtelierPanel.help => AtelierHelpPanel(
+                                        onOpenShortcutHelp: () {
+                                          _closeAtelierPanel();
+                                          widget.onAtelierOpenShortcutHelp
+                                              ?.call();
+                                        },
+                                      ),
+                                      AtelierPanel.insert =>
+                                        StackiInsertPalette(
+                                          key: const ValueKey(
+                                            'atelier-insert-palette',
+                                          ),
+                                          // Security review (batch 8
+                                          // follow-up): fail closed —
+                                          // tiles/drag sources disable
+                                          // under inspect||collab like
+                                          // every sibling panel; the
+                                          // surface re-vetoes at
+                                          // consume time regardless.
+                                          mutationsDisabled:
+                                              widget.atelierPanelReadOnly,
+                                          autofocusSearch: false,
+                                          onAiSection:
+                                              widget.atelierAiEnabled &&
+                                                  widget.onAtelierOpenAiPanel !=
+                                                      null
+                                              ? () {
+                                                  _closeAtelierPanel();
+                                                  widget
+                                                      .onAtelierInsertRequested
+                                                      ?.call('addSection');
+                                                  widget.onAtelierOpenAiPanel
+                                                      ?.call();
+                                                }
+                                              : null,
+                                          onInsert: (action) {
+                                            _closeAtelierPanel();
+                                            widget.onAtelierInsertRequested
+                                                ?.call(action.name);
+                                          },
+                                          onFooterAction: (id) {
+                                            for (final panel
+                                                in AtelierPanel.values) {
+                                              if (panel.name == id) {
+                                                ref
+                                                        .read(
+                                                          atelierPanelProvider
+                                                              .notifier,
+                                                        )
+                                                        .state =
+                                                    panel;
+                                                break;
+                                              }
+                                            }
+                                          },
+                                        ),
+                                    },
                                   ),
                                 ),
                               ),

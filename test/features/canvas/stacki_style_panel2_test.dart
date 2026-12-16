@@ -2306,4 +2306,174 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'Spacing link toggle mirrors margin across all sides and variable connect prioritizes matching token type',
+    (tester) async {
+      final node = _frameNode();
+      final container = _container(node);
+      container.read(designTokenSetProvider.notifier)
+        ..upsert(
+          DesignToken(
+            id: 'space-md',
+            name: 'Space MD',
+            type: DesignTokenType.size,
+            value: 24,
+            unit: 'px',
+            updatedAt: DateTime.utc(2026),
+          ),
+        )
+        ..upsert(
+          DesignToken(
+            id: 'brand-blue',
+            name: 'Brand Blue',
+            type: DesignTokenType.color,
+            value: '#0099FF',
+            updatedAt: DateTime.utc(2026),
+          ),
+        );
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: testApp(
+            Scaffold(
+              body: Consumer(
+                builder: (context, ref, _) {
+                  final current = ref.watch(documentNodesProvider).single;
+                  return StackiStylePanel2(selectedNode: current);
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Enable link margins toggle, edit Top Margin to 20 -> all 4 sides plan 20.
+      final linkToggle = find.byKey(
+        const ValueKey('stacki-spacing-margin-link'),
+      );
+      await tester.ensureVisible(linkToggle);
+      await tester.tap(linkToggle);
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.byKey(const ValueKey('stacki-margin-top')),
+        '20',
+      );
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      final applyBtn = find.byKey(const ValueKey('stacki2-review-apply'));
+      await tester.ensureVisible(applyBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(applyBtn);
+      await tester.pumpAndSettle();
+
+      final updated = container.read(documentNodesProvider).single;
+      final style = updated.payload.effectiveStackiStyle.effectiveAt(
+        width: container.read(stackiContextWidthProvider),
+      );
+      expect(style.marginTop, 20);
+      expect(style.marginRight, 20);
+      expect(style.marginBottom, 20);
+      expect(style.marginLeft, 20);
+
+      // Type-filtered Variable Connect menu prioritizes MATCHING tokens.
+      final widthConnect = find.byKey(
+        const ValueKey('stacki-connect-widthCss'),
+      );
+      await tester.ensureVisible(widthConnect);
+      await tester.pumpAndSettle();
+      await tester.tap(widthConnect);
+      await tester.pumpAndSettle();
+
+      expect(find.text('MATCHING'), findsOneWidget);
+      expect(find.text('Space MD'), findsOneWidget);
+      expect(find.text('24px'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'Settings tab renders element-specific controls for form, input, tabs, dropdown, and modal',
+    (tester) async {
+      Future<void> pumpTagNode(String tag, {String? widgetKind}) async {
+        final node = CanvasNode(
+          id: 'el-$tag-${widgetKind ?? "base"}',
+          type: NodeType.frame,
+          name: tag.toUpperCase(),
+          x: 0,
+          y: 0,
+          width: 320,
+          height: 120,
+          payload: FramePayload(name: tag).withStackiStyle(
+            StackiStyle(
+              settingsAttributes: StackiSettingsAttributes(
+                tag: tag,
+                attributes: widgetKind == null
+                    ? const []
+                    : [MapEntry('data-atelier-widget', widgetKind)],
+              ),
+            ),
+          ),
+        );
+        final container = _container(node);
+        addTearDown(container.dispose);
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: testApp(
+              Scaffold(body: StackiStylePanel2(selectedNode: node)),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Settings'));
+        await tester.pumpAndSettle();
+      }
+
+      await pumpTagNode('form');
+      expect(
+        find.byKey(const ValueKey('stacki-settings-form-action')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('stacki-settings-form-method')),
+        findsOneWidget,
+      );
+
+      await pumpTagNode('input');
+      expect(
+        find.byKey(const ValueKey('stacki-settings-input-type')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('stacki-settings-input-required')),
+        findsOneWidget,
+      );
+
+      await pumpTagNode('div', widgetKind: 'tabs');
+      expect(
+        find.byKey(const ValueKey('stacki-settings-tabs-labels')),
+        findsOneWidget,
+      );
+
+      await pumpTagNode('div', widgetKind: 'dropdown');
+      expect(
+        find.byKey(const ValueKey('stacki-settings-dropdown-label')),
+        findsOneWidget,
+      );
+
+      await pumpTagNode('dialog', widgetKind: 'modal');
+      expect(
+        find.byKey(const ValueKey('stacki-settings-modal-title')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('stacki-settings-modal-open')),
+        findsOneWidget,
+      );
+    },
+  );
 }

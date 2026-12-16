@@ -1065,6 +1065,7 @@ class StackiNavigatorPanel extends ConsumerStatefulWidget {
   final VoidCallback? onClose;
   final void Function(String nodeId, bool visible)? onToggleNodeVisible;
   final void Function(String nodeId, bool locked)? onToggleNodeLocked;
+  final void Function(String nodeId, String name)? onRenameNode;
 
   const StackiNavigatorPanel({
     super.key,
@@ -1074,6 +1075,7 @@ class StackiNavigatorPanel extends ConsumerStatefulWidget {
     this.onClose,
     this.onToggleNodeVisible,
     this.onToggleNodeLocked,
+    this.onRenameNode,
   });
 
   @override
@@ -1086,15 +1088,52 @@ typedef _NavigatorFlatRow = ({CanvasNode node, int depth, bool hasChildren});
 class _StackiNavigatorPanelState extends ConsumerState<StackiNavigatorPanel> {
   final TextEditingController _searchController = TextEditingController();
   final FocusNode _treeFocusNode = FocusNode();
+  final TextEditingController _renameController = TextEditingController();
+  final FocusNode _renameFocusNode = FocusNode();
   String _query = '';
   final Set<String> _collapsedIds = <String>{};
   String? _hoveredNodeId;
+  String? _editingNodeId;
+  String? _lastTapNodeId;
+  DateTime? _lastTapAt;
 
   @override
   void dispose() {
     _searchController.dispose();
     _treeFocusNode.dispose();
+    _renameController.dispose();
+    _renameFocusNode.dispose();
     super.dispose();
+  }
+
+  void _startInlineRename(CanvasNode node, String currentLabel) {
+    if (!widget.canEdit || node.locked) return;
+    setState(() {
+      _editingNodeId = node.id;
+      _renameController.text = currentLabel;
+      _renameController.selection = TextSelection(
+        baseOffset: 0,
+        extentOffset: currentLabel.length,
+      );
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _renameFocusNode.requestFocus();
+    });
+  }
+
+  void _commitInlineRename(CanvasNode node) {
+    final trimmed = _renameController.text.trim();
+    if (_editingNodeId != node.id) return;
+    setState(() => _editingNodeId = null);
+    if (!widget.canEdit || node.locked || trimmed.isEmpty) return;
+    if (trimmed == _label(node)) return;
+    if (widget.onRenameNode != null) {
+      widget.onRenameNode!(node.id, trimmed);
+    } else {
+      ref
+          .read(documentNodesProvider.notifier)
+          .updateNode(node.copyWith(name: trimmed));
+    }
   }
 
   static bool _matchesQuery(CanvasNode node, String query) {
@@ -1271,6 +1310,9 @@ class _StackiNavigatorPanelState extends ConsumerState<StackiNavigatorPanel> {
       final isHovered = _hoveredNodeId == node.id;
       final isCollapsed = query.isEmpty && _collapsedIds.contains(node.id);
       final label = _label(node);
+      final tag = node.payload.effectiveStackiStyle.settingsAttributes.tag
+          .trim();
+      final isEditing = _editingNodeId == node.id;
       final showLock = isHovered || isSelected || node.locked;
 
       return MouseRegion(
@@ -1287,9 +1329,23 @@ class _StackiNavigatorPanelState extends ConsumerState<StackiNavigatorPanel> {
         child: InkWell(
           key: ValueKey('stacki-navigator-row-${node.id}'),
           onTap: () {
+            final now = DateTime.now();
+            final isDoubleTap =
+                widget.canEdit &&
+                !node.locked &&
+                _lastTapNodeId == node.id &&
+                _lastTapAt != null &&
+                now.difference(_lastTapAt!) < const Duration(milliseconds: 400);
+            _lastTapNodeId = node.id;
+            _lastTapAt = now;
             _treeFocusNode.requestFocus();
             ref.read(selectionProvider.notifier).select(node.id);
             widget.onLocate?.call();
+            if (isDoubleTap) {
+              _lastTapNodeId = null;
+              _lastTapAt = null;
+              _startInlineRename(node, label);
+            }
           },
           child: Container(
             height: 32,
@@ -1335,18 +1391,60 @@ class _StackiNavigatorPanelState extends ConsumerState<StackiNavigatorPanel> {
                 ),
                 const SizedBox(width: AppSpacing.xs),
                 Expanded(
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: node.visible
-                          ? tokens.text
-                          : tokens.textMuted.withValues(alpha: 0.55),
-                      fontSize: AppTypography.labelSize,
+                  child: isEditing
+                      ? TextField(
+                          key: ValueKey('stacki-navigator-rename-${node.id}'),
+                          controller: _renameController,
+                          focusNode: _renameFocusNode,
+                          style: TextStyle(
+                            color: tokens.text,
+                            fontSize: AppTypography.labelSize,
+                          ),
+                          decoration: const InputDecoration(
+                            isDense: true,
+                            contentPadding: EdgeInsets.symmetric(
+                              horizontal: AppSpacing.xs,
+                              vertical: 4,
+                            ),
+                            border: OutlineInputBorder(),
+                          ),
+                          onSubmitted: (_) => _commitInlineRename(node),
+                          onTapOutside: (_) => _commitInlineRename(node),
+                        )
+                      : Text(
+                          label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: node.visible
+                                ? tokens.text
+                                : tokens.textMuted.withValues(alpha: 0.55),
+                            fontSize: AppTypography.labelSize,
+                          ),
+                        ),
+                ),
+                if (!isEditing && tag.isNotEmpty) ...[
+                  const SizedBox(width: AppSpacing.xxs),
+                  Container(
+                    key: ValueKey('stacki-navigator-tag-${node.id}'),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5,
+                      vertical: 1,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.panelBorder.withValues(alpha: 0.35),
+                      borderRadius: BorderRadius.circular(AppRadius.pill),
+                    ),
+                    child: Text(
+                      '<$tag>',
+                      style: AppTypography.mono(
+                        context,
+                        fontSize: 9.5,
+                        color: tokens.textMuted,
+                      ),
                     ),
                   ),
-                ),
+                ],
                 Semantics(
                   button: true,
                   enabled: widget.canEdit,

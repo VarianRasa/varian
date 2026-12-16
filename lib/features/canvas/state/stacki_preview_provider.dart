@@ -1,5 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../domain/models/prototype_interaction.dart'
+    show PrototypeTrigger;
 import '../../../domain/models/stacki_style.dart';
 
 /// Ephemeral Stacki style preview (live-rule analogue).
@@ -321,18 +323,24 @@ final atelierAssetInsertRequestProvider =
 /// gate.) Payload is `(nodeId, seq)` so repeats still trigger.
 final class AtelierInteractionEditRequest {
   final String nodeId;
+  final PrototypeTrigger? initialTrigger;
   final int seq;
 
-  const AtelierInteractionEditRequest(this.nodeId, this.seq);
+  const AtelierInteractionEditRequest(
+    this.nodeId,
+    this.seq, {
+    this.initialTrigger,
+  });
 
   @override
   bool operator ==(Object other) =>
       other is AtelierInteractionEditRequest &&
       other.nodeId == nodeId &&
+      other.initialTrigger == initialTrigger &&
       other.seq == seq;
 
   @override
-  int get hashCode => Object.hash(nodeId, seq);
+  int get hashCode => Object.hash(nodeId, initialTrigger, seq);
 }
 
 final atelierInteractionEditRequestProvider =

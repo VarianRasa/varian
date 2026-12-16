@@ -132,6 +132,10 @@ class AtelierHtmlImporter {
     'rows',
     'alt',
     'role',
+    'method',
+    'required',
+    'loading',
+    'open',
   };
 
   static final RegExp _classTokenPattern = RegExp(r'^[A-Za-z_][A-Za-z0-9_-]*$');
@@ -261,7 +265,6 @@ class AtelierHtmlImporter {
           lowerKey == 'formaction' ||
           lowerKey == 'xlink:href' ||
           lowerKey == 'src' ||
-          lowerKey == 'action' ||
           lowerKey.contains('xmlns')) {
         return;
       }
@@ -292,11 +295,27 @@ class AtelierHtmlImporter {
         rawInlineStyle = rawValue;
         return;
       }
+      if (lowerKey == 'action') {
+        if (tag == 'form' && safeAttributes.length < maxAttributesPerElement) {
+          final safeAction = StackiSettingsAttributes.safeLinkDestination(
+            rawValue,
+          );
+          if (safeAction != null) {
+            safeAttributes.add(MapEntry('action', safeAction));
+          }
+        }
+        return;
+      }
       if (safeAttributes.length < maxAttributesPerElement &&
           _isAllowedSafeAttribute(lowerKey)) {
         final safeVal = _sanitizeAttributeValue(rawValue);
         if (safeVal != null) {
-          safeAttributes.add(MapEntry(lowerKey, safeVal));
+          if ((lowerKey == 'required' || lowerKey == 'open') &&
+              safeVal.isEmpty) {
+            safeAttributes.add(MapEntry(lowerKey, 'true'));
+          } else {
+            safeAttributes.add(MapEntry(lowerKey, safeVal));
+          }
         }
       }
     });

@@ -394,5 +394,76 @@ void main() {
       expect(button.onPressed, isNull);
       expect(importTapped, 0);
     });
+
+    test(
+      'preserves safe form method/action, boolean required/open, img loading, and rejects javascript: action',
+      () {
+        final safeResult = AtelierHtmlImporter.parse(
+          html: '''
+<form action="https://example.com/contact" method="post">
+  <input type="email" name="email" required>
+  <img src="https://example.com/photo.jpg" alt="Photo" loading="lazy">
+</form>
+<dialog open>Hello</dialog>
+<form action="javascript:alert(1)" method="delete">
+  <input type="text">
+</form>
+''',
+          origin: Offset.zero,
+          pageId: 'page-1',
+        );
+
+        final safeFormAttrs = Map.fromEntries(
+          safeResult
+              .nodes[0]
+              .payload
+              .effectiveStackiStyle
+              .settingsAttributes
+              .attributes,
+        );
+        expect(safeFormAttrs['action'], 'https://example.com/contact');
+        expect(safeFormAttrs['method'], 'post');
+
+        final inputAttrs = Map.fromEntries(
+          safeResult
+              .nodes[1]
+              .payload
+              .effectiveStackiStyle
+              .settingsAttributes
+              .attributes,
+        );
+        expect(inputAttrs['required'], 'true');
+
+        final imgAttrs = Map.fromEntries(
+          safeResult
+              .nodes[2]
+              .payload
+              .effectiveStackiStyle
+              .settingsAttributes
+              .attributes,
+        );
+        expect(imgAttrs['loading'], 'lazy');
+
+        final dialogAttrs = Map.fromEntries(
+          safeResult
+              .nodes[3]
+              .payload
+              .effectiveStackiStyle
+              .settingsAttributes
+              .attributes,
+        );
+        expect(dialogAttrs['open'], 'true');
+
+        final badFormAttrs = Map.fromEntries(
+          safeResult
+              .nodes[4]
+              .payload
+              .effectiveStackiStyle
+              .settingsAttributes
+              .attributes,
+        );
+        expect(badFormAttrs.containsKey('action'), isFalse);
+      },
+    );
   });
 }

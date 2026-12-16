@@ -211,7 +211,7 @@ class NodePainter {
         );
         break;
       case NodeType.frame:
-        _paintFrame(canvas, node);
+        _paintFrame(canvas, node, stackiStyle: stackiStyle);
         break;
       case NodeType.diamond:
         _paintDiamond(canvas, node);
@@ -3976,7 +3976,11 @@ class NodePainter {
     _ => BlendMode.srcOver,
   };
 
-  static void _paintFrame(Canvas canvas, CanvasNode node) {
+  static void _paintFrame(
+    Canvas canvas,
+    CanvasNode node, {
+    StackiStyle? stackiStyle,
+  }) {
     final payload = node.payload as FramePayload;
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
     final radii =
@@ -4201,6 +4205,15 @@ class NodePainter {
       _paintAutoLayoutGuides(canvas, node, payload, rect);
     }
 
+    // Atelier web primitive UI cues (input, textarea, select, tabs, dropdown, modal).
+    _paintAtelierPrimitiveCue(
+      canvas,
+      node,
+      payload,
+      rect,
+      stackiStyle ?? StackiStylePainter.styleOf(node),
+    );
+
     // Top-left Frame Label Tag & Auto-layout Indicator (Figma style)
     String labelText = node.name ?? payload.name;
     if (payload.layoutDirection == AutoLayoutDirection.horizontal) {
@@ -4229,6 +4242,188 @@ class NodePainter {
     );
     textPainter.layout();
     textPainter.paint(canvas, const Offset(4, -18));
+  }
+
+  static void _paintAtelierPrimitiveCue(
+    Canvas canvas,
+    CanvasNode node,
+    FramePayload payload,
+    Rect rect,
+    StackiStyle style,
+  ) {
+    final attrs = style.settingsAttributes;
+    final tag = attrs.tag.trim().toLowerCase();
+    String attrOf(String key) {
+      for (final entry in attrs.attributes) {
+        if (entry.key.trim().toLowerCase() == key) return entry.value.trim();
+      }
+      return '';
+    }
+
+    final widgetKind = attrOf('data-atelier-widget').toLowerCase();
+    if (tag != 'input' &&
+        tag != 'textarea' &&
+        tag != 'select' &&
+        tag != 'dialog' &&
+        widgetKind != 'tabs' &&
+        widgetKind != 'dropdown' &&
+        widgetKind != 'modal') {
+      return;
+    }
+
+    final padL = style.paddingLeft > 0
+        ? style.paddingLeft
+        : payload.paddingLeft;
+    final padT = style.paddingTop > 0 ? style.paddingTop : payload.paddingTop;
+    final padR = style.paddingRight > 0
+        ? style.paddingRight
+        : payload.paddingRight;
+    final inner = Rect.fromLTRB(
+      math.min(rect.right, padL),
+      math.min(rect.bottom, padT),
+      math.max(padL, rect.right - padR),
+      rect.bottom,
+    );
+    if (inner.width < 24 || inner.height < 16) return;
+
+    final mutedColor = (style.textColor ?? const Color(0xFF64748B)).withValues(
+      alpha: 0.72,
+    );
+    final lineColor = (style.borderColor ?? payload.borderColor).withValues(
+      alpha: 0.32,
+    );
+
+    void drawLabel(
+      String text,
+      Offset offset,
+      double maxWidth, {
+      Color? color,
+      FontWeight weight = FontWeight.w500,
+    }) {
+      if (text.isEmpty || maxWidth <= 8) return;
+      final tp = TextPainter(
+        text: TextSpan(
+          text: text,
+          style: TextStyle(
+            color: color ?? mutedColor,
+            fontSize: style.fontSizeCss ?? 13.0,
+            fontWeight: weight,
+          ),
+        ),
+        maxLines: 1,
+        ellipsis: '…',
+        textDirection: TextDirection.ltr,
+      )..layout(maxWidth: maxWidth);
+      tp.paint(canvas, offset);
+    }
+
+    if (tag == 'input' || tag == 'textarea') {
+      final placeholder = attrOf('placeholder');
+      final text = placeholder.isNotEmpty
+          ? placeholder
+          : (tag == 'textarea' ? 'Write a message...' : 'Enter text...');
+      final y = tag == 'input'
+          ? math.max(4.0, (rect.height - 16) / 2)
+          : math.max(8.0, padT);
+      drawLabel(text, Offset(inner.left, y), inner.width);
+      return;
+    }
+
+    if (tag == 'select' || widgetKind == 'dropdown') {
+      final label = widgetKind == 'dropdown'
+          ? (attrOf('data-toggle-label').isNotEmpty
+                ? attrOf('data-toggle-label')
+                : 'Dropdown')
+          : (attrOf('data-options').split(',').first.trim().isNotEmpty
+                ? attrOf('data-options').split(',').first.trim()
+                : 'Select an option');
+      final y = math.max(4.0, (rect.height - 16) / 2);
+      drawLabel(label, Offset(inner.left, y), math.max(12.0, inner.width - 22));
+      final cx = rect.right - math.max(12.0, padR) - 4;
+      final cy = rect.height / 2;
+      final chevron = Path()
+        ..moveTo(cx - 4, cy - 2)
+        ..lineTo(cx, cy + 2.5)
+        ..lineTo(cx + 4, cy - 2);
+      canvas.drawPath(
+        chevron,
+        Paint()
+          ..color = mutedColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      );
+      return;
+    }
+
+    if (widgetKind == 'tabs') {
+      final rawLabels = attrOf('data-tab-labels');
+      final labels = rawLabels.isEmpty
+          ? const ['Tab 1', 'Tab 2', 'Tab 3']
+          : rawLabels
+                .split(',')
+                .map((s) => s.trim())
+                .where((s) => s.isNotEmpty)
+                .take(5)
+                .toList(growable: false);
+      final barY = math.min(rect.height - 12, padT + 26);
+      canvas.drawLine(
+        Offset(inner.left, barY),
+        Offset(inner.right, barY),
+        Paint()
+          ..color = lineColor
+          ..strokeWidth = 1.0,
+      );
+      var x = inner.left;
+      for (var i = 0; i < labels.length; i++) {
+        final active = i == 0;
+        final tabColor = active
+            ? (style.textColor ?? const Color(0xFF2563EB))
+            : mutedColor;
+        drawLabel(
+          labels[i],
+          Offset(x, padT + 4),
+          64,
+          color: tabColor,
+          weight: active ? FontWeight.w600 : FontWeight.w500,
+        );
+        if (active) {
+          canvas.drawLine(
+            Offset(x, barY),
+            Offset(math.min(inner.right, x + 48), barY),
+            Paint()
+              ..color = tabColor
+              ..strokeWidth = 2.0,
+          );
+        }
+        x += 68;
+        if (x >= inner.right - 20) break;
+      }
+      return;
+    }
+
+    if (tag == 'dialog' || widgetKind == 'modal') {
+      final title = attrOf('data-modal-title').isNotEmpty
+          ? attrOf('data-modal-title')
+          : (node.name ?? 'Modal');
+      final headerBottom = math.min(rect.height - 12, padT + 26);
+      drawLabel(
+        title,
+        Offset(inner.left, padT + 2),
+        math.max(16.0, inner.width - 24),
+        color: style.textColor ?? const Color(0xFF0F172A),
+        weight: FontWeight.w600,
+      );
+      drawLabel('×', Offset(inner.right - 12, padT + 1), 16);
+      canvas.drawLine(
+        Offset(inner.left, headerBottom),
+        Offset(inner.right, headerBottom),
+        Paint()
+          ..color = lineColor
+          ..strokeWidth = 1.0,
+      );
+    }
   }
 
   static void _paintAutoLayoutGuides(

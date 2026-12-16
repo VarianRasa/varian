@@ -32,6 +32,7 @@ import 'package:varian/app/theme.dart';
 import 'package:varian/app/localization/app_localizations.dart';
 import 'package:varian/app/theme_mode_provider.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
+import 'package:varian/domain/models/prototype_interaction.dart';
 import 'package:varian/features/settings/presentation/settings_screen.dart';
 import 'package:varian/data/local/local_storage_service.dart';
 import 'package:varian/data/remote/backend_config.dart';
@@ -5797,6 +5798,33 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               unawaited(_openPrototypeEditorForNode(latest.id));
             }
           : null,
+      onEditInteractionTrigger: canEditNode
+          ? (trigger) {
+              if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
+              final latest = ref
+                  .read(documentNodesProvider)
+                  .where((n) => n.id == selectedNode.id)
+                  .firstOrNull;
+              if (latest == null || latest.locked) return;
+              unawaited(
+                _openPrototypeEditorForNode(latest.id, initialTrigger: trigger),
+              );
+            }
+          : null,
+      onQuickAddInteraction: canEditNode
+          ? (preset) => _quickAddNodeInteraction(selectedNode.id, preset)
+          : null,
+      onToggleInteractionEnabled: canEditNode
+          ? (interactionId, enabled) => _toggleNodeInteractionEnabled(
+              selectedNode.id,
+              interactionId,
+              enabled,
+            )
+          : null,
+      onRemoveInteraction: canEditNode
+          ? (interactionId) =>
+                _removeNodeInteraction(selectedNode.id, interactionId)
+          : null,
       onOpenPageSettings: canEditNode && activePageId != null
           ? () {
               if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
@@ -10152,7 +10180,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         ref.read(atelierInteractionEditRequestProvider.notifier).state = null;
         if (!mounted) return;
         if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
-        unawaited(_openPrototypeEditorForNode(next.nodeId));
+        unawaited(
+          _openPrototypeEditorForNode(
+            next.nodeId,
+            initialTrigger: next.initialTrigger,
+          ),
+        );
       },
     );
     ref.listen<List<CanvasNode>>(documentNodesProvider, (previous, next) {
@@ -11399,6 +11432,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     }
                     unawaited(_renameAtelierSelector(selector));
                   },
+                  onAtelierApplySelector: (selector) {
+                    _applyAtelierSelector(selector);
+                  },
                   atelierPanelReadOnly:
                       _collaborationReadOnly ||
                       !_declaredRoleCanEditCanvas ||
@@ -11434,6 +11470,22 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       (current?.seq ?? 0) + 1,
                     );
                   },
+                  onAtelierEditInteractionTrigger: (nodeId, trigger) {
+                    final current = ref.read(
+                      atelierInteractionEditRequestProvider,
+                    );
+                    ref
+                        .read(atelierInteractionEditRequestProvider.notifier)
+                        .state = AtelierInteractionEditRequest(
+                      nodeId,
+                      (current?.seq ?? 0) + 1,
+                      initialTrigger: trigger,
+                    );
+                  },
+                  onAtelierQuickAddInteraction: _quickAddNodeInteraction,
+                  onAtelierToggleInteractionEnabled:
+                      _toggleNodeInteractionEnabled,
+                  onAtelierRemoveInteraction: _removeNodeInteraction,
                   onAtelierOpenShortcutHelp: _openShortcutHelp,
                   onAtelierFocusIssueNode: (nodeId) {
                     ref.read(selectionProvider.notifier).select(nodeId);
@@ -11599,6 +11651,29 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                               documentNodesProvider.notifier,
                                             )
                                             .setLocked([nodeId], locked);
+                                      },
+                                      onRenameNode: (nodeId, name) {
+                                        if (!_canMutateCanvas ||
+                                            _stackiInspectBlocksMutation) {
+                                          return;
+                                        }
+                                        final trimmed = name.trim();
+                                        if (trimmed.isEmpty) return;
+                                        final latest = ref
+                                            .read(documentNodesProvider)
+                                            .where(
+                                              (n) =>
+                                                  n.id == nodeId && !n.locked,
+                                            )
+                                            .firstOrNull;
+                                        if (latest == null) return;
+                                        ref
+                                            .read(
+                                              documentNodesProvider.notifier,
+                                            )
+                                            .updateNode(
+                                              latest.copyWith(name: trimmed),
+                                            );
                                       },
                                       onLocate: () {
                                         final frame = _stackiFrameNode(
@@ -18020,6 +18095,37 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
   }
 
+  void _applyAtelierSelector(String selector) {
+    if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
+    final sanitized = stackiSafeSelectorText(selector);
+    if (sanitized == null || sanitized.isEmpty || sanitized.length > 256) {
+      return;
+    }
+    final selected = ref.read(selectionProvider);
+    if (selected.isEmpty) return;
+    final nodes = ref.read(documentNodesProvider);
+    final updates = <CanvasNode>[];
+    for (final node in nodes) {
+      if (!selected.contains(node.id) || node.locked) continue;
+      final style = node.payload.effectiveStackiStyle;
+      if (style.selectorCss?.trim() == sanitized) continue;
+      final nextStyle = style.copyWith(selectorCss: sanitized);
+      updates.add(
+        node.copyWith(payload: node.payload.withStackiStyle(nextStyle)),
+      );
+    }
+    if (updates.isEmpty) return;
+    final notifier = ref.read(documentNodesProvider.notifier);
+    notifier.beginTransaction(name: 'Apply selector');
+    try {
+      for (final updated in updates) {
+        notifier.updateNode(updated);
+      }
+    } finally {
+      notifier.commitTransaction();
+    }
+  }
+
   Future<void> _showStackiInsertPalette(
     Offset screenPos,
     Offset worldPos,
@@ -18139,6 +18245,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       'addMainBlock': CanvasEmptyContextAction.addMainBlock,
       'addFooterBlock': CanvasEmptyContextAction.addFooterBlock,
       'insertPageStructure': CanvasEmptyContextAction.insertPageStructure,
+      'insertHeroSection': CanvasEmptyContextAction.insertHeroSection,
+      'insertNavbarSection': CanvasEmptyContextAction.insertNavbarSection,
+      'insertFeatureGridSection':
+          CanvasEmptyContextAction.insertFeatureGridSection,
+      'insertFooterSection': CanvasEmptyContextAction.insertFooterSection,
       'insertFlowchartTemplate':
           CanvasEmptyContextAction.insertFlowchartTemplate,
       'insertSavedTemplate': CanvasEmptyContextAction.insertSavedTemplate,
@@ -18550,6 +18661,428 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     );
   }
 
+  /// Reusable transactional builder for multi-node section presets.
+  void _insertSectionPreset(CanvasEmptyContextAction action, Offset center) {
+    if (_collaborationReadOnly ||
+        !_declaredRoleCanEditCanvas ||
+        _stackiInspectBlocksMutation) {
+      return;
+    }
+    const uuid = Uuid();
+    final rootId = uuid.v4();
+    final notifier = ref.read(documentNodesProvider.notifier);
+
+    CanvasNode makeText({
+      required String parentId,
+      required String name,
+      required String text,
+      required String tag,
+      required Offset pos,
+      required Size size,
+      required double fontSize,
+      FontWeight fontWeight = FontWeight.w400,
+      Color? color,
+      StackiTextAlignMode textAlign = StackiTextAlignMode.left,
+    }) {
+      return CanvasNode(
+        id: uuid.v4(),
+        type: NodeType.text,
+        name: name,
+        x: pos.dx,
+        y: pos.dy,
+        width: size.width,
+        height: size.height,
+        parentId: parentId,
+        payload:
+            TextPayload(
+              text: text,
+              fontSize: fontSize,
+              fontWeight: fontWeight,
+              color: color ?? _canvasObjectDefaults.ink,
+              lineHeight: 1.35,
+            ).withStackiStyle(
+              StackiStyle(
+                textColor: color ?? _canvasObjectDefaults.ink,
+                textAlign: textAlign,
+                settingsAttributes: StackiSettingsAttributes(tag: tag),
+              ),
+            ),
+      );
+    }
+
+    final nodes = <CanvasNode>[];
+    late final String txName;
+
+    switch (action) {
+      case CanvasEmptyContextAction.insertHeroSection:
+        txName = 'Insert hero section';
+        const rootSize = Size(1200, 440);
+        final topLeft = Offset(
+          center.dx - rootSize.width / 2,
+          center.dy - rootSize.height / 2,
+        );
+        nodes.add(
+          CanvasNode(
+            id: rootId,
+            type: NodeType.frame,
+            name: 'Hero Section',
+            x: topLeft.dx,
+            y: topLeft.dy,
+            width: rootSize.width,
+            height: rootSize.height,
+            payload:
+                FramePayload(
+                  name: 'Hero Section',
+                  background: const Color(0xFFF8FAFC),
+                  borderColor: _canvasObjectDefaults.inkMuted,
+                  borderWidth: 1,
+                ).withStackiStyle(
+                  const StackiStyle(
+                    display: StackiDisplay.flex,
+                    flexDirection: StackiFlexDirectionMode.column,
+                    flexJustifyContent: StackiFlexJustifyContentMode.center,
+                    flexAlignItems: StackiFlexAlignItemsMode.center,
+                    gridGap: 20,
+                    paddingTop: 72,
+                    paddingRight: 48,
+                    paddingBottom: 72,
+                    paddingLeft: 48,
+                    backgroundColor: Color(0xFFF8FAFC),
+                    settingsAttributes: StackiSettingsAttributes(
+                      tag: 'section',
+                    ),
+                  ),
+                ),
+          ),
+        );
+        nodes.addAll([
+          makeText(
+            parentId: rootId,
+            name: 'Hero Heading',
+            text: 'Build production sites visually',
+            tag: 'h1',
+            pos: Offset(topLeft.dx + 220, topLeft.dy + 96),
+            size: const Size(760, 68),
+            fontSize: 48,
+            fontWeight: FontWeight.w700,
+            textAlign: StackiTextAlignMode.center,
+          ),
+          makeText(
+            parentId: rootId,
+            name: 'Hero Subheading',
+            text:
+                'Design responsive layouts, style systems, and interactive components with clean semantic HTML & CSS output.',
+            tag: 'p',
+            pos: Offset(topLeft.dx + 280, topLeft.dy + 184),
+            size: const Size(640, 64),
+            fontSize: 18,
+            color: const Color(0xFF475569),
+            textAlign: StackiTextAlignMode.center,
+          ),
+          CanvasNode(
+            id: uuid.v4(),
+            type: NodeType.linkCard,
+            name: 'Primary CTA',
+            x: topLeft.dx + 500,
+            y: topLeft.dy + 276,
+            width: 200,
+            height: 60,
+            parentId: rootId,
+            payload: LinkPayload(title: 'Get Started', url: '#')
+                .withStackiStyle(
+                  const StackiStyle(
+                    backgroundColor: Color(0xFF0099FF),
+                    textColor: Color(0xFFFFFFFF),
+                    borderRadius: 8,
+                  ),
+                ),
+          ),
+        ]);
+      case CanvasEmptyContextAction.insertNavbarSection:
+        txName = 'Insert navbar section';
+        const rootSize = Size(1200, 88);
+        final topLeft = Offset(
+          center.dx - rootSize.width / 2,
+          center.dy - rootSize.height / 2,
+        );
+        nodes.add(
+          CanvasNode(
+            id: rootId,
+            type: NodeType.frame,
+            name: 'Navbar',
+            x: topLeft.dx,
+            y: topLeft.dy,
+            width: rootSize.width,
+            height: rootSize.height,
+            payload:
+                FramePayload(
+                  name: 'Navbar',
+                  background: const Color(0xFFFFFFFF),
+                  borderColor: _canvasObjectDefaults.inkMuted,
+                  borderWidth: 1,
+                ).withStackiStyle(
+                  const StackiStyle(
+                    display: StackiDisplay.flex,
+                    flexDirection: StackiFlexDirectionMode.row,
+                    flexJustifyContent:
+                        StackiFlexJustifyContentMode.spaceBetween,
+                    flexAlignItems: StackiFlexAlignItemsMode.center,
+                    gridGap: 24,
+                    paddingTop: 14,
+                    paddingRight: 32,
+                    paddingBottom: 14,
+                    paddingLeft: 32,
+                    backgroundColor: Color(0xFFFFFFFF),
+                    settingsAttributes: StackiSettingsAttributes(tag: 'nav'),
+                  ),
+                ),
+          ),
+        );
+        nodes.addAll([
+          makeText(
+            parentId: rootId,
+            name: 'Brand',
+            text: 'Varian Studio',
+            tag: 'span',
+            pos: Offset(topLeft.dx + 32, topLeft.dy + 28),
+            size: const Size(160, 32),
+            fontSize: 18,
+            fontWeight: FontWeight.w700,
+          ),
+          for (var i = 0; i < 3; i++)
+            CanvasNode(
+              id: uuid.v4(),
+              type: NodeType.linkCard,
+              name: 'Nav Link ${i + 1}',
+              x: topLeft.dx + 420 + i * 136,
+              y: topLeft.dy + 14,
+              width: 120,
+              height: 60,
+              parentId: rootId,
+              payload:
+                  LinkPayload(
+                    title: const ['Features', 'Pricing', 'Docs'][i],
+                    url: '#',
+                  ).withStackiStyle(
+                    const StackiStyle(textColor: Color(0xFF334155)),
+                  ),
+            ),
+          CanvasNode(
+            id: uuid.v4(),
+            type: NodeType.linkCard,
+            name: 'Nav CTA',
+            x: topLeft.dx + 1008,
+            y: topLeft.dy + 14,
+            width: 160,
+            height: 60,
+            parentId: rootId,
+            payload: LinkPayload(title: 'Launch App', url: '#').withStackiStyle(
+              const StackiStyle(
+                backgroundColor: Color(0xFF0F172A),
+                textColor: Color(0xFFFFFFFF),
+                borderRadius: 6,
+              ),
+            ),
+          ),
+        ]);
+      case CanvasEmptyContextAction.insertFeatureGridSection:
+        txName = 'Insert feature grid section';
+        const rootSize = Size(1200, 340);
+        final topLeft = Offset(
+          center.dx - rootSize.width / 2,
+          center.dy - rootSize.height / 2,
+        );
+        nodes.add(
+          CanvasNode(
+            id: rootId,
+            type: NodeType.frame,
+            name: 'Feature Grid',
+            x: topLeft.dx,
+            y: topLeft.dy,
+            width: rootSize.width,
+            height: rootSize.height,
+            payload:
+                FramePayload(
+                  name: 'Feature Grid',
+                  background: const Color(0xFFFFFFFF),
+                  borderColor: _canvasObjectDefaults.inkMuted,
+                  borderWidth: 1,
+                ).withStackiStyle(
+                  const StackiStyle(
+                    display: StackiDisplay.grid,
+                    gridColumns: 3,
+                    gridGap: 24,
+                    paddingTop: 40,
+                    paddingRight: 40,
+                    paddingBottom: 40,
+                    paddingLeft: 40,
+                    backgroundColor: Color(0xFFFFFFFF),
+                    settingsAttributes: StackiSettingsAttributes(
+                      tag: 'section',
+                    ),
+                  ),
+                ),
+          ),
+        );
+        const titles = [
+          (
+            'Visual Layout',
+            'Compose flexbox and CSS grid hierarchies visually.',
+          ),
+          (
+            'Design Tokens',
+            'Bind colors, spacing, and typography to variables.',
+          ),
+          ('Clean Export', 'Generate semantic HTML5, responsive CSS, and JS.'),
+        ];
+        for (var i = 0; i < titles.length; i++) {
+          final cardId = uuid.v4();
+          final cardLeft = topLeft.dx + 40 + i * 380;
+          final cardTop = topLeft.dy + 40;
+          nodes.add(
+            CanvasNode(
+              id: cardId,
+              type: NodeType.frame,
+              name: 'Feature Card ${i + 1}',
+              x: cardLeft,
+              y: cardTop,
+              width: 356,
+              height: 260,
+              parentId: rootId,
+              payload:
+                  FramePayload(
+                    name: 'Feature Card ${i + 1}',
+                    background: const Color(0xFFF8FAFC),
+                    borderColor: const Color(0xFFE2E8F0),
+                    borderWidth: 1,
+                  ).withStackiStyle(
+                    const StackiStyle(
+                      display: StackiDisplay.flex,
+                      flexDirection: StackiFlexDirectionMode.column,
+                      gridGap: 12,
+                      paddingTop: 24,
+                      paddingRight: 24,
+                      paddingBottom: 24,
+                      paddingLeft: 24,
+                      backgroundColor: Color(0xFFF8FAFC),
+                      borderRadius: 12,
+                      borderStyle: StackiBorderStyleMode.solid,
+                      borderWidthAll: 1,
+                      borderColor: Color(0xFFE2E8F0),
+                      settingsAttributes: StackiSettingsAttributes(
+                        tag: 'article',
+                      ),
+                    ),
+                  ),
+            ),
+          );
+          nodes.add(
+            makeText(
+              parentId: cardId,
+              name: 'Card Title ${i + 1}',
+              text: titles[i].$1,
+              tag: 'h3',
+              pos: Offset(cardLeft + 24, cardTop + 28),
+              size: const Size(308, 32),
+              fontSize: 20,
+              fontWeight: FontWeight.w600,
+            ),
+          );
+          nodes.add(
+            makeText(
+              parentId: cardId,
+              name: 'Card Body ${i + 1}',
+              text: titles[i].$2,
+              tag: 'p',
+              pos: Offset(cardLeft + 24, cardTop + 72),
+              size: const Size(308, 84),
+              fontSize: 15,
+              color: const Color(0xFF475569),
+            ),
+          );
+        }
+      case CanvasEmptyContextAction.insertFooterSection:
+        txName = 'Insert footer section';
+        const rootSize = Size(1200, 180);
+        final topLeft = Offset(
+          center.dx - rootSize.width / 2,
+          center.dy - rootSize.height / 2,
+        );
+        nodes.add(
+          CanvasNode(
+            id: rootId,
+            type: NodeType.frame,
+            name: 'Footer',
+            x: topLeft.dx,
+            y: topLeft.dy,
+            width: rootSize.width,
+            height: rootSize.height,
+            payload:
+                FramePayload(
+                  name: 'Footer',
+                  background: const Color(0xFF0F172A),
+                  borderColor: _canvasObjectDefaults.inkMuted,
+                  borderWidth: 1,
+                ).withStackiStyle(
+                  const StackiStyle(
+                    display: StackiDisplay.flex,
+                    flexDirection: StackiFlexDirectionMode.row,
+                    flexJustifyContent:
+                        StackiFlexJustifyContentMode.spaceBetween,
+                    flexAlignItems: StackiFlexAlignItemsMode.center,
+                    gridGap: 32,
+                    paddingTop: 40,
+                    paddingRight: 48,
+                    paddingBottom: 40,
+                    paddingLeft: 48,
+                    backgroundColor: Color(0xFF0F172A),
+                    settingsAttributes: StackiSettingsAttributes(tag: 'footer'),
+                  ),
+                ),
+          ),
+        );
+        nodes.addAll([
+          makeText(
+            parentId: rootId,
+            name: 'Footer Brand',
+            text: '© 2026 Varian Studio. All rights reserved.',
+            tag: 'p',
+            pos: Offset(topLeft.dx + 48, topLeft.dy + 72),
+            size: const Size(380, 32),
+            fontSize: 14,
+            color: const Color(0xFFCBD5E1),
+          ),
+          for (var i = 0; i < 3; i++)
+            CanvasNode(
+              id: uuid.v4(),
+              type: NodeType.linkCard,
+              name: 'Footer Link ${i + 1}',
+              x: topLeft.dx + 730 + i * 136,
+              y: topLeft.dy + 60,
+              width: 120,
+              height: 60,
+              parentId: rootId,
+              payload:
+                  LinkPayload(
+                    title: const ['Privacy', 'Terms', 'Contact'][i],
+                    url: '#',
+                  ).withStackiStyle(
+                    const StackiStyle(textColor: Color(0xFFE2E8F0)),
+                  ),
+            ),
+        ]);
+      default:
+        return;
+    }
+
+    notifier.beginTransaction(name: txName);
+    for (final node in nodes) {
+      notifier.addNode(node);
+    }
+    notifier.commitTransaction();
+    ref.read(selectionProvider.notifier).select(rootId);
+  }
+
   /// Seed the page in a single undo step. Select Body so the first
   /// click in Add creates a page child unless the user chooses a container.
   void _insertPageStructure(Offset center) {
@@ -18851,6 +19384,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       CanvasEmptyContextAction.addMainBlock,
       CanvasEmptyContextAction.addFooterBlock,
       CanvasEmptyContextAction.insertPageStructure,
+      CanvasEmptyContextAction.insertHeroSection,
+      CanvasEmptyContextAction.insertNavbarSection,
+      CanvasEmptyContextAction.insertFeatureGridSection,
+      CanvasEmptyContextAction.insertFooterSection,
       CanvasEmptyContextAction.insertFlowchartTemplate,
       CanvasEmptyContextAction.insertSavedTemplate,
       CanvasEmptyContextAction.pasteHere,
@@ -19288,6 +19825,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   paddingBottom: 20,
                   settingsAttributes: const StackiSettingsAttributes(
                     tag: 'form',
+                    attributes: [MapEntry('method', 'post')],
                   ),
                 ),
               ),
@@ -19389,7 +19927,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   paddingBottom: 10,
                   settingsAttributes: const StackiSettingsAttributes(
                     tag: 'select',
-                    attributes: [MapEntry('aria-label', 'Select an option')],
+                    attributes: [
+                      MapEntry('aria-label', 'Select an option'),
+                      MapEntry('data-options', 'Option 1, Option 2, Option 3'),
+                    ],
                   ),
                 ),
               ),
@@ -19429,6 +19970,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     attributes: [
                       MapEntry('role', 'tablist'),
                       MapEntry('data-atelier-widget', 'tabs'),
+                      MapEntry('data-tab-labels', 'Tab 1, Tab 2, Tab 3'),
+                      MapEntry('data-default-tab', '0'),
                     ],
                   ),
                 ),
@@ -19461,7 +20004,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   paddingBottom: 10,
                   settingsAttributes: const StackiSettingsAttributes(
                     tag: 'div',
-                    attributes: [MapEntry('data-atelier-widget', 'dropdown')],
+                    attributes: [
+                      MapEntry('data-atelier-widget', 'dropdown'),
+                      MapEntry('data-toggle-label', 'Dropdown'),
+                      MapEntry('data-menu-items', 'Action 1, Action 2'),
+                    ],
                   ),
                 ),
               ),
@@ -19500,6 +20047,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     attributes: [
                       MapEntry('aria-modal', 'true'),
                       MapEntry('data-atelier-widget', 'modal'),
+                      MapEntry('data-modal-title', 'Modal title'),
                     ],
                   ),
                 ),
@@ -19585,6 +20133,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       case CanvasEmptyContextAction.insertPageStructure:
         if (_collaborationReadOnly) break;
         _insertPageStructure(worldPos);
+        break;
+      case CanvasEmptyContextAction.insertHeroSection:
+      case CanvasEmptyContextAction.insertNavbarSection:
+      case CanvasEmptyContextAction.insertFeatureGridSection:
+      case CanvasEmptyContextAction.insertFooterSection:
+        if (_collaborationReadOnly) break;
+        _insertSectionPreset(choice, worldPos);
         break;
       case CanvasEmptyContextAction.insertFlowchartTemplate:
         if (_collaborationReadOnly) break;
@@ -22877,7 +23432,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   /// Opens the existing prototype interaction editor for [nodeId]
   /// (merge plan, batch 5). Re-checks the mutation gate after the
   /// dialog returns, mirroring the inspector entry (Batch 5 fix).
-  Future<void> _openPrototypeEditorForNode(String nodeId) async {
+  Future<void> _openPrototypeEditorForNode(
+    String nodeId, {
+    PrototypeTrigger? initialTrigger,
+  }) async {
     final nodes = ref.read(documentNodesProvider);
     CanvasNode? node;
     for (final candidate in nodes) {
@@ -22890,6 +23448,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       sourceNodeLabel: node.name ?? node.id,
       initialInteractions: node.prototypeInteractions,
       initialStateId: node.prototypeStateId,
+      initialTrigger: initialTrigger,
       nodes: nodes,
     );
     if (edited == null || !mounted) return;
@@ -22911,6 +23470,62 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             prototypeStateId: edited.stateId,
           ),
         );
+  }
+
+  void _mutateNodeInteractions(
+    String nodeId,
+    String txName,
+    List<PrototypeInteraction> Function(List<PrototypeInteraction>) transform,
+  ) {
+    if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
+    final nodes = ref.read(documentNodesProvider);
+    final latest = nodes.where((n) => n.id == nodeId && !n.locked).firstOrNull;
+    if (latest == null) return;
+    final nextList = transform(latest.prototypeInteractions);
+    final notifier = ref.read(documentNodesProvider.notifier);
+    notifier.beginTransaction(name: txName);
+    try {
+      notifier.updateNode(latest.copyWith(prototypeInteractions: nextList));
+    } finally {
+      notifier.commitTransaction();
+    }
+  }
+
+  void _quickAddNodeInteraction(String nodeId, PrototypeInteraction preset) {
+    _mutateNodeInteractions(
+      nodeId,
+      'Add motion preset',
+      (current) => [...current, preset.normalized()],
+    );
+  }
+
+  void _toggleNodeInteractionEnabled(
+    String nodeId,
+    String interactionId,
+    bool enabled,
+  ) {
+    _mutateNodeInteractions(
+      nodeId,
+      'Toggle interaction',
+      (current) => [
+        for (final item in current)
+          if (item.id == interactionId)
+            item.copyWith(enabled: enabled)
+          else
+            item,
+      ],
+    );
+  }
+
+  void _removeNodeInteraction(String nodeId, String interactionId) {
+    _mutateNodeInteractions(
+      nodeId,
+      'Remove interaction',
+      (current) => [
+        for (final item in current)
+          if (item.id != interactionId) item,
+      ],
+    );
   }
 
   @visibleForTesting

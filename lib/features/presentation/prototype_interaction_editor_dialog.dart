@@ -23,6 +23,7 @@ class PrototypeInteractionEditorDialog extends StatefulWidget {
   final String sourceNodeLabel;
   final List<PrototypeInteraction> initialInteractions;
   final String? initialStateId;
+  final PrototypeTrigger? initialTrigger;
   final List<CanvasNode> nodes;
 
   const PrototypeInteractionEditorDialog({
@@ -31,6 +32,7 @@ class PrototypeInteractionEditorDialog extends StatefulWidget {
     required this.initialInteractions,
     required this.initialStateId,
     required this.nodes,
+    this.initialTrigger,
     super.key,
   });
 
@@ -41,6 +43,7 @@ class PrototypeInteractionEditorDialog extends StatefulWidget {
     required List<PrototypeInteraction> initialInteractions,
     required String? initialStateId,
     required List<CanvasNode> nodes,
+    PrototypeTrigger? initialTrigger,
   }) => showUiDialog<PrototypeInteractionEditorResult>(
     context: context,
     builder: (_) => PrototypeInteractionEditorDialog(
@@ -48,6 +51,7 @@ class PrototypeInteractionEditorDialog extends StatefulWidget {
       sourceNodeLabel: sourceNodeLabel,
       initialInteractions: initialInteractions,
       initialStateId: initialStateId,
+      initialTrigger: initialTrigger,
       nodes: nodes,
     ),
   );
@@ -85,8 +89,21 @@ class _PrototypeInteractionEditorDialogState
         interaction.normalized(),
     ];
     _stateController = TextEditingController(text: widget.initialStateId ?? '');
+    final initialTrigger = widget.initialTrigger;
     if (_interactions.isEmpty) {
-      _interactions = [_newInteraction()];
+      _interactions = [
+        initialTrigger == null
+            ? _newInteraction()
+            : _newInteraction().copyWith(trigger: initialTrigger),
+      ];
+    } else if (initialTrigger != null) {
+      final idx = _interactions.indexWhere((i) => i.trigger == initialTrigger);
+      if (idx >= 0) {
+        _selectedIndex = idx;
+      } else {
+        _interactions.add(_newInteraction().copyWith(trigger: initialTrigger));
+        _selectedIndex = _interactions.length - 1;
+      }
     }
   }
 

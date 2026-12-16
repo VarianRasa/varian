@@ -28,6 +28,7 @@ import 'package:varian/features/canvas/state/viewport_provider.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 import 'package:varian/features/canvas/presentation/widgets/atelier_dock_panels.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_empty_context_menu.dart';
+import 'package:varian/features/canvas/presentation/widgets/stacki_canvas_chrome.dart';
 import 'package:varian/features/canvas/presentation/widgets/stacki_insert_palette.dart';
 import '../../test_app.dart';
 
@@ -3051,6 +3052,259 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(UiDialog), findsNothing);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Layout section presets spawn multi-node trees and inspect blocks them',
+    (tester) async {
+      final container = await pumpSurface(tester, nodes: const []);
+      container.read(atelierInsertRequestProvider.notifier).state =
+          const AtelierInsertRequest('insertHeroSection', 1);
+      await tester.pumpAndSettle();
+
+      var nodes = container.read(documentNodesProvider);
+      expect(nodes.where((n) => n.name == 'Hero Section'), hasLength(1));
+      expect(nodes.where((n) => n.name == 'Hero Heading'), hasLength(1));
+      expect(nodes.where((n) => n.name == 'Primary CTA'), hasLength(1));
+
+      container.read(atelierInsertRequestProvider.notifier).state =
+          const AtelierInsertRequest('insertFeatureGridSection', 2);
+      await tester.pumpAndSettle();
+
+      nodes = container.read(documentNodesProvider);
+      expect(nodes.where((n) => n.name == 'Feature Grid'), hasLength(1));
+      expect(
+        nodes.where((n) => (n.name ?? '').startsWith('Feature Card ')),
+        hasLength(3),
+      );
+
+      // Flip into inspect mode -> Navbar preset must be vetoed.
+      container.read(stackiInteractModeProvider.notifier).state = false;
+      await tester.pumpAndSettle();
+      container.read(atelierInsertRequestProvider.notifier).state =
+          const AtelierInsertRequest('insertNavbarSection', 3);
+      await tester.pumpAndSettle();
+      expect(
+        container.read(documentNodesProvider).where((n) => n.name == 'Navbar'),
+        isEmpty,
+      );
+    },
+  );
+
+  testWidgets(
+    'Selectors filter & apply, Audit filter & suggestions, Expanded Code viewer, and Quick Motion Presets work',
+    (tester) async {
+      var appliedSelector = '';
+      final cardNode = _textNode('n1', '.hero-title');
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      container.read(documentNodesProvider.notifier).setNodes([cardNode]);
+      container.read(designTokenSetProvider.notifier)
+        ..keepSelector('.hero-title')
+        ..keepSelector('.unused-badge');
+      container.read(selectionProvider.notifier).select('n1');
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: testApp(
+            Scaffold(
+              body: Column(
+                children: [
+                  Expanded(
+                    child: AtelierSelectorsPanel(
+                      readOnly: false,
+                      onSelectSelector: (_) {},
+                      onNewSelector: () {},
+                      onApplySelector: (s) => appliedSelector = s,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('atelier-selectors-row-.unused-badge')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('atelier-selectors-filter-unused')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('atelier-selectors-row-.hero-title')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('atelier-selectors-row-.unused-badge')),
+        findsOneWidget,
+      );
+
+      await tester.tap(
+        find.byKey(const ValueKey('atelier-selectors-apply-.unused-badge')),
+      );
+      await tester.pumpAndSettle();
+      expect(appliedSelector, '.unused-badge');
+
+      // Audit panel shows severity filters and suggestion subtitle.
+      final badImg = CanvasNode(
+        id: 'img-no-alt',
+        type: NodeType.image,
+        name: 'Banner',
+        x: 10,
+        y: 80,
+        width: 280,
+        height: 200,
+        payload: ImagePayload(),
+      );
+      container.read(documentNodesProvider.notifier).setNodes([badImg]);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: testApp(
+            Scaffold(body: AtelierAuditPanel(onFocusNode: (_) {})),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('atelier-audit-filter-warning')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('alt text'), findsWidgets);
+
+      // Expanded code dialog opens with Full/HTML/CSS tabs.
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: testApp(
+            Scaffold(
+              body: AtelierCodeAttributesPanel(
+                readOnly: false,
+                aiEnabled: false,
+                onOpenAiPanel: () {},
+                onInsertCodeBlock: () {},
+                onOpenStyleSettings: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('atelier-code-expand-preview')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('atelier-expanded-code-dialog')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('atelier-expanded-code-tab-css')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('atelier-expanded-code-close')),
+      );
+      await tester.pumpAndSettle();
+
+      // Quick Motion Preset adds interaction via AtelierInteractionsPanel.
+      PrototypeInteraction? addedPreset;
+      container.read(documentNodesProvider.notifier).setNodes([cardNode]);
+      container.read(selectionProvider.notifier).select('n1');
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: testApp(
+            Scaffold(
+              body: AtelierInteractionsPanel(
+                readOnly: false,
+                onEditInteractions: (_) {},
+                onQuickAddInteraction: (_, preset) => addedPreset = preset,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('atelier-interactions-preset-pageLoad')),
+      );
+      await tester.pumpAndSettle();
+      expect(addedPreset, isNotNull);
+      expect(addedPreset!.trigger, PrototypeTrigger.pageLoad);
+    },
+  );
+
+  testWidgets(
+    'Navigator shows HTML tag pill and renames unlocked nodes on double tap',
+    (tester) async {
+      String? renamedId;
+      String? renamedName;
+      final header = CanvasNode(
+        id: 'hdr-1',
+        type: NodeType.frame,
+        name: 'Header',
+        x: 0,
+        y: 0,
+        width: 1200,
+        height: 96,
+        payload: FramePayload(name: 'Header').withStackiStyle(
+          const StackiStyle(
+            settingsAttributes: StackiSettingsAttributes(tag: 'header'),
+          ),
+        ),
+      );
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      container.read(documentNodesProvider.notifier).setNodes([header]);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: testApp(
+            Scaffold(
+              body: StackiNavigatorPanel(
+                canEdit: true,
+                onRenameNode: (id, name) {
+                  renamedId = id;
+                  renamedName = name;
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('stacki-navigator-tag-hdr-1')),
+        findsOneWidget,
+      );
+      expect(find.text('<header>'), findsOneWidget);
+
+      await tester.tap(
+        find.byKey(const ValueKey('stacki-navigator-row-hdr-1')),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(
+        find.byKey(const ValueKey('stacki-navigator-row-hdr-1')),
+      );
+      await tester.pumpAndSettle();
+
+      final input = find.byKey(const ValueKey('stacki-navigator-rename-hdr-1'));
+      expect(input, findsOneWidget);
+      await tester.enterText(input, 'Site Header');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+
+      expect(renamedId, 'hdr-1');
+      expect(renamedName, 'Site Header');
     },
   );
 }

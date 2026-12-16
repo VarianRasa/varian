@@ -1243,7 +1243,13 @@ struct ${componentName}View: View {
         canExpandComponent &&
         (compPayload.templateChildren.isNotEmpty ||
             compPayload.slots.isNotEmpty);
-    final hasChildren = canvasChildren.isNotEmpty || hasComponentBody;
+    final syntheticWidgetHtml = !hasComponentBody && canvasChildren.isEmpty
+        ? _syntheticWidgetInnerHtml(attrs, indent: indent + 2)
+        : null;
+    final hasChildren =
+        canvasChildren.isNotEmpty ||
+        hasComponentBody ||
+        syntheticWidgetHtml != null;
 
     final innerText = _resolveInnerText(
       node,
@@ -1263,6 +1269,9 @@ struct ${componentName}View: View {
     out.writeln('$pad$openTag');
     if (innerText != null && innerText.isNotEmpty) {
       out.writeln('$pad  $innerText');
+    }
+    if (syntheticWidgetHtml != null) {
+      out.write(syntheticWidgetHtml);
     }
 
     if (canExpandComponent) {
@@ -1504,6 +1513,36 @@ struct ${componentName}View: View {
           attrAlt ?? captionAlt ?? descAlt ?? manifestAlt ?? nameAlt ?? '';
       parts.add('alt="${_escapeAttr(alt)}"');
       emittedAttrs.add('alt');
+    }
+
+    if (tag == 'form') {
+      final rawAction = _attrValueOf(attrs, 'action');
+      final safeAction = _sanitizeSafeUrl(rawAction);
+      if (safeAction != null) {
+        parts.add('action="${_escapeAttr(safeAction)}"');
+        emittedAttrs.add('action');
+      }
+      final rawMethod = _attrValueOf(attrs, 'method')?.toLowerCase();
+      if (rawMethod == 'get' || rawMethod == 'post') {
+        parts.add('method="$rawMethod"');
+        emittedAttrs.add('method');
+      }
+    }
+    if ((tag == 'input' || tag == 'textarea' || tag == 'select') &&
+        _hasBoolAttr(attrs, 'required')) {
+      parts.add('required');
+      emittedAttrs.add('required');
+    }
+    if (tag == 'img') {
+      final loading = _attrValueOf(attrs, 'loading')?.toLowerCase();
+      if (loading == 'lazy' || loading == 'eager') {
+        parts.add('loading="$loading"');
+        emittedAttrs.add('loading');
+      }
+    }
+    if (tag == 'dialog' && _hasBoolAttr(attrs, 'open')) {
+      parts.add('open');
+      emittedAttrs.add('open');
     }
 
     if (attrs.excludeFromSearch) {
@@ -1861,7 +1900,8 @@ struct ${componentName}View: View {
     var hasAnyMotionOrIx = false;
     for (final item in renderedNodes) {
       if (_exportableInteractions(item.node).isNotEmpty ||
-          _hasExportableMotionTrack(item.node.id, motionTracks)) {
+          _hasExportableMotionTrack(item.node.id, motionTracks) ||
+          _atelierWidgetKind(item.node) != null) {
         hasAnyMotionOrIx = true;
         break;
       }
@@ -1869,6 +1909,62 @@ struct ${componentName}View: View {
     if (!hasAnyMotionOrIx) return;
 
     blocks.add('''
+.atelier-tabs-list {
+  display: flex;
+  gap: 8px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.35);
+  margin-bottom: 12px;
+}
+
+.atelier-tab-btn {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  padding: 8px 12px;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+
+.atelier-tab-btn[aria-selected="true"] {
+  border-bottom-color: currentColor;
+  font-weight: 600;
+}
+
+.atelier-dropdown-toggle {
+  appearance: none;
+  background: transparent;
+  border: 0;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+}
+
+.atelier-dropdown-menu {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.atelier-dropdown-menu[hidden] {
+  display: none;
+}
+
+.atelier-modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
 .atelier-ix-hidden {
   display: none !important;
   opacity: 0;
@@ -2068,7 +2164,11 @@ struct ${componentName}View: View {
     }
 
     final nodesConfig = <String, Map<String, dynamic>>{};
+    var hasWidgets = false;
     for (final item in renderedNodes) {
+      if (_atelierWidgetKind(item.node) != null) {
+        hasWidgets = true;
+      }
       final activeIx = _exportableInteractions(item.node);
       final hasTrack = _hasExportableMotionTrack(item.node.id, motionTracks);
       if (activeIx.isEmpty && !hasTrack) continue;
@@ -2098,7 +2198,7 @@ struct ${componentName}View: View {
       };
     }
 
-    if (nodesConfig.isEmpty) return '';
+    if (nodesConfig.isEmpty && !hasWidgets) return '';
 
     final safeJson = _escapeJsonForScriptTag(
       jsonEncode({'nodes': nodesConfig}),
@@ -2425,8 +2525,197 @@ $safeJson
       }
     }
   }
+  var tabContainers = document.querySelectorAll('[data-atelier-widget="tabs"]');
+  for (var t = 0; t < tabContainers.length; t++) {
+    (function (container) {
+      var tabs = container.querySelectorAll('[role="tab"]');
+      var panels = container.querySelectorAll('[role="tabpanel"]');
+      for (var i = 0; i < tabs.length; i++) {
+        (function (idx) {
+          tabs[idx].addEventListener('click', function () {
+            for (var j = 0; j < tabs.length; j++) {
+              var active = j === idx;
+              tabs[j].setAttribute('aria-selected', active ? 'true' : 'false');
+              if (panels[j]) {
+                if (active) panels[j].removeAttribute('hidden');
+                else panels[j].setAttribute('hidden', '');
+              }
+            }
+          });
+        })(i);
+      }
+    })(tabContainers[t]);
+  }
+
+  var dropdowns = document.querySelectorAll('[data-atelier-widget="dropdown"]');
+  for (var d = 0; d < dropdowns.length; d++) {
+    (function (dd) {
+      var btn = dd.querySelector('.atelier-dropdown-toggle');
+      var menu = dd.querySelector('.atelier-dropdown-menu');
+      if (!btn || !menu) return;
+      btn.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        var open = btn.getAttribute('aria-expanded') === 'true';
+        btn.setAttribute('aria-expanded', open ? 'false' : 'true');
+        if (open) menu.setAttribute('hidden', '');
+        else menu.removeAttribute('hidden');
+      });
+      document.addEventListener('click', function (ev) {
+        if (!dd.contains(ev.target)) {
+          btn.setAttribute('aria-expanded', 'false');
+          menu.setAttribute('hidden', '');
+        }
+      });
+    })(dropdowns[d]);
+  }
+
+  var modalCloseBtns = document.querySelectorAll('[data-atelier-modal-close]');
+  for (var m = 0; m < modalCloseBtns.length; m++) {
+    modalCloseBtns[m].addEventListener('click', function (ev) {
+      var dlg = ev.currentTarget.closest('dialog');
+      if (dlg) {
+        if (typeof dlg.close === 'function') dlg.close();
+        else dlg.removeAttribute('open');
+        hideOverlay(dlg);
+      }
+    });
+  }
 })();
   </script>''';
+  }
+
+  static String? _attrValueOf(StackiSettingsAttributes attrs, String key) {
+    final lower = key.toLowerCase();
+    for (final entry in attrs.attributes) {
+      if (entry.key.trim().toLowerCase() == lower) {
+        final v = entry.value.trim();
+        return v.isEmpty ? null : v;
+      }
+    }
+    return null;
+  }
+
+  static bool _hasBoolAttr(StackiSettingsAttributes attrs, String key) {
+    final lower = key.toLowerCase();
+    for (final entry in attrs.attributes) {
+      if (entry.key.trim().toLowerCase() == lower) {
+        final v = entry.value.trim().toLowerCase();
+        return v.isEmpty || v == 'true' || v == '1' || v == lower;
+      }
+    }
+    return false;
+  }
+
+  static String? _atelierWidgetKind(CanvasNode node) {
+    final attrs = node.payload.effectiveStackiStyle.settingsAttributes;
+    final widget = _attrValueOf(attrs, 'data-atelier-widget')?.toLowerCase();
+    if (widget == 'tabs' && _attrValueOf(attrs, 'data-tab-labels') != null) {
+      return 'tabs';
+    }
+    if (widget == 'dropdown' &&
+        (_attrValueOf(attrs, 'data-toggle-label') != null ||
+            _attrValueOf(attrs, 'data-menu-items') != null)) {
+      return 'dropdown';
+    }
+    if ((widget == 'modal' || attrs.tag.trim().toLowerCase() == 'dialog') &&
+        _attrValueOf(attrs, 'data-modal-title') != null) {
+      return 'modal';
+    }
+    return null;
+  }
+
+  static String? _syntheticWidgetInnerHtml(
+    StackiSettingsAttributes attrs, {
+    required int indent,
+  }) {
+    final pad = ' ' * indent;
+    final tag = attrs.tag.trim().toLowerCase();
+    final widget = _attrValueOf(attrs, 'data-atelier-widget')?.toLowerCase();
+
+    if (tag == 'select') {
+      final rawOpts = _attrValueOf(attrs, 'data-options');
+      if (rawOpts == null) return null;
+      final opts = rawOpts
+          .split(',')
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .take(30)
+          .toList(growable: false);
+      if (opts.isEmpty) return null;
+      final buf = StringBuffer();
+      for (final opt in opts) {
+        final safe = _escapeHtml(opt);
+        buf.writeln('$pad<option value="${_escapeAttr(opt)}">$safe</option>');
+      }
+      return buf.toString();
+    }
+
+    if (widget == 'tabs') {
+      final rawTabs = _attrValueOf(attrs, 'data-tab-labels');
+      if (rawTabs == null) return null;
+      final labels = rawTabs
+          .split(',')
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .take(12)
+          .toList(growable: false);
+      if (labels.isEmpty) return null;
+      final defaultIdx =
+          (int.tryParse(_attrValueOf(attrs, 'data-default-tab') ?? '0') ?? 0)
+              .clamp(0, labels.length - 1);
+      final buf = StringBuffer()
+        ..writeln('$pad<div class="atelier-tabs-list" role="tablist">');
+      for (var i = 0; i < labels.length; i++) {
+        final active = i == defaultIdx;
+        buf.writeln(
+          '$pad  <button type="button" class="atelier-tab-btn" role="tab" aria-selected="${active ? 'true' : 'false'}">${_escapeHtml(labels[i])}</button>',
+        );
+      }
+      buf.writeln('$pad</div>');
+      for (var i = 0; i < labels.length; i++) {
+        final hiddenAttr = i == defaultIdx ? '' : ' hidden';
+        buf.writeln(
+          '$pad<div class="atelier-tab-panel" role="tabpanel"$hiddenAttr>${_escapeHtml(labels[i])} content</div>',
+        );
+      }
+      return buf.toString();
+    }
+
+    if (widget == 'dropdown') {
+      final triggerLabel = _attrValueOf(attrs, 'data-toggle-label');
+      final rawItems = _attrValueOf(attrs, 'data-menu-items');
+      if (triggerLabel == null && rawItems == null) return null;
+      final effectiveLabel = triggerLabel ?? 'Dropdown';
+      final items = (rawItems ?? 'Action 1, Action 2')
+          .split(',')
+          .map((s) => s.trim())
+          .where((s) => s.isNotEmpty)
+          .take(20)
+          .toList(growable: false);
+      final buf = StringBuffer()
+        ..writeln(
+          '$pad<button type="button" class="atelier-dropdown-toggle" aria-haspopup="menu" aria-expanded="false">${_escapeHtml(effectiveLabel)}</button>',
+        )
+        ..writeln('$pad<div class="atelier-dropdown-menu" role="menu" hidden>');
+      for (final item in items) {
+        buf.writeln(
+          '$pad  <button type="button" role="menuitem">${_escapeHtml(item)}</button>',
+        );
+      }
+      buf.writeln('$pad</div>');
+      return buf.toString();
+    }
+
+    if (widget == 'modal' || tag == 'dialog') {
+      final title = _attrValueOf(attrs, 'data-modal-title');
+      if (title == null) return null;
+      return '$pad<div class="atelier-modal-header">\n'
+          '$pad  <strong>${_escapeHtml(title)}</strong>\n'
+          '$pad  <button type="button" data-atelier-modal-close aria-label="Close modal">×</button>\n'
+          '$pad</div>\n';
+    }
+
+    return null;
   }
 
   static List<String> _deltaCssDeclarations(StackiStyle override) {
