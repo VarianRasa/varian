@@ -19,6 +19,7 @@ class AudioPlayerScreen extends StatefulWidget {
   final TransientMediaSourceResolver? sourceResolver;
   final String title;
   final String artist;
+  final bool looping;
   final MediaTimeline? timeline;
 
   const AudioPlayerScreen({
@@ -30,6 +31,7 @@ class AudioPlayerScreen extends StatefulWidget {
     this.sourceResolver,
     required this.title,
     required this.artist,
+    this.looping = false,
     this.timeline,
   });
 
@@ -91,7 +93,10 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> {
       if (resolved?.bytes != null && resolved!.bytes!.isNotEmpty) {
         await _player.setAudioSource(
           AudioSource.uri(
-            UriData.fromBytes(resolved.bytes!, mimeType: 'audio/mpeg').uri,
+            UriData.fromBytes(
+              resolved.bytes!,
+              mimeType: resolved.mimeType ?? 'audio/mpeg',
+            ).uri,
           ),
         );
       } else {
@@ -112,7 +117,7 @@ class _AudioPlayerScreenState extends State<AudioPlayerScreen> {
         }
       }
       if (!mounted) return;
-      await _player.setLoopMode(LoopMode.off);
+      await _player.setLoopMode(widget.looping ? LoopMode.one : LoopMode.off);
       await _player.setSpeed(_playbackSpeed);
       await _player.setVolume(_muted ? 0 : _volume);
       final startMs = widget.timeline?.trimStartMs ?? 0;

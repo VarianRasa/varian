@@ -240,6 +240,32 @@ void main() {
     },
   );
 
+  test(
+    'local WAV uploads retain the audio content type during playback',
+    () async {
+      final store = MemoryMediaArtifactStore();
+      final bytes = Uint8List.fromList('RIFF    WAVEfmt '.codeUnits);
+      final artifact = await store.save(
+        bytes,
+        kind: MediaArtifactKind.original,
+        mimeType: 'audio/wav',
+        checksum: mediaArtifactChecksum(bytes),
+        fileName: 'track.wav',
+        storagePolicy: MediaStoragePolicy.durable,
+      );
+      final source = await TransientMediaSourceResolver(artifactStore: store)
+          .resolveAudio(
+            AudioPayload(
+              trackName: 'track.wav',
+              audioArtifactReference: artifact.reference,
+            ),
+          );
+      addTearDown(source.dispose);
+      expect(source.mimeType, 'audio/wav');
+      expect(await source.readBytes(), bytes);
+    },
+  );
+
   test('rejects an oversized data URI before returning bytes', () async {
     final source =
         'data:application/octet-stream;base64,${base64Encode([1, 2, 3, 4])}';

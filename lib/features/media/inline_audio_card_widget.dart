@@ -102,7 +102,10 @@ class _InlineAudioCardWidgetState extends State<InlineAudioCardWidget> {
       if (resolved?.bytes != null && resolved!.bytes!.isNotEmpty) {
         await _player.setAudioSource(
           AudioSource.uri(
-            UriData.fromBytes(resolved.bytes!, mimeType: 'audio/mpeg').uri,
+            UriData.fromBytes(
+              resolved.bytes!,
+              mimeType: resolved.mimeType ?? 'audio/mpeg',
+            ).uri,
           ),
         );
       } else if (source == null || source.trim().isEmpty) {
@@ -122,7 +125,6 @@ class _InlineAudioCardWidgetState extends State<InlineAudioCardWidget> {
       } else {
         await _player.setUrl(source);
       }
-      await _player.setLoopMode(widget.looping ? LoopMode.one : LoopMode.off);
       await _applyTimelineSettings();
       _positionSubscription = _player.positionStream.listen(_enforceTrim);
     } catch (error) {
@@ -420,6 +422,7 @@ class _InlineAudioCardWidgetState extends State<InlineAudioCardWidget> {
   }
 
   Future<void> _applyTimelineSettings() async {
+    await _player.setLoopMode(widget.looping ? LoopMode.one : LoopMode.off);
     final timeline = widget.timeline;
     _volume = (timeline?.volume ?? 1.0).clamp(0.0, 1.0).toDouble();
     _muted = timeline?.muted ?? false;

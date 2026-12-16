@@ -347,6 +347,26 @@ class _InlineVideoCardWidgetState extends State<InlineVideoCardWidget> {
     await byteSource?.dispose();
   }
 
+  Widget _buildPlayerControls(vp.VideoPlayerController controller) =>
+      ValueListenableBuilder<vp.VideoPlayerValue>(
+        valueListenable: controller,
+        builder: (context, value, _) => InlineVideoControlsBar(
+          playing: value.isPlaying,
+          onPlayPause: () =>
+              value.isPlaying ? controller.pause() : controller.play(),
+          position: value.position,
+          duration: value.duration,
+          onSeek: controller.seekTo,
+          volume: value.volume * 100,
+          onVolumeChanged: (volume) => controller.setVolume(volume / 100),
+          isLooping: _isLooping,
+          onToggleLoop: _toggleLoop,
+          onDownload: widget.onDownload,
+          onOpenPlayer: widget.onOpenPlayer,
+          onHideControls: () => setState(() => _controlsHidden = true),
+        ),
+      );
+
   Widget _buildCompactWindowsControls(BuildContext context) {
     final player = _player!;
     return InlineVideoControlsBar(
@@ -627,7 +647,9 @@ class _InlineVideoCardWidgetState extends State<InlineVideoCardWidget> {
                       ),
               ),
             ),
-            if (_ready && _videoController != null && !_controlsHidden)
+            if (_ready &&
+                (_videoController != null || _controller != null) &&
+                !_controlsHidden)
               Positioned(
                 left: AppSpacing.xs + AppSpacing.xxs,
                 right: AppSpacing.xs + AppSpacing.xxs,
@@ -641,12 +663,24 @@ class _InlineVideoCardWidgetState extends State<InlineVideoCardWidget> {
                       behavior: HitTestBehavior.opaque,
                       onTap: () {},
                       onPanUpdate: (_) {},
-                      child: _buildCompactWindowsControls(context),
+                      child: LayoutBuilder(
+                        builder: (context, box) => FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: SizedBox(
+                            width: box.maxWidth.clamp(320.0, double.infinity),
+                            child: _controller == null
+                                ? _buildCompactWindowsControls(context)
+                                : _buildPlayerControls(_controller!),
+                          ),
+                        ),
+                      ),
                     ),
                   ),
                 ),
               )
-            else if (_ready && _videoController != null && _controlsHidden)
+            else if (_ready &&
+                (_videoController != null || _controller != null) &&
+                _controlsHidden)
               Positioned(
                 right: AppSpacing.xs + AppSpacing.xxs,
                 bottom: AppSpacing.xs + AppSpacing.xxs,
@@ -668,47 +702,6 @@ class _InlineVideoCardWidgetState extends State<InlineVideoCardWidget> {
                         size: UiButtonSize.sm,
                         onPressed: () =>
                             setState(() => _controlsHidden = false),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            if (_ready && _controller != null && widget.onDownload != null)
-              Positioned(
-                top: AppSpacing.xs + AppSpacing.xxs,
-                right: AppSpacing.xs + AppSpacing.xxs,
-                child: IgnorePointer(
-                  ignoring: !showControls,
-                  child: AnimatedOpacity(
-                    opacity: showControls ? 1.0 : 0.0,
-                    duration: AppMotion.hover,
-                    child: UiIconButton(
-                      icon: LucideIcons.arrowDownToLine,
-                      tooltip: 'Download video',
-                      onPressed: widget.onDownload,
-                    ),
-                  ),
-                ),
-              ),
-            if (_ready && _controller != null)
-              Positioned(
-                left: AppSpacing.sm,
-                right: AppSpacing.sm,
-                bottom: AppSpacing.sm,
-                child: IgnorePointer(
-                  ignoring: !showControls,
-                  child: AnimatedOpacity(
-                    opacity: showControls ? 1.0 : 0.0,
-                    duration: AppMotion.hover,
-                    child: vp.VideoProgressIndicator(
-                      _controller!,
-                      allowScrubbing: true,
-                      colors: vp.VideoProgressColors(
-                        playedColor: tokens.accent,
-                        bufferedColor: tokens.videoBuffered,
-                        backgroundColor: tokens.panelBorder.withValues(
-                          alpha: 0.5,
-                        ),
                       ),
                     ),
                   ),

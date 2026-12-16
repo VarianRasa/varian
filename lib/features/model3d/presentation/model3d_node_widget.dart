@@ -416,6 +416,15 @@ class _Model3DNodeWidgetState extends State<Model3DNodeWidget> {
         onSetupComplete: () => _onSetupComplete(viewer),
         setup: () => _setupViewer(viewer),
       );
+      // ThreeJS.dispose accesses both even if the surface closes before setup.
+      viewer.camera = three.PerspectiveCamera(
+        42,
+        math.max(0.01, widget.width) / math.max(0.01, widget.height),
+        0.01,
+        1000,
+      );
+      viewer.scene = three.Scene();
+
       _viewer = viewer;
       _armRendererStartupTimeout(viewer);
     } catch (error) {
@@ -447,14 +456,6 @@ class _Model3DNodeWidgetState extends State<Model3DNodeWidget> {
     final loader = three.GLTFLoader(flipY: true);
     _loader = loader;
     try {
-      viewer.camera = three.PerspectiveCamera(
-        42,
-        math.max(0.01, widget.width) / math.max(0.01, widget.height),
-        0.01,
-        1000,
-      );
-      viewer.scene = three.Scene();
-
       for (final light in model3DStudioLights(widget.payload.lightingPreset)) {
         viewer.scene.add(light);
       }

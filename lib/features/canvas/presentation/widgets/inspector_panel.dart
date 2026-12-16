@@ -9304,6 +9304,10 @@ class InspectorPanel extends ConsumerWidget {
                     variant: UiButtonVariant.outline,
                     prefix: const Icon(LucideIcons.arrowLeftRight, size: 14),
                     onPressed: () async {
+                      if (onUploadUniversalFile != null) {
+                        onUploadUniversalFile!(node);
+                        return;
+                      }
                       final operationGeneration = _beginArtifactOperation();
                       final sync = ref.read(supabaseSyncServiceProvider);
                       final accountId = sync.currentUserId;

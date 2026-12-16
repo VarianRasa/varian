@@ -1740,6 +1740,122 @@ void main() {
     },
   );
 
+  for (final (name, bytes, type, kind) in [
+    ('photo.png', _minimalPngBytes, NodeType.image, DocumentAssetKind.image),
+    (
+      'voice.mp3',
+      [73, 68, 51, 3, 0, 0],
+      NodeType.audioCard,
+      DocumentAssetKind.audio,
+    ),
+    (
+      'demo.mp4',
+      [0, 0, 0, 16, ...'ftypisom'.codeUnits, 0, 0, 0, 0],
+      NodeType.videoCard,
+      DocumentAssetKind.video,
+    ),
+    (
+      'model.glb',
+      [
+        ...'glTF'.codeUnits,
+        2,
+        0,
+        0,
+        0,
+        24,
+        0,
+        0,
+        0,
+        4,
+        0,
+        0,
+        0,
+        ...'JSON{}  '.codeUnits,
+      ],
+      NodeType.model3d,
+      DocumentAssetKind.model3d,
+    ),
+    ('invalid.png', [1, 2, 3], NodeType.fileCard, DocumentAssetKind.document),
+  ]) {
+    testWidgets('Media & Link selects the appropriate renderer for $name', (
+      tester,
+    ) async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final services =
+          toolbarServices(
+            pickAnyFile: ({String? projectId}) async =>
+                AssetPickerResult(name: name, bytes: Uint8List.fromList(bytes)),
+            imageArtifactStore: MemoryImageArtifactStore(),
+            fileArtifactStore: MemoryFileArtifactStore(),
+          ).copyWith(
+            mediaArtifactStore: MemoryMediaArtifactStore(),
+            videoArtifactStore: MemoryVideoArtifactStore(),
+            model3DArtifactStore: MemoryModel3DArtifactStore(),
+          );
+      await pumpSurface(
+        tester,
+        container,
+        projectId: 'media-${type.name}',
+        services: services,
+        panelController: CanvasEditorPanelController(
+          initialShowInspector: false,
+        ),
+      );
+      container.read(activeToolProvider.notifier).setTool(CanvasTool.fileCard);
+      await tester.pump();
+      await tester.tapAt(
+        tester.getCenter(find.byKey(const ValueKey('canvas-pointer-surface'))),
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      final id = container.read(documentNodesProvider).single.id;
+      await tester.tap(
+        find.byKey(const ValueKey('universal-card-upload-file')),
+      );
+      await tester.pump(const Duration(milliseconds: 400));
+      if (type == NodeType.model3d) {
+        await tester.idle();
+      }
+      final node = container.read(documentNodesProvider).single;
+      expect(node.id, id);
+      expect(node.type, type);
+      expect(container.read(documentAssetsProvider)[id]?.kind, kind);
+    });
+  }
+
+  testWidgets('Media & Link opens a direct audio link in the audio card', (
+    tester,
+  ) async {
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    await pumpSurface(
+      tester,
+      container,
+      projectId: 'media-link-audio',
+      services: toolbarServices(),
+      panelController: CanvasEditorPanelController(initialShowInspector: false),
+    );
+    container.read(activeToolProvider.notifier).setTool(CanvasTool.fileCard);
+    await tester.pump();
+    await tester.tapAt(
+      tester.getCenter(find.byKey(const ValueKey('canvas-pointer-surface'))),
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+    const url = 'https://example.com/sample.mp3';
+    await tester.enterText(
+      find.descendant(
+        of: find.byKey(const ValueKey('universal-card-url-input')),
+        matching: find.byType(EditableText),
+      ),
+      url,
+    );
+    await tester.tap(find.byKey(const ValueKey('universal-card-url-submit')));
+    await tester.pump(const Duration(milliseconds: 400));
+    final node = container.read(documentNodesProvider).single;
+    expect(node.type, NodeType.audioCard);
+    expect((node.payload as AudioPayload).audioUrl, url);
+  });
+
   testWidgets('publishes a toolbar file card with one durable identity', (
     tester,
   ) async {
@@ -1790,6 +1906,8 @@ void main() {
     expect(node.type, NodeType.fileCard);
     final payload = node.payload as FilePayload;
     expect(payload.fileName, 'brief.txt');
+    await tester.pump();
+    expect(find.text('Hello'), findsOneWidget);
     expect(payload.assetId, node.id);
     expect(payload.artifactReference, startsWith('varian-file://'));
     expect(container.read(documentAssetsProvider)[node.id], isNotNull);

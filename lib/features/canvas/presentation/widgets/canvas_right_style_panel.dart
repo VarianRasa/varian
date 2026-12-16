@@ -17,6 +17,7 @@ import '../../../../domain/models/node.dart';
 import '../../../../domain/models/node_payload.dart';
 import '../../../../domain/models/vector_path_payload.dart';
 import '../../../media/media_size_presets.dart';
+import 'package:varian/domain/models/media_timeline.dart';
 import '../../../media/universal_media_classifier.dart';
 import '../../../notes/domain/notes_canvas_bridge.dart';
 import '../../domain/font_catalog.dart';
@@ -65,6 +66,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
   final ValueChanged<CanvasNode>? onSendBackward;
   final ValueChanged<CanvasNode>? onSendToBack;
   final ValueChanged<CanvasNode>? onEditUrl;
+  final ValueChanged<CanvasNode>? onEnableMediaPreview;
   final ValueChanged<CanvasNode>? onUploadUniversalFile;
   final ValueChanged<CanvasNode>? onToggleMediaViewMode;
   final ValueChanged<CanvasNode>? onExportDocument;
@@ -106,6 +108,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
     this.onSendBackward,
     this.onSendToBack,
     this.onEditUrl,
+    this.onEnableMediaPreview,
     this.onUploadUniversalFile,
     this.onToggleMediaViewMode,
     this.onExportDocument,
@@ -2632,6 +2635,12 @@ class CanvasRightStylePanel extends ConsumerWidget {
         node.width,
         node.height,
       );
+      final timeline = switch (p) {
+        VideoPayload() => p.mediaTimeline ?? const MediaTimeline(),
+        AudioPayload() =>
+          p.mediaTimeline ?? MediaTimeline(playbackSpeed: p.playbackSpeed),
+        _ => null,
+      };
       items.addAll([
         _sectionLabel(context, tokens, 'Media & Card'),
         const SizedBox(height: AppSpacing.xs),
@@ -2639,6 +2648,33 @@ class CanvasRightStylePanel extends ConsumerWidget {
           spacing: AppSpacing.xs,
           runSpacing: AppSpacing.xs,
           children: [
+            if (canEdit &&
+                p is FilePayload &&
+                onEnableMediaPreview != null &&
+                classifyUploadedFile(fileName: p.fileName) !=
+                    UniversalFileKind.file)
+              _actionTile(
+                context,
+                tokens,
+                icon: LucideIcons.eye,
+                label: 'Enable preview',
+                onTap: () => onEnableMediaPreview!(node),
+              ),
+            if (canEdit &&
+                onPrimaryEditNode != null &&
+                (p is VideoPayload ||
+                    p is AudioPayload ||
+                    p is Model3DPayload ||
+                    p is FilePayload))
+              _actionTile(
+                context,
+                tokens,
+                icon: p is Model3DPayload
+                    ? LucideIcons.refreshCw
+                    : LucideIcons.eye,
+                label: p is Model3DPayload ? 'Reset view' : 'Preview',
+                onTap: () => onPrimaryEditNode!(node),
+              ),
             if (onUploadUniversalFile != null &&
                 canEdit &&
                 (p is ImagePayload ||
@@ -2696,6 +2732,30 @@ class CanvasRightStylePanel extends ConsumerWidget {
                     )
                   : null,
             ),
+            if (timeline != null)
+              _actionTile(
+                context,
+                tokens,
+                icon: timeline.muted
+                    ? LucideIcons.volumeX
+                    : LucideIcons.volume2,
+                label: timeline.muted ? 'Unmute' : 'Mute',
+                selected: timeline.muted,
+                onTap: canEdit
+                    ? () {
+                        final next = timeline.copyWith(muted: !timeline.muted);
+                        onUpdateNode(
+                          node.copyWith(
+                            payload: p is AudioPayload
+                                ? p.copyWith(mediaTimeline: next)
+                                : (p as VideoPayload).copyWith(
+                                    mediaTimeline: next,
+                                  ),
+                          ),
+                        );
+                      }
+                    : null,
+              ),
             if (p is ImagePayload) ...[
               if (onPrimaryEditNode != null && canEdit)
                 _actionTile(
@@ -2706,17 +2766,23 @@ class CanvasRightStylePanel extends ConsumerWidget {
                   onTap: () => onPrimaryEditNode!(node),
                 ),
             ],
-            if (p is VideoPayload)
+            if (p
+                case VideoPayload(:final isLooping) ||
+                    AudioPayload(:final isLooping))
               _actionTile(
                 context,
                 tokens,
                 icon: LucideIcons.repeat,
                 label: 'Loop',
-                selected: p.isLooping,
+                selected: isLooping,
                 onTap: canEdit
                     ? () => onUpdateNode(
                         node.copyWith(
-                          payload: p.copyWith(isLooping: !p.isLooping),
+                          payload: p is VideoPayload
+                              ? p.copyWith(isLooping: !isLooping)
+                              : (p as AudioPayload).copyWith(
+                                  isLooping: !isLooping,
+                                ),
                         ),
                       )
                     : null,
@@ -2736,7 +2802,12 @@ class CanvasRightStylePanel extends ConsumerWidget {
                                   : (p.playbackSpeed < 2.0 ? 2.0 : 1.0));
                         onUpdateNode(
                           node.copyWith(
-                            payload: p.copyWith(playbackSpeed: next),
+                            payload: p.copyWith(
+                              playbackSpeed: next,
+                              mediaTimeline: p.mediaTimeline?.copyWith(
+                                playbackSpeed: next,
+                              ),
+                            ),
                           ),
                         );
                       }

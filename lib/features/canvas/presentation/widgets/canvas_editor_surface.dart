@@ -1,3 +1,4 @@
+import '../../../media/universal_media_classifier.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -1403,12 +1404,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       expectedUserId: storageResolver.activeUserId,
     );
     _mediaSourceResolver = TransientMediaSourceResolver(
-      artifactStoreBundle: artifactStores,
-      fileResolver: resolverForStorage(
-        resolver: storageResolver,
+      artifactStore: _mediaArtifactStore,
+      videoArtifactStore: _videoArtifactStore,
+      fileResolver: TransientFileSourceResolver(
+        storageResolver: storageResolver,
         projectId: widget.projectId,
         expectedUserId: storageResolver.activeUserId,
-        artifactStoreBundle: artifactStores,
+        fileArtifactStore: _fileArtifactStore,
       ),
     );
     _portableAssetCollector = PortableAssetCollector(
@@ -6493,7 +6495,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (key == LogicalKeyboardKey.keyG) return CanvasTool.tableGrid;
     if (key == LogicalKeyboardKey.keyU) return CanvasTool.columnContainer;
     if (key == LogicalKeyboardKey.keyK) return CanvasTool.component;
-    if (key == LogicalKeyboardKey.keyI) return CanvasTool.image;
+    if (key == LogicalKeyboardKey.keyI) return CanvasTool.fileCard;
     if (key == LogicalKeyboardKey.keyM && _isSignedIn) {
       return CanvasTool.comment;
     }
@@ -8951,8 +8953,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     String? liveAudioId;
     for (final node in renderedNodes) {
       if (node.visible && node.type == NodeType.audioCard) {
-        liveAudioId = node.id;
-        break;
+        liveAudioId ??= node.id;
+        if (selectedIds.contains(node.id)) {
+          liveAudioId = node.id;
+          break;
+        }
       }
     }
 
@@ -9412,9 +9417,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               child: InlineFileCardWidget(
                 payload: payload,
                 nodeHeight: node.height,
-                sourceResolver: TransientFileSourceResolver(
-                  fileArtifactStore: _fileArtifactStore,
-                ),
+                sourceResolver: _mediaSourceResolver.fileResolver,
                 readOnly: _collaborationReadOnly || node.locked,
                 onSelect: () =>
                     ref.read(selectionProvider.notifier).select(node.id),
@@ -9531,6 +9534,26 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           child: Opacity(
             opacity: node.opacity,
             child: InlineVideoCardWidget(
+              selected: selected,
+              loop: payload.isLooping,
+              onLoopChanged: (loop) {
+                if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
+                final current = ref
+                    .read(documentNodesProvider)
+                    .where((n) => n.id == node.id)
+                    .firstOrNull;
+                if (current == null || current.locked) return;
+                final video = current.payload;
+                if (video is VideoPayload) {
+                  ref
+                      .read(documentNodesProvider.notifier)
+                      .updateNode(
+                        current.copyWith(
+                          payload: video.copyWith(isLooping: loop),
+                        ),
+                      );
+                }
+              },
               sourcePath: payload.videoPath ?? '',
               networkUrl: payload.videoUrl,
               storagePath: payload.storagePath,
@@ -15195,6 +15218,25 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   void _triggerPrimaryEditForNode(CanvasNode node) {
     // Batch 12 round 8: combined predicate at the edit funnel.
     if (node.locked || !_canMutateCanvas) return;
+    switch (node.payload) {
+      case ImagePayload():
+        unawaited(_openImageCrop(node));
+        return;
+      case VideoPayload():
+        _openVideoPlayer(node);
+        return;
+      case AudioPayload():
+        _openAudioPlayer(node);
+        return;
+      case FilePayload p:
+        unawaited(_openFilePayload(node, p));
+        return;
+      case Model3DPayload():
+        _resetModel3DView(node);
+        return;
+      default:
+        break;
+    }
     if (node.type == NodeType.frame) {
       _startInlineEdit(node, frameLabel: true);
       return;
@@ -15550,7 +15592,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       ref.read(selectionProvider.notifier).clear();
                     }
                   : null,
-              onPrimaryEditNode: (node) => _triggerPrimaryEditForNode(node),
+              onPrimaryEditNode: _triggerPrimaryEditForNode,
+              onUploadUniversalFile: _pickFileForExistingNode,
+              onEnableMediaPreview: (node) =>
+                  _pickFileForExistingNode(node, existing: true),
               onAddComment: (node) => _showAddCommentEditor(
                 Offset(node.x + node.width, node.y),
                 node.id,
@@ -15626,6 +15671,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     imageCache: _imageCache,
                     width: 304,
                     onResetModel3d: _resetModel3DView,
+                    onUploadUniversalFile: _pickFileForExistingNode,
                     onRetryModel3d: _retryModel3DPreview,
                     onReplaceModel3d: _replaceModel3D,
                     onEditMermaid: _openMermaidEditor,
@@ -17059,6 +17105,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         }
         return;
       case CanvasNodeContextAction.uploadUniversalFile:
+        unawaited(_pickFileForExistingNode(node));
+        return;
       case CanvasNodeContextAction.toggleMediaViewMode:
         _triggerPrimaryEditForNode(node);
         return;
@@ -19301,14 +19349,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         ? null
         : buildInAppFilePreviewScreen(
             payload,
-            fileArtifactStore: _fileArtifactStore,
+            sourceResolver: _mediaSourceResolver.fileResolver,
             onAnnotationsChanged: annotationsCallback,
           );
     if (inAppPreview == null) {
       await openFilePreview(
         context,
         payload,
-        fileArtifactStore: _fileArtifactStore,
+        sourceResolver: _mediaSourceResolver.fileResolver,
         onAnnotationsChanged: annotationsCallback,
       );
       return;
@@ -19335,7 +19383,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           openFilePreview(
             context,
             latestPayload,
-            fileArtifactStore: _fileArtifactStore,
+            sourceResolver: _mediaSourceResolver.fileResolver,
             onAnnotationsChanged: expandAnnotationsCallback,
           ),
         );
@@ -23384,6 +23432,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           artifactReference: targetPayload.videoArtifactReference,
           sourceResolver: _mediaSourceResolver,
           caption: targetPayload.caption,
+          looping: targetPayload.isLooping,
           timeline: targetPayload.mediaTimeline,
           onDownload: () => _downloadVideo(targetNode),
         );
@@ -23455,7 +23504,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       sourceResolver: _mediaSourceResolver,
       title: targetPayload.trackName,
       artist: targetPayload.artist,
-      timeline: targetPayload.mediaTimeline,
+      looping: targetPayload.isLooping,
+      timeline:
+          targetPayload.mediaTimeline ??
+          MediaTimeline(playbackSpeed: targetPayload.playbackSpeed),
     );
     unawaited(
       _openDockedEditorPanel<void>(
@@ -23742,42 +23794,77 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
   }
 
+  CanvasNode _withMediaPayload(CanvasNode node, NodePayload payload) {
+    final (type, w, h) = switch (payload) {
+      ImagePayload() => (NodeType.image, 0.0, 0.0),
+      VideoPayload() => (NodeType.videoCard, 320.0, 180.0),
+      AudioPayload() => (NodeType.audioCard, 320.0, 130.0),
+      Model3DPayload() => (NodeType.model3d, 300.0, 300.0),
+      EmbedPayload() => (NodeType.embed, 320.0, 200.0),
+      FilePayload(fileExtension: 'PDF') => (NodeType.fileCard, 360.0, 440.0),
+      FilePayload() => (NodeType.fileCard, 0.0, 0.0),
+      _ => throw ArgumentError.value(payload),
+    };
+    return node.copyWith(
+      type: type,
+      width: math.max(node.width, w),
+      height: math.max(node.height, h),
+      payload: applyUniversalDescription(
+        payload,
+        extractUniversalDescription(node.payload),
+      ),
+    );
+  }
+
   void _applyFileUrl(CanvasNode node, String submitted) {
-    if (!_canMutateCanvas || node.locked) return;
+    if (!_canMutateCanvas || node.locked || _stackiInspectBlocksMutation) {
+      return;
+    }
     try {
-      final uri = normalizeLinkUrl(submitted);
-      final segment = uri.pathSegments.isNotEmpty
-          ? uri.pathSegments.last
-          : 'Document.pdf';
-      final fileName = segment.trim().isEmpty ? 'Document.pdf' : segment;
-      final ext = fileName.contains('.')
-          ? fileName.split('.').last.toUpperCase()
-          : 'PDF';
       final latest = ref
           .read(documentNodesProvider)
-          .firstWhere((n) => n.id == node.id, orElse: () => node);
-      if (latest.locked || latest.payload is! FilePayload) return;
-      final current = latest.payload as FilePayload;
+          .where((n) => n.id == node.id)
+          .firstOrNull;
+      if (latest == null || latest.locked || latest.payload is! FilePayload) {
+        return;
+      }
+      final info = classifySubmittedUrl(submitted);
+      final uri = info.normalizedUri;
+      final url = uri.toString();
+      final name = uri.pathSegments.lastOrNull ?? '';
+      final ext = name.contains('.') ? name.split('.').last.toUpperCase() : '';
+      final payload = switch (info.provider) {
+        'Image' => ImagePayload(url: url, fit: 'contain'),
+        'Video' => VideoPayload(
+          videoUrl: url,
+          title: info.title,
+          durationText: '',
+        ),
+        'Audio' => AudioPayload(
+          audioUrl: url,
+          trackName: info.title,
+          durationText: '',
+        ),
+        _
+            when ext.isNotEmpty &&
+                !{'HTML', 'HTM', 'PHP', 'ASPX'}.contains(ext) =>
+          FilePayload(
+            remoteUrl: url,
+            fileName: name,
+            fileExtension: ext,
+            fileSizeText: 'Remote $ext',
+          ),
+        _ => EmbedPayload(
+          url: url,
+          provider: info.provider,
+          title: info.title,
+          thumbnailUrl: parseEmbedUrl(url).thumbnailUrl,
+        ),
+      };
       ref
           .read(documentNodesProvider.notifier)
-          .updateNode(
-            latest.copyWith(
-              width: ext == 'PDF'
-                  ? math.max(latest.width, 360.0)
-                  : latest.width,
-              height: ext == 'PDF'
-                  ? math.max(latest.height, 440.0)
-                  : latest.height,
-              payload: current.copyWith(
-                fileName: fileName,
-                fileExtension: ext,
-                remoteUrl: uri.toString(),
-                fileSizeText: current.fileSizeText.isEmpty
-                    ? 'Remote $ext'
-                    : current.fileSizeText,
-              ),
-            ),
-          );
+          .updateNode(_withMediaPayload(latest, payload));
+      ref.read(selectionProvider.notifier).select(latest.id);
     } on LinkUrlValidationException catch (error) {
       if (mounted) {
         showUiToast(context, error.message, variant: UiToastVariant.error);
@@ -23834,46 +23921,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       placeholder: 'https://example.com/document.pdf',
     );
     if (submitted == null || submitted.isEmpty || !mounted) return;
-    if (!_canMutateCanvas) return;
-    try {
-      final uri = normalizeLinkUrl(submitted);
-      final segment = uri.pathSegments.isNotEmpty
-          ? uri.pathSegments.last
-          : 'Document.pdf';
-      final fileName = segment.trim().isEmpty ? 'Document.pdf' : segment;
-      final ext = fileName.contains('.')
-          ? fileName.split('.').last.toUpperCase()
-          : 'PDF';
-      final latest = ref
-          .read(documentNodesProvider)
-          .firstWhere((n) => n.id == node.id, orElse: () => node);
-      if (latest.locked || latest.payload is! FilePayload) return;
-      final current = latest.payload as FilePayload;
-      ref
-          .read(documentNodesProvider.notifier)
-          .updateNode(
-            latest.copyWith(
-              width: ext == 'PDF'
-                  ? math.max(latest.width, 360.0)
-                  : latest.width,
-              height: ext == 'PDF'
-                  ? math.max(latest.height, 440.0)
-                  : latest.height,
-              payload: current.copyWith(
-                fileName: fileName,
-                fileExtension: ext,
-                remoteUrl: uri.toString(),
-                fileSizeText: current.fileSizeText.isEmpty
-                    ? 'Remote $ext'
-                    : current.fileSizeText,
-              ),
-            ),
-          );
-    } on LinkUrlValidationException catch (error) {
-      if (mounted) {
-        showUiToast(context, error.message, variant: UiToastVariant.error);
-      }
-    }
+    _applyFileUrl(node, submitted);
   }
 
   Future<void> _promptLinkUrl(CanvasNode node) async {
@@ -23890,7 +23938,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     await _submitLinkUrl(node, submitted);
   }
 
-  Future<void> _pickFileForExistingNode(CanvasNode node) async {
+  Future<void> _pickFileForExistingNode(
+    CanvasNode node, {
+    bool existing = false,
+  }) async {
     // Batch 12 round 8: combined predicate at entry; the stored
     // node's lock is re-checked after every await below.
     if (!_canMutateCanvas || node.locked) return;
@@ -23898,7 +23949,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         .read(documentNodesProvider)
         .where((candidate) => candidate.id == node.id)
         .firstOrNull;
-    if (capturedNode == null || capturedNode.payload is! FilePayload) return;
+    if (capturedNode == null ||
+        capturedNode.locked ||
+        !isUniversalMediaNode(capturedNode) ||
+        _stackiInspectBlocksMutation) {
+      return;
+    }
 
     final operationGeneration = ++_artifactOperationGeneration;
     final projectId = widget.projectId;
@@ -23910,11 +23966,26 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       // storage reference; otherwise the pick stays local-only. The
       // injected services picker receives the same gated projectId.
       final uploadProjectId = _canMutateCanvas ? projectId : null;
-      final picked =
-          await (widget.services.pickAnyFile?.call(
-                projectId: uploadProjectId,
-              ) ??
-              picker.pickAnyFile(projectId: uploadProjectId));
+      final AssetPickerResult? picked;
+      if (existing) {
+        final old = capturedNode.payload;
+        if (old is! FilePayload) return;
+        final data = await _mediaSourceResolver.fileResolver.resolveBytes(
+          old,
+          maxBytes: maxFileArtifactBytes,
+        );
+        picked = AssetPickerResult(
+          name: old.fileName,
+          bytes: data,
+          storagePath: old.storagePath,
+        );
+      } else {
+        picked =
+            await (widget.services.pickAnyFile?.call(
+                  projectId: uploadProjectId,
+                ) ??
+                picker.pickAnyFile(projectId: uploadProjectId));
+      }
       if (!_isArtifactOperationCurrent(
             generation: operationGeneration,
             projectId: projectId,
@@ -23934,9 +24005,65 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           ? 'FILE'
           : picked.fileExt.toUpperCase();
       final storagePath = _validatedFileStoragePath(picked.storagePath);
-      final savedFile = bytes == null || bytes.isEmpty
+      var kind = classifyUploadedFile(
+        fileName: fileName,
+        mimeType: picked.detectedMimeType,
+        bytes: bytes,
+      );
+      final audioMime = _audioMimeTypeForFileName(fileName);
+      if (kind == UniversalFileKind.audio &&
+          bytes != null &&
+          !assetBytesMatchMimeSignature(bytes, audioMime)) {
+        kind = UniversalFileKind.file;
+      }
+      if (existing && (kind == UniversalFileKind.file || bytes == null)) {
+        if (mounted) {
+          showUiToast(
+            context,
+            'Cannot preview this file. Check its format or replace it.',
+            variant: UiToastVariant.error,
+          );
+        }
+        return;
+      }
+      final artifactReference = bytes == null || bytes.isEmpty
           ? null
-          : await _fileArtifactStore.save(bytes, fileName: fileName);
+          : switch (kind) {
+              UniversalFileKind.image => validImageArtifactReference(
+                (await _imageArtifactStore.save(
+                  bytes,
+                  fileName: fileName,
+                )).reference,
+              ),
+              UniversalFileKind.video => validVideoArtifactReference(
+                (await _videoArtifactStore.save(
+                  bytes,
+                  fileName: fileName,
+                )).reference,
+              ),
+              UniversalFileKind.audio => validMediaArtifactReference(
+                (await _mediaArtifactStore.save(
+                  bytes,
+                  kind: MediaArtifactKind.original,
+                  mimeType: audioMime,
+                  checksum: mediaArtifactChecksum(bytes),
+                  fileName: fileName,
+                  storagePolicy: MediaStoragePolicy.durable,
+                )).reference,
+              ),
+              UniversalFileKind.model3d => validModel3DArtifactReference(
+                (await _model3DArtifactStore.save(
+                  bytes,
+                  fileName: fileName,
+                )).reference,
+              ),
+              UniversalFileKind.file => validFileArtifactReference(
+                (await _fileArtifactStore.save(
+                  bytes,
+                  fileName: fileName,
+                )).reference,
+              ),
+            };
       if (!_isArtifactOperationCurrent(
         generation: operationGeneration,
         projectId: projectId,
@@ -23945,9 +24072,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         return;
       }
 
-      final artifactReference = validFileArtifactReference(
-        savedFile?.reference,
-      );
       if (artifactReference == null && storagePath == null) {
         if (!mounted) return;
         showUiToast(
@@ -23964,7 +24088,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           .firstOrNull;
       if (current == null ||
           current.locked ||
-          current.payload is! FilePayload) {
+          !_canMutateCanvas ||
+          _stackiInspectBlocksMutation ||
+          !isUniversalMediaNode(current)) {
         return;
       }
       if (!canCommitDocumentAssetReplacement(
@@ -23978,10 +24104,18 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         return;
       }
 
-      final currentPayload = current.payload as FilePayload;
+      final old = current.payload;
+      final previousId = switch (old) {
+        ImagePayload(:final assetId) ||
+        VideoPayload(:final assetId) ||
+        AudioPayload(:final assetId) ||
+        Model3DPayload(:final assetId) ||
+        FilePayload(:final assetId) => assetId,
+        _ => null,
+      };
       final originalManifest = ref.read(documentAssetsProvider);
       final assetId = stableDocumentAssetId(
-        candidate: currentPayload.assetId ?? current.id,
+        candidate: previousId ?? current.id,
         manifest: originalManifest,
         nodes: ref.read(documentNodesProvider),
         ownerNodeId: current.id,
@@ -23989,9 +24123,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       );
       final asset = buildDocumentAsset(
         id: assetId,
-        kind: DocumentAssetKind.document,
+        kind: switch (kind) {
+          UniversalFileKind.image => DocumentAssetKind.image,
+          UniversalFileKind.audio => DocumentAssetKind.audio,
+          UniversalFileKind.video => DocumentAssetKind.video,
+          UniversalFileKind.model3d => DocumentAssetKind.model3d,
+          UniversalFileKind.file => DocumentAssetKind.document,
+        },
         name: fileName,
-        mimeType: picked.detectedMimeType,
+        mimeType: kind == UniversalFileKind.audio
+            ? audioMime
+            : picked.detectedMimeType,
         artifactReference: artifactReference,
         storagePath: storagePath,
         declaredSize: picked.size,
@@ -24008,28 +24150,55 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         return;
       }
 
-      final updatedNode = current.copyWith(
-        width: extension == 'PDF'
-            ? math.max(current.width, 360.0)
-            : current.width,
-        height: extension == 'PDF'
-            ? math.max(current.height, 440.0)
-            : current.height,
-        payload: currentPayload.copyWith(
-          fileName: fileName,
-          fileExtension: extension,
-          fileSizeText: picked.formattedSize,
+      final payload = switch (kind) {
+        UniversalFileKind.image => ImagePayload(
           assetId: assetId,
+          imageArtifactReference: artifactReference,
+          storagePath: storagePath,
+          fit: old is ImagePayload ? old.fit : 'contain',
+          mimeType: picked.detectedMimeType,
+          byteLength: bytes?.length,
+        ),
+        UniversalFileKind.video => VideoPayload(
+          assetId: assetId,
+          title: fileName,
+          videoArtifactReference: artifactReference,
+          storagePath: storagePath,
+          durationText: '',
+          isLooping: old is VideoPayload && old.isLooping,
+        ),
+        UniversalFileKind.audio => AudioPayload(
+          assetId: assetId,
+          trackName: fileName,
+          audioArtifactReference: artifactReference,
+          storagePath: storagePath,
+          durationText: '',
+          isLooping: old is AudioPayload && old.isLooping,
+        ),
+        UniversalFileKind.model3d => Model3DPayload(
+          assetId: assetId,
+          fileName: fileName,
+          fileSizeText: picked.formattedSize,
           artifactReference: artifactReference,
           storagePath: storagePath,
-          clearArtifactReference: artifactReference == null,
-          clearStoragePath: storagePath == null,
-          clearLocalPath: true,
-          clearBase64Data: true,
-          clearRemoteUrl: true,
-          clearPdfAnnotations: true,
         ),
-      );
+        UniversalFileKind.file =>
+          (old is FilePayload ? old : FilePayload()).copyWith(
+            fileName: fileName,
+            fileExtension: extension,
+            fileSizeText: picked.formattedSize,
+            assetId: assetId,
+            artifactReference: artifactReference,
+            storagePath: storagePath,
+            clearArtifactReference: artifactReference == null,
+            clearStoragePath: storagePath == null,
+            clearLocalPath: true,
+            clearBase64Data: true,
+            clearRemoteUrl: true,
+            clearPdfAnnotations: true,
+          ),
+      };
+      final updatedNode = _withMediaPayload(current, payload);
       if (!_isArtifactOperationCurrent(
         generation: operationGeneration,
         projectId: projectId,
@@ -24045,6 +24214,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         publishNode: () =>
             ref.read(documentNodesProvider.notifier).updateNode(updatedNode),
       );
+      ref.read(selectionProvider.notifier).select(updatedNode.id);
     } catch (error) {
       if (!_isArtifactOperationCurrent(
         generation: operationGeneration,

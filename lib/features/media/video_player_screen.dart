@@ -46,6 +46,7 @@ class VideoPlayerScreen extends StatefulWidget {
   final String? artifactReference;
   final TransientMediaSourceResolver? sourceResolver;
   final String? caption;
+  final bool looping;
   final MediaTimeline? timeline;
   final VoidCallback? onDownload;
 
@@ -57,6 +58,7 @@ class VideoPlayerScreen extends StatefulWidget {
     this.artifactReference,
     this.sourceResolver,
     this.caption,
+    this.looping = false,
     this.timeline,
     this.onDownload,
   });
@@ -85,6 +87,7 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
   @override
   void initState() {
     super.initState();
+    _looping = widget.looping;
     _muted = widget.timeline?.muted ?? false;
     _volume = widget.timeline?.volume ?? 1.0;
     _init();
@@ -216,6 +219,9 @@ class _VideoPlayerScreenState extends State<VideoPlayerScreen> {
         createdPlayer = player;
         createdMediaController = mediaController;
         await player.open(Media(source), play: false);
+        await player.setPlaylistMode(
+          _looping ? PlaylistMode.single : PlaylistMode.none,
+        );
         await _applyMediaKitSettings(
           player,
           isCurrent: () => mounted && generation == _initializationGeneration,

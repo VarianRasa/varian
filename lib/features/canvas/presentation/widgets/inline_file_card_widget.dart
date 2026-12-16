@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'file_preview/document_preview_parser.dart';
 import 'package:flutter/services.dart';
 import 'package:pdfrx/pdfrx.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
@@ -68,6 +70,51 @@ class _InlineFileCardWidgetState extends State<InlineFileCardWidget> {
   bool _editingUrl = false;
 
   bool get _isPdf => classifyFilePreview(widget.payload) == FilePreviewType.pdf;
+  Future<Widget?>? _preview;
+
+  Future<Widget?> _buildFileSample() async {
+    final payload = widget.payload;
+    final type = classifyFilePreview(payload);
+    if (type != FilePreviewType.text &&
+        type != FilePreviewType.document &&
+        type != FilePreviewType.image &&
+        type != FilePreviewType.html) {
+      return null;
+    }
+    final bytes = await widget.sourceResolver.resolveBytes(
+      payload,
+      maxBytes: 8 * 1024 * 1024,
+    );
+    if (bytes == null || bytes.isEmpty) return null;
+    if (type == FilePreviewType.image) {
+      return Image.memory(
+        bytes,
+        fit: BoxFit.contain,
+        cacheWidth: 640,
+        errorBuilder: (_, _, _) => const Icon(LucideIcons.file),
+      );
+    }
+    final sample = type == FilePreviewType.document
+        ? parseDocumentPreview(
+            bytes,
+            payload.fileExtension,
+          ).sections.take(4).join('\n')
+        : utf8.decode(
+            Uint8List.sublistView(bytes, 0, math.min(bytes.length, 2048)),
+            allowMalformed: true,
+          );
+    if (sample.trim().isEmpty) return null;
+    return Align(
+      alignment: Alignment.topLeft,
+      child: Text(
+        sample.substring(0, math.min(sample.length, 2048)),
+        maxLines: 8,
+        overflow: TextOverflow.ellipsis,
+        style: const TextStyle(fontSize: 12, height: 1.45),
+      ),
+    );
+  }
+
   bool get _hasSource => InlineFileCardWidget.hasFileSource(widget.payload);
   bool get _hasFullPreview =>
       widget.isFullPreview && widget.fullPreviewChild != null;
@@ -96,7 +143,10 @@ class _InlineFileCardWidgetState extends State<InlineFileCardWidget> {
         oldWidget.payload.base64Data != widget.payload.base64Data ||
         oldWidget.payload.remoteUrl != widget.payload.remoteUrl ||
         oldWidget.payload.assetId != widget.payload.assetId;
-    if (sourceChanged) {
+    if (sourceChanged ||
+        oldWidget.sourceResolver != widget.sourceResolver ||
+        oldWidget.payload.fileExtension != widget.payload.fileExtension) {
+      _preview = null;
       _pdfBytes = null;
       _pdfError = null;
       _pageCount = 0;
@@ -594,7 +644,51 @@ class _InlineFileCardWidgetState extends State<InlineFileCardWidget> {
               color: payload.isPinned ? tokens.accent : tokens.panelBorder,
             ),
           ),
-          child: _editingUrl ? _buildInlineUrlBar(tokens) : header,
+          child: _editingUrl
+              ? _buildInlineUrlBar(tokens)
+              : LayoutBuilder(
+                  builder: (context, box) {
+                    if (!box.hasBoundedHeight ||
+                        box.maxHeight < 108 ||
+                        !_hasSource ||
+                        _isPdf) {
+                      return header;
+                    }
+                    return Column(
+                      children: [
+                        header,
+                        Expanded(
+                          child: GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: widget.onSelect,
+                            onDoubleTap: widget.onOpenFullPreview,
+                            child: Padding(
+                              padding: const EdgeInsets.all(AppSpacing.sm),
+                              child: FutureBuilder<Widget?>(
+                                future: _preview ??= _buildFileSample(),
+                                builder: (context, snapshot) =>
+                                    snapshot.data ??
+                                    Center(
+                                      child: Icon(switch (classifyFilePreview(
+                                        payload,
+                                      )) {
+                                        FilePreviewType.video =>
+                                          LucideIcons.video,
+                                        FilePreviewType.audio =>
+                                          LucideIcons.music,
+                                        FilePreviewType.document =>
+                                          LucideIcons.fileText,
+                                        _ => LucideIcons.file,
+                                      }, color: tokens.textMuted),
+                                    ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
         ),
       );
     }

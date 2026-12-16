@@ -43,9 +43,12 @@ class TransientMediaSourceResolver {
     artifactReference: payload.audioArtifactReference,
     isAudio: true,
     fileName:
-        'audio.${_extension(payload.audioUrl ?? payload.storagePath, fallback: 'mp3')}',
+        'audio.${_extension(payload.audioUrl ?? payload.storagePath ?? payload.trackName, fallback: 'mp3')}',
     mimeType: _audioMimeType(
-      _extension(payload.audioUrl ?? payload.storagePath, fallback: 'mp3'),
+      _extension(
+        payload.audioUrl ?? payload.storagePath ?? payload.trackName,
+        fallback: 'mp3',
+      ),
     ),
     maxBytes: maxBytes,
   );
