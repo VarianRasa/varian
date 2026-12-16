@@ -38,6 +38,60 @@ Uint8List _mp4Bytes() => Uint8List.fromList(<int>[
   ...('mp41'.codeUnits),
 ]);
 
+Uint8List _gifBytes() =>
+    Uint8List.fromList('GIF89a\x01\x00\x01\x00\x80\x00\x00'.codeUnits);
+
+Uint8List _bmpBytes() => Uint8List.fromList(<int>[
+  ...('BM'.codeUnits),
+  58,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  0,
+  54,
+  0,
+  0,
+  0,
+  40,
+  0,
+  0,
+  0,
+  1,
+  0,
+  0,
+  0,
+  1,
+  0,
+  0,
+  0,
+]);
+
+Uint8List _ebmlBytes() => Uint8List.fromList(<int>[
+  0x1A,
+  0x45,
+  0xDF,
+  0xA3,
+  0x93,
+  0x42,
+  0x82,
+  0x88,
+  ...('webm'.codeUnits),
+  ...('matroska'.codeUnits),
+]);
+
+Uint8List _aviBytes() => Uint8List.fromList(<int>[
+  ...('RIFF'.codeUnits),
+  36,
+  0,
+  0,
+  0,
+  ...('AVI '.codeUnits),
+  ...('LIST'.codeUnits),
+]);
+
 Uint8List _validGlbBytes() {
   final jsonBytes = '{"asset":{"version":"2.0"}}'.codeUnits;
   final paddedLen = (jsonBytes.length + 3) & ~3;
@@ -212,46 +266,83 @@ void main() {
       },
     );
 
-    test(
-      'classifies unsupported video, image, document, and unknown extensions as file',
-      () {
-        for (final name in <String>[
-          'movie.avi',
-          'movie.webm',
-          'movie.mkv',
-          'anim.gif',
-          'icon.svg',
-          'bitmap.bmp',
-          'spec.pdf',
-          'notes.docx',
-          'sheet.xlsx',
-          'archive.zip',
-          'unknown.bin',
-        ]) {
-          expect(
-            classifyUploadedFile(fileName: name),
-            UniversalFileKind.file,
-            reason: 'Expected $name to classify as file',
-          );
-        }
+    test('classifies unsupported document and unknown extensions as file', () {
+      for (final name in <String>[
+        'icon.svg',
+        'spec.pdf',
+        'notes.docx',
+        'sheet.xlsx',
+        'archive.zip',
+        'unknown.bin',
+      ]) {
         expect(
-          classifyUploadedFile(
-            fileName: 'anim.gif',
-            mimeType: 'image/gif',
-            bytes: Uint8List.fromList('GIF89a123456'.codeUnits),
-          ),
+          classifyUploadedFile(fileName: name),
           UniversalFileKind.file,
+          reason: 'Expected $name to classify as file',
         );
-        expect(
-          classifyUploadedFile(
-            fileName: 'clip.webm',
-            mimeType: 'video/webm',
-            bytes: _mp4Bytes(),
-          ),
-          UniversalFileKind.file,
-        );
-      },
-    );
+      }
+    });
+
+    test('classifies valid GIF and BMP bytes as image', () {
+      expect(
+        classifyUploadedFile(
+          fileName: 'anim.gif',
+          mimeType: 'image/gif',
+          bytes: _gifBytes(),
+        ),
+        UniversalFileKind.image,
+      );
+      expect(
+        classifyUploadedFile(
+          fileName: 'bitmap.bmp',
+          mimeType: 'image/bmp',
+          bytes: _bmpBytes(),
+        ),
+        UniversalFileKind.image,
+      );
+      expect(
+        classifyUploadedFile(
+          fileName: 'corrupt.gif',
+          bytes: Uint8List.fromList(<int>[1, 2, 3, 4, 5, 6]),
+        ),
+        UniversalFileKind.file,
+      );
+    });
+
+    test('classifies EBML WebM/MKV and RIFF AVI bytes as video', () {
+      expect(
+        classifyUploadedFile(
+          fileName: 'clip.webm',
+          mimeType: 'video/webm',
+          bytes: _ebmlBytes(),
+        ),
+        UniversalFileKind.video,
+      );
+      expect(
+        classifyUploadedFile(fileName: 'movie.mkv', bytes: _ebmlBytes()),
+        UniversalFileKind.video,
+      );
+      expect(
+        classifyUploadedFile(
+          fileName: 'movie.avi',
+          mimeType: 'video/x-msvideo',
+          bytes: _aviBytes(),
+        ),
+        UniversalFileKind.video,
+      );
+      expect(
+        classifyUploadedFile(
+          fileName: 'corrupt.webm',
+          bytes: Uint8List.fromList(<int>[1, 2, 3, 4, 5, 6, 7, 8]),
+        ),
+        UniversalFileKind.file,
+      );
+      // MP4 bytes under a WebM name are still a valid video container.
+      expect(
+        classifyUploadedFile(fileName: 'clip.webm', bytes: _mp4Bytes()),
+        UniversalFileKind.video,
+      );
+    });
 
     test('classifies audio extensions as audio', () {
       for (final name in <String>[

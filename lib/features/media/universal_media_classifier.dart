@@ -55,8 +55,22 @@ class UniversalDescriptionSnapshot {
       'UniversalDescriptionSnapshot(text: $text, show: $show, placement: $placement)';
 }
 
-const Set<String> _imageExtensions = {'png', 'jpg', 'jpeg', 'webp'};
-const Set<String> _videoExtensions = {'mp4', 'mov', 'm4v'};
+const Set<String> _imageExtensions = {
+  'png',
+  'jpg',
+  'jpeg',
+  'webp',
+  'gif',
+  'bmp',
+};
+const Set<String> _videoExtensions = {
+  'mp4',
+  'mov',
+  'm4v',
+  'webm',
+  'mkv',
+  'avi',
+};
 const Set<String> _model3dExtensions = {'glb'};
 const Set<String> _audioExtensions = {
   'mp3',
@@ -72,11 +86,18 @@ const Set<String> _imageMimeTypes = {
   'image/jpeg',
   'image/jpg',
   'image/webp',
+  'image/gif',
+  'image/bmp',
+  'image/x-ms-bmp',
 };
 const Set<String> _videoMimeTypes = {
   'video/mp4',
   'video/quicktime',
   'video/x-m4v',
+  'video/webm',
+  'video/x-matroska',
+  'video/x-msvideo',
+  'video/avi',
 };
 const Set<String> _model3dMimeTypes = {'model/gltf-binary'};
 const Set<String> _audioMimeTypes = {
@@ -128,8 +149,11 @@ UniversalFileKind classifyUploadedFile({
   }
 
   if (bytes != null) {
-    if (isValidImageBytes(bytes)) return UniversalFileKind.image;
-    if (bytes.length <= maxVideoArtifactBytes && isValidMp4Bytes(bytes)) {
+    if (isValidImageBytes(bytes) || _isGifOrBmpBytes(bytes)) {
+      return UniversalFileKind.image;
+    }
+    if (bytes.length <= maxVideoArtifactBytes &&
+        (isValidMp4Bytes(bytes) || _isEbmlBytes(bytes) || _isAviBytes(bytes))) {
       return UniversalFileKind.video;
     }
     if (_isValidGlb(bytes)) return UniversalFileKind.model3d;
@@ -161,11 +185,14 @@ UniversalFileKind _validateCandidateKind(
   if (bytes == null) return candidate;
   return switch (candidate) {
     UniversalFileKind.image =>
-      isValidImageBytes(bytes)
+      isValidImageBytes(bytes) || _isGifOrBmpBytes(bytes)
           ? UniversalFileKind.image
           : UniversalFileKind.file,
     UniversalFileKind.video =>
-      bytes.length <= maxVideoArtifactBytes && isValidMp4Bytes(bytes)
+      bytes.length <= maxVideoArtifactBytes &&
+              (isValidMp4Bytes(bytes) ||
+                  _isEbmlBytes(bytes) ||
+                  _isAviBytes(bytes))
           ? UniversalFileKind.video
           : UniversalFileKind.file,
     UniversalFileKind.model3d =>
@@ -417,6 +444,43 @@ String? _normalizeMimeType(String? mimeType) {
   final base = mimeType.trim().toLowerCase().split(';').first.trim();
   return base.isEmpty ? null : base;
 }
+
+/// True for GIF87a/GIF89a headers and BMP (`BM`) headers. These formats
+/// cannot live in the PNG/JPEG/WebP-only image artifact store, so ingest
+/// routes them through file cards / re-encode paths instead.
+bool _isGifOrBmpBytes(Uint8List bytes) {
+  if (bytes.length >= 6 &&
+      bytes[0] == 0x47 && // G
+      bytes[1] == 0x49 && // I
+      bytes[2] == 0x46 && // F
+      bytes[3] == 0x38 && // 8
+      (bytes[4] == 0x37 || bytes[4] == 0x39) && // 7 | 9
+      bytes[5] == 0x61) {
+    // a
+    return true;
+  }
+  return bytes.length >= 2 && bytes[0] == 0x42 && bytes[1] == 0x4D; // BM
+}
+
+/// True for EBML headers (WebM / Matroska containers).
+bool _isEbmlBytes(Uint8List bytes) =>
+    bytes.length >= 4 &&
+    bytes[0] == 0x1A &&
+    bytes[1] == 0x45 &&
+    bytes[2] == 0xDF &&
+    bytes[3] == 0xA3;
+
+/// True for RIFF AVI headers (`RIFF....AVI `).
+bool _isAviBytes(Uint8List bytes) =>
+    bytes.length >= 12 &&
+    bytes[0] == 0x52 && // R
+    bytes[1] == 0x49 && // I
+    bytes[2] == 0x46 && // F
+    bytes[3] == 0x46 && // F
+    bytes[8] == 0x41 && // A
+    bytes[9] == 0x56 && // V
+    bytes[10] == 0x49 && // I
+    bytes[11] == 0x20; // space
 
 bool _isValidGlb(Uint8List bytes) {
   try {
