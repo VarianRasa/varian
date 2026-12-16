@@ -58,6 +58,7 @@ import 'package:varian/features/ai/data/ai_service.dart';
 import 'package:varian/features/ai/data/ai_smart_clustering.dart';
 import 'package:varian/features/ai/domain/ai_flow_graph_runner.dart';
 import 'package:varian/features/canvas/domain/canvas_node_hit_geometry.dart';
+import 'package:varian/features/canvas/domain/moodboard_peek_state.dart';
 import 'package:varian/features/canvas/domain/frame_projection.dart';
 import 'package:varian/features/canvas/domain/board_a11y_checker.dart';
 import 'package:varian/features/canvas/domain/kanban_table_converter.dart';
@@ -7899,6 +7900,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   void dispose() {
     _boardHold?.cancel();
     _previewBoard.dispose();
+    _moodboardPeekState.dispose();
     _laserController.dispose();
     if (_activeDockedEditorCompleter != null &&
         !_activeDockedEditorCompleter!.isCompleted) {
@@ -8682,6 +8684,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   Timer? _boardHold;
   bool _heldBoard = false;
   final _previewBoard = ValueNotifier<CanvasNode?>(null);
+  final _moodboardPeekState = ValueNotifier<MoodboardPeekState>(
+    const MoodboardPeekState.idle(),
+  );
 
   bool _boardEditable(CanvasNode current) =>
       mounted &&
@@ -8906,6 +8911,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     required Size viewportSize,
     required CanvasRenderTokens renderTokens,
     required DesignTokenSet designTokens,
+    ValueListenable<MoodboardPeekState>? moodboardPeekState,
   }) {
     if (!identical(_indexedNodes, nodes)) {
       _canvasSpatialIndex = CanvasSpatialIndex.build(nodes);
@@ -9018,6 +9024,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             textZoomScale: textZoomScale,
             nodeMap: nodeMap,
             hasChildren: parentIdsWithChildren.contains(node.id),
+            moodboardPeekState: moodboardPeekState,
           ),
     ];
   }
@@ -9102,6 +9109,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     required double textZoomScale,
     required Map<String, CanvasNode> nodeMap,
     required bool hasChildren,
+    ValueListenable<MoodboardPeekState>? moodboardPeekState,
   }) {
     final screenPos = ref
         .read(viewportProvider.notifier)
@@ -9690,6 +9698,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             imageCache: _imageCache,
             stackiStyleOverride: stackiStyle,
             textZoomScale: textZoomScale,
+            moodboardPeekState:
+                node.type == NodeType.nestedBoard &&
+                    payload is NestedBoardPayload &&
+                    payload.isMoodboard
+                ? moodboardPeekState
+                : null,
           ),
         ),
       );
@@ -11616,6 +11630,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                   onAdd: _addToMoodboard,
                                                   onItem: _openMoodboardItem,
                                                   hover: _previewBoard,
+                                                  peekState:
+                                                      _moodboardPeekState,
                                                   cache: _imageCache,
                                                   toScreen: ref
                                                       .read(
@@ -11785,6 +11801,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                 atelierTextZoomScale,
                                             styleOverrides:
                                                 atelierStyleOverrides,
+                                            moodboardPeekState:
+                                                moodboardPeek != null
+                                                ? _moodboardPeekState
+                                                : null,
                                           );
                                           final canvasStack = Stack(
                                             clipBehavior: Clip.none,
@@ -12269,6 +12289,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                   ),
                                                               designTokens:
                                                                   designTokens,
+                                                              moodboardPeekState:
+                                                                  moodboardPeek !=
+                                                                      null
+                                                                  ? _moodboardPeekState
+                                                                  : null,
                                                             ),
                                                             IgnorePointer(
                                                               child: CustomPaint(
@@ -31120,6 +31145,7 @@ class _CanvasNodeLayerPainter extends CustomPainter {
   final CanvasImageCache imageCache;
   final StackiStyle? stackiStyleOverride;
   final double textZoomScale;
+  final ValueListenable<MoodboardPeekState>? moodboardPeekState;
 
   const _CanvasNodeLayerPainter({
     required this.node,
@@ -31129,7 +31155,8 @@ class _CanvasNodeLayerPainter extends CustomPainter {
     required this.imageCache,
     this.stackiStyleOverride,
     this.textZoomScale = 1.0,
-  });
+    this.moodboardPeekState,
+  }) : super(repaint: moodboardPeekState);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -31144,6 +31171,8 @@ class _CanvasNodeLayerPainter extends CustomPainter {
       imageCache: imageCache,
       stackiStyleOverride: stackiStyleOverride,
       textZoomScale: textZoomScale,
+      moodboardPeekState:
+          moodboardPeekState?.value ?? const MoodboardPeekState.idle(),
     );
     canvas.restore();
   }
@@ -31156,6 +31185,7 @@ class _CanvasNodeLayerPainter extends CustomPainter {
         oldDelegate.zoom != zoom ||
         oldDelegate.stackiStyleOverride != stackiStyleOverride ||
         oldDelegate.textZoomScale != textZoomScale ||
+        oldDelegate.moodboardPeekState != moodboardPeekState ||
         !identical(oldDelegate.imageCache, imageCache);
   }
 }

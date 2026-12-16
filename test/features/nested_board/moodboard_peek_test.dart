@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/features/canvas/domain/moodboard_peek_state.dart';
 import 'package:varian/features/canvas/presentation/widgets/moodboard_explorer.dart';
 import 'package:varian/features/canvas/utils/canvas_image_cache.dart';
 
@@ -209,5 +210,58 @@ void main() {
     expect(card(0), findsNothing);
     expect(card(1), findsNothing);
     expect(tester.getRect(card(2)).right, lessThan(second.bounds.left));
+  });
+
+  testWidgets('peekState tracks active board, pagination, and resets on exit', (
+    tester,
+  ) async {
+    final peekState = ValueNotifier<MoodboardPeekState>(
+      const MoodboardPeekState.idle(),
+    );
+    addTearDown(peekState.dispose);
+    final n = board(const Rect.fromLTWH(40, 60, 155, 248), count: 7);
+    await tester.pumpWidget(
+      testApp(
+        Stack(
+          fit: StackFit.expand,
+          children: [
+            MoodboardPeek(
+              boards: [n],
+              hover: hover,
+              peekState: peekState,
+              cache: cache,
+              toScreen: (p) => p,
+            ),
+          ],
+        ),
+        data: AppTheme.lightTheme,
+      ),
+    );
+
+    expect(peekState.value.isIdle, isTrue);
+
+    hover.value = n;
+    await tester.pump();
+    await tester.pumpAndSettle();
+
+    expect(peekState.value.isPeekingBoard(n.id), isTrue);
+    expect(peekState.value.progress, 1.0);
+    expect(peekState.value.peekingItemIds, {
+      'item-0',
+      'item-1',
+      'item-2',
+      'item-3',
+      'item-4',
+      'item-5',
+    });
+
+    await tester.tap(find.textContaining('1/2'));
+    await tester.pumpAndSettle();
+    expect(peekState.value.peekingItemIds, {'item-6'});
+
+    hover.value = null;
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(peekState.value.isIdle, isTrue);
   });
 }

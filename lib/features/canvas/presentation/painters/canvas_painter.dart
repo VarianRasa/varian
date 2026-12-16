@@ -20,6 +20,7 @@ import 'package:varian/features/canvas/domain/canvas_precision.dart';
 import 'package:varian/features/canvas/domain/canvas_selection.dart';
 import 'package:varian/features/canvas/domain/canvas_node_hit_geometry.dart';
 import 'package:varian/features/canvas/domain/frame_projection.dart';
+import 'package:varian/features/canvas/domain/moodboard_peek_state.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
 import 'package:varian/features/canvas/utils/auto_layout_engine.dart';
 import 'package:varian/features/canvas/utils/brush_path_smoother.dart';
@@ -115,6 +116,7 @@ class CanvasPainter extends CustomPainter {
   /// Pre-resolved effective styles keyed by node id (e.g., breakpoint,
   /// hover/active pseudo-state, token bindings).
   final Map<String, StackiStyle>? styleOverrides;
+  final ValueListenable<MoodboardPeekState>? moodboardPeekState;
 
   const CanvasPainter({
     required this.nodes,
@@ -169,7 +171,8 @@ class CanvasPainter extends CustomPainter {
     this.atelierShowSpacingOverlay = false,
     this.atelierTextZoomScale = 1.0,
     this.styleOverrides,
-  });
+    this.moodboardPeekState,
+  }) : super(repaint: moodboardPeekState);
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -396,6 +399,8 @@ class CanvasPainter extends CustomPainter {
           frameAncestors: projectionAncestors,
           stackiStyleOverride: styleOverrides?[nodeToPaint.id],
           textZoomScale: atelierTextZoomScale,
+          moodboardPeekState:
+              moodboardPeekState?.value ?? const MoodboardPeekState.idle(),
         );
         if (privateModeMaskStickies &&
             nodeToPaint.type == NodeType.stickyNote) {
@@ -2722,6 +2727,7 @@ class CanvasPainter extends CustomPainter {
         oldDelegate.atelierShowSpacingOverlay != atelierShowSpacingOverlay ||
         oldDelegate.atelierTextZoomScale != atelierTextZoomScale ||
         !mapEquals(oldDelegate.styleOverrides, styleOverrides) ||
+        oldDelegate.moodboardPeekState != moodboardPeekState ||
         oldDelegate.spinnerAngleOverrides != spinnerAngleOverrides;
   }
 }

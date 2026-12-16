@@ -20,6 +20,7 @@ import 'package:varian/features/canvas/domain/code_block_highlighter.dart';
 import 'package:varian/features/canvas/domain/text_on_path.dart';
 import 'package:varian/features/canvas/domain/canvas_node_hit_geometry.dart';
 import 'package:varian/features/canvas/domain/frame_projection.dart';
+import 'package:varian/features/canvas/domain/moodboard_peek_state.dart';
 import 'package:varian/domain/models/connector_edge.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
@@ -58,6 +59,7 @@ class NodePainter {
     int nestedDepth = 0,
     StackiStyle? stackiStyleOverride,
     double textZoomScale = 1.0,
+    MoodboardPeekState moodboardPeekState = const MoodboardPeekState.idle(),
   }) {
     final cache = imageCache ?? CanvasImageCache.instance;
     if (!node.visible) return;
@@ -277,7 +279,14 @@ class NodePainter {
       case NodeType.nestedBoard:
         final board = node.payload;
         if (board is NestedBoardPayload && board.isMoodboard) {
-          _paintMoodboard(canvas, node, board, renderTokens, cache);
+          _paintMoodboard(
+            canvas,
+            node,
+            board,
+            renderTokens,
+            cache,
+            peekState: moodboardPeekState,
+          );
         } else {
           _paintNestedBoard(
             canvas,
@@ -7040,8 +7049,9 @@ class NodePainter {
     CanvasNode node,
     NestedBoardPayload board,
     CanvasRenderTokens tokens,
-    CanvasImageCache cache,
-  ) {
+    CanvasImageCache cache, {
+    MoodboardPeekState peekState = const MoodboardPeekState.idle(),
+  }) {
     if (node.width <= 0 || node.height <= 0) return;
     canvas.save();
     final scale = _moodboardScale(node.bounds.size);
@@ -7057,12 +7067,28 @@ class NodePainter {
     final dividerY = face.bottom - _moodboardFooterHeight;
     final titleBottom = dividerY - 11;
     final radius = Radius.circular(tokens.panelRadius);
-    final images = board.subNodes
-        .where((n) => n.visible && n.payload is ImagePayload)
+    final isPeeking = peekState.isPeekingBoard(node.id);
+    final peekProgress = isPeeking ? peekState.progress.clamp(0.0, 1.0) : 0.0;
+    final visibleSubNodes = board.subNodes
+        .where((n) => n.visible)
+        .toList(growable: false);
+    final remainingSubNodes = isPeeking
+        ? visibleSubNodes
+              .where((n) => !peekState.peekingItemIds.contains(n.id))
+              .toList(growable: false)
+        : visibleSubNodes;
+    final images = remainingSubNodes
+        .where((n) => n.payload is ImagePayload)
         .take(2)
         .toList();
     for (var i = 2; i > 0; i--) {
-      final sheet = face.shift(Offset(i * 10.0, -i * 4.0));
+      final stackFactor = (isPeeking && remainingSubNodes.length < i)
+          ? (1.0 - peekProgress)
+          : 1.0;
+      if (stackFactor <= 0.001) continue;
+      final sheet = face.shift(
+        Offset(i * 10.0 * stackFactor, -i * 4.0 * stackFactor),
+      );
       _paintShadcnCardShell(canvas, sheet, tokens, hasShadow: board.hasShadow);
       if (images.length >= i) {
         canvas.save();

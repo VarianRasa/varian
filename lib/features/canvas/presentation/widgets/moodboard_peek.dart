@@ -12,6 +12,7 @@ class MoodboardPeek extends StatefulWidget {
     required this.boards,
     required this.cache,
     required this.toScreen,
+    this.peekState,
   });
 
   final bool Function(CanvasNode)? canEdit;
@@ -21,6 +22,7 @@ class MoodboardPeek extends StatefulWidget {
   final List<CanvasNode> boards;
   final CanvasImageCache cache;
   final Offset Function(Offset) toScreen;
+  final ValueNotifier<MoodboardPeekState>? peekState;
 
   Rect _cover(CanvasNode board) => Rect.fromPoints(
     toScreen(board.bounds.topLeft),
@@ -62,6 +64,7 @@ class _MoodboardPeekState extends State<MoodboardPeek>
   void initState() {
     super.initState();
     widget.hover.addListener(_onHover);
+    _motion.addListener(_publishPeekState);
   }
 
   @override
@@ -69,6 +72,7 @@ class _MoodboardPeekState extends State<MoodboardPeek>
     super.didChangeDependencies();
     _reduced = MediaQuery.disableAnimationsOf(context);
     _sync();
+    _publishPeekState();
   }
 
   @override
@@ -78,10 +82,77 @@ class _MoodboardPeekState extends State<MoodboardPeek>
       oldWidget.hover.removeListener(_onHover);
       widget.hover.addListener(_onHover);
     }
+    if (oldWidget.peekState != widget.peekState) {
+      _clearPeekState(oldWidget.peekState);
+    }
     _sync();
+    _publishPeekState();
   }
 
   void _onHover() => setState(_sync);
+
+  MoodboardPeekState _computePeekState() {
+    final activeId = _activeId;
+    final progress = _motion.value;
+    if (activeId == null || progress <= 0.0) {
+      return const MoodboardPeekState.idle();
+    }
+    final board = widget.boards.where((n) => n.id == activeId).firstOrNull;
+    final payload = board?.payload;
+    if (board == null ||
+        payload is! NestedBoardPayload ||
+        !payload.isMoodboard ||
+        !payload.showGridPreview) {
+      return const MoodboardPeekState.idle();
+    }
+    final visible = moodboardVisibleItems(payload);
+    if (visible.isEmpty) {
+      return const MoodboardPeekState.idle();
+    }
+    final pages = (visible.length + 5) ~/ 6;
+    final page = _page < pages ? _page : 0;
+    final items = visible.skip(page * 6).take(6);
+    final ids = {for (final item in items) item.id};
+    if (ids.isEmpty) {
+      return const MoodboardPeekState.idle();
+    }
+    return MoodboardPeekState(
+      boardId: board.id,
+      progress: progress,
+      peekingItemIds: ids,
+    );
+  }
+
+  void _clearPeekState(ValueNotifier<MoodboardPeekState>? target) {
+    if (target == null || target.value.isIdle) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        target.value = const MoodboardPeekState.idle();
+      });
+      return;
+    }
+    target.value = const MoodboardPeekState.idle();
+  }
+
+  void _publishPeekState() {
+    final target = widget.peekState;
+    if (target == null) return;
+    final next = _computePeekState();
+    if (target.value == next) return;
+    if (SchedulerBinding.instance.schedulerPhase ==
+        SchedulerPhase.persistentCallbacks) {
+      SchedulerBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || widget.peekState != target) return;
+        final latest = _computePeekState();
+        if (target.value != latest) {
+          target.value = latest;
+        }
+      });
+      return;
+    }
+    target.value = next;
+  }
 
   void _sync() {
     final hovered = widget.hover.value?.id;
@@ -107,6 +178,8 @@ class _MoodboardPeekState extends State<MoodboardPeek>
   @override
   void dispose() {
     widget.hover.removeListener(_onHover);
+    _motion.removeListener(_publishPeekState);
+    _clearPeekState(widget.peekState);
     _motion.dispose();
     super.dispose();
   }
@@ -181,8 +254,10 @@ class _MoodboardPeekState extends State<MoodboardPeek>
                         math.max(0.0, size.height - 44),
                       ),
                       child: FilledButton.tonal(
-                        onPressed: () =>
-                            setState(() => _page = (page + 1) % pages),
+                        onPressed: () {
+                          setState(() => _page = (page + 1) % pages);
+                          _publishPeekState();
+                        },
                         child: Text('${page + 1}/$pages \u203a'),
                       ),
                     ),

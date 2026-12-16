@@ -4,7 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/features/canvas/domain/moodboard_peek_state.dart';
 import 'package:varian/features/canvas/presentation/painters/node_painter.dart';
+import 'package:varian/features/canvas/utils/canvas_image_cache.dart';
 
 void main() {
   test(
@@ -60,6 +62,111 @@ void main() {
       expect(await coverPixels(362, 250), original);
       expect(await coverPixels(180, 480), original);
       expect(await coverPixels(540, 120), original);
+    },
+  );
+
+  test(
+    'moodboard peek omits popped-out stack images and retracts empty sheets',
+    () async {
+      final cache = CanvasImageCache.scoped();
+      addTearDown(cache.dispose);
+
+      void cacheSolidImage(String key, Color color) {
+        final recorder = ui.PictureRecorder();
+        Canvas(recorder).drawColor(color, BlendMode.src);
+        final picture = recorder.endRecording();
+        cache.cacheImage(key, picture.toImageSync(120, 160));
+        picture.dispose();
+      }
+
+      cacheSolidImage('source:train', const Color(0xFFFF0000));
+      cacheSolidImage('source:sketch', const Color(0xFF0000FF));
+
+      CanvasNode imageItem(String id, String source) => CanvasNode(
+        id: id,
+        type: NodeType.image,
+        x: 0,
+        y: 0,
+        width: 120,
+        height: 160,
+        payload: ImagePayload(localPath: source),
+      );
+
+      Future<Color> slitPixel(
+        List<CanvasNode> items,
+        MoodboardPeekState peekState,
+      ) async {
+        final node = CanvasNode(
+          id: 'cover',
+          type: NodeType.nestedBoard,
+          x: 0,
+          y: 0,
+          width: 180,
+          height: 232,
+          payload: NestedBoardPayload(
+            isMoodboard: true,
+            boardName: 'Moodboard',
+            subNodes: items,
+          ),
+        );
+        final recorder = ui.PictureRecorder();
+        NodePainter.paint(
+          Canvas(recorder),
+          node,
+          imageCache: cache,
+          moodboardPeekState: peekState,
+        );
+        final picture = recorder.endRecording();
+        final image = await picture.toImage(180, 232);
+        try {
+          final bytes = (await image.toByteData())!;
+          // Sample inside backing sheet 1's exposed right slit (x=165, y=100;
+          // face.right is 160 and sheet 1 shifts +10 on x).
+          final offset = 4 * (100 * 180 + 165);
+          return Color.fromARGB(
+            bytes.getUint8(offset + 3),
+            bytes.getUint8(offset),
+            bytes.getUint8(offset + 1),
+            bytes.getUint8(offset + 2),
+          );
+        } finally {
+          image.dispose();
+          picture.dispose();
+        }
+      }
+
+      final first = imageItem('img-1', 'source:train');
+      final second = imageItem('img-2', 'source:sketch');
+
+      final resting = await slitPixel([first], const MoodboardPeekState.idle());
+      expect(resting.a, greaterThan(0.9));
+      expect(resting.r, greaterThan(0.8));
+      expect(resting.b, lessThan(0.2));
+
+      final peeking = await slitPixel(
+        [first],
+        const MoodboardPeekState(
+          boardId: 'cover',
+          progress: 1.0,
+          peekingItemIds: {'img-1'},
+        ),
+      );
+      // Only the cover's faint blur shadow (if any) reaches x=165; no opaque
+      // backing sheet or tucked image remains in the slit.
+      expect(peeking.a, lessThan(0.1));
+      expect(peeking.r, lessThan(0.1));
+
+      final remainingInSlit = await slitPixel(
+        [first, second],
+        const MoodboardPeekState(
+          boardId: 'cover',
+          progress: 1.0,
+          peekingItemIds: {'img-1'},
+        ),
+      );
+      expect(remainingInSlit.a, greaterThan(0.9));
+      expect(remainingInSlit.b, greaterThan(0.8));
+      expect(remainingInSlit.r, lessThan(0.2));
     },
   );
 

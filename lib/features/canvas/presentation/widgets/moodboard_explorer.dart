@@ -1,8 +1,9 @@
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show compute;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:uuid/uuid.dart';
@@ -13,6 +14,7 @@ import '../../../../domain/models/node_payload.dart';
 import '../../../../domain/models/rich_text.dart';
 import '../../../export/data/export_file_saver.dart';
 import '../../domain/moodboard_metadata.dart';
+import '../../domain/moodboard_peek_state.dart';
 import '../../domain/tool_registry.dart';
 import '../../state/tool_provider.dart';
 import '../../state/document_nodes_provider.dart';
