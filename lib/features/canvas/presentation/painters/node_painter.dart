@@ -184,16 +184,16 @@ class NodePainter {
 
     switch (node.type) {
       case NodeType.rectangle:
-        _paintRectangle(canvas, node);
+        _paintRectangle(canvas, node, renderTokens: renderTokens);
         break;
       case NodeType.ellipse:
-        _paintEllipse(canvas, node);
+        _paintEllipse(canvas, node, renderTokens: renderTokens);
         break;
       case NodeType.line:
-        _paintLine(canvas, node);
+        _paintLine(canvas, node, renderTokens: renderTokens);
         break;
       case NodeType.arrow:
-        _paintArrow(canvas, node);
+        _paintArrow(canvas, node, renderTokens: renderTokens);
         break;
       case NodeType.stickyNote:
         _paintStickyNote(canvas, node);
@@ -211,16 +211,21 @@ class NodePainter {
         );
         break;
       case NodeType.frame:
-        _paintFrame(canvas, node, stackiStyle: stackiStyle);
+        _paintFrame(
+          canvas,
+          node,
+          renderTokens: renderTokens,
+          stackiStyle: stackiStyle,
+        );
         break;
       case NodeType.diamond:
-        _paintDiamond(canvas, node);
+        _paintDiamond(canvas, node, renderTokens: renderTokens);
         break;
       case NodeType.cylinder:
-        _paintCylinder(canvas, node);
+        _paintCylinder(canvas, node, renderTokens: renderTokens);
         break;
       case NodeType.parallelogram:
-        _paintParallelogram(canvas, node);
+        _paintParallelogram(canvas, node, renderTokens: renderTokens);
         break;
       case NodeType.drawing:
         _paintDrawing(canvas, node);
@@ -247,7 +252,7 @@ class NodePainter {
         _paintImage(canvas, node, imageCache: cache);
         break;
       case NodeType.fileCard:
-        _paintFileCard(canvas, node);
+        _paintFileCard(canvas, node, renderTokens: renderTokens);
         break;
       case NodeType.model3d:
         _paintModel3D(canvas, node);
@@ -270,7 +275,7 @@ class NodePainter {
         _paintMapCard(canvas, node);
         break;
       case NodeType.colorSwatch:
-        _paintColorSwatch(canvas, node);
+        _paintColorSwatch(canvas, node, renderTokens: renderTokens);
         break;
       case NodeType.sketchCard:
         _paintSketchCard(canvas, node);
@@ -340,7 +345,7 @@ class NodePainter {
         _paintActionButton(canvas, node);
         break;
       case NodeType.matrix2x2:
-        _paintMatrix2x2(canvas, node);
+        _paintMatrix2x2(canvas, node, renderTokens: renderTokens);
         break;
       case NodeType.timeline:
         _paintTimeline(canvas, node);
@@ -1882,8 +1887,9 @@ class NodePainter {
   static bool _paintDiagramShape(
     Canvas canvas,
     CanvasNode node,
-    ShapePayload payload,
-  ) {
+    ShapePayload payload, {
+    CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
+  }) {
     final path = CanvasNodeHitGeometry.customDiagramShapePath(node, payload);
     if (path == null) {
       return false;
@@ -1935,15 +1941,30 @@ class NodePainter {
       );
     }
 
-    _paintShapeLabel(canvas, node, payload);
+    _paintShapeLabel(canvas, node, payload, renderTokens: renderTokens);
     return true;
+  }
+
+  static Color _shapeLabelInkFor(
+    ShapePayload payload,
+    CanvasRenderTokens renderTokens,
+  ) {
+    final fillAlpha = (payload.fill.a * payload.fillOpacity).clamp(0.0, 1.0);
+    final backdrop = fillAlpha >= 0.45 ? payload.fill : renderTokens.canvas;
+    return ensureWcagTextContrast(
+      payload.labelColor,
+      backdrop,
+      darkFallback: const Color(0xFF0F172A),
+      lightFallback: const Color(0xFFF8FAFC),
+    );
   }
 
   static void _paintShapeLabel(
     Canvas canvas,
     CanvasNode node,
-    ShapePayload payload,
-  ) {
+    ShapePayload payload, {
+    CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
+  }) {
     if (payload.label.isEmpty) return;
     final maxW = max(0.0, node.width - 16.0);
     final textPainter = TextPainter(
@@ -1954,7 +1975,7 @@ class NodePainter {
           fontSize: payload.labelFontSize,
           fontWeight: FontWeight.w500,
           fontStyle: FontStyle.normal,
-          color: payload.labelColor,
+          color: _shapeLabelInkFor(payload, renderTokens),
         ),
       ),
       textAlign: payload.labelTextAlign,
@@ -1969,9 +1990,15 @@ class NodePainter {
     );
   }
 
-  static void _paintRectangle(Canvas canvas, CanvasNode node) {
+  static void _paintRectangle(
+    Canvas canvas,
+    CanvasNode node, {
+    CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
+  }) {
     final payload = node.payload as ShapePayload;
-    if (_paintDiagramShape(canvas, node, payload)) return;
+    if (_paintDiagramShape(canvas, node, payload, renderTokens: renderTokens)) {
+      return;
+    }
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
     final rrect = CanvasNodeHitGeometry.shapeRectangleRRect(node, payload);
 
@@ -2049,12 +2076,18 @@ class NodePainter {
     }
 
     // Embedded Text Label (if present)
-    _paintShapeLabel(canvas, node, payload);
+    _paintShapeLabel(canvas, node, payload, renderTokens: renderTokens);
   }
 
-  static void _paintEllipse(Canvas canvas, CanvasNode node) {
+  static void _paintEllipse(
+    Canvas canvas,
+    CanvasNode node, {
+    CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
+  }) {
     final payload = node.payload as ShapePayload;
-    if (_paintDiagramShape(canvas, node, payload)) return;
+    if (_paintDiagramShape(canvas, node, payload, renderTokens: renderTokens)) {
+      return;
+    }
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
     final path = CanvasNodeHitGeometry.shapeEllipsePath(node, payload);
 
@@ -2121,21 +2154,40 @@ class NodePainter {
       );
     }
 
-    _paintShapeLabel(canvas, node, payload);
+    _paintShapeLabel(canvas, node, payload, renderTokens: renderTokens);
   }
 
-  static void _paintLine(Canvas canvas, CanvasNode node) {
-    _renderLineOrArrow(canvas, node, isArrowDefault: false);
+  static void _paintLine(
+    Canvas canvas,
+    CanvasNode node, {
+    CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
+  }) {
+    _renderLineOrArrow(
+      canvas,
+      node,
+      isArrowDefault: false,
+      renderTokens: renderTokens,
+    );
   }
 
-  static void _paintArrow(Canvas canvas, CanvasNode node) {
-    _renderLineOrArrow(canvas, node, isArrowDefault: true);
+  static void _paintArrow(
+    Canvas canvas,
+    CanvasNode node, {
+    CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
+  }) {
+    _renderLineOrArrow(
+      canvas,
+      node,
+      isArrowDefault: true,
+      renderTokens: renderTokens,
+    );
   }
 
   static void _renderLineOrArrow(
     Canvas canvas,
     CanvasNode node, {
     required bool isArrowDefault,
+    CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
   }) {
     final payload = node.payload is ShapePayload
         ? node.payload as ShapePayload
@@ -2259,19 +2311,30 @@ class NodePainter {
     drawMarker(pEnd, endAngle, endM);
 
     if (payload.label.isNotEmpty) {
-      _paintLineLabel(canvas, path, payload);
+      _paintLineLabel(canvas, path, payload, renderTokens: renderTokens);
     }
   }
 
-  static void _paintLineLabel(Canvas canvas, Path path, ShapePayload payload) {
+  static void _paintLineLabel(
+    Canvas canvas,
+    Path path,
+    ShapePayload payload, {
+    CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
+  }) {
     final anchor = TextOnPathLayout.horizontalAnchor(
       path: path,
       position: payload.labelPosition,
       normalOffset: payload.labelOffset,
     );
     if (anchor == null) return;
+    final effectiveColor = ensureWcagTextContrast(
+      payload.labelColor,
+      renderTokens.canvas,
+      darkFallback: const Color(0xFF0F172A),
+      lightFallback: const Color(0xFFF8FAFC),
+    );
     final style = TextStyle(
-      color: payload.labelColor,
+      color: effectiveColor,
       fontSize: payload.labelFontSize,
       fontWeight: FontWeight.w600,
     );
@@ -2281,10 +2344,21 @@ class NodePainter {
       textDirection: TextDirection.ltr,
       maxLines: 1,
     )..layout();
-    painter.paint(
-      canvas,
-      anchor - Offset(painter.width / 2, painter.height / 2),
+    final textTopLeft = anchor - Offset(painter.width / 2, painter.height / 2);
+    final pillRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(
+        textTopLeft.dx - 6,
+        textTopLeft.dy - 2,
+        painter.width + 12,
+        painter.height + 4,
+      ),
+      const Radius.circular(4),
     );
+    canvas.drawRRect(
+      pillRect,
+      Paint()..color = renderTokens.canvas.withValues(alpha: 0.92),
+    );
+    painter.paint(canvas, textTopLeft);
   }
 
   static void _paintStickyNote(Canvas canvas, CanvasNode node) {
@@ -3471,9 +3545,15 @@ class NodePainter {
     return count;
   }
 
-  static void _paintDiamond(Canvas canvas, CanvasNode node) {
+  static void _paintDiamond(
+    Canvas canvas,
+    CanvasNode node, {
+    CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
+  }) {
     final payload = node.payload as ShapePayload;
-    if (_paintDiagramShape(canvas, node, payload)) return;
+    if (_paintDiagramShape(canvas, node, payload, renderTokens: renderTokens)) {
+      return;
+    }
     final w = node.width;
     final h = node.height;
     final rect = Rect.fromLTWH(0, 0, w, h);
@@ -3549,7 +3629,7 @@ class NodePainter {
         text: TextSpan(
           text: payload.label,
           style: TextStyle(
-            color: payload.labelColor,
+            color: _shapeLabelInkFor(payload, renderTokens),
             fontSize: payload.labelFontSize,
             fontWeight: FontWeight.w600,
           ),
@@ -3601,9 +3681,15 @@ class NodePainter {
     paintBranchBadge(payload.branchLeft, Offset(-14, h / 2));
   }
 
-  static void _paintCylinder(Canvas canvas, CanvasNode node) {
+  static void _paintCylinder(
+    Canvas canvas,
+    CanvasNode node, {
+    CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
+  }) {
     final payload = node.payload as ShapePayload;
-    if (_paintDiagramShape(canvas, node, payload)) return;
+    if (_paintDiagramShape(canvas, node, payload, renderTokens: renderTokens)) {
+      return;
+    }
     final w = node.width;
     final h = node.height;
     final capRatio = payload.cylinderCapRatio.clamp(0.1, 0.5);
@@ -3727,7 +3813,7 @@ class NodePainter {
         text: TextSpan(
           text: payload.label,
           style: TextStyle(
-            color: payload.labelColor,
+            color: _shapeLabelInkFor(payload, renderTokens),
             fontSize: payload.labelFontSize,
             fontWeight: FontWeight.bold,
           ),
@@ -3776,9 +3862,15 @@ class NodePainter {
     }
   }
 
-  static void _paintParallelogram(Canvas canvas, CanvasNode node) {
+  static void _paintParallelogram(
+    Canvas canvas,
+    CanvasNode node, {
+    CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
+  }) {
     final payload = node.payload as ShapePayload;
-    if (_paintDiagramShape(canvas, node, payload)) return;
+    if (_paintDiagramShape(canvas, node, payload, renderTokens: renderTokens)) {
+      return;
+    }
     final w = node.width;
     final h = node.height;
     final path = CanvasNodeHitGeometry.shapeParallelogramPath(node, payload);
@@ -3905,13 +3997,14 @@ class NodePainter {
 
     // Embedded Main Label & Subtext / Schema Tag
     if (payload.label.isNotEmpty || payload.subText.isNotEmpty) {
+      final labelInk = _shapeLabelInkFor(payload, renderTokens);
       final textSpans = <InlineSpan>[];
       if (payload.label.isNotEmpty) {
         textSpans.add(
           TextSpan(
             text: payload.label,
             style: TextStyle(
-              color: payload.labelColor,
+              color: labelInk,
               fontSize: payload.labelFontSize,
               fontWeight: FontWeight.w600,
             ),
@@ -3926,7 +4019,7 @@ class NodePainter {
           TextSpan(
             text: '[ ${payload.subText} ]',
             style: TextStyle(
-              color: payload.labelColor.withValues(alpha: 0.75),
+              color: labelInk.withValues(alpha: 0.78),
               fontSize: (payload.labelFontSize * 0.75).clamp(8.0, 16.0),
               fontFamily: 'monospace',
               fontWeight: FontWeight.normal,
@@ -3984,6 +4077,7 @@ class NodePainter {
   static void _paintFrame(
     Canvas canvas,
     CanvasNode node, {
+    CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
     StackiStyle? stackiStyle,
   }) {
     final payload = node.payload as FramePayload;
@@ -4229,14 +4323,18 @@ class NodePainter {
           '$labelText  [=== COL · ${payload.layoutAlign.name.toUpperCase()}]';
     }
 
+    final frameTagColor = payload.layoutDirection != AutoLayoutDirection.none
+        ? renderTokens.danger
+        : ensureWcagTextContrast(
+            payload.borderColor,
+            renderTokens.canvas,
+            darkFallback: renderTokens.textMuted,
+            lightFallback: renderTokens.text,
+          );
     final textSpan = TextSpan(
       text: labelText,
       style: TextStyle(
-        color: payload.layoutDirection != AutoLayoutDirection.none
-            ? const Color(0xFFEF4444)
-            : (payload.borderColor.computeLuminance() > 0.65
-                  ? payload.borderColor
-                  : const Color(0xFF94A3B8)),
+        color: frameTagColor,
         fontSize: 12.0,
         fontWeight: FontWeight.w600,
       ),
@@ -5547,13 +5645,27 @@ class NodePainter {
     }
   }
 
-  static void _paintFileCard(Canvas canvas, CanvasNode node) {
+  static void _paintFileCard(
+    Canvas canvas,
+    CanvasNode node, {
+    CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
+  }) {
     final payload = node.payload as FilePayload;
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
     final rrect = RRect.fromRectAndRadius(
       rect,
       Radius.circular(payload.cornerRadius),
     );
+    final isDarkCard = payload.backgroundColor.computeLuminance() < 0.45;
+    final titleColor = isDarkCard
+        ? const Color(0xFFF3F4F6)
+        : const Color(0xFF0F172A);
+    final descColor = isDarkCard
+        ? const Color(0xFFD1D5DB)
+        : const Color(0xFF334155);
+    final sizeColor = isDarkCard
+        ? const Color(0xFFCBD5E1)
+        : const Color(0xFF475569);
 
     // Shadow
     if (payload.hasShadow && payload.shadowBlur > 0) {
@@ -5594,10 +5706,13 @@ class NodePainter {
     // Badge Text (Extension)
     String extText = payload.fileExtension.toUpperCase().replaceAll('.', '');
     if (extText.length > 5) extText = extText.substring(0, 5);
+    final badgeFgColor = badgeColor.computeLuminance() > 0.5
+        ? const Color(0xFF0F172A)
+        : Colors.white;
     final extSpan = TextSpan(
       text: extText.isEmpty ? 'FILE' : extText,
       style: TextStyle(
-        color: Colors.white,
+        color: badgeFgColor,
         fontSize: badgeW > 36 ? 11 : 9,
         fontWeight: FontWeight.bold,
         letterSpacing: 0.5,
@@ -5624,8 +5739,8 @@ class NodePainter {
     // File name
     final nameSpan = TextSpan(
       text: payload.fileName,
-      style: const TextStyle(
-        color: Color(0xFFF3F4F6),
+      style: TextStyle(
+        color: titleColor,
         fontSize: 13,
         fontWeight: FontWeight.w600,
       ),
@@ -5642,7 +5757,7 @@ class NodePainter {
 
       final descSpan = TextSpan(
         text: payload.description!,
-        style: const TextStyle(color: Color(0xFFD1D5DB), fontSize: 10),
+        style: TextStyle(color: descColor, fontSize: 10),
       );
       final descPainter = TextPainter(
         text: descSpan,
@@ -5654,7 +5769,7 @@ class NodePainter {
 
       final sizeSpan = TextSpan(
         text: payload.fileSizeText,
-        style: const TextStyle(color: Color(0xFF9CA3AF), fontSize: 10),
+        style: TextStyle(color: sizeColor, fontSize: 10),
       );
       final sizePainter = TextPainter(
         text: sizeSpan,
@@ -5669,7 +5784,7 @@ class NodePainter {
 
       final sizeSpan = TextSpan(
         text: payload.fileSizeText,
-        style: const TextStyle(color: Color(0xFF9CA3AF), fontSize: 11),
+        style: TextStyle(color: sizeColor, fontSize: 11),
       );
       final sizePainter = TextPainter(
         text: sizeSpan,
@@ -5853,20 +5968,22 @@ class NodePainter {
 
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
     final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(6));
-    final isBlueprint = renderTokens.text.computeLuminance() > 0.7;
+    final cardBg = style.backgroundColor ?? renderTokens.cardSurface;
+    final primaryInk = ensureWcagTextContrast(renderTokens.text, cardBg);
+    final mutedInk = ensureWcagTextContrast(
+      renderTokens.textMuted,
+      cardBg,
+      darkFallback: const Color(0xFF475569),
+      lightFallback: const Color(0xFFCBD5E1),
+    );
 
     if (style.backgroundColor == null) {
-      final bgPaint = Paint()
-        ..color = isBlueprint
-            ? CanvasBlueprintDefaults.cardBackground
-            : const Color(0xFF1E293B);
+      final bgPaint = Paint()..color = cardBg;
       canvas.drawRRect(rrect, bgPaint);
     }
 
     final borderPaint = Paint()
-      ..color = isBlueprint
-          ? renderTokens.text
-          : const Color(0xFF38BDF8).withValues(alpha: 0.6)
+      ..color = renderTokens.panelBorder
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.2;
     canvas.drawRRect(rrect, borderPaint);
@@ -5875,7 +5992,7 @@ class NodePainter {
     final titleSpan = TextSpan(
       text: '🔗 ${payload.title}',
       style: TextStyle(
-        color: isBlueprint ? renderTokens.text : const Color(0xFF38BDF8),
+        color: primaryInk,
         fontSize: 13,
         fontWeight: FontWeight.bold,
       ),
@@ -5892,7 +6009,7 @@ class NodePainter {
     final urlSpan = TextSpan(
       text: payload.url,
       style: TextStyle(
-        color: isBlueprint ? renderTokens.textMuted : const Color(0xFF94A3B8),
+        color: mutedInk,
         fontSize: 11,
         decoration: TextDecoration.underline,
       ),
@@ -5911,10 +6028,7 @@ class NodePainter {
         node.height > 65) {
       final descSpan = TextSpan(
         text: payload.description!,
-        style: TextStyle(
-          color: isBlueprint ? renderTokens.text : const Color(0xFFCBD5E1),
-          fontSize: 11,
-        ),
+        style: TextStyle(color: primaryInk, fontSize: 11),
       );
       final descPainter = TextPainter(
         text: descSpan,
@@ -6175,16 +6289,28 @@ class NodePainter {
     );
   }
 
-  static void _paintColorSwatch(Canvas canvas, CanvasNode node) {
+  static void _paintColorSwatch(
+    Canvas canvas,
+    CanvasNode node, {
+    CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
+  }) {
     final payload = node.payload as ColorSwatchPayload;
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
     final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(6));
+    final footerBg = renderTokens.cardSurface;
+    final primaryInk = ensureWcagTextContrast(renderTokens.text, footerBg);
+    final secondaryInk = ensureWcagTextContrast(
+      renderTokens.textMuted,
+      footerBg,
+      darkFallback: const Color(0xFF475569),
+      lightFallback: const Color(0xFFCBD5E1),
+    );
 
-    canvas.drawRRect(rrect, Paint()..color = const Color(0xFF1E2026));
+    canvas.drawRRect(rrect, Paint()..color = footerBg);
     canvas.drawRRect(
       rrect,
       Paint()
-        ..color = const Color(0xFF373A44)
+        ..color = renderTokens.panelBorder
         ..style = PaintingStyle.stroke
         ..strokeWidth = 1.2,
     );
@@ -6201,8 +6327,8 @@ class NodePainter {
     final maxTextWidth = max(0.0, node.width - 16.0);
     final hexSpan = TextSpan(
       text: payload.colorHex,
-      style: const TextStyle(
-        color: Colors.white,
+      style: TextStyle(
+        color: primaryInk,
         fontSize: 12,
         fontWeight: FontWeight.bold,
         fontFamily: 'monospace',
@@ -6218,7 +6344,7 @@ class NodePainter {
 
     final labelSpan = TextSpan(
       text: payload.label,
-      style: const TextStyle(color: Color(0xFF9CA3AF), fontSize: 10),
+      style: TextStyle(color: secondaryInk, fontSize: 10),
     );
     final labelPainter = TextPainter(
       text: labelSpan,
@@ -8428,18 +8554,19 @@ class NodePainter {
   }) {
     final payload = node.payload as MermaidPayload;
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
-    final isBlueprint = renderTokens.text.computeLuminance() > 0.7;
+    final cardBg = renderTokens.cardSurface;
+    final primaryInk = ensureWcagTextContrast(renderTokens.text, cardBg);
+    final mutedInk = ensureWcagTextContrast(
+      renderTokens.textMuted,
+      cardBg,
+      darkFallback: const Color(0xFF475569),
+      lightFallback: const Color(0xFFCBD5E1),
+    );
     final border = Paint()
-      ..color = isBlueprint ? renderTokens.text : const Color(0xFF7C3AED)
+      ..color = renderTokens.panelBorder
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.5;
-    canvas.drawRect(
-      rect,
-      Paint()
-        ..color = isBlueprint
-            ? CanvasBlueprintDefaults.cardBackground
-            : const Color(0xFF17121F),
-    );
+    canvas.drawRect(rect, Paint()..color = cardBg);
     canvas.drawRect(rect, border);
 
     final title = payload.diagramType == 'unknown'
@@ -8449,7 +8576,7 @@ class NodePainter {
       text: TextSpan(
         text: title,
         style: TextStyle(
-          color: isBlueprint ? renderTokens.text : const Color(0xFFE9D5FF),
+          color: primaryInk,
           fontSize: 13,
           fontWeight: FontWeight.w600,
         ),
@@ -8466,10 +8593,7 @@ class NodePainter {
     final statusPainter = TextPainter(
       text: TextSpan(
         text: status,
-        style: TextStyle(
-          color: isBlueprint ? renderTokens.textMuted : const Color(0xFFA78BFA),
-          fontSize: 11,
-        ),
+        style: TextStyle(color: mutedInk, fontSize: 11),
       ),
       textDirection: TextDirection.ltr,
       maxLines: 2,
@@ -9184,7 +9308,11 @@ class NodePainter {
     canvas.restore();
   }
 
-  static void _paintMatrix2x2(Canvas canvas, CanvasNode node) {
+  static void _paintMatrix2x2(
+    Canvas canvas,
+    CanvasNode node, {
+    CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
+  }) {
     final payload = node.payload is Matrix2x2Payload
         ? node.payload as Matrix2x2Payload
         : Matrix2x2Payload();
@@ -9202,8 +9330,15 @@ class NodePainter {
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10),
     );
 
-    // Card surface
+    // Card surface + subtle border so white cards stay crisp on light canvases.
     canvas.drawRRect(rrect, Paint()..color = const Color(0xFFFFFFFF));
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..color = renderTokens.panelBorder
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.2,
+    );
 
     canvas.save();
     canvas.clipRRect(rrect);

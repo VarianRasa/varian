@@ -16660,19 +16660,35 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             isTextNode ||
             isMindMapNode);
     final Color seamlessTextColor = isShapeNode
-        ? shapePayload!.labelColor
+        ? ((node.type == NodeType.line || node.type == NodeType.arrow)
+              ? ensureWcagTextContrast(
+                  shapePayload!.labelColor,
+                  tokens.blueprintCanvas,
+                  darkFallback: tokens.blueprintInk,
+                  lightFallback: const Color(0xFFF8FAFC),
+                )
+              : ensureWcagTextContrast(
+                  shapePayload!.labelColor,
+                  (shapePayload.fill.a * shapePayload.fillOpacity) >= 0.45
+                      ? shapePayload.fill
+                      : tokens.blueprintCanvas,
+                  darkFallback: const Color(0xFF0F172A),
+                  lightFallback: const Color(0xFFF8FAFC),
+                ))
         : isStickyNoteNode
-        ? stickyPayload!.textColor
+        ? ensureWcagTextContrast(
+            stickyPayload!.textColor,
+            stickyPayload.backgroundColor,
+          )
         : isTextNode
-        ? textPayload!.color
+        ? ensureWcagTextContrast(textPayload!.color, tokens.blueprintCanvas)
         : isFlipCardNode
-        ? (((flipCardPayload!.isFlipped
-                          ? flipCardPayload.backColor
-                          : flipCardPayload.frontColor)
-                      .computeLuminance() >
-                  0.5)
-              ? const Color(0xFF0F172A)
-              : const Color(0xFFF8FAFC))
+        ? ensureWcagTextContrast(
+            tokens.text,
+            flipCardPayload!.isFlipped
+                ? flipCardPayload.backColor
+                : flipCardPayload.frontColor,
+          )
         : tokens.text;
     final double seamlessFontSize =
         (isShapeNode
@@ -27294,7 +27310,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             id: const Uuid().v4(),
             sourceNodeId: _connectorSourceNodeId!,
             targetNodeId: hit.id,
-            strokeColor: CanvasBlueprintDefaults.ink,
+            strokeColor: _canvasObjectDefaults.ink,
           );
           ref.read(documentEdgesProvider.notifier).addEdge(edge);
           setState(() {
@@ -28926,10 +28942,30 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         ConnectorRouting.straight => LineRouting.straight,
         null => p.lineRouting,
       };
+      final nextStroke = d.strokeColor ?? p.stroke;
+      final nextFill = isLineOrArrow ? p.fill : (d.fillColor ?? p.fill);
+      final Color nextLabelColor;
+      if (isLineOrArrow) {
+        nextLabelColor =
+            (p.labelColor == Colors.white ||
+                p.labelColor == CanvasBlueprintDefaults.ink)
+            ? (d.strokeColor ?? _canvasObjectDefaults.ink)
+            : p.labelColor;
+      } else if (d.fillColor != null) {
+        nextLabelColor = ensureWcagTextContrast(
+          p.labelColor,
+          nextFill,
+          darkFallback: _canvasObjectDefaults.ink,
+          lightFallback: Colors.white,
+        );
+      } else {
+        nextLabelColor = p.labelColor;
+      }
       return nextNode.copyWith(
         payload: p.copyWith(
-          fill: isLineOrArrow ? p.fill : (d.fillColor ?? p.fill),
-          stroke: d.strokeColor ?? p.stroke,
+          fill: nextFill,
+          stroke: nextStroke,
+          labelColor: nextLabelColor,
           strokeWidth: d.strokeWidth != 2.0 ? d.strokeWidth : p.strokeWidth,
           strokeStyle: d.strokeStyle,
           patternFill: isLineOrArrow ? p.patternFill : d.patternFill,
@@ -28955,9 +28991,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       );
     }
     if (p is StickyNotePayload) {
+      final nextBg = d.stickyBackground ?? p.backgroundColor;
       return nextNode.copyWith(
         payload: p.copyWith(
-          backgroundColor: d.stickyBackground ?? p.backgroundColor,
+          backgroundColor: nextBg,
+          textColor: ensureWcagTextContrast(p.textColor, nextBg),
           fontFamily: d.fontFamily,
           fontSize: d.fontSize != 16.0 ? d.fontSize : p.fontSize,
           textAlign: d.textAlign,
@@ -31455,8 +31493,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               height: height,
               payload: ShapePayload(
                 strokeWidth: 2.2,
-                stroke: CanvasBlueprintDefaults.ink,
-                labelColor: CanvasBlueprintDefaults.ink,
+                stroke: _canvasObjectDefaults.ink,
+                labelColor: _canvasObjectDefaults.ink,
                 startXRatio: sxRatio,
                 startYRatio: syRatio,
                 endXRatio: exRatio,

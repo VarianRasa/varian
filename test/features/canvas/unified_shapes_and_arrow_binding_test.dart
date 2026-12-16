@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:varian/app/theme.dart';
 import 'package:varian/domain/models/connector_edge.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
@@ -988,6 +989,70 @@ void main() {
         expect(payload.startBindingNodeId, isNull);
         expect(payload.endBindingNodeId, isNull);
 
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'Drawing Arrow on light theme uses high-contrast ink and labelColor instead of white-on-white',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 860);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: testApp(
+              const CanvasEditorSurface(
+                projectId: 'light-theme-arrow-contrast-test',
+                services: CanvasEditorServices.embedded,
+              ),
+              materialTheme: AppTheme.themeForPalette(
+                AppColorTheme.slate,
+                brightness: Brightness.light,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        container.read(activeToolProvider.notifier).setTool(CanvasTool.arrow);
+        await tester.pump();
+
+        final pointerSurface = find.byKey(
+          const ValueKey('canvas-pointer-surface'),
+        );
+        final topLeft = tester.getTopLeft(pointerSurface);
+        final drag = await tester.startGesture(
+          topLeft + const Offset(200, 260),
+        );
+        await drag.moveBy(const Offset(40, 20));
+        await tester.pump();
+        await drag.moveTo(topLeft + const Offset(440, 320));
+        await tester.pump();
+        await drag.up();
+        await tester.pumpAndSettle();
+
+        final nodes = container.read(documentNodesProvider);
+        expect(nodes, hasLength(1));
+        final arrow = nodes.single;
+        expect(arrow.type, NodeType.arrow);
+        final payload = arrow.payload as ShapePayload;
+        final lightTokens = AppTokens.fromShadcn(
+          shadcnColorSchemeFor(AppColorTheme.slate, Brightness.light),
+        );
+        expect(
+          wcagContrastRatio(payload.stroke, lightTokens.blueprintCanvas),
+          greaterThanOrEqualTo(4.5),
+        );
+        expect(
+          wcagContrastRatio(payload.labelColor, lightTokens.blueprintCanvas),
+          greaterThanOrEqualTo(4.5),
+        );
         expect(tester.takeException(), isNull);
       },
     );

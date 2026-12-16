@@ -1,5 +1,6 @@
 import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:varian/app/theme.dart';
 import 'package:varian/domain/models/connector_edge.dart';
 import 'grid_painter.dart';
 import 'package:varian/domain/models/node.dart';
@@ -130,6 +131,7 @@ class EdgePainter {
         edge.label!,
         edge.normalizedLabelPosition,
         edge.labelNormalOffset,
+        renderTokens: renderTokens,
       );
     }
   }
@@ -419,16 +421,21 @@ class EdgePainter {
     Path path,
     String text,
     double labelPosition,
-    double labelNormalOffset,
-  ) {
+    double labelNormalOffset, {
+    CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
+  }) {
     final anchor = TextOnPathLayout.horizontalAnchor(
       path: path,
       position: labelPosition,
       normalOffset: labelNormalOffset,
     );
     if (anchor == null) return;
-    const style = TextStyle(
-      color: Colors.white,
+    final labelColor = ensureWcagTextContrast(
+      renderTokens.text,
+      renderTokens.canvas,
+    );
+    final style = TextStyle(
+      color: labelColor,
       fontSize: 11,
       fontWeight: FontWeight.w600,
     );
@@ -438,9 +445,20 @@ class EdgePainter {
       textDirection: TextDirection.ltr,
       maxLines: 1,
     )..layout();
-    painter.paint(
-      canvas,
-      anchor - Offset(painter.width / 2, painter.height / 2),
+    final textTopLeft = anchor - Offset(painter.width / 2, painter.height / 2);
+    final pillRect = RRect.fromRectAndRadius(
+      Rect.fromLTWH(
+        textTopLeft.dx - 6,
+        textTopLeft.dy - 2,
+        painter.width + 12,
+        painter.height + 4,
+      ),
+      const Radius.circular(4),
     );
+    canvas.drawRRect(
+      pillRect,
+      Paint()..color = renderTokens.canvas.withValues(alpha: 0.92),
+    );
+    painter.paint(canvas, textTopLeft);
   }
 }

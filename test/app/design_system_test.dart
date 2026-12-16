@@ -2327,6 +2327,81 @@ void main() {
         expect(container.read(appThemeScalingProvider), 1.1);
       },
     );
+
+    test(
+      'CanvasObjectDefaults & ensureWcagTextContrast satisfy >= 4.5:1 across all themes and palettes',
+      () {
+        final presetTokens = <String, AppTokens>{
+          'light': AppTokens.light,
+          'dark': AppTokens.dark,
+          'blueprintChromeLight': AppTokens.blueprintChromeLight,
+          'blueprintChromeDark': AppTokens.blueprintChromeDark,
+          'forestChrome': AppTokens.forestChrome,
+          'slateChrome': AppTokens.slateChrome,
+          'indigoChrome': AppTokens.indigoChrome,
+          'crimsonChrome': AppTokens.crimsonChrome,
+          for (final palette in appColorThemeChoices)
+            for (final brightness in Brightness.values)
+              '${palette.name}-${brightness.name}': AppTokens.fromShadcn(
+                shadcnColorSchemeFor(palette, brightness),
+              ),
+        };
+
+        for (final entry in presetTokens.entries) {
+          final tokens = entry.value;
+          final defaults = CanvasObjectDefaults.forTokens(tokens);
+          final pairs = <(String, Color, Color)>[
+            ('ink on blueprintCanvas', defaults.ink, tokens.blueprintCanvas),
+            (
+              'inkMuted on blueprintCanvas',
+              defaults.inkMuted,
+              tokens.blueprintCanvas,
+            ),
+            (
+              'shapeLabelInk on shapeFill',
+              defaults.shapeLabelInk,
+              defaults.shapeFill,
+            ),
+            (
+              'shapeLabelInk on shapeFillElevated',
+              defaults.shapeLabelInk,
+              defaults.shapeFillElevated,
+            ),
+            (
+              'stickyNoteText on stickyNoteBackground',
+              defaults.stickyNoteText,
+              defaults.stickyNoteBackground,
+            ),
+            ('ink on cardBackground', defaults.ink, defaults.cardBackground),
+            (
+              'ink on cardHeaderBackground',
+              defaults.ink,
+              defaults.cardHeaderBackground,
+            ),
+            ('ink on frameBackground', defaults.ink, defaults.frameBackground),
+          ];
+          for (final (pairLabel, fg, bg) in pairs) {
+            final ratio = wcagContrastRatio(fg, bg);
+            expect(
+              ratio,
+              greaterThanOrEqualTo(4.5),
+              reason:
+                  '${entry.key} ($pairLabel) failed WCAG AA 4.5:1 (actual ${ratio.toStringAsFixed(2)}:1)',
+            );
+          }
+
+          final adaptiveLabel = ensureWcagTextContrast(
+            Colors.white,
+            tokens.blueprintCanvas,
+          );
+          expect(
+            wcagContrastRatio(adaptiveLabel, tokens.blueprintCanvas),
+            greaterThanOrEqualTo(4.5),
+            reason: '${entry.key} adaptive arrow label contrast check failed',
+          );
+        }
+      },
+    );
   });
 }
 

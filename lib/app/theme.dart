@@ -94,7 +94,7 @@ class CanvasObjectDefaults {
   bool get isLightCanvasPalette => shapeStrokeWidth > 0;
 
   static CanvasObjectDefaults forTokens(AppTokens tokens) {
-    if (tokens.blueprintCanvas.computeLuminance() < 0.8) {
+    if (tokens.blueprintCanvas.computeLuminance() < 0.5) {
       return const CanvasObjectDefaults(
         ink: CanvasBlueprintDefaults.ink,
         inkMuted: CanvasBlueprintDefaults.inkMuted,
@@ -116,10 +116,19 @@ class CanvasObjectDefaults {
       );
     }
 
-    final ink = tokens.blueprintInk;
+    final ink = ensureWcagTextContrast(
+      tokens.blueprintInk,
+      tokens.blueprintCanvas,
+    );
+    final muted = ensureWcagTextContrast(
+      tokens.blueprintInkMuted,
+      tokens.blueprintCanvas,
+      darkFallback: const Color(0xFF525252),
+      lightFallback: const Color(0xFFE5E7EB),
+    );
     return CanvasObjectDefaults(
       ink: ink,
-      inkMuted: tokens.blueprintInkMuted,
+      inkMuted: muted,
       shapeFill: const Color(0xFFF3F4F6),
       shapeFillElevated: const Color(0xFFE5E7EB),
       shapeStroke: ink,
@@ -132,7 +141,7 @@ class CanvasObjectDefaults {
       cardHeaderBackground: const Color(0xFFE5E7EB),
       cardZebraBackground: const Color(0xFFF8FAFC),
       stickyNoteBackground: const Color(0xFFFEF08A),
-      stickyNoteText: ink,
+      stickyNoteText: const Color(0xFF0F172A),
       sketchCardBackground: const Color(0xFFFFFFFF),
       chartPalette: const [
         Color(0xFF1D4ED8),
@@ -147,6 +156,40 @@ class CanvasObjectDefaults {
 
   String get inkHex =>
       '#${(ink.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0').toUpperCase()}';
+}
+
+/// Computes the WCAG 2.x contrast ratio between [a] and [b] (compositing
+/// semi-transparent [a] over [b] when needed).
+double wcagContrastRatio(Color a, Color b) {
+  final bg = Color.fromARGB(
+    0xFF,
+    (b.r * 255.0).round() & 0xFF,
+    (b.g * 255.0).round() & 0xFF,
+    (b.b * 255.0).round() & 0xFF,
+  );
+  final fg = a.a < 0.999 ? Color.alphaBlend(a, bg) : a;
+  final l1 = fg.computeLuminance();
+  final l2 = bg.computeLuminance();
+  final lighter = l1 >= l2 ? l1 : l2;
+  final darker = l1 >= l2 ? l2 : l1;
+  return (lighter + 0.05) / (darker + 0.05);
+}
+
+/// Returns [preferred] when it meets [minRatio] against [background]; otherwise
+/// selects whichever of [darkFallback] or [lightFallback] maximizes contrast.
+Color ensureWcagTextContrast(
+  Color preferred,
+  Color background, {
+  Color darkFallback = const Color(0xFF0F172A),
+  Color lightFallback = const Color(0xFFF8FAFC),
+  double minRatio = 4.5,
+}) {
+  if (wcagContrastRatio(preferred, background) >= minRatio) {
+    return preferred;
+  }
+  final darkRatio = wcagContrastRatio(darkFallback, background);
+  final lightRatio = wcagContrastRatio(lightFallback, background);
+  return darkRatio >= lightRatio ? darkFallback : lightFallback;
 }
 
 /// Semantic tokens shared by application chrome and canvas renderers.
@@ -412,13 +455,13 @@ class AppTokens extends ThemeExtension<AppTokens> {
     blueprintCanvas: Color(0xFFFFFFFF),
     blueprintGrid: Color(0xFFE5E5E5),
     blueprintInk: Color(0xFF171717),
-    blueprintInkMuted: Color(0xFF737373),
+    blueprintInkMuted: Color(0xFF525252),
     blueprintHighlight: Color(0xFF69B4FF),
     panel: Color(0xFFF6F6F6),
     panelElevated: Color(0xFFFFFFFF),
     panelBorder: Color(0xFFEAEAE8),
     text: Color(0xFF111111),
-    textMuted: Color(0xFF6B6B6B),
+    textMuted: Color(0xFF525252),
     accent: Color(0xFF1A52A8),
     accentForeground: Color(0xFFFFFFFF),
     accentSoft: Color(0xFFEAF1FC),
