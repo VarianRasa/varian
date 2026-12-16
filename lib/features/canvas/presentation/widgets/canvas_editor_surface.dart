@@ -6791,10 +6791,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   Widget _buildDocumentTitle(BuildContext context, AppTokens tokens) {
     final overlay = UiOverlayHeaderScope.maybeOf(context);
     final defaultTextStyle = DefaultTextStyle.of(context);
+    final titleColor = overlay?.foreground ?? tokens.text;
     final titleStyle = defaultTextStyle.style.merge(
       Theme.of(context).textTheme.bodySmall!.copyWith(
-        color: overlay?.foreground ?? tokens.text,
-        fontWeight: FontWeight.w700,
+        color: titleColor,
+        fontSize: 13.0,
+        fontWeight: FontWeight.w600,
+        letterSpacing: -0.1,
       ),
     );
     final textScaler = MediaQuery.textScalerOf(context);
@@ -6878,11 +6881,21 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                           textInputAction: TextInputAction.done,
                           textAlignVertical: TextAlignVertical.center,
                           style: titleStyle.copyWith(color: Colors.transparent),
-                          cursorColor: overlay?.foreground ?? tokens.text,
+                          cursorColor: titleColor,
                           cursorHeight: textScaler.scale(
                             titleStyle.fontSize ?? titleHeight,
                           ),
-                          decoration: InputDecoration.collapsed(
+                          decoration: InputDecoration(
+                            isCollapsed: true,
+                            contentPadding: EdgeInsets.zero,
+                            filled: false,
+                            fillColor: Colors.transparent,
+                            hoverColor: Colors.transparent,
+                            focusColor: Colors.transparent,
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                            disabledBorder: InputBorder.none,
                             hintText: 'Document title',
                             hintStyle: titleStyle.copyWith(
                               color: Colors.transparent,
@@ -10507,11 +10520,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     ),
                   ),
                   if (detailedHeader) ...[
-                    const SizedBox(width: AppSpacing.xs),
+                    const SizedBox(width: AppSpacing.xxs),
                     Icon(
                       LucideIcons.chevronRight,
-                      size: 16,
-                      color: headerMuted,
+                      size: 13,
+                      color: headerMuted.withValues(alpha: 0.72),
                     ),
                     const SizedBox(width: AppSpacing.xxs),
                   ],

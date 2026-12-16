@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:varian/app/theme.dart';
 import 'package:varian/data/local/local_storage_service.dart';
 import 'package:varian/features/canvas/presentation/widgets/desktop_document_tabs.dart';
 import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
@@ -54,6 +56,9 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('document-switcher-menu')));
     await tester.pumpAndSettle();
+    expect(find.text('OPEN DOCUMENTS'), findsOneWidget);
+    expect(find.text('ACTIONS'), findsOneWidget);
+    expect(find.byType(Divider), findsOneWidget);
     expect(find.text('First document'), findsOneWidget);
     expect(find.text('Second document'), findsOneWidget);
 
@@ -98,4 +103,42 @@ void main() {
     await tester.pumpAndSettle();
     expect(openedNote, isTrue);
   });
+
+  testWidgets(
+    'highlights active document and adapts across light & dark shadcn themes',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final tabs = OpenDocumentTabsNotifier(LocalStorageService());
+      await tabs.open(projectId: 'doc-a', name: 'Flowchart');
+      await tabs.open(projectId: 'doc-b', name: 'Untitled Project');
+
+      for (final brightness in Brightness.values) {
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [openDocumentTabsProvider.overrideWith((ref) => tabs)],
+            child: testApp(
+              DocumentBreadcrumbSwitcher(
+                activeProjectId: 'doc-b',
+                onCreateCanvas: (_) async {},
+              ),
+              materialTheme: AppTheme.themeForPalette(
+                AppColorTheme.slate,
+                brightness: brightness,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const ValueKey('document-switcher-menu')));
+        await tester.pumpAndSettle();
+
+        expect(find.text('OPEN DOCUMENTS'), findsOneWidget);
+        expect(find.text('ACTIONS'), findsOneWidget);
+        expect(find.byIcon(LucideIcons.check), findsOneWidget);
+        expect(find.byIcon(LucideIcons.layoutGrid), findsNWidgets(2));
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
 }

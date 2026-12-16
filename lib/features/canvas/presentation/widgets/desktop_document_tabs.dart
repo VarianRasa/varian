@@ -393,6 +393,9 @@ class DocumentBreadcrumbSwitcher extends ConsumerWidget {
               .where((tab) => tab.isCanvas && tab.documentId == activeProjectId)
               .toList(growable: false);
     final activeTab = ref.watch(activeDocumentTabProvider);
+    bool isTabActive(OpenDocumentTab tab) => activeTab != null
+        ? tab.identity == activeTab.identity
+        : (tab.isCanvas && tab.documentId == activeProjectId);
     final tokens = context.appTokens;
     final compact = MediaQuery.sizeOf(context).width < 640;
     final menuController = MenuController();
@@ -405,119 +408,256 @@ class DocumentBreadcrumbSwitcher extends ConsumerWidget {
       }());
     }
 
+    final hasAnyAction =
+        onCreateCanvas != null ||
+        onCreateProject != null ||
+        (allowOtherDocuments &&
+            (onCreateNote != null ||
+                onOpenSavedCanvas != null ||
+                onOpenSavedNote != null));
+
+    ButtonStyle itemStyle({bool active = false}) {
+      return ButtonStyle(
+        minimumSize: const WidgetStatePropertyAll(Size(0, 34)),
+        maximumSize: const WidgetStatePropertyAll(Size(double.infinity, 38)),
+        padding: const WidgetStatePropertyAll(
+          EdgeInsets.symmetric(
+            horizontal: AppSpacing.sm,
+            vertical: AppSpacing.xxs,
+          ),
+        ),
+        shape: WidgetStatePropertyAll(
+          RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(tokens.controlRadius),
+          ),
+        ),
+        backgroundColor: WidgetStateProperty.resolveWith((states) {
+          if (active) {
+            return tokens.accentSoft;
+          }
+          if (states.contains(WidgetState.hovered) ||
+              states.contains(WidgetState.focused) ||
+              states.contains(WidgetState.pressed)) {
+            return tokens.panel;
+          }
+          return Colors.transparent;
+        }),
+        foregroundColor: WidgetStatePropertyAll(tokens.text),
+        overlayColor: const WidgetStatePropertyAll(Colors.transparent),
+      );
+    }
+
+    final sectionLabelStyle = Theme.of(context).textTheme.labelSmall?.copyWith(
+      color: tokens.textMuted,
+      fontSize: 10.5,
+      fontWeight: FontWeight.w600,
+      letterSpacing: AppTypography.menuSectionTracking,
+    );
+
+    MenuItemButton buildActionItem({
+      Key? key,
+      required IconData icon,
+      required String label,
+      required Future<void> Function(BuildContext context)? action,
+    }) {
+      return MenuItemButton(
+        key: key,
+        style: itemStyle(),
+        leadingIcon: Icon(icon, size: 14.5, color: tokens.textMuted),
+        onPressed: () => runAction(action),
+        child: Text(
+          label,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: tokens.text,
+            fontSize: 13.0,
+            fontWeight: FontWeight.w500,
+            letterSpacing: -0.1,
+          ),
+        ),
+      );
+    }
+
+    MenuItemButton buildTabItem(int index) {
+      final tab = tabs[index];
+      final active = isTabActive(tab);
+      return MenuItemButton(
+        style: itemStyle(active: active),
+        onPressed:
+            active ||
+                (tab.isCanvas &&
+                    onSelectDocument == null &&
+                    onSelectTypedTab == null) ||
+                (tab.isNote && onSelectTypedTab == null)
+            ? null
+            : () => unawaited(() async {
+                menuController.close();
+                if (!pageContext.mounted) return;
+                if (tab.isCanvas && onSelectDocument != null) {
+                  await onSelectDocument!(pageContext, tab);
+                } else {
+                  await onSelectTypedTab?.call(pageContext, tab);
+                }
+              }()),
+        leadingIcon: Icon(
+          tab.isNote ? LucideIcons.fileText : LucideIcons.layoutGrid,
+          size: 14.5,
+          color: active ? tokens.accent : tokens.textMuted,
+        ),
+        trailingIcon: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (active) ...[
+              Icon(LucideIcons.check, size: 13.5, color: tokens.accent),
+              if (onCloseDocument != null || onCloseTypedTab != null)
+                const SizedBox(width: AppSpacing.xxs),
+            ],
+            if (onCloseDocument != null || onCloseTypedTab != null)
+              UiIconButton(
+                key: ValueKey('close-document-switcher-${tab.identity}'),
+                icon: LucideIcons.x,
+                iconSize: 13,
+                tooltip: 'Close ${tab.name}',
+                size: UiButtonSize.xs,
+                color: tokens.textMuted,
+                onPressed: () => unawaited(() async {
+                  menuController.close();
+                  if (!pageContext.mounted) return;
+                  final close = tab.isCanvas
+                      ? onCloseDocument ?? onCloseTypedTab
+                      : onCloseTypedTab;
+                  await close?.call(
+                    pageContext,
+                    tab,
+                    tabs.length <= 1
+                        ? null
+                        : tabs[index > 0 ? index - 1 : index + 1],
+                    active,
+                  );
+                }()),
+              ),
+          ],
+        ),
+        child: Tooltip(
+          message: tab.name,
+          child: Text(
+            tab.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: tokens.text,
+              fontSize: 13.0,
+              fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+              letterSpacing: -0.1,
+            ),
+          ),
+        ),
+      );
+    }
+
     return MenuAnchor(
       key: const ValueKey('document-switcher-menu'),
       controller: menuController,
       style: MenuStyle(
         backgroundColor: WidgetStatePropertyAll(tokens.panelElevated),
         surfaceTintColor: const WidgetStatePropertyAll(Colors.transparent),
+        shadowColor: WidgetStatePropertyAll(tokens.raisedShadow),
+        elevation: const WidgetStatePropertyAll(6),
+        padding: const WidgetStatePropertyAll(
+          EdgeInsets.symmetric(
+            vertical: AppSpacing.xs + 2,
+            horizontal: AppSpacing.xs,
+          ),
+        ),
         side: WidgetStatePropertyAll(
           BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
         ),
         shape: WidgetStatePropertyAll(
           RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(AppRadius.panel),
+            borderRadius: BorderRadius.circular(tokens.panelRadius),
           ),
         ),
         maximumSize: WidgetStatePropertyAll(
-          Size(320, AppOverlaySize.menuMaxHeight),
+          Size(304, AppOverlaySize.menuMaxHeight),
         ),
-        minimumSize: const WidgetStatePropertyAll(Size(160, 0)),
+        minimumSize: const WidgetStatePropertyAll(Size(224, 0)),
       ),
       menuChildren: [
-        for (var index = 0; index < tabs.length; index++)
-          MenuItemButton(
-            onPressed:
-                tabs[index].identity == activeTab?.identity ||
-                    (tabs[index].isCanvas &&
-                        onSelectDocument == null &&
-                        onSelectTypedTab == null) ||
-                    (tabs[index].isNote && onSelectTypedTab == null)
-                ? null
-                : () => unawaited(() async {
-                    menuController.close();
-                    if (!pageContext.mounted) return;
-                    if (tabs[index].isCanvas && onSelectDocument != null) {
-                      await onSelectDocument!(pageContext, tabs[index]);
-                    } else {
-                      await onSelectTypedTab?.call(pageContext, tabs[index]);
-                    }
-                  }()),
-            leadingIcon: Icon(
-              tabs[index].isNote ? LucideIcons.fileText : LucideIcons.fileText,
-              size: 16,
+        if (tabs.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(
+              left: AppSpacing.sm + 2,
+              right: AppSpacing.sm,
+              top: AppSpacing.xxs,
+              bottom: AppSpacing.xs,
             ),
-            trailingIcon: onCloseDocument == null && onCloseTypedTab == null
-                ? null
-                : UiIconButton(
-                    key: ValueKey(
-                      'close-document-switcher-${tabs[index].identity}',
-                    ),
-                    icon: LucideIcons.x,
-                    tooltip: 'Close ${tabs[index].name}',
-                    size: UiButtonSize.xs,
-                    onPressed: () => unawaited(() async {
-                      menuController.close();
-                      if (!pageContext.mounted) return;
-                      final close = tabs[index].isCanvas
-                          ? onCloseDocument ?? onCloseTypedTab
-                          : onCloseTypedTab;
-                      await close?.call(
-                        pageContext,
-                        tabs[index],
-                        tabs.length <= 1
-                            ? null
-                            : tabs[index > 0 ? index - 1 : index + 1],
-                        tabs[index].identity == activeTab?.identity,
-                      );
-                    }()),
-                  ),
-            child: Tooltip(
-              message: tabs[index].name,
-              child: Text(
-                tabs[index].name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
+            child: Semantics(
+              header: true,
+              child: Text('OPEN DOCUMENTS', style: sectionLabelStyle),
             ),
           ),
+        for (var index = 0; index < tabs.length; index++) buildTabItem(index),
+        if (tabs.isNotEmpty && hasAnyAction) ...[
+          Padding(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.xs,
+              vertical: AppSpacing.xs,
+            ),
+            child: Divider(
+              height: 1,
+              thickness: AppBorder.thin,
+              color: tokens.panelBorder,
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.only(
+              left: AppSpacing.sm + 2,
+              right: AppSpacing.sm,
+              top: AppSpacing.xxs,
+              bottom: AppSpacing.xs,
+            ),
+            child: Semantics(
+              header: true,
+              child: Text('ACTIONS', style: sectionLabelStyle),
+            ),
+          ),
+        ],
         if (onCreateCanvas != null || onCreateProject != null)
-          MenuItemButton(
+          buildActionItem(
             key: const ValueKey('switcher-create-canvas'),
-            leadingIcon: const Icon(LucideIcons.plus, size: 16),
-            onPressed: () => runAction(onCreateCanvas ?? onCreateProject),
-            child: const Text('New blank Canvas'),
+            icon: LucideIcons.plus,
+            label: 'New blank Canvas',
+            action: onCreateCanvas ?? onCreateProject,
           ),
         if (allowOtherDocuments && onCreateNote != null)
-          MenuItemButton(
+          buildActionItem(
             key: const ValueKey('switcher-create-note'),
-            leadingIcon: const Icon(LucideIcons.files, size: 16),
-            onPressed: () => runAction(onCreateNote),
-            child: const Text('New blank Notes'),
+            icon: LucideIcons.filePlus2,
+            label: 'New blank Notes',
+            action: onCreateNote,
           ),
         if (allowOtherDocuments && onOpenSavedCanvas != null)
-          MenuItemButton(
+          buildActionItem(
             key: const ValueKey('switcher-open-saved-canvas'),
-            leadingIcon: const Icon(LucideIcons.folderOpen, size: 16),
-            onPressed: () => runAction(onOpenSavedCanvas),
-            child: const Text('Open saved Canvas'),
+            icon: LucideIcons.folderOpen,
+            label: 'Open saved Canvas',
+            action: onOpenSavedCanvas,
           ),
         if (allowOtherDocuments && onOpenSavedNote != null)
-          MenuItemButton(
+          buildActionItem(
             key: const ValueKey('switcher-open-saved-note'),
-            leadingIcon: const Icon(LucideIcons.fileText, size: 16),
-            onPressed: () => runAction(onOpenSavedNote),
-            child: const Text('Open saved Notes'),
+            icon: LucideIcons.fileText,
+            label: 'Open saved Notes',
+            action: onOpenSavedNote,
           ),
         if (onCreateProject != null &&
             onCreateCanvas == null &&
             onCreateNote == null &&
             onOpenSavedCanvas == null &&
             onOpenSavedNote == null)
-          MenuItemButton(
-            leadingIcon: const Icon(LucideIcons.plus, size: 16),
-            onPressed: () => runAction(onCreateProject),
-            child: const Text('New document'),
+          buildActionItem(
+            icon: LucideIcons.plus,
+            label: 'New document',
+            action: onCreateProject,
           ),
       ],
       builder: (context, controller, child) {
@@ -533,18 +673,22 @@ class DocumentBreadcrumbSwitcher extends ConsumerWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (compact)
-                Icon(LucideIcons.folderOpen, size: 16, color: labelColor)
+                Icon(LucideIcons.folderOpen, size: 15, color: labelColor)
               else ...[
+                Icon(LucideIcons.files, size: 13.5, color: labelColor),
+                const SizedBox(width: AppSpacing.xs),
                 Text(
                   'Documents',
                   style: Theme.of(context).textTheme.labelSmall!.copyWith(
                     color: labelColor,
-                    fontWeight: FontWeight.w600,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w500,
+                    letterSpacing: -0.1,
                   ),
                 ),
                 const SizedBox(width: AppSpacing.xxs),
               ],
-              Icon(LucideIcons.chevronDown, size: 16, color: labelColor),
+              Icon(LucideIcons.chevronDown, size: 13.5, color: labelColor),
             ],
           ),
         );
