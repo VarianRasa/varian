@@ -15767,6 +15767,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     }
                   : null,
               onPrimaryEditNode: _triggerPrimaryEditForNode,
+              onToggleMediaViewMode: _toggleMediaLinkEmbedView,
               onUploadUniversalFile: _pickFileForExistingNode,
               onEnableMediaPreview: (node) =>
                   _pickFileForExistingNode(node, existing: true),
@@ -17282,7 +17283,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         unawaited(_pickFileForExistingNode(node));
         return;
       case CanvasNodeContextAction.toggleMediaViewMode:
-        _triggerPrimaryEditForNode(node);
+        _toggleMediaLinkEmbedView(node);
         return;
       case CanvasNodeContextAction.openMediaSizePreset:
         final activePreset = MediaSizePresetsCatalog.matchBySize(
@@ -24026,15 +24027,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           trackName: info.title,
           durationText: '',
         ),
-        _
-            when ext.isNotEmpty &&
-                !{'HTML', 'HTM', 'PHP', 'ASPX'}.contains(ext) =>
-          FilePayload(
-            remoteUrl: url,
-            fileName: name,
-            fileExtension: ext,
-            fileSizeText: 'Remote $ext',
-          ),
+        _ when ext.isNotEmpty && !{'PHP', 'ASPX'}.contains(ext) => FilePayload(
+          remoteUrl: url,
+          fileName: name,
+          fileExtension: ext,
+          fileSizeText: 'Remote $ext',
+        ),
         _ => EmbedPayload(
           url: url,
           provider: info.provider,
@@ -24201,6 +24199,23 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     );
     if (submitted == null || submitted.isEmpty || !mounted) return;
     await _applyFileUrl(node, submitted);
+  }
+
+  /// Toggles an embed/link node between live embed and bookmark card
+  /// views, preserving URL, title, and universal description settings.
+  void _toggleMediaLinkEmbedView(CanvasNode node) {
+    if (!_canMutateCanvas || node.locked || _stackiInspectBlocksMutation) {
+      return;
+    }
+    final latest = ref
+        .read(documentNodesProvider)
+        .where((n) => n.id == node.id)
+        .firstOrNull;
+    if (latest == null || latest.locked) return;
+    final toggled = toggleMediaLinkEmbedNode(latest);
+    if (toggled == null) return;
+    ref.read(documentNodesProvider.notifier).updateNode(toggled);
+    ref.read(selectionProvider.notifier).select(toggled.id);
   }
 
   Future<void> _promptLinkUrl(CanvasNode node) async {
