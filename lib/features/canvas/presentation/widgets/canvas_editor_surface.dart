@@ -1,4 +1,5 @@
 import '../../../media/universal_media_classifier.dart';
+import '../../../media/video_ingest_converter.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -14853,7 +14854,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           },
         );
       } else if (isVideo) {
-        final bytes = await _readDroppedBytes(
+        var bytes = await _readDroppedBytes(
           xfile,
           maxBytes: maxVideoArtifactBytes,
         );
@@ -14873,6 +14874,34 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           );
           continue;
         }
+
+        // WebM/MKV/AVI must be transcoded to MP4 for the video artifact
+        // store; without an encoder, save the original as a file card
+        // instead of silently dropping the file.
+        final conversion = await convertVideoBytesForIngest(
+          bytes,
+          fileName: fileName,
+        );
+        if (!_isArtifactOperationCurrent(
+          generation: operationGeneration,
+          projectId: projectId,
+          accountId: accountId,
+        )) {
+          return;
+        }
+        final playableBytes = conversion.bytes;
+        if (playableBytes == null) {
+          await _saveDroppedFileCard(
+            xfile,
+            bytes,
+            worldPos + dropOffset,
+            operationGeneration: operationGeneration,
+            projectId: projectId,
+            accountId: accountId,
+          );
+          continue;
+        }
+        bytes = playableBytes;
 
         VideoArtifact artifact;
         try {
@@ -15212,6 +15241,118 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           );
         }
       }
+    }
+  }
+
+  /// Persists dropped [bytes] as a generic file card (used when a dropped
+  /// video cannot be transcoded to MP4 on this platform).
+  Future<void> _saveDroppedFileCard(
+    XFile xfile,
+    Uint8List bytes,
+    Offset worldPos, {
+    required int operationGeneration,
+    required String projectId,
+    required String? accountId,
+  }) async {
+    try {
+      final fileName = xfile.name;
+      if (bytes.isEmpty) return;
+      final ext = fileName.contains('.')
+          ? fileName.split('.').last.toUpperCase()
+          : 'FILE';
+      final savedFile = await _fileArtifactStore.save(
+        bytes,
+        fileName: fileName,
+      );
+      if (!_isArtifactOperationCurrent(
+        generation: operationGeneration,
+        projectId: projectId,
+        accountId: accountId,
+      )) {
+        return;
+      }
+      final artifactReference = validFileArtifactReference(savedFile.reference);
+      if (artifactReference == null) {
+        if (!mounted) return;
+        showUiToast(
+          context,
+          'The file could not be stored in owned artifact storage.',
+          variant: UiToastVariant.error,
+        );
+        return;
+      }
+      final length = bytes.lengthInBytes;
+      final fileSizeStr = length < 1024
+          ? '$length B'
+          : length < 1024 * 1024
+          ? '${(length / 1024).toStringAsFixed(1)} KB'
+          : '${(length / (1024 * 1024)).toStringAsFixed(1)} MB';
+      const cardWidth = 240.0;
+      const cardHeight = 70.0;
+      final nodeId = const Uuid().v4();
+      final asset = buildDocumentAsset(
+        id: nodeId,
+        kind: DocumentAssetKind.document,
+        name: fileName,
+        mimeType: inferAssetMimeType(
+          fileName,
+          fallback: 'application/octet-stream',
+        ),
+        artifactReference: artifactReference,
+        storagePath: null,
+        declaredSize: length,
+        bytes: bytes,
+      );
+      if (asset == null) {
+        if (!mounted) return;
+        showUiToast(
+          context,
+          'The file could not be registered in the asset manifest.',
+          variant: UiToastVariant.error,
+        );
+        return;
+      }
+      final newNode = CanvasNode(
+        id: nodeId,
+        type: NodeType.fileCard,
+        x: worldPos.dx - cardWidth / 2,
+        y: worldPos.dy - cardHeight / 2,
+        width: cardWidth,
+        height: cardHeight,
+        payload: FilePayload(
+          fileName: fileName,
+          assetId: nodeId,
+          fileExtension: ext,
+          fileSizeText: fileSizeStr,
+          artifactReference: artifactReference,
+        ),
+      );
+      if (!_isArtifactOperationCurrent(
+        generation: operationGeneration,
+        projectId: projectId,
+        accountId: accountId,
+      )) {
+        return;
+      }
+      final originalManifest = ref.read(documentAssetsProvider);
+      publishDocumentAssetAndNode(
+        originalManifest: originalManifest,
+        committedManifest: originalManifest.upsert(asset),
+        setManifest: (next) =>
+            ref.read(documentAssetsProvider.notifier).setManifest(next),
+        publishNode: () {
+          ref.read(documentNodesProvider.notifier).addNode(newNode);
+          ref.read(selectionProvider.notifier).select(newNode.id);
+        },
+      );
+      if (mounted) {
+        showUiToast(
+          context,
+          'Video preview unavailable on this platform — saved as file.',
+        );
+      }
+    } catch (err) {
+      debugPrint('[CanvasEditorSurface] Error saving dropped file card: $err');
     }
   }
 
@@ -23997,7 +24138,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       // Round 8: rights may have changed while the picker was open.
       if (!_canMutateCanvas) return;
 
-      final bytes = picked.bytes;
+      var bytes = picked.bytes;
       final fileName = picked.name.trim().isEmpty
           ? 'Document.pdf'
           : picked.name;
@@ -24015,6 +24156,29 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           bytes != null &&
           !assetBytesMatchMimeSignature(bytes, audioMime)) {
         kind = UniversalFileKind.file;
+      }
+      // WebM/MKV/AVI cannot live in the MP4-only video artifact store.
+      // Transcode to playable MP4 when an encoder is available; otherwise
+      // keep the original bytes as a previewable file card.
+      if (kind == UniversalFileKind.video &&
+          bytes != null &&
+          bytes.isNotEmpty) {
+        final conversion = await convertVideoBytesForIngest(
+          bytes,
+          fileName: fileName,
+        );
+        if (!_isArtifactOperationCurrent(
+          generation: operationGeneration,
+          projectId: projectId,
+          accountId: accountId,
+        )) {
+          return;
+        }
+        if (conversion.bytes != null) {
+          bytes = conversion.bytes;
+        } else {
+          kind = UniversalFileKind.file;
+        }
       }
       if (existing && (kind == UniversalFileKind.file || bytes == null)) {
         if (mounted) {
