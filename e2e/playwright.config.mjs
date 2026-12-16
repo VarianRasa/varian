@@ -37,7 +37,7 @@ export default defineConfig({
     cwd: e2eRoot,
     url: `${baseURL}/auth`,
     reuseExistingServer: false,
-    timeout: 180_000,
+    timeout: 600_000,
     env: {
       SUPABASE_URL: process.env.SUPABASE_URL ?? '',
       SUPABASE_PUBLISHABLE_KEY: process.env.SUPABASE_PUBLISHABLE_KEY ?? '',

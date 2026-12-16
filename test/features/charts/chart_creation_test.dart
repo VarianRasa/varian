@@ -10,6 +10,7 @@ import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_services.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_surface.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
+import 'package:varian/features/canvas/state/pinned_tools_provider.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
 import 'package:varian/features/charts/presentation/chart_node_widget.dart';
 import 'package:varian/features/charts/presentation/chart_palette.dart';
@@ -311,6 +312,7 @@ void main() {
     addTearDown(tester.view.reset);
     final container = ProviderContainer();
 
+    container.read(pinnedToolsProvider.notifier).pin(CanvasTool.chart);
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,

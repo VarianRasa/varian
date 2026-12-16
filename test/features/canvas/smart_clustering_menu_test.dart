@@ -106,7 +106,7 @@ void main() {
         // Cluster modes nest under the Smart Cluster submenu (labels are
         // the bare mode names Keywords/Theme/Sentiment). Hover/tap the
         // Smart Cluster row to drill in.
-        await tester.tap(find.text('Smart Cluster'));
+        await click.moveTo(tester.getCenter(find.text('Smart Cluster')));
         await tester.pumpAndSettle();
         for (final mode in ['Keywords', 'Theme', 'Sentiment']) {
           expect(find.text(mode), findsOneWidget);

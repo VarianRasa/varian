@@ -53,6 +53,23 @@ Future<void> _authenticate(SupabaseClient client, String userId) async {
   );
 }
 
+// The editor refreshes the owner's catalog after loading the snapshot.
+// Keep this background read separate from ownership and snapshot requests.
+http.Response? _catalogResponse(http.Request request, String accountId) {
+  if (request.method == 'GET' &&
+      request.url.path == '/rest/v1/projects' &&
+      request.url.queryParameters['owner_id'] == 'eq.$accountId' &&
+      !request.url.queryParameters.containsKey('id')) {
+    return http.Response(
+      '[]',
+      200,
+      headers: {'content-type': 'application/json'},
+      request: request,
+    );
+  }
+  return null;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
@@ -412,6 +429,8 @@ void main() {
         'test-publishable-key',
         authOptions: const AuthClientOptions(autoRefreshToken: false),
         httpClient: MockClient((request) async {
+          final catalog = _catalogResponse(request, accountId);
+          if (catalog != null) return catalog;
           requests.add(request.url.path);
           if (request.url.path == '/rest/v1/projects') {
             expect(request.method, 'GET');
@@ -805,6 +824,8 @@ void main() {
         'test-publishable-key',
         authOptions: const AuthClientOptions(autoRefreshToken: false),
         httpClient: MockClient((request) async {
+          final catalog = _catalogResponse(request, accountId);
+          if (catalog != null) return catalog;
           requests.add((request.method, request.url.path));
           if (request.url.path == '/rest/v1/projects') {
             return http.Response(

@@ -49,6 +49,7 @@ const buildCode = await run(
     'build',
     'web',
     '--release',
+    '--no-wasm-dry-run',
     '--no-pub',
     '--output=build/e2e-web',
     `--dart-define=SUPABASE_URL=${supabaseUrl}`,

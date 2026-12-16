@@ -191,6 +191,10 @@ void main() {
     await tester.pump();
 
     await tester.sendKeyEvent(LogicalKeyboardKey.tab);
+    // Tab can move focus to a link. Test Enter on the editor itself.
+    await tester.pump();
+    focus.requestFocus();
+    await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pump();
 
