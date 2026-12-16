@@ -55,10 +55,7 @@ void main() {
       expect(isValidGlbBytes(file), isFalse);
     });
 
-    test('treats the legacy header-only fixture (blank JSON) as embedded', () {
-      // Existing store fixtures use a 24-byte GLB whose JSON chunk is four
-      // spaces (no buffers/images at all). That declares no external
-      // resource, so ingest must accept it like a bufferView-backed model.
+    test('fails closed on blank JSON chunk', () {
       final bytes = Uint8List.fromList(<int>[
         0x67,
         0x6c,
@@ -85,9 +82,48 @@ void main() {
         32,
         32,
       ]);
-      expect(glbHasExternalResourceUri(bytes), isFalse);
-      expect(isValidGlbBytes(bytes), isTrue);
-      expect(() => validateGlbBytes(bytes), returnsNormally);
+      expect(glbHasExternalResourceUri(bytes), isTrue);
+      expect(isValidGlbBytes(bytes), isFalse);
+      expect(
+        () => validateGlbBytes(bytes),
+        throwsA(isA<Model3DValidationException>()),
+      );
+    });
+
+    test('rejects a second JSON chunk carrying external uris', () {
+      final first = utf8.encode('{"asset":{"version":"2.0"}}');
+      final second = utf8.encode(
+        '{"buffers":[{"byteLength":4,"uri":"https://evil.example.com/b.bin"}]}',
+      );
+      int padded(int len) => (len + 3) & ~3;
+      Uint8List chunk(String type, List<int> payload) {
+        final out = Uint8List(8 + padded(payload.length));
+        final view = ByteData.sublistView(out);
+        view.setUint32(0, padded(payload.length), Endian.little);
+        view.setUint32(
+          4,
+          type.codeUnits.reduce((a, b) => a | (b << 8)),
+          Endian.little,
+        );
+        out.setRange(8, 8 + payload.length, payload);
+        for (var i = 8 + payload.length; i < out.length; i++) {
+          out[i] = 0x20;
+        }
+        return out;
+      }
+
+      final json1 = chunk('JSON', first);
+      final json2 = chunk('JSON', second);
+      final total = 12 + json1.length + json2.length;
+      final bytes = Uint8List(total);
+      final view = ByteData.sublistView(bytes);
+      view.setUint32(0, 0x46546C67, Endian.little);
+      view.setUint32(4, 2, Endian.little);
+      view.setUint32(8, total, Endian.little);
+      bytes.setRange(12, 12 + json1.length, json1);
+      bytes.setRange(12 + json1.length, total, json2);
+      expect(glbHasExternalResourceUri(bytes), isTrue);
+      expect(isValidGlbBytes(bytes), isFalse);
     });
 
     test('allows embedded data: uri', () {

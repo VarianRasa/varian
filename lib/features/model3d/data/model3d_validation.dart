@@ -28,41 +28,66 @@ bool isValidGlbBytes(Uint8List bytes) {
   return !glbHasExternalResourceUri(bytes);
 }
 
-/// True when the GLB JSON chunk declares any `buffers[]`/`images[]` entry
+const _glbJsonChunkType = 0x4E4F534A; // 'JSON'
+
+/// True when any GLB JSON chunk declares a `buffers[]`/`images[]` entry
 /// with a non-embedded `uri` (anything other than a `data:` URI needs a
 /// network or filesystem fetch at render time — second-order SSRF/path
 /// traversal surface, rejected at ingest).
+///
+/// Fail-closed: unparseable, blank, truncated, or duplicated JSON chunks
+/// all report `true`. Every chunk in the file is inspected so a second
+/// JSON chunk cannot smuggle external references past a loader that
+/// happens to select it.
 bool glbHasExternalResourceUri(Uint8List bytes) {
   try {
-    final header = ByteData.sublistView(bytes);
-    final jsonChunkLength = header.getUint32(12, Endian.little);
-    if (20 + jsonChunkLength > bytes.length) return true;
-    final jsonText = utf8.decode(
-      bytes.sublist(20, 20 + jsonChunkLength),
-      allowMalformed: false,
-    );
-    // Header-only fixtures carry a whitespace-padded empty JSON chunk.
-    // That declares no buffers/images, hence no external resource; treat
-    // it as embedded instead of fail-closing on unparseable padding.
-    if (jsonText.trim().isEmpty) return false;
-    final decoded = jsonDecode(jsonText);
-    if (decoded is! Map) return true;
-    for (final key in const ['buffers', 'images']) {
-      final entries = decoded[key];
-      if (entries is! List) continue;
-      for (final entry in entries) {
-        if (entry is! Map) continue;
-        final uri = entry['uri'];
-        if (uri == null) continue; // bufferView-backed: embedded.
-        if (uri is! String) return true;
-        final trimmed = uri.trim().toLowerCase();
-        if (!trimmed.startsWith('data:')) return true;
+    if (bytes.length < 20) return true;
+    final view = ByteData.sublistView(bytes);
+    var offset = 12;
+    var jsonChunks = 0;
+    var sawAnyChunk = false;
+    while (offset + 8 <= bytes.length) {
+      final chunkLength = view.getUint32(offset, Endian.little);
+      final chunkType = view.getUint32(offset + 4, Endian.little);
+      final payloadStart = offset + 8;
+      final payloadEnd = payloadStart + chunkLength;
+      if (payloadEnd > bytes.length) return true;
+      sawAnyChunk = true;
+      if (chunkType == _glbJsonChunkType) {
+        jsonChunks++;
+        final jsonText = utf8.decode(
+          bytes.sublist(payloadStart, payloadEnd),
+          allowMalformed: false,
+        );
+        if (jsonText.trim().isEmpty) return true;
+        final decoded = jsonDecode(jsonText);
+        if (decoded is! Map) return true;
+        if (_jsonDeclaresExternalUri(decoded)) return true;
       }
+      offset = payloadEnd;
     }
-    return false;
+    // Exactly one JSON chunk, and no trailing partial chunk header.
+    if (!sawAnyChunk || jsonChunks != 1) return true;
+    return offset != bytes.length;
   } catch (_) {
     return true;
   }
+}
+
+bool _jsonDeclaresExternalUri(Map decoded) {
+  for (final key in const ['buffers', 'images']) {
+    final entries = decoded[key];
+    if (entries is! List) continue;
+    for (final entry in entries) {
+      if (entry is! Map) continue;
+      final uri = entry['uri'];
+      if (uri == null) continue; // bufferView-backed: embedded.
+      if (uri is! String) return true;
+      final trimmed = uri.trim().toLowerCase();
+      if (!trimmed.startsWith('data:')) return true;
+    }
+  }
+  return false;
 }
 
 void validateGlbBytes(Uint8List bytes) {
