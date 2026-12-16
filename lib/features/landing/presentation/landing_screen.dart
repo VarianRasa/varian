@@ -315,7 +315,8 @@ class _LandingScreenState extends ConsumerState<LandingScreen>
                                       style: TextStyle(
                                         fontSize: compact ? 36 : 56,
                                         fontWeight: FontWeight.w500,
-                                        letterSpacing: -1.45,
+                                        letterSpacing: AppTypography
+                                            .exhibitSectionTracking,
                                         color: AppTokens.exhibitInk,
                                       ),
                                     ),
@@ -453,7 +454,7 @@ class _LandingScreenState extends ConsumerState<LandingScreen>
                     'Varian',
                     style: TextStyle(
                       fontSize: 18,
-                      letterSpacing: -1.1,
+                      letterSpacing: AppTypography.exhibitTitleTracking,
                       fontWeight: FontWeight.w800,
                     ),
                   ),
@@ -948,7 +949,7 @@ Widget _sectionTitle(String text, bool compact) => Semantics(
     style: TextStyle(
       color: AppTokens.exhibitInk,
       fontSize: compact ? 36 : 56,
-      letterSpacing: -1.45,
+      letterSpacing: AppTypography.exhibitSectionTracking,
       height: 1.06,
       fontWeight: FontWeight.w500,
       fontFamily: AppTypography.primaryFamily,
@@ -1262,7 +1263,7 @@ class _TourState extends State<_Tour> {
                     color: AppTokens.exhibitInk,
                     fontSize: narrow ? 21 : 29,
                     height: 1.02,
-                    letterSpacing: -1.1,
+                    letterSpacing: AppTypography.exhibitTitleTracking,
                     fontWeight: FontWeight.w500,
                   ),
                 ),

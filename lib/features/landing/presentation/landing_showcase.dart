@@ -119,7 +119,7 @@ class LandingShowcase extends StatelessWidget {
                   id ? 'Jelajahi fitur' : 'Explore features',
                   style: TextStyle(
                     fontSize: compact ? 22 : 32,
-                    letterSpacing: -1.2,
+                    letterSpacing: AppTypography.exhibitFeatureTracking,
                     fontWeight: FontWeight.w500,
                     color: ink,
                   ),
@@ -244,7 +244,7 @@ class LandingShowcase extends StatelessWidget {
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
                               fontSize: compact ? 22 : 34,
-                              letterSpacing: -1.1,
+                              letterSpacing: AppTypography.exhibitTitleTracking,
                               fontWeight: FontWeight.w500,
                             ),
                           ),

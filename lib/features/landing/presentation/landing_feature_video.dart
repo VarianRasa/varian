@@ -959,7 +959,7 @@ class _LandingFeatureVideoState extends State<LandingFeatureVideo>
                     color: AppTokens.exhibitInk,
                     fontSize: 28,
                     fontWeight: FontWeight.w500,
-                    letterSpacing: -1.1,
+                    letterSpacing: AppTypography.exhibitTitleTracking,
                     height: 1.2,
                     fontFamily: AppTypography.primaryFamily,
                   )

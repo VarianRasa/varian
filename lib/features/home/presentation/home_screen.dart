@@ -393,7 +393,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                                               .titleMedium
                                               ?.copyWith(
                                                 color: tokens.text,
-                                                letterSpacing: 1,
+                                                letterSpacing: AppTypography
+                                                    .sidebarBrandTracking,
                                               ),
                                         ),
                                       ),
@@ -1382,7 +1383,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             'CREATE A NEW SPACE',
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
               color: tokens.text,
-              letterSpacing: 0.65,
+              letterSpacing: AppTypography.spacedCtaTracking,
             ),
           ),
         ),

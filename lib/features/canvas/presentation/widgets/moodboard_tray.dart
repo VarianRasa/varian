@@ -158,7 +158,7 @@ class _MoodboardTrayState extends State<MoodboardTray>
                           widget.board.boardName.toUpperCase(),
                           style: TextStyle(
                             fontSize: 11,
-                            letterSpacing: 1.2,
+                            letterSpacing: AppTypography.trayHeaderTracking,
                             fontWeight: FontWeight.w600,
                             color: tokens.textMuted,
                           ),

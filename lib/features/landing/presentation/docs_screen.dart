@@ -485,7 +485,10 @@ class _DocsScreenState extends State<DocsScreen> {
         const SizedBox(height: 24),
         Text(
           id ? 'Kategori' : 'Category',
-          style: const TextStyle(fontSize: 28, letterSpacing: -1),
+          style: const TextStyle(
+            fontSize: 28,
+            letterSpacing: AppTypography.exhibitSubheadingTracking,
+          ),
         ),
         const SizedBox(height: 8),
         Text(
@@ -495,7 +498,10 @@ class _DocsScreenState extends State<DocsScreen> {
         const SizedBox(height: 30),
         Text(
           id ? 'Tentang fitur' : 'Overview',
-          style: const TextStyle(fontSize: 28, letterSpacing: -1),
+          style: const TextStyle(
+            fontSize: 28,
+            letterSpacing: AppTypography.exhibitSubheadingTracking,
+          ),
         ),
         const SizedBox(height: 8),
         SelectableText(
@@ -541,7 +547,7 @@ class _DocsScreenState extends State<DocsScreen> {
     final heading = TextStyle(
       fontSize: compact ? 29 : 38,
       height: 1.15,
-      letterSpacing: -1.3,
+      letterSpacing: AppTypography.exhibitHeadingTracking,
       fontWeight: FontWeight.w500,
     );
     final gap = SizedBox(height: compact ? 52 : 90);
@@ -559,7 +565,10 @@ class _DocsScreenState extends State<DocsScreen> {
                 Expanded(
                   child: Text(
                     item.title.localize(id),
-                    style: const TextStyle(fontSize: 24, letterSpacing: -.8),
+                    style: const TextStyle(
+                      fontSize: 24,
+                      letterSpacing: AppTypography.exhibitCompanionTracking,
+                    ),
                   ),
                 ),
                 const Icon(Icons.north_east),
@@ -594,7 +603,7 @@ class _DocsScreenState extends State<DocsScreen> {
                 fontSize: compact ? 38 : 56,
                 height: 1.23,
                 fontWeight: FontWeight.w400,
-                letterSpacing: -1.8,
+                letterSpacing: AppTypography.exhibitDisplayTracking,
               ),
             ),
           ),
@@ -773,7 +782,7 @@ class _CoverState extends State<_Cover> {
                           _category(g, id).toUpperCase(),
                           style: const TextStyle(
                             fontSize: 11,
-                            letterSpacing: 1.4,
+                            letterSpacing: AppTypography.exhibitEyebrowTracking,
                             color: Colors.white,
                           ),
                         ),
@@ -801,7 +810,8 @@ class _CoverState extends State<_Cover> {
                             id ? 'BUKA PANDUAN' : 'EXPLORE GUIDE',
                             style: const TextStyle(
                               fontSize: 11,
-                              letterSpacing: 1.4,
+                              letterSpacing:
+                                  AppTypography.exhibitEyebrowTracking,
                               color: Colors.white,
                             ),
                           ),

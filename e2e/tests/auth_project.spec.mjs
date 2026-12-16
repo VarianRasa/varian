@@ -143,6 +143,12 @@ test('authenticates a disposable account and saves project edits through library
   await page.goto('/library');
   await enableFlutterAccessibility(page);
   await expect(page.getByText('All Spaces', { exact: true }).last()).toBeVisible();
+  const untitledProject = page
+    .getByRole('button', { name: /Open document / })
+    .last();
+  await expect(untitledProject).toBeVisible();
+  // SpaceDeckCard reveals its overflow menu on hover/focus in desktop layouts.
+  await untitledProject.hover();
   const projectActions = page.getByRole('button', { name: 'Project actions' }).last();
   await expect(projectActions).toBeVisible();
   await projectActions.click();
@@ -152,7 +158,7 @@ test('authenticates a disposable account and saves project edits through library
   await renameField.fill(projectName);
   await page.getByRole('button', { name: 'SAVE', exact: true }).click();
   const createdProject = page.getByRole('button', {
-    name: new RegExp(`${projectName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*ACTIVE`),
+    name: new RegExp(`Open document ${projectName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`),
   }).last();
   await expect(createdProject).toBeVisible();
   await createdProject.click();
@@ -161,9 +167,21 @@ test('authenticates a disposable account and saves project edits through library
 
   const canvasNodeText = `E2E canvas node ${unique}`;
   const formula = `${Date.now() % 100_000} + 7`;
-  const mathTool = page.getByRole('button', { name: 'Math', exact: true }).last();
-  await mathTool.click({ timeout: 15_000 });
-  await expect(mathTool).toHaveAttribute('aria-current', 'true');
+  await page.getByRole('switch', { name: 'Tools & Search (+)' }).click({
+    timeout: 15_000,
+  });
+  await expect(
+    page.getByRole('button', { name: 'Close tool launcher', exact: true }),
+  ).toBeVisible();
+  const toolSearch = page.getByRole('textbox').last();
+  await expect(toolSearch).toBeVisible();
+  await toolSearch.click();
+  await toolSearch.pressSequentially('Math');
+  const mathToolItem = page
+    .getByRole('button', { name: /^Math & Formula/ })
+    .last();
+  await expect(mathToolItem).toBeVisible();
+  await mathToolItem.click();
   const canvasWorkspace = page.getByRole('button', {
     name: 'Canvas workspace',
   });
