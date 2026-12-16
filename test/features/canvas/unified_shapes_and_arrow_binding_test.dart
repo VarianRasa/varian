@@ -651,5 +651,345 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    test(
+      'ShapePayload preserves dual endpoint bindings across JSON, clone, and explicit clear',
+      () {
+        final original = ShapePayload(
+          lineRouting: LineRouting.curved,
+          curveDepth: 0.35,
+          endMarker: LineMarker.arrow,
+          startBindingNodeId: 'tool-a',
+          startBindingAnchor: const Offset(1.0, 0.5),
+          endBindingNodeId: 'tool-b',
+          endBindingAnchor: const Offset(0.0, 0.5),
+        );
+
+        final restored = ShapePayload.fromJson(original.toJson());
+        expect(restored.startBindingNodeId, 'tool-a');
+        expect(restored.startBindingAnchor, const Offset(1.0, 0.5));
+        expect(restored.endBindingNodeId, 'tool-b');
+        expect(restored.endBindingAnchor, const Offset(0.0, 0.5));
+
+        final cloned = restored.clone();
+        expect(cloned.startBindingNodeId, 'tool-a');
+        expect(cloned.endBindingNodeId, 'tool-b');
+
+        final clearedStart = cloned.copyWith(
+          startBindingNodeId: null,
+          startBindingAnchor: null,
+        );
+        expect(clearedStart.startBindingNodeId, isNull);
+        expect(clearedStart.startBindingAnchor, isNull);
+        expect(clearedStart.endBindingNodeId, 'tool-b');
+        expect(clearedStart.endBindingAnchor, const Offset(0.0, 0.5));
+      },
+    );
+
+    test(
+      'ConnectorRouter.findSnapTarget supports all tool types, standalone frames, rotated cards, and cardinalPorts',
+      () {
+        final emptyFrame = CanvasNode(
+          id: 'frame-card',
+          type: NodeType.frame,
+          x: 60,
+          y: 80,
+          width: 180,
+          height: 120,
+          payload: FramePayload(name: 'Card Frame'),
+        );
+        final textCard = CanvasNode(
+          id: 'text-card',
+          type: NodeType.text,
+          x: 320,
+          y: 120,
+          width: 140,
+          height: 40,
+          payload: TextPayload(text: 'Label'),
+        );
+        final buttonCard = CanvasNode(
+          id: 'btn-card',
+          type: NodeType.actionButton,
+          x: 540,
+          y: 100,
+          width: 140,
+          height: 50,
+          payload: ActionButtonPayload(),
+        );
+        final rotatedNote = CanvasNode(
+          id: 'sticky-rot',
+          type: NodeType.stickyNote,
+          x: 300,
+          y: 260,
+          width: 120,
+          height: 120,
+          rotation: 1.5707963267948966, // 90 deg
+          payload: StickyNotePayload(text: 'Note'),
+        );
+        final all = [emptyFrame, textCard, buttonCard, rotatedNote];
+
+        // Empty frame interior snaps when allowEmptyFrameInterior is true.
+        final frameSnap = ConnectorRouter.findSnapTarget(
+          all,
+          const Offset(150, 140),
+          allowEmptyFrameInterior: true,
+        )!;
+        expect(frameSnap.nodeId, 'frame-card');
+
+        // Text and ActionButton nodes snap cleanly across their ports & interior.
+        final textSnap = ConnectorRouter.findSnapTarget(
+          all,
+          const Offset(320, 140),
+        )!;
+        expect(textSnap.nodeId, 'text-card');
+        expect(textSnap.anchor, AnchorPosition.left);
+
+        final btnSnap = ConnectorRouter.findSnapTarget(
+          all,
+          const Offset(610, 125),
+        )!;
+        expect(btnSnap.nodeId, 'btn-card');
+
+        // cardinalPorts accounts for rotation cleanly.
+        final rotatedPorts = ConnectorRouter.cardinalPorts(rotatedNote);
+        expect(rotatedPorts, hasLength(4));
+        // Unrotated top (360, 260) rotated +90deg around (360, 320) -> (420, 320).
+        expect(rotatedPorts.first.point.dx, closeTo(420, 0.5));
+        expect(rotatedPorts.first.point.dy, closeTo(320, 0.5));
+      },
+    );
+
+    testWidgets(
+      'Dragging both endpoints of a curved NodeType.arrow attaches to any tool/card like draw.io and follows moves & resizes',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 860);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final rectTool = CanvasNode(
+          id: 'rect-tool',
+          type: NodeType.rectangle,
+          x: 120,
+          y: 180,
+          width: 140,
+          height: 100,
+          payload: ShapePayload(label: 'Rect'),
+        );
+        final frameTool = CanvasNode(
+          id: 'frame-tool',
+          type: NodeType.frame,
+          x: 560,
+          y: 160,
+          width: 160,
+          height: 120,
+          payload: FramePayload(name: 'Frame'),
+        );
+        final textTool = CanvasNode(
+          id: 'text-tool',
+          type: NodeType.text,
+          x: 560,
+          y: 360,
+          width: 160,
+          height: 44,
+          payload: TextPayload(text: 'Text Target'),
+        );
+        final arrowNode = CanvasNode(
+          id: 'free-arrow',
+          type: NodeType.arrow,
+          x: 320,
+          y: 230,
+          width: 160,
+          height: 80,
+          payload: ShapePayload(
+            startXRatio: 0.0,
+            startYRatio: 0.0,
+            endXRatio: 1.0,
+            endYRatio: 1.0,
+            endMarker: LineMarker.arrow,
+            lineRouting: LineRouting.curved,
+            curveDepth: 0.3,
+          ),
+        );
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        container.read(documentNodesProvider.notifier).setNodes([
+          rectTool,
+          frameTool,
+          textTool,
+          arrowNode,
+        ]);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: testApp(
+              const CanvasEditorSurface(
+                projectId: 'arrow-node-dual-snap-test',
+                services: CanvasEditorServices.embedded,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        container.read(selectionProvider.notifier).select('free-arrow');
+        await tester.pumpAndSettle();
+
+        final pointerSurface = find.byKey(
+          const ValueKey('canvas-pointer-surface'),
+        );
+        final topLeft = tester.getTopLeft(pointerSurface);
+
+        // 1. Drag arrow start handle (320, 230) onto rectTool's right port (260, 230).
+        final startHandle = topLeft + const Offset(320, 230);
+        final dragStart = await tester.startGesture(startHandle);
+        await dragStart.moveBy(const Offset(-28, 0));
+        await tester.pump();
+        await dragStart.moveTo(topLeft + const Offset(262, 230));
+        await tester.pump();
+
+        // While dragging over target tool, CanvasPainter receives snap target for draw.io port rendering.
+        final activeSnapPainters = tester
+            .widgetList<CustomPaint>(find.byType(CustomPaint))
+            .map((w) => w.painter)
+            .whereType<dynamic>()
+            .where(
+              (p) =>
+                  p.runtimeType.toString() == 'CanvasPainter' &&
+                  p.connectorSnapNodeId == 'rect-tool',
+            )
+            .toList();
+        expect(activeSnapPainters, isNotEmpty);
+
+        await dragStart.up();
+        await tester.pumpAndSettle();
+
+        // 2. Drag arrow end handle onto frameTool's left port (560, 220).
+        var currentArrow = container
+            .read(documentNodesProvider)
+            .firstWhere((n) => n.id == 'free-arrow');
+        final currentEnd = ConnectorRouter.nodeEndpointWorld(
+          currentArrow,
+          isStart: false,
+        )!;
+        final dragEnd = await tester.startGesture(topLeft + currentEnd);
+        await dragEnd.moveBy(const Offset(30, -25));
+        await tester.pump();
+        await dragEnd.moveTo(topLeft + const Offset(558, 220));
+        await tester.pump();
+        await dragEnd.up();
+        await tester.pumpAndSettle();
+
+        currentArrow = container
+            .read(documentNodesProvider)
+            .firstWhere((n) => n.id == 'free-arrow');
+        var payload = currentArrow.payload as ShapePayload;
+        expect(payload.startBindingNodeId, 'rect-tool');
+        expect(payload.startBindingAnchor, const Offset(1.0, 0.5));
+        expect(payload.endBindingNodeId, 'frame-tool');
+        expect(payload.endBindingAnchor, const Offset(0.0, 0.5));
+
+        // 3. Re-attach end handle onto Text tool left port to confirm all tools attach.
+        final attachedEnd = ConnectorRouter.nodeEndpointWorld(
+          currentArrow,
+          isStart: false,
+        )!;
+        final dragToText = await tester.startGesture(topLeft + attachedEnd);
+        await dragToText.moveBy(const Offset(0, 40));
+        await tester.pump();
+        await dragToText.moveTo(topLeft + const Offset(560, 382));
+        await tester.pump();
+        await dragToText.up();
+        await tester.pumpAndSettle();
+
+        currentArrow = container
+            .read(documentNodesProvider)
+            .firstWhere((n) => n.id == 'free-arrow');
+        payload = currentArrow.payload as ShapePayload;
+        expect(payload.startBindingNodeId, 'rect-tool');
+        expect(payload.endBindingNodeId, 'text-tool');
+        expect(payload.endBindingAnchor, const Offset(0.0, 0.5));
+
+        // 4. Moving either bound target moves the attached arrow endpoint cleanly.
+        container
+            .read(documentNodesProvider.notifier)
+            .moveSelection(nodeIds: const ['text-tool'], dx: 40, dy: -60);
+        await tester.pumpAndSettle();
+        currentArrow = container
+            .read(documentNodesProvider)
+            .firstWhere((n) => n.id == 'free-arrow');
+        expect(
+          ConnectorRouter.nodeEndpointWorld(currentArrow, isStart: false)!.dx,
+          closeTo(600, 0.5),
+        );
+        expect(
+          ConnectorRouter.nodeEndpointWorld(currentArrow, isStart: false)!.dy,
+          closeTo(322, 0.5),
+        );
+        // Undo restores the moved text tool AND the attached arrow endpoint cleanly.
+        container.read(documentNodesProvider.notifier).undo();
+        await tester.pumpAndSettle();
+        currentArrow = container
+            .read(documentNodesProvider)
+            .firstWhere((n) => n.id == 'free-arrow');
+        expect(
+          ConnectorRouter.nodeEndpointWorld(currentArrow, isStart: false)!.dy,
+          closeTo(382, 0.5),
+        );
+
+        // 5. Resizing rectTool updates start endpoint cleanly.
+        final updatedRect = container
+            .read(documentNodesProvider)
+            .firstWhere((n) => n.id == 'rect-tool')
+            .copyWith(width: 200);
+        container.read(documentNodesProvider.notifier).updateNode(updatedRect);
+        await tester.pumpAndSettle();
+        currentArrow = container
+            .read(documentNodesProvider)
+            .firstWhere((n) => n.id == 'free-arrow');
+        expect(
+          ConnectorRouter.nodeEndpointWorld(currentArrow, isStart: true)!.dx,
+          closeTo(320, 0.5),
+        );
+
+        // 6. Deleting a bound tool clears only its binding cleanly; Undo restores it; detaching works.
+        container.read(documentNodesProvider.notifier).deleteNodes(const [
+          'rect-tool',
+        ]);
+        await tester.pumpAndSettle();
+        currentArrow = container
+            .read(documentNodesProvider)
+            .firstWhere((n) => n.id == 'free-arrow');
+        payload = currentArrow.payload as ShapePayload;
+        expect(payload.startBindingNodeId, isNull);
+        expect(payload.endBindingNodeId, 'text-tool');
+
+        container.read(documentNodesProvider.notifier).undo();
+        await tester.pumpAndSettle();
+        currentArrow = container
+            .read(documentNodesProvider)
+            .firstWhere((n) => n.id == 'free-arrow');
+        expect(
+          (currentArrow.payload as ShapePayload).startBindingNodeId,
+          'rect-tool',
+        );
+
+        container
+            .read(documentNodesProvider.notifier)
+            .detachSelectedArrowsForMove(
+              nodeIds: const ['free-arrow'],
+              movingNodeIds: const {'free-arrow'},
+            );
+        currentArrow = container
+            .read(documentNodesProvider)
+            .firstWhere((n) => n.id == 'free-arrow');
+        payload = currentArrow.payload as ShapePayload;
+        expect(payload.startBindingNodeId, isNull);
+        expect(payload.endBindingNodeId, isNull);
+
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }

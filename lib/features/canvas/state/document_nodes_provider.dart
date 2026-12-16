@@ -418,6 +418,23 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
         setAdditionalNode(instance, synchronized);
       }
     }
+    final changedTargetIds = newById.keys.toSet();
+    final updatedNodeMap = {
+      for (final node in state) node.id: newById[node.id] ?? node,
+    };
+    for (final candidate in state) {
+      if (oldById.containsKey(candidate.id)) continue;
+      final synced = ConnectorRouter.syncSingleBoundArrowNode(
+        candidate,
+        nodeMap: updatedNodeMap,
+        changedTargetIds: changedTargetIds,
+      );
+      if (synced != null) {
+        oldById[candidate.id] = candidate;
+        newById[candidate.id] = synced;
+        setAdditionalNode(candidate, synced);
+      }
+    }
     _ref.read(nodeHistoryProvider.notifier).recordSnapshot(oldNode);
     for (final node in additionalOldNodes) {
       _ref.read(nodeHistoryProvider.notifier).recordSnapshot(node);
@@ -1725,6 +1742,34 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
         node.copyWith(payload: payload.copyWith(childNodeIds: remaining)),
       );
     }
+
+    // Detach any line/arrow endpoint binding pointing to a deleted target.
+    for (final node in state) {
+      if (deletedIds.contains(node.id) ||
+          (node.type != NodeType.line && node.type != NodeType.arrow) ||
+          node.payload is! ShapePayload) {
+        continue;
+      }
+      final payload = node.payload as ShapePayload;
+      final clearStart =
+          payload.startBindingNodeId != null &&
+          deletedIds.contains(payload.startBindingNodeId);
+      final clearEnd =
+          payload.endBindingNodeId != null &&
+          deletedIds.contains(payload.endBindingNodeId);
+      if (!clearStart && !clearEnd) continue;
+      originalSources.add(node);
+      updatedSources.add(
+        node.copyWith(
+          payload: payload.copyWith(
+            startBindingNodeId: clearStart ? null : payload.startBindingNodeId,
+            startBindingAnchor: clearStart ? null : payload.startBindingAnchor,
+            endBindingNodeId: clearEnd ? null : payload.endBindingNodeId,
+            endBindingAnchor: clearEnd ? null : payload.endBindingAnchor,
+          ),
+        ),
+      );
+    }
     executeCommand(
       DeleteNodeCommand(
         toDelete,
@@ -1825,6 +1870,45 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
     }
   }
 
+  /// Detaches any endpoint of a moving `line`/`arrow` node whose bound target
+  /// is not included in [movingNodeIds], allowing free repositioning without
+  /// staying pinned to stationary targets.
+  void detachSelectedArrowsForMove({
+    required List<String> nodeIds,
+    required Set<String> movingNodeIds,
+  }) {
+    if (nodeIds.isEmpty) return;
+    final expandedMovingNodes = _expandWithDescendants(
+      movingNodeIds.toList(growable: false),
+    ).toSet();
+    final movingSet = nodeIds.toSet();
+    for (final node in state) {
+      if (!movingSet.contains(node.id) ||
+          (node.type != NodeType.line && node.type != NodeType.arrow) ||
+          node.payload is! ShapePayload) {
+        continue;
+      }
+      final payload = node.payload as ShapePayload;
+      final detachStart =
+          payload.startBindingNodeId != null &&
+          !expandedMovingNodes.contains(payload.startBindingNodeId);
+      final detachEnd =
+          payload.endBindingNodeId != null &&
+          !expandedMovingNodes.contains(payload.endBindingNodeId);
+      if (!detachStart && !detachEnd) continue;
+      updateNode(
+        node.copyWith(
+          payload: payload.copyWith(
+            startBindingNodeId: detachStart ? null : payload.startBindingNodeId,
+            startBindingAnchor: detachStart ? null : payload.startBindingAnchor,
+            endBindingNodeId: detachEnd ? null : payload.endBindingNodeId,
+            endBindingAnchor: detachEnd ? null : payload.endBindingAnchor,
+          ),
+        ),
+      );
+    }
+  }
+
   void moveNodes(List<String> ids, double dx, double dy) {
     moveSelection(nodeIds: ids, dx: dx, dy: dy);
   }
@@ -1882,12 +1966,17 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
         .map((edge) => edge.id)
         .toList(growable: false);
     if (nodeIds.isEmpty && edgeIds.isEmpty) return;
-    final ownsTransaction = !hasActiveTransaction && edgeIds.isNotEmpty;
+    final ownsTransaction =
+        !hasActiveTransaction && (edgeIds.isNotEmpty || nodeIds.isNotEmpty);
     if (ownsTransaction) {
       beginTransaction(name: 'Nudge selection');
     }
     detachSelectedEdgesForMove(
       edgeIds: edgeIds,
+      movingNodeIds: nodeIds.toSet(),
+    );
+    detachSelectedArrowsForMove(
+      nodeIds: nodeIds,
       movingNodeIds: nodeIds.toSet(),
     );
     moveSelection(
@@ -1962,6 +2051,23 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
       after.add(entry.value);
     }
     if (before.isEmpty) return;
+    final transformedById = {
+      for (final node in state) node.id: node,
+      for (final node in after) node.id: node,
+    };
+    final changedIds = {for (final node in after) node.id};
+    for (final candidate in state) {
+      if (changedIds.contains(candidate.id)) continue;
+      final synced = ConnectorRouter.syncSingleBoundArrowNode(
+        candidate,
+        nodeMap: transformedById,
+        changedTargetIds: changedIds,
+      );
+      if (synced != null) {
+        before.add(candidate);
+        after.add(synced);
+      }
+    }
     executeCommand(
       ReplaceNodesCommand(
         label: historyName,
@@ -1985,6 +2091,23 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
       after.add(current.copyWith(name: name));
     }
     if (before.isEmpty) return;
+    final transformedById = {
+      for (final node in state) node.id: node,
+      for (final node in after) node.id: node,
+    };
+    final changedIds = {for (final node in after) node.id};
+    for (final candidate in state) {
+      if (changedIds.contains(candidate.id)) continue;
+      final synced = ConnectorRouter.syncSingleBoundArrowNode(
+        candidate,
+        nodeMap: transformedById,
+        changedTargetIds: changedIds,
+      );
+      if (synced != null) {
+        before.add(candidate);
+        after.add(synced);
+      }
+    }
     executeCommand(
       ReplaceNodesCommand(
         label: 'Batch rename layers',
@@ -2007,6 +2130,23 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
       after.add(node.copyWith(layerColor: color));
     }
     if (before.isEmpty) return;
+    final transformedById = {
+      for (final node in state) node.id: node,
+      for (final node in after) node.id: node,
+    };
+    final changedIds = {for (final node in after) node.id};
+    for (final candidate in state) {
+      if (changedIds.contains(candidate.id)) continue;
+      final synced = ConnectorRouter.syncSingleBoundArrowNode(
+        candidate,
+        nodeMap: transformedById,
+        changedTargetIds: changedIds,
+      );
+      if (synced != null) {
+        before.add(candidate);
+        after.add(synced);
+      }
+    }
     executeCommand(
       ReplaceNodesCommand(
         label: 'Set layer color',
@@ -2036,6 +2176,23 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
       after.add(replacement);
     }
     if (before.isEmpty) return;
+    final transformedById = {
+      for (final node in state) node.id: node,
+      for (final node in after) node.id: node,
+    };
+    final changedIds = {for (final node in after) node.id};
+    for (final candidate in state) {
+      if (changedIds.contains(candidate.id)) continue;
+      final synced = ConnectorRouter.syncSingleBoundArrowNode(
+        candidate,
+        nodeMap: transformedById,
+        changedTargetIds: changedIds,
+      );
+      if (synced != null) {
+        before.add(candidate);
+        after.add(synced);
+      }
+    }
     executeCommand(
       ReplaceNodesCommand(
         label: historyName,

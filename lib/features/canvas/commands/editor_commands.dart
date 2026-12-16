@@ -2,6 +2,7 @@ import 'dart:ui';
 
 import '../../../domain/models/connector_edge.dart';
 import '../../../domain/models/node.dart';
+import '../utils/connector_router.dart';
 
 abstract class EditorCommand {
   String get name;
@@ -301,23 +302,37 @@ class MoveNodeCommand extends EditorCommand {
   @override
   List<CanvasNode> execute(List<CanvasNode> currentNodes) {
     final targetIds = nodeIds.toSet();
-    return currentNodes.map((n) {
-      if (targetIds.contains(n.id) && !n.isPinnedFileCard) {
-        return n.copyWith(x: n.x + dx, y: n.y + dy);
-      }
-      return n;
-    }).toList();
+    final moved = currentNodes
+        .map((n) {
+          if (targetIds.contains(n.id) && !n.isPinnedFileCard) {
+            return n.copyWith(x: n.x + dx, y: n.y + dy);
+          }
+          return n;
+        })
+        .toList(growable: false);
+    return ConnectorRouter.syncBoundArrowNodes(
+      moved,
+      changedTargetIds: targetIds,
+      alreadyTranslatedIds: targetIds,
+    );
   }
 
   @override
   List<CanvasNode> undo(List<CanvasNode> currentNodes) {
     final targetIds = nodeIds.toSet();
-    return currentNodes.map((n) {
-      if (targetIds.contains(n.id) && !n.isPinnedFileCard) {
-        return n.copyWith(x: n.x - dx, y: n.y - dy);
-      }
-      return n;
-    }).toList();
+    final moved = currentNodes
+        .map((n) {
+          if (targetIds.contains(n.id) && !n.isPinnedFileCard) {
+            return n.copyWith(x: n.x - dx, y: n.y - dy);
+          }
+          return n;
+        })
+        .toList(growable: false);
+    return ConnectorRouter.syncBoundArrowNodes(
+      moved,
+      changedTargetIds: targetIds,
+      alreadyTranslatedIds: targetIds,
+    );
   }
 
   @override
@@ -591,13 +606,29 @@ class AlignNodesCommand extends EditorCommand {
   @override
   List<CanvasNode> execute(List<CanvasNode> currentNodes) {
     final alignedMap = {for (final n in alignedNodes) n.id: n};
-    return currentNodes.map((n) => alignedMap[n.id] ?? n).toList();
+    final updated = currentNodes
+        .map((n) => alignedMap[n.id] ?? n)
+        .toList(growable: false);
+    final alignedIds = alignedMap.keys.toSet();
+    return ConnectorRouter.syncBoundArrowNodes(
+      updated,
+      changedTargetIds: alignedIds,
+      alreadyTranslatedIds: alignedIds,
+    );
   }
 
   @override
   List<CanvasNode> undo(List<CanvasNode> currentNodes) {
     final prevMap = {for (final n in previousNodes) n.id: n};
-    return currentNodes.map((n) => prevMap[n.id] ?? n).toList();
+    final restored = currentNodes
+        .map((n) => prevMap[n.id] ?? n)
+        .toList(growable: false);
+    final prevIds = prevMap.keys.toSet();
+    return ConnectorRouter.syncBoundArrowNodes(
+      restored,
+      changedTargetIds: prevIds,
+      alreadyTranslatedIds: prevIds,
+    );
   }
 }
 

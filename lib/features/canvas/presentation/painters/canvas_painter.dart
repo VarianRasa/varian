@@ -1253,15 +1253,28 @@ class CanvasPainter extends CustomPainter {
       final outline = Paint()
         ..color = palette.accent.withValues(alpha: 0.85)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.0 / viewport.zoom;
+        ..strokeWidth = 1.75 / viewport.zoom;
       final shapePath = ConnectorRouter.nodeWorldShapePath(node);
       canvas.drawPath(shapePath, outline);
       canvas.drawPath(
         shapePath,
         Paint()
-          ..color = palette.accent.withValues(alpha: 0.08)
+          ..color = palette.accent.withValues(alpha: 0.06)
           ..style = PaintingStyle.fill,
       );
+
+      final portRadius = 4.5 / viewport.zoom;
+      final portFill = Paint()
+        ..color = palette.canvas
+        ..style = PaintingStyle.fill;
+      final portStroke = Paint()
+        ..color = palette.accent.withValues(alpha: 0.85)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.5 / viewport.zoom;
+      for (final port in ConnectorRouter.cardinalPorts(node)) {
+        canvas.drawCircle(port.point, portRadius, portFill);
+        canvas.drawCircle(port.point, portRadius, portStroke);
+      }
     }
     final halo = Paint()
       ..color = palette.accent.withValues(alpha: 0.24)
@@ -1273,7 +1286,7 @@ class CanvasPainter extends CustomPainter {
       ..color = palette.canvas
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.5 / viewport.zoom;
-    canvas.drawCircle(point, 10.0 / viewport.zoom, halo);
+    canvas.drawCircle(point, 10.5 / viewport.zoom, halo);
     canvas.drawCircle(point, 5.5 / viewport.zoom, fill);
     canvas.drawCircle(point, 5.5 / viewport.zoom, stroke);
   }
@@ -1751,11 +1764,22 @@ class CanvasPainter extends CustomPainter {
         canvas.drawPath(linePath, lineSelectionGlow);
 
         // Orthogonal routes expose one drag handle per straight segment.
+        final attachedRing = Paint()
+          ..color = palette.accent.withValues(alpha: 0.9)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.75 / viewport.zoom;
+        final attachedRingRadius = handleRadius + (2.5 / viewport.zoom);
+        if (p?.startBindingNodeId != null) {
+          canvas.drawCircle(pStart, attachedRingRadius, attachedRing);
+        }
         canvas.drawCircle(pStart, handleRadius, handleFill);
         canvas.drawCircle(pStart, handleRadius, handleStroke);
         for (final handlePoint in orthogonalHandlePoints ?? [curveHandlePt]) {
           canvas.drawCircle(handlePoint, handleRadius, handleFill);
           canvas.drawCircle(handlePoint, handleRadius, handleStroke);
+        }
+        if (p?.endBindingNodeId != null) {
+          canvas.drawCircle(pEnd, attachedRingRadius, attachedRing);
         }
         canvas.drawCircle(pEnd, handleRadius, handleFill);
         canvas.drawCircle(pEnd, handleRadius, handleStroke);

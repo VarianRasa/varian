@@ -12219,8 +12219,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                               _connectorSnapNodeId ||
                                                           nextSnapPoint !=
                                                               _connectorSnapPoint);
+                                                  final draggingArrowEndpoint =
+                                                      _resizingNodeId != null &&
+                                                      (_activeResizeHandle ==
+                                                              ResizeHandle
+                                                                  .startPoint ||
+                                                          _activeResizeHandle ==
+                                                              ResizeHandle
+                                                                  .endPoint);
                                                   final clearStaleArrowSnap =
                                                       !needsArrowHoverSnap &&
+                                                      !draggingArrowEndpoint &&
                                                       _connectorEditEdgeId ==
                                                           null &&
                                                       _shapeDragStart == null &&
@@ -29212,6 +29221,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       point,
       excludeNodeId: oppositeNodeId,
       zoom: zoom,
+      allowEmptyFrameInterior: true,
     );
   }
 
@@ -30227,6 +30237,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               edgeIds: selectedEdgeIds,
               movingNodeIds: movingNodeIds,
             );
+        ref
+            .read(documentNodesProvider.notifier)
+            .detachSelectedArrowsForMove(
+              nodeIds: movingNodeIds.toList(growable: false),
+              movingNodeIds: movingNodeIds,
+            );
         _dragOriginBounds = hit.bounds;
         _dragAccum = Offset.zero;
         return;
@@ -30269,6 +30285,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             .read(documentNodesProvider.notifier)
             .detachSelectedEdgesForMove(
               edgeIds: selectedEdgeIds,
+              movingNodeIds: movingNodeIds,
+            );
+        ref
+            .read(documentNodesProvider.notifier)
+            .detachSelectedArrowsForMove(
+              nodeIds: movingNodeIds.toList(growable: false),
               movingNodeIds: movingNodeIds,
             );
         _isDraggingNodes = true;
@@ -30915,62 +30937,68 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                         ),
                 );
 
-            final newStart = isStart ? worldPos : anchor;
-            final newEnd = isStart ? anchor : worldPos;
-
-            final minX = newStart.dx < newEnd.dx ? newStart.dx : newEnd.dx;
-            final minY = newStart.dy < newEnd.dy ? newStart.dy : newEnd.dy;
-            final rawW = (newEnd.dx - newStart.dx).abs();
-            final rawH = (newEnd.dy - newStart.dy).abs();
-            final width = rawW.clamp(0.01, double.infinity);
-            final height = rawH.clamp(0.01, double.infinity);
-
-            final double sxRatio = (rawW < 0.001)
-                ? 0.0
-                : (newStart.dx <= newEnd.dx ? 0.0 : 1.0);
-            final double syRatio = (rawH < 0.001)
-                ? 0.0
-                : (newStart.dy <= newEnd.dy ? 0.0 : 1.0);
-            final double exRatio = (rawW < 0.001)
-                ? 1.0
-                : (newStart.dx <= newEnd.dx ? 1.0 : 0.0);
-            final double eyRatio = (rawH < 0.001)
-                ? 1.0
-                : (newStart.dy <= newEnd.dy ? 1.0 : 0.0);
-
-            var updatedPayload = payload.copyWith(
-              startXRatio: sxRatio,
-              startYRatio: syRatio,
-              endXRatio: exRatio,
-              endYRatio: eyRatio,
+            final allNodes = ref.read(documentNodesProvider);
+            final oppositeBoundNodeId = isStart
+                ? payload.endBindingNodeId
+                : payload.startBindingNodeId;
+            final snap = ConnectorRouter.findSnapTarget(
+              allNodes,
+              worldPos,
+              excludeNodeIds: {node.id, ?oppositeBoundNodeId},
+              zoom: ref.read(viewportProvider).zoom,
+              allowEmptyFrameInterior: true,
             );
-            if (payload.lineRouting == LineRouting.curved &&
-                _fixedCurveMidpointWorld != null) {
-              final solved = CanvasNodeHitGeometry.curveParamsForMidpoint(
-                newStart,
-                newEnd,
-                _fixedCurveMidpointWorld!,
-                maxRatio: 8.0,
-              );
-              updatedPayload = updatedPayload.copyWith(
-                lineRouting: LineRouting.curved,
-                curveDepth: solved.curveDepth,
-                curveTangentOffset: solved.curveTangentOffset,
-              );
+            var effectiveWorldPos = worldPos;
+            if (snap != null) {
+              final snappedNode = allNodes
+                  .where((candidate) => candidate.id == snap.nodeId)
+                  .firstOrNull;
+              effectiveWorldPos = snappedNode != null
+                  ? ConnectorRouter.boundEndpointWorld(
+                      snappedNode,
+                      snap.normalizedAnchor,
+                      towardPoint: anchor,
+                    )
+                  : snap.snapPoint;
             }
 
-            ref
-                .read(documentNodesProvider.notifier)
-                .updateNode(
-                  node.copyWith(
-                    x: minX,
-                    y: minY,
-                    width: width,
-                    height: height,
-                    rotation: 0.0,
-                    payload: updatedPayload,
-                  ),
-                );
+            final newStart = isStart ? effectiveWorldPos : anchor;
+            final newEnd = isStart ? anchor : effectiveWorldPos;
+
+            final updatedPayload = payload.copyWith(
+              startBindingNodeId: isStart
+                  ? snap?.nodeId
+                  : payload.startBindingNodeId,
+              startBindingAnchor: isStart
+                  ? snap?.normalizedAnchor
+                  : payload.startBindingAnchor,
+              endBindingNodeId: isStart
+                  ? payload.endBindingNodeId
+                  : snap?.nodeId,
+              endBindingAnchor: isStart
+                  ? payload.endBindingAnchor
+                  : snap?.normalizedAnchor,
+            );
+
+            final updatedArrow = ConnectorRouter.updateArrowNodeEndpoints(
+              node,
+              startWorld: newStart,
+              endWorld: newEnd,
+              preservedCurveMidpointWorld:
+                  payload.lineRouting == LineRouting.curved
+                  ? _fixedCurveMidpointWorld
+                  : null,
+              payloadOverride: updatedPayload,
+            );
+
+            ref.read(documentNodesProvider.notifier).updateNode(updatedArrow);
+            if (_connectorSnapNodeId != snap?.nodeId ||
+                _connectorSnapPoint != snap?.snapPoint) {
+              setState(() {
+                _connectorSnapNodeId = snap?.nodeId;
+                _connectorSnapPoint = snap?.snapPoint;
+              });
+            }
             return;
           }
 
@@ -31238,6 +31266,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       _resizingNodeId = null;
       _activeResizeHandle = null;
       _initialNodeBounds = null;
+      _connectorSnapNodeId = null;
+      _connectorSnapPoint = null;
       _lastEraserWorldPos = null;
       if (mounted) setState(() {});
       return;
@@ -31520,6 +31550,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       _initialNodeBounds = null;
       _fixedLineAnchor = null;
       _fixedCurveMidpointWorld = null;
+      _connectorSnapNodeId = null;
+      _connectorSnapPoint = null;
       _activeSnapGuides = [];
       _activeMeasurements = [];
       _activeDropZone = null;

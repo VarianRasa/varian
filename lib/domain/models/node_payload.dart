@@ -730,6 +730,13 @@ class ShapePayload extends NodePayload {
   final double curveDepth;
   final double curveTangentOffset;
 
+  /// Optional target node and normalized local anchor bindings for line/arrow
+  /// endpoints so either end can snap onto any canvas node and follow edits.
+  final String? startBindingNodeId;
+  final Offset? startBindingAnchor;
+  final String? endBindingNodeId;
+  final Offset? endBindingAnchor;
+
   /// Stable shape key used by the native diagram catalog.
   final String? diagramShapeId;
 
@@ -791,11 +798,17 @@ class ShapePayload extends NodePayload {
     List<Offset> orthogonalWaypoints = const [],
     this.curveDepth = 0.25,
     this.curveTangentOffset = 0.0,
+    this.startBindingNodeId,
+    Offset? startBindingAnchor,
+    this.endBindingNodeId,
+    Offset? endBindingAnchor,
     this.diagramShapeId,
     this.rawDrawioStyle,
     this.rawDrawioCellXml,
     super.stackiStyle,
   }) : orthogonalWaypoints = List<Offset>.unmodifiable(orthogonalWaypoints),
+       startBindingAnchor = _normalizeBindingAnchor(startBindingAnchor),
+       endBindingAnchor = _normalizeBindingAnchor(endBindingAnchor),
        labelPosition = _normalizeLabelPosition(labelPosition),
        labelOffset = _normalizeLabelOffset(labelOffset),
        topLeftRadius = topLeftRadius ?? cornerRadius,
@@ -899,6 +912,10 @@ class ShapePayload extends NodePayload {
       curveDepth: (json['curveDepth'] as num?)?.toDouble() ?? 0.25,
       curveTangentOffset:
           (json['curveTangentOffset'] as num?)?.toDouble() ?? 0.0,
+      startBindingNodeId: _readBindingNodeId(json['startBindingNodeId']),
+      startBindingAnchor: _readBindingAnchor(json['startBindingAnchor']),
+      endBindingNodeId: _readBindingNodeId(json['endBindingNodeId']),
+      endBindingAnchor: _readBindingAnchor(json['endBindingAnchor']),
       diagramShapeId: json['diagramShapeId'] as String?,
       rawDrawioStyle: json['rawDrawioStyle'] as String?,
       rawDrawioCellXml: json['rawDrawioCellXml'] as String?,
@@ -979,6 +996,18 @@ class ShapePayload extends NodePayload {
     ],
     'curveDepth': curveDepth,
     if (curveTangentOffset != 0.0) 'curveTangentOffset': curveTangentOffset,
+    if (startBindingNodeId != null) 'startBindingNodeId': startBindingNodeId,
+    if (startBindingAnchor != null)
+      'startBindingAnchor': {
+        'x': startBindingAnchor!.dx,
+        'y': startBindingAnchor!.dy,
+      },
+    if (endBindingNodeId != null) 'endBindingNodeId': endBindingNodeId,
+    if (endBindingAnchor != null)
+      'endBindingAnchor': {
+        'x': endBindingAnchor!.dx,
+        'y': endBindingAnchor!.dy,
+      },
     if (diagramShapeId != null) 'diagramShapeId': diagramShapeId,
     if (rawDrawioStyle != null) 'rawDrawioStyle': rawDrawioStyle,
     if (rawDrawioCellXml != null) 'rawDrawioCellXml': rawDrawioCellXml,
@@ -1040,6 +1069,10 @@ class ShapePayload extends NodePayload {
     orthogonalWaypoints: orthogonalWaypoints,
     curveDepth: curveDepth,
     curveTangentOffset: curveTangentOffset,
+    startBindingNodeId: startBindingNodeId,
+    startBindingAnchor: startBindingAnchor,
+    endBindingNodeId: endBindingNodeId,
+    endBindingAnchor: endBindingAnchor,
     diagramShapeId: diagramShapeId,
     rawDrawioStyle: rawDrawioStyle,
     rawDrawioCellXml: rawDrawioCellXml,
@@ -1105,6 +1138,10 @@ class ShapePayload extends NodePayload {
     List<Offset>? orthogonalWaypoints,
     double? curveDepth,
     double? curveTangentOffset,
+    Object? startBindingNodeId = _bindingSentinel,
+    Object? startBindingAnchor = _bindingSentinel,
+    Object? endBindingNodeId = _bindingSentinel,
+    Object? endBindingAnchor = _bindingSentinel,
     String? diagramShapeId,
     String? rawDrawioStyle,
     String? rawDrawioCellXml,
@@ -1174,9 +1211,46 @@ class ShapePayload extends NodePayload {
       orthogonalWaypoints: orthogonalWaypoints ?? this.orthogonalWaypoints,
       curveDepth: curveDepth ?? this.curveDepth,
       curveTangentOffset: curveTangentOffset ?? this.curveTangentOffset,
+      startBindingNodeId: identical(startBindingNodeId, _bindingSentinel)
+          ? this.startBindingNodeId
+          : startBindingNodeId as String?,
+      startBindingAnchor: identical(startBindingAnchor, _bindingSentinel)
+          ? this.startBindingAnchor
+          : startBindingAnchor as Offset?,
+      endBindingNodeId: identical(endBindingNodeId, _bindingSentinel)
+          ? this.endBindingNodeId
+          : endBindingNodeId as String?,
+      endBindingAnchor: identical(endBindingAnchor, _bindingSentinel)
+          ? this.endBindingAnchor
+          : endBindingAnchor as Offset?,
       diagramShapeId: diagramShapeId ?? this.diagramShapeId,
       rawDrawioStyle: rawDrawioStyle ?? this.rawDrawioStyle,
       rawDrawioCellXml: rawDrawioCellXml ?? this.rawDrawioCellXml,
+    );
+  }
+
+  static const Object _bindingSentinel = Object();
+
+  static String? _readBindingNodeId(dynamic value) {
+    if (value is! String) return null;
+    final trimmed = value.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
+  static Offset? _readBindingAnchor(dynamic value) {
+    if (value is! Map) return null;
+    final x = value['x'];
+    final y = value['y'];
+    if (x is! num || y is! num) return null;
+    return _normalizeBindingAnchor(Offset(x.toDouble(), y.toDouble()));
+  }
+
+  static Offset? _normalizeBindingAnchor(Offset? value) {
+    if (value == null) return null;
+    if (!value.dx.isFinite || !value.dy.isFinite) return null;
+    return Offset(
+      value.dx.clamp(0.0, 1.0).toDouble(),
+      value.dy.clamp(0.0, 1.0).toDouble(),
     );
   }
 

@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import '../../../domain/models/connector_edge.dart';
 import '../../../domain/models/node.dart';
 import '../../../domain/models/node_payload.dart';
+import '../domain/canvas_node_hit_geometry.dart';
+import '../domain/canvas_selection.dart';
 import '../../diagrams/domain/diagram_shape_catalog.dart';
 
 enum ConnectorControlKind {
@@ -50,17 +52,19 @@ class ConnectorControlHit {
 }
 
 class ConnectorRouter {
-  static Offset getAnchorPoint(CanvasNode node, AnchorPosition anchor) {
-    switch (anchor) {
-      case AnchorPosition.top:
-        return Offset(node.x + node.width / 2, node.y);
-      case AnchorPosition.right:
-        return Offset(node.x + node.width, node.y + node.height / 2);
-      case AnchorPosition.bottom:
-        return Offset(node.x + node.width / 2, node.y + node.height);
-      case AnchorPosition.left:
-        return Offset(node.x, node.y + node.height / 2);
-    }
+  static Offset getAnchorPoint(CanvasNode node, AnchorPosition anchor) =>
+      normalizedAnchorWorldPoint(node, anchorToNormalized(anchor));
+
+  static List<({AnchorPosition anchor, Offset normalizedAnchor, Offset point})>
+  cardinalPorts(CanvasNode node) {
+    return [
+      for (final anchor in AnchorPosition.values)
+        (
+          anchor: anchor,
+          normalizedAnchor: anchorToNormalized(anchor),
+          point: getAnchorPoint(node, anchor),
+        ),
+    ];
   }
 
   static AnchorPosition nearestAnchor(CanvasNode node, Offset point) {
@@ -205,22 +209,43 @@ class ConnectorRouter {
     List<CanvasNode> nodes,
     Offset worldPoint, {
     String? excludeNodeId,
+    Set<String> excludeNodeIds = const {},
     double zoom = 1.0,
+    bool allowEmptyFrameInterior = false,
   }) {
     final safeZoom = zoom.clamp(0.25, 4.0).toDouble();
-    final portRadius = 18.0 / safeZoom;
-    final borderTolerance = 14.0 / safeZoom;
-    final centerSnapThreshold = 10.0 / safeZoom;
+    final portRadius = 22.0 / safeZoom;
+    final borderTolerance = 16.0 / safeZoom;
+    final centerSnapThreshold = 12.0 / safeZoom;
+
+    final excluded = <String>{...excludeNodeIds, ?excludeNodeId};
+    final nodeMap = {for (final n in nodes) n.id: n};
+    final parentIds = CanvasSelectionMath.effectiveParentIds(nodes);
+    final orderedReversed = CanvasSelectionMath.paintOrder(nodes).reversed;
+    final parentIdsWithChildren = <String>{...parentIds.values};
+
+    bool isSnapCandidate(CanvasNode node) =>
+        !node.locked &&
+        !excluded.contains(node.id) &&
+        node.type != NodeType.line &&
+        node.type != NodeType.arrow &&
+        CanvasSelectionMath.isVisibleInTree(
+          node,
+          nodeMap,
+          parentIds: parentIds,
+        );
+
+    bool isProtectedBodyFrame(CanvasNode node) =>
+        node.payload.effectiveStackiStyle.settingsAttributes.tag
+            .trim()
+            .toLowerCase() ==
+        'body';
 
     ConnectorSnapTarget? bestPort;
     var bestPortDist = portRadius;
 
-    for (final node in nodes.reversed) {
-      if (!node.visible ||
-          node.locked ||
-          node.id == excludeNodeId ||
-          node.type == NodeType.line ||
-          node.type == NodeType.arrow) {
+    for (final node in orderedReversed) {
+      if (!isSnapCandidate(node)) {
         continue;
       }
       final candidate = nearestAnchorWithin(
@@ -244,22 +269,29 @@ class ConnectorRouter {
     }
     if (bestPort != null) return bestPort;
 
-    for (final node in nodes.reversed) {
-      if (!node.visible ||
-          node.locked ||
-          node.id == excludeNodeId ||
-          node.type == NodeType.line ||
-          node.type == NodeType.arrow) {
+    for (final node in orderedReversed) {
+      if (!isSnapCandidate(node)) {
         continue;
       }
       final inflated = node.bounds.inflate(borderTolerance);
       final unrotated = _worldToUnrotatedLocal(node, worldPoint);
       if (!inflated.contains(unrotated)) continue;
       // Attach arrows to frames along their perimeter border while keeping free
-      // arrow creation/clicking inside frame interiors unobstructed.
-      if (node.type == NodeType.frame &&
-          node.bounds.deflate(borderTolerance).contains(unrotated)) {
-        continue;
+      // arrow creation/clicking inside frame interiors unobstructed. When
+      // dragging an explicit endpoint handle over an empty standalone frame card,
+      // allow dropping onto the frame interior too (never on body root or parent
+      // frames containing child cards).
+      final isFrameInterior =
+          node.type == NodeType.frame &&
+          node.bounds.deflate(borderTolerance).contains(unrotated);
+      if (isFrameInterior) {
+        final allowThisFrameInterior =
+            allowEmptyFrameInterior &&
+            !isProtectedBodyFrame(node) &&
+            !parentIdsWithChildren.contains(node.id);
+        if (!allowThisFrameInterior) {
+          continue;
+        }
       }
 
       final w = max(1.0, node.width);
@@ -983,5 +1015,217 @@ class ConnectorRouter {
       case AnchorPosition.left:
         return Offset(point.dx - dx, point.dy);
     }
+  }
+
+  /// Returns the current world coordinates of [node]'s start or end endpoint
+  /// when [node] is a `line` or `arrow` backed by [ShapePayload].
+  static Offset? nodeEndpointWorld(CanvasNode node, {required bool isStart}) {
+    if (node.type != NodeType.line && node.type != NodeType.arrow) {
+      return null;
+    }
+    final payload = node.payload;
+    if (payload is! ShapePayload) return null;
+    final rx = isStart ? payload.startXRatio : payload.endXRatio;
+    final ry = isStart ? payload.startYRatio : payload.endYRatio;
+    return CanvasNodeHitGeometry.toWorld(
+      node,
+      Offset(rx * node.width, ry * node.height),
+    );
+  }
+
+  /// Resolves the world attachment coordinate on [targetNode] for a
+  /// normalized anchor, clipping interior anchors (such as `(0.5, 0.5)`) to
+  /// the perimeter toward [towardPoint] so arrows remain flush with the shape.
+  static Offset boundEndpointWorld(
+    CanvasNode targetNode,
+    Offset normalizedAnchor, {
+    Offset? towardPoint,
+  }) {
+    final anchorPoint = normalizedAnchorWorldPoint(
+      targetNode,
+      normalizedAnchor,
+    );
+    final nx = normalizedAnchor.dx.clamp(0.0, 1.0);
+    final ny = normalizedAnchor.dy.clamp(0.0, 1.0);
+    final isInterior = nx > 0.02 && nx < 0.98 && ny > 0.02 && ny < 0.98;
+    if (isInterior && towardPoint != null) {
+      return clipToNodeBoundary(targetNode, anchorPoint, towardPoint);
+    }
+    return anchorPoint;
+  }
+
+  /// Recomputes bounding box, normalized endpoint ratios, and optional curve
+  /// parameters for a `line` or `arrow` node from [startWorld] and [endWorld].
+  static CanvasNode updateArrowNodeEndpoints(
+    CanvasNode node, {
+    required Offset startWorld,
+    required Offset endWorld,
+    Offset? preservedCurveMidpointWorld,
+    ShapePayload? payloadOverride,
+  }) {
+    final payload =
+        payloadOverride ??
+        (node.payload is ShapePayload
+            ? node.payload as ShapePayload
+            : ShapePayload());
+    final minX = min(startWorld.dx, endWorld.dx);
+    final minY = min(startWorld.dy, endWorld.dy);
+    final rawW = (endWorld.dx - startWorld.dx).abs();
+    final rawH = (endWorld.dy - startWorld.dy).abs();
+    final width = rawW.clamp(0.01, double.infinity).toDouble();
+    final height = rawH.clamp(0.01, double.infinity).toDouble();
+
+    final double sxRatio = (rawW < 0.001)
+        ? 0.0
+        : (startWorld.dx <= endWorld.dx ? 0.0 : 1.0);
+    final double syRatio = (rawH < 0.001)
+        ? 0.0
+        : (startWorld.dy <= endWorld.dy ? 0.0 : 1.0);
+    final double exRatio = (rawW < 0.001)
+        ? 1.0
+        : (startWorld.dx <= endWorld.dx ? 1.0 : 0.0);
+    final double eyRatio = (rawH < 0.001)
+        ? 1.0
+        : (startWorld.dy <= endWorld.dy ? 1.0 : 0.0);
+
+    var updatedPayload = payload.copyWith(
+      startXRatio: sxRatio,
+      startYRatio: syRatio,
+      endXRatio: exRatio,
+      endYRatio: eyRatio,
+    );
+    if (updatedPayload.lineRouting == LineRouting.curved &&
+        preservedCurveMidpointWorld != null) {
+      final solved = CanvasNodeHitGeometry.curveParamsForMidpoint(
+        startWorld,
+        endWorld,
+        preservedCurveMidpointWorld,
+        maxRatio: 8.0,
+      );
+      updatedPayload = updatedPayload.copyWith(
+        lineRouting: LineRouting.curved,
+        curveDepth: solved.curveDepth,
+        curveTangentOffset: solved.curveTangentOffset,
+      );
+    }
+
+    return node.copyWith(
+      x: minX,
+      y: minY,
+      width: width,
+      height: height,
+      rotation: 0.0,
+      payload: updatedPayload,
+    );
+  }
+
+  /// Synchronizes bound `line` and `arrow` nodes against updated target nodes.
+  ///
+  /// When [alreadyTranslatedIds] contains a node's id (for example during a
+  /// multi-node move), endpoints bound to targets that moved together stay
+  /// untouched so the arrow translates rigidly without precision drift.
+  static List<CanvasNode> syncBoundArrowNodes(
+    List<CanvasNode> nodes, {
+    required Set<String> changedTargetIds,
+    Set<String> alreadyTranslatedIds = const {},
+  }) {
+    if (changedTargetIds.isEmpty) return nodes;
+    final hasAnyBoundArrow = nodes.any(
+      (n) =>
+          (n.type == NodeType.line || n.type == NodeType.arrow) &&
+          n.payload is ShapePayload &&
+          ((n.payload as ShapePayload).startBindingNodeId != null ||
+              (n.payload as ShapePayload).endBindingNodeId != null),
+    );
+    if (!hasAnyBoundArrow) return nodes;
+
+    final nodeMap = {for (final n in nodes) n.id: n};
+    var changed = false;
+    final result = List<CanvasNode>.generate(nodes.length, (index) {
+      final node = nodes[index];
+      final synced = syncSingleBoundArrowNode(
+        node,
+        nodeMap: nodeMap,
+        changedTargetIds: changedTargetIds,
+        alreadyTranslatedIds: alreadyTranslatedIds,
+      );
+      if (synced != null) {
+        changed = true;
+        return synced;
+      }
+      return node;
+    }, growable: false);
+    return changed ? result : nodes;
+  }
+
+  /// Returns an updated copy of [node] if it is a `line`/`arrow` with at
+  /// least one binding in [changedTargetIds] needing synchronization, or null.
+  static CanvasNode? syncSingleBoundArrowNode(
+    CanvasNode node, {
+    required Map<String, CanvasNode> nodeMap,
+    required Set<String> changedTargetIds,
+    Set<String> alreadyTranslatedIds = const {},
+  }) {
+    if (node.type != NodeType.line && node.type != NodeType.arrow) {
+      return null;
+    }
+    final payload = node.payload;
+    if (payload is! ShapePayload) return null;
+
+    final startTargetId = payload.startBindingNodeId;
+    final endTargetId = payload.endBindingNodeId;
+    final nodeTranslated = alreadyTranslatedIds.contains(node.id);
+    final syncStart =
+        startTargetId != null &&
+        changedTargetIds.contains(startTargetId) &&
+        !nodeTranslated;
+    final syncEnd =
+        endTargetId != null &&
+        changedTargetIds.contains(endTargetId) &&
+        !nodeTranslated;
+    if (!syncStart && !syncEnd) return null;
+
+    final currentStart = nodeEndpointWorld(node, isStart: true);
+    final currentEnd = nodeEndpointWorld(node, isStart: false);
+    if (currentStart == null || currentEnd == null) return null;
+
+    final startTarget = startTargetId != null ? nodeMap[startTargetId] : null;
+    final endTarget = endTargetId != null ? nodeMap[endTargetId] : null;
+
+    var nextStart = currentStart;
+    var nextEnd = currentEnd;
+    if (syncEnd && endTarget != null && payload.endBindingAnchor != null) {
+      nextEnd = boundEndpointWorld(
+        endTarget,
+        payload.endBindingAnchor!,
+        towardPoint: currentStart,
+      );
+    }
+    if (syncStart &&
+        startTarget != null &&
+        payload.startBindingAnchor != null) {
+      nextStart = boundEndpointWorld(
+        startTarget,
+        payload.startBindingAnchor!,
+        towardPoint: nextEnd,
+      );
+    }
+    if (syncEnd && endTarget != null && payload.endBindingAnchor != null) {
+      nextEnd = boundEndpointWorld(
+        endTarget,
+        payload.endBindingAnchor!,
+        towardPoint: nextStart,
+      );
+    }
+
+    if ((nextStart - currentStart).distanceSquared < 1e-6 &&
+        (nextEnd - currentEnd).distanceSquared < 1e-6) {
+      return null;
+    }
+    return updateArrowNodeEndpoints(
+      node,
+      startWorld: nextStart,
+      endWorld: nextEnd,
+    );
   }
 }
