@@ -64,6 +64,27 @@ void main() {
       expect(isSafeSvgBytes(Uint8List(0)), isFalse);
     });
 
+    test('sniffs SVG with whitespace around attribute equals signs', () {
+      const spaced =
+          '<svg xmlns="http://www.w3.org/2000/svg"><image href = "https://evil.example.com/x.png"/></svg>';
+      expect(isSafeSvgBytes(Uint8List.fromList(spaced.codeUnits)), isFalse);
+      const fragmentOnly =
+          '<svg xmlns="http://www.w3.org/2000/svg"><use href="#icon"/></svg>';
+      expect(
+        isSafeSvgBytes(Uint8List.fromList(fragmentOnly.codeUnits)),
+        isTrue,
+      );
+      const styleImport =
+          '<svg xmlns="http://www.w3.org/2000/svg"><style>@import "https://evil.example.com/x.css";</style></svg>';
+      expect(
+        isSafeSvgBytes(Uint8List.fromList(styleImport.codeUnits)),
+        isFalse,
+      );
+      const foreign =
+          '<svg xmlns="http://www.w3.org/2000/svg"><foreignObject><div>hi</div></foreignObject></svg>';
+      expect(isSafeSvgBytes(Uint8List.fromList(foreign.codeUnits)), isFalse);
+    });
+
     test('re-encode returns null for non-BMP junk', () {
       expect(
         reencodeBmpToPng(Uint8List.fromList(<int>[9, 9, 9, 9, 9, 9])),

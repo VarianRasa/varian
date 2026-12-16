@@ -4,6 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:varian/app/theme.dart';
+import 'package:varian/data/remote/external_url_policy.dart';
 
 import 'model3d_rendering.dart';
 
@@ -195,7 +196,10 @@ class _Model3DPreviewPaneState extends State<Model3DPreviewPane> {
       );
     }
     final url = snapshot.textureUrl?.trim();
-    if (url == null || url.isEmpty || snapshot.textureBytes != null) {
+    if (url == null ||
+        url.isEmpty ||
+        snapshot.textureBytes != null ||
+        ExternalUrlPolicy.publicUri(url) == null) {
       return null;
     }
     return Image.network(

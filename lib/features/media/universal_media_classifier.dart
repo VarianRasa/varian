@@ -376,8 +376,10 @@ CanvasNode? toggleMediaLinkEmbedNode(CanvasNode node) {
 
   if (payload is EmbedPayload) {
     // Fail closed in both directions: an invalid stored URL stays put
-    // instead of toggling into any other payload shape.
-    if (tryNormalizeLinkUrl(payload.url) == null) return null;
+    // instead of toggling into any other payload shape. Store only the
+    // validated, normalized form (never the raw collaborator string).
+    final normalizedUrl = tryNormalizeLinkUrl(payload.url);
+    if (normalizedUrl == null) return null;
     final trimmedTitle = payload.title?.trim();
     final nextTitle = (trimmedTitle != null && trimmedTitle.isNotEmpty)
         ? trimmedTitle
@@ -387,13 +389,13 @@ CanvasNode? toggleMediaLinkEmbedNode(CanvasNode node) {
       type: NodeType.linkCard,
       payload: LinkPayload(
         title: nextTitle,
-        url: payload.url,
+        url: normalizedUrl.toString(),
         userDescription: snapshot.text,
         showDescription: snapshot.show,
         descriptionPlacement: snapshot.placement,
-        imageUrl: payload.thumbnailUrl,
+        imageUrl: tryNormalizeLinkUrl(payload.thumbnailUrl)?.toString(),
         siteName: trimmedProvider.isNotEmpty ? trimmedProvider : null,
-        mediaType: _linkMediaTypeForUrl(payload.url),
+        mediaType: _linkMediaTypeForUrl(normalizedUrl.toString()),
       ),
     );
   }
@@ -401,7 +403,8 @@ CanvasNode? toggleMediaLinkEmbedNode(CanvasNode node) {
   if (payload is LinkPayload) {
     // Fail closed: a stored URL that fails policy must never become a
     // JS-enabled embed. Keep the bookmark node unchanged.
-    if (tryNormalizeLinkUrl(payload.url) == null) return null;
+    final normalizedUrl = tryNormalizeLinkUrl(payload.url);
+    if (normalizedUrl == null) return null;
     EmbedUrlInfo? info;
     if (payload.url.trim().isNotEmpty) {
       try {
@@ -416,16 +419,14 @@ CanvasNode? toggleMediaLinkEmbedNode(CanvasNode node) {
         (fallbackSite != null && fallbackSite.isNotEmpty
             ? fallbackSite
             : 'Website');
-    final trimmedImage = payload.imageUrl?.trim();
-    final thumbnailUrl = (trimmedImage != null && trimmedImage.isNotEmpty)
-        ? trimmedImage
-        : info?.thumbnailUrl;
+    final thumbnailUrl =
+        tryNormalizeLinkUrl(payload.imageUrl)?.toString() ?? info?.thumbnailUrl;
 
     return node.copyWith(
       type: NodeType.embed,
       payload: EmbedPayload(
         provider: provider,
-        url: payload.url,
+        url: normalizedUrl.toString(),
         title: payload.title,
         description: snapshot.text,
         showDescription: snapshot.show,

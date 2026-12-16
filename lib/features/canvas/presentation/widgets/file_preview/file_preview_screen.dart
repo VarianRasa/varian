@@ -226,10 +226,15 @@ class _FilePreviewScreenState extends State<FilePreviewScreen> {
   };
 
   Widget _buildImage() {
-    final isSvg =
-        normalizedFileExtension(widget.payload) == 'svg' &&
-        _bytes != null &&
-        isSafeSvgBytes(_bytes!);
+    final ext = normalizedFileExtension(widget.payload);
+    final isSvgClaimed = ext == 'svg';
+    final isSvg = isSvgClaimed && _bytes != null && isSafeSvgBytes(_bytes!);
+    // Fail closed: an .svg payload whose content fails the sniff must not
+    // fall through to raster decode (Image.memory would error anyway, but
+    // the explicit fallback keeps the gate visible and budgeted).
+    if (isSvgClaimed && !isSvg) {
+      return _PreviewError(onOpen: _openExternal);
+    }
     final Widget image;
     if (isSvg) {
       // Content-sniffed above; flutter_svg never executes scripts.
@@ -244,6 +249,7 @@ class _FilePreviewScreenState extends State<FilePreviewScreen> {
               _bytes!,
               semanticLabel: widget.payload.fileName,
               fit: BoxFit.contain,
+              cacheWidth: 1600,
               errorBuilder: (_, _, _) => _PreviewError(onOpen: _openExternal),
             )
           : Image.network(

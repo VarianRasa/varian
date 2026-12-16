@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:three_js/three_js.dart' as three;
 
+import '../../../data/remote/external_url_policy.dart';
 import '../../../domain/models/model3d_payload.dart';
 
 class Model3DUvTriangle {
@@ -775,12 +776,11 @@ class Model3DScenePresentation {
   }
 
   bool _isPreviewUrl(String value) {
+    // Only public https delivery URLs may auto-load; embedded data:/blob:
+    // render sources are produced locally by the loader, never fetched.
+    if (ExternalUrlPolicy.publicUri(value) != null) return true;
     final uri = Uri.tryParse(value);
-    return uri != null &&
-        (uri.scheme == 'http' ||
-            uri.scheme == 'https' ||
-            uri.scheme == 'blob' ||
-            uri.scheme == 'data');
+    return uri != null && (uri.scheme == 'blob' || uri.scheme == 'data');
   }
 
   void _detachTextures(three.Material material) {

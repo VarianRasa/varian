@@ -66,14 +66,22 @@ bool isSafeSvgBytes(Uint8List bytes) {
   if (bytes.isEmpty || bytes.length > _maxSvgBytes) return false;
   final text = utf8.decode(bytes, allowMalformed: true);
   final lower = text.toLowerCase();
-  if (lower.contains('<!entity') ||
-      lower.contains('<script') ||
-      lower.contains('href="http') ||
-      lower.contains("href='http") ||
-      lower.contains('src="http') ||
-      lower.contains("src='http") ||
-      lower.contains('xlink:href="http') ||
-      lower.contains("xlink:href='http")) {
+  // Normalize attribute whitespace (`href = "..."`) and CSS url() spacing
+  // before denylist matching so formatting cannot smuggle references.
+  final compact = lower.replaceAll(RegExp(r'\s*=\s*'), '=');
+  if (compact.contains('<!entity') ||
+      compact.contains('<script') ||
+      compact.contains('<foreignobject') ||
+      compact.contains('@import') ||
+      compact.contains('url(http') ||
+      compact.contains('url(https') ||
+      compact.contains('url(//') ||
+      RegExp(
+        r"""\b(?:xlink:href|href|src)=["'](?:https?:)?//""",
+      ).hasMatch(compact) ||
+      RegExp(
+        r"""\b(?:xlink:href|href|src)=["']data:text/html""",
+      ).hasMatch(compact)) {
     return false;
   }
   var rest = lower.trimLeft();
