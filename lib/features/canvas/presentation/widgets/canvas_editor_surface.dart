@@ -235,6 +235,7 @@ import 'package:varian/features/media/map_location_preview.dart';
 import 'package:varian/features/media/video_player_screen.dart';
 import 'package:varian/features/model3d/data/model3d_artifact_store.dart';
 import 'package:varian/features/model3d/data/model3d_import_service.dart';
+import 'package:varian/data/remote/external_url_policy.dart';
 import 'package:varian/features/model3d/data/model3d_validation.dart';
 import 'package:varian/features/model3d/presentation/model3d_node_widget.dart';
 import 'package:varian/features/media/data/media_artifact_store.dart';
@@ -9426,7 +9427,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                 onOpenFullPreview: () =>
                     unawaited(_openFilePayload(node, payload)),
                 onPickFile: () => unawaited(_pickFileForExistingNode(node)),
-                onSubmitUrl: (url) => _applyFileUrl(node, url),
+                onSubmitUrl: (url) => unawaited(_applyFileUrl(node, url)),
                 onToggleInlinePreview: (expand) {
                   if (_collaborationReadOnly || node.locked) return;
                   ref
@@ -23989,7 +23990,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     );
   }
 
-  void _applyFileUrl(CanvasNode node, String submitted) {
+  Future<void> _applyFileUrl(CanvasNode node, String submitted) async {
     if (!_canMutateCanvas || node.locked || _stackiInspectBlocksMutation) {
       return;
     }
@@ -24006,6 +24007,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       final url = uri.toString();
       final name = uri.pathSegments.lastOrNull ?? '';
       final ext = name.contains('.') ? name.split('.').last.toUpperCase() : '';
+      // Model3DPayload.modelUrl is runtime-only (stripped in toJson), so a
+      // direct .glb link must be downloaded, validated, and persisted into
+      // the owned model3d artifact store before it becomes a preview node.
+      if (info.provider == 'Model3D') {
+        await _applyGlbUrl(latest, uri, info.title);
+        return;
+      }
       final payload = switch (info.provider) {
         'Image' => ImagePayload(url: url, fit: 'contain'),
         'Video' => VideoPayload(
@@ -24043,6 +24051,104 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         showUiToast(context, error.message, variant: UiToastVariant.error);
       }
     }
+  }
+
+  /// Downloads a direct `.glb` link under the public-URI policy, validates
+  /// the GLB signature, persists it into owned artifact storage, and
+  /// converts [node] into a native 3D preview node. Any failure leaves the
+  /// node unchanged and surfaces a toast.
+  Future<void> _applyGlbUrl(CanvasNode node, Uri uri, String title) async {
+    final publicUri = ExternalUrlPolicy.publicUri(uri.toString());
+    if (publicUri == null) {
+      if (mounted) {
+        showUiToast(
+          context,
+          'This GLB link cannot be fetched safely.',
+          variant: UiToastVariant.error,
+        );
+      }
+      return;
+    }
+    final operationGeneration = ++_artifactOperationGeneration;
+    final projectId = widget.projectId;
+    final accountId = ref.read(supabaseSyncServiceProvider).currentUserId;
+    final bytes = await _mediaSourceResolver.fileResolver.resolveBytes(
+      FilePayload(
+        fileName: title,
+        fileExtension: 'GLB',
+        remoteUrl: publicUri.toString(),
+      ),
+      maxBytes: maxModel3DBytes,
+    );
+    if (!_isArtifactOperationCurrent(
+      generation: operationGeneration,
+      projectId: projectId,
+      accountId: accountId,
+    )) {
+      return;
+    }
+    if (bytes == null || bytes.isEmpty) {
+      if (mounted) {
+        showUiToast(
+          context,
+          'The GLB link could not be downloaded.',
+          variant: UiToastVariant.error,
+        );
+      }
+      return;
+    }
+    try {
+      validateGlbBytes(bytes);
+    } on Model3DValidationException {
+      if (mounted) {
+        showUiToast(
+          context,
+          'The linked file is not a valid GLB model.',
+          variant: UiToastVariant.error,
+        );
+      }
+      return;
+    }
+    final artifact = await _model3DArtifactStore.save(bytes, fileName: title);
+    if (!_isArtifactOperationCurrent(
+      generation: operationGeneration,
+      projectId: projectId,
+      accountId: accountId,
+    )) {
+      return;
+    }
+    final artifactReference = validModel3DArtifactReference(artifact.reference);
+    if (artifactReference == null) {
+      if (mounted) {
+        showUiToast(
+          context,
+          'The GLB model could not be stored in owned artifact storage.',
+          variant: UiToastVariant.error,
+        );
+      }
+      return;
+    }
+    final latest = ref
+        .read(documentNodesProvider)
+        .where((n) => n.id == node.id)
+        .firstOrNull;
+    if (latest == null ||
+        latest.locked ||
+        !_canMutateCanvas ||
+        _stackiInspectBlocksMutation ||
+        latest.payload is! FilePayload) {
+      return;
+    }
+    final payload = Model3DPayload(
+      fileName: title,
+      fileSizeText:
+          '${(bytes.lengthInBytes / (1024 * 1024)).toStringAsFixed(1)} MB',
+      artifactReference: artifactReference,
+    );
+    ref
+        .read(documentNodesProvider.notifier)
+        .updateNode(_withMediaPayload(latest, payload));
+    ref.read(selectionProvider.notifier).select(latest.id);
   }
 
   Future<void> _promptEmbedUrl(CanvasNode node) async {
@@ -24094,7 +24200,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       placeholder: 'https://example.com/document.pdf',
     );
     if (submitted == null || submitted.isEmpty || !mounted) return;
-    _applyFileUrl(node, submitted);
+    await _applyFileUrl(node, submitted);
   }
 
   Future<void> _promptLinkUrl(CanvasNode node) async {

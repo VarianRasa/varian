@@ -447,6 +447,15 @@ void main() {
       expect(png.title, 'photo.png');
     });
 
+    test('classifies direct .glb URLs as Model3D direct media links', () {
+      final glb = classifySubmittedUrl(
+        'https://cdn.example.com/models/chair.glb',
+      );
+      expect(glb.kind, UniversalUrlKind.directMediaLink);
+      expect(glb.provider, 'Model3D');
+      expect(glb.title, 'chair.glb');
+    });
+
     test('rejects unsafe and blank URLs with LinkUrlValidationException', () {
       expect(
         () => classifySubmittedUrl('javascript:alert(1)'),

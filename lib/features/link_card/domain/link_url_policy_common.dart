@@ -77,6 +77,14 @@ bool isDirectAudioUrl(String? value) {
   ).hasMatch(uri.path.toLowerCase());
 }
 
+bool isDirectGlbUrl(String? value) {
+  final uri = Uri.tryParse(value?.trim() ?? '');
+  if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
+    return false;
+  }
+  return uri.path.toLowerCase().endsWith('.glb');
+}
+
 bool isDirectPdfUrl(String? value) {
   final uri = Uri.tryParse(value?.trim() ?? '');
   if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {

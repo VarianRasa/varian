@@ -216,12 +216,15 @@ classifySubmittedUrl(String rawUrl) {
   final isImage = isDirectImageUrl(normalizedUrl);
   final isVideo = isDirectVideoUrl(normalizedUrl);
   final isAudio = isDirectAudioUrl(normalizedUrl);
+  final isGlb = isDirectGlbUrl(normalizedUrl);
 
-  if (isImage || isVideo || isAudio) {
+  if (isImage || isVideo || isAudio || isGlb) {
     final provider = isImage
         ? 'Image'
         : isVideo
         ? 'Video'
+        : isGlb
+        ? 'Model3D'
         : 'Audio';
     return (
       kind: UniversalUrlKind.directMediaLink,
