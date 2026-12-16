@@ -55,6 +55,41 @@ void main() {
       expect(isValidGlbBytes(file), isFalse);
     });
 
+    test('treats the legacy header-only fixture (blank JSON) as embedded', () {
+      // Existing store fixtures use a 24-byte GLB whose JSON chunk is four
+      // spaces (no buffers/images at all). That declares no external
+      // resource, so ingest must accept it like a bufferView-backed model.
+      final bytes = Uint8List.fromList(<int>[
+        0x67,
+        0x6c,
+        0x54,
+        0x46,
+        2,
+        0,
+        0,
+        0,
+        24,
+        0,
+        0,
+        0,
+        4,
+        0,
+        0,
+        0,
+        0x4a,
+        0x53,
+        0x4f,
+        0x4e,
+        32,
+        32,
+        32,
+        32,
+      ]);
+      expect(glbHasExternalResourceUri(bytes), isFalse);
+      expect(isValidGlbBytes(bytes), isTrue);
+      expect(() => validateGlbBytes(bytes), returnsNormally);
+    });
+
     test('allows embedded data: uri', () {
       final bytes = _glbWithJson(
         '{"asset":{"version":"2.0"},'

@@ -41,6 +41,10 @@ bool glbHasExternalResourceUri(Uint8List bytes) {
       bytes.sublist(20, 20 + jsonChunkLength),
       allowMalformed: false,
     );
+    // Header-only fixtures carry a whitespace-padded empty JSON chunk.
+    // That declares no buffers/images, hence no external resource; treat
+    // it as embedded instead of fail-closing on unparseable padding.
+    if (jsonText.trim().isEmpty) return false;
     final decoded = jsonDecode(jsonText);
     if (decoded is! Map) return true;
     for (final key in const ['buffers', 'images']) {
