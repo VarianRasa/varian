@@ -387,8 +387,10 @@ class _CompactLauncherToolChip extends StatelessWidget {
                   children: [
                     CanvasToolArtwork(
                       tool: descriptor.tool,
-                      size: 16,
-                      iconColor: isActive ? tokens.accent : tokens.textMuted,
+                      size: 18,
+                      iconColor: tokens.text,
+                      accentColor: tokens.accent,
+                      isSelected: isActive,
                     ),
                     const SizedBox(width: AppSpacing.xs + 2),
                     Text(
@@ -489,8 +491,10 @@ class _PinnedToolChip extends StatelessWidget {
                   children: [
                     CanvasToolArtwork(
                       tool: descriptor.tool,
-                      size: 15,
-                      iconColor: isActive ? tokens.accent : tokens.textMuted,
+                      size: 17,
+                      iconColor: tokens.text,
+                      accentColor: tokens.accent,
+                      isSelected: isActive,
                     ),
                     const SizedBox(width: AppSpacing.xs),
                     Text(
@@ -571,9 +575,9 @@ class _ToolCatalogRow extends StatelessWidget {
                           CanvasToolArtwork(
                             tool: descriptor.tool,
                             size: AppIconSize.regular + AppSpacing.xxs,
-                            iconColor: isActive
-                                ? tokens.accent
-                                : tokens.textMuted,
+                            iconColor: tokens.text,
+                            accentColor: tokens.accent,
+                            isSelected: isActive,
                           ),
                           const SizedBox(width: AppSpacing.md),
                           Expanded(

@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:varian/features/canvas/presentation/widgets/canvas_tool_artwork.dart';
 import 'package:varian/features/canvas/presentation/widgets/toolbar.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
@@ -12,25 +11,39 @@ import '../../test_app.dart';
 
 void main() {
   testWidgets(
-    'CanvasToolArtwork renders a LucideIcons Icon for every CanvasTool without SVG logos',
+    'CanvasToolArtwork renders custom ink illustration CustomPaint for every CanvasTool without SVG logos',
     (tester) async {
       await tester.pumpWidget(
         testApp(
           Wrap(
             children: [
               for (final tool in CanvasTool.values)
-                CanvasToolArtwork(tool: tool, size: 20),
+                CanvasToolArtwork(tool: tool, size: 24),
             ],
           ),
         ),
       );
 
       expect(find.byType(SvgPicture), findsNothing);
-      final icons = tester.widgetList<Icon>(find.byType(Icon)).toList();
-      expect(icons.length, CanvasTool.values.length);
-      for (final icon in icons) {
-        expect(icon.icon?.fontFamily, LucideIcons.navigation.fontFamily);
-      }
+      final artworks = tester
+          .widgetList<CanvasToolArtwork>(find.byType(CanvasToolArtwork))
+          .toList();
+      expect(artworks.length, CanvasTool.values.length);
+      expect(
+        find.descendant(
+          of: find.byType(CanvasToolArtwork),
+          matching: find.byType(CustomPaint),
+        ),
+        findsNWidgets(CanvasTool.values.length),
+      );
+      expect(
+        find.descendant(
+          of: find.byType(CanvasToolArtwork),
+          matching: find.byType(Icon),
+        ),
+        findsNothing,
+      );
+
       final mappedCodePoints = {
         for (final tool in CanvasTool.values)
           CanvasToolArtwork.iconFor(tool).codePoint,
@@ -38,13 +51,13 @@ void main() {
       expect(
         mappedCodePoints.length,
         CanvasTool.values.length,
-        reason: 'Every CanvasTool must map to a unique distinctive icon',
+        reason: 'Every CanvasTool still maps to unique icon metadata',
       );
     },
   );
 
   testWidgets(
-    'CanvasToolbar preserves upward hover-lift and scale animation on Lucide tool icons',
+    'CanvasToolbar applies upward hover-lift and scale animation on illustrated tool instruments',
     (tester) async {
       tester.view.physicalSize = const Size(1280, 800);
       tester.view.devicePixelRatio = 1.0;
@@ -75,22 +88,16 @@ void main() {
       );
       expect(rectToolFinder, findsOneWidget);
 
-      AnimatedSlide readSlide() => tester.widget<AnimatedSlide>(
-        find.descendant(
-          of: rectToolFinder,
-          matching: find.byType(AnimatedSlide),
-        ),
+      AnimatedSlide readSlide(Finder finder) => tester.widget<AnimatedSlide>(
+        find.descendant(of: finder, matching: find.byType(AnimatedSlide)),
       );
-      AnimatedScale readScale() => tester.widget<AnimatedScale>(
-        find.descendant(
-          of: rectToolFinder,
-          matching: find.byType(AnimatedScale),
-        ),
+      AnimatedScale readScale(Finder finder) => tester.widget<AnimatedScale>(
+        find.descendant(of: finder, matching: find.byType(AnimatedScale)),
       );
 
       // Resting state: no lift, scale 1.0
-      expect(readSlide().offset, Offset.zero);
-      expect(readScale().scale, 1.0);
+      expect(readSlide(rectToolFinder).offset, Offset.zero);
+      expect(readScale(rectToolFinder).scale, 1.0);
 
       // Hover over the tool button: lifts upward (negative dy) and scales up.
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
@@ -100,30 +107,18 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
 
-      expect(readSlide().offset.dy, lessThan(0));
-      expect(readScale().scale, greaterThan(1.0));
+      expect(readSlide(rectToolFinder).offset.dy, lessThan(0));
+      expect(readScale(rectToolFinder).scale, greaterThan(1.0));
 
-      // Select and Hand stay classic static icons (no hover-lift AnimatedSlide).
+      // Select (default active) and Hand also use the illustrated instrument tray with AnimatedSlide.
       final selectToolFinder = find.byKey(
         const ValueKey('canvas-toolbar-tool-select'),
       );
       final handToolFinder = find.byKey(
         const ValueKey('canvas-toolbar-tool-hand'),
       );
-      expect(
-        find.descendant(
-          of: selectToolFinder,
-          matching: find.byType(AnimatedSlide),
-        ),
-        findsNothing,
-      );
-      expect(
-        find.descendant(
-          of: handToolFinder,
-          matching: find.byType(AnimatedSlide),
-        ),
-        findsNothing,
-      );
+      expect(readSlide(selectToolFinder).offset.dy, lessThan(0));
+      expect(readSlide(handToolFinder).offset, Offset.zero);
     },
   );
 

@@ -127,12 +127,10 @@ class _ToolbarToolArtworkState extends State<_ToolbarToolArtwork> {
     final duration = AppMotion.durationFor(context, AppMotion.hover);
     final tokens = context.appTokens;
     final shadowColor = Theme.of(context).shadowColor;
-    const artworkSize = AppIconSize.large;
-    final iconColor = widget.isSelected
-        ? tokens.accentForeground
-        : _isHovered
+    const artworkSize = 26.0;
+    final inkColor = widget.isSelected || _isHovered
         ? tokens.text
-        : tokens.textMuted;
+        : tokens.text.withValues(alpha: 0.88);
     // Selected tool sits at the highest position; hovered tool lifts above resting.
     final lift = widget.isSelected
         ? (_isHovered ? -0.42 : -0.36)
@@ -215,7 +213,9 @@ class _ToolbarToolArtworkState extends State<_ToolbarToolArtwork> {
                 child: CanvasToolArtwork(
                   tool: widget.tool,
                   size: artworkSize,
-                  iconColor: iconColor,
+                  iconColor: inkColor,
+                  accentColor: tokens.accent,
+                  isSelected: widget.isSelected,
                 ),
               ),
             ),
@@ -1295,11 +1295,11 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
           width: AppControlSize.regular,
           height: AppControlSize.regular,
           decoration: BoxDecoration(
-            color: isActive ? tokens.accent : Colors.transparent,
+            color: isActive ? tokens.accentSoft : Colors.transparent,
             borderRadius: BorderRadius.circular(AppRadius.pill),
             border: isActive
                 ? Border.all(
-                    color: tokens.accentForeground.withValues(alpha: 0.16),
+                    color: tokens.accent.withValues(alpha: 0.48),
                     width: AppBorder.thin,
                   )
                 : null,
@@ -1308,16 +1308,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
             alignment: Alignment.center,
             clipBehavior: Clip.none,
             children: [
-              if (CanvasToolArtwork.usesClassicIcon(item.tool))
-                CanvasToolArtwork(
-                  tool: item.tool,
-                  size: AppIconSize.regular,
-                  iconColor: isActive
-                      ? tokens.accentForeground
-                      : tokens.textMuted,
-                )
-              else
-                _ToolbarToolArtwork(tool: item.tool, isSelected: isActive),
+              _ToolbarToolArtwork(tool: item.tool, isSelected: isActive),
               if (paletteCategoryId != null)
                 Positioned(
                   right: 0,
@@ -1325,9 +1316,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                   child: Icon(
                     LucideIcons.chevronDown,
                     size: 12,
-                    color: isActive
-                        ? tokens.accentForeground
-                        : tokens.textMuted,
+                    color: isActive ? tokens.accent : tokens.textMuted,
                   ),
                 ),
             ],
