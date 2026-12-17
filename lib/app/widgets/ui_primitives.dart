@@ -3320,14 +3320,19 @@ class UiDialog extends StatelessWidget {
         ),
       ),
     );
-    if (UiDockedPanelScope.isDockedOf(context) ||
-        _UiDialogSurfaceScope.isActiveOf(context)) {
+    final isDocked = UiDockedPanelScope.isDockedOf(context);
+    final effectiveConstraints =
+        constraints ??
+        (isDocked
+            ? const BoxConstraints()
+            : AppResponsive.dialogConstraints(context, maxWidth: 460));
+    if (isDocked || _UiDialogSurfaceScope.isActiveOf(context)) {
       return Semantics(
         label: semanticsLabel,
         scopesRoute: true,
         explicitChildNodes: true,
         child: ConstrainedBox(
-          constraints: constraints ?? const BoxConstraints(),
+          constraints: effectiveConstraints,
           child: Material(
             type: MaterialType.transparency,
             child: dialogContent,
@@ -3342,7 +3347,7 @@ class UiDialog extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.all(AppSpacing.md),
         child: ConstrainedBox(
-          constraints: constraints ?? const BoxConstraints(),
+          constraints: effectiveConstraints,
           child: _ensureShadcnTheme(
             context,
             shadcn.SurfaceCard(

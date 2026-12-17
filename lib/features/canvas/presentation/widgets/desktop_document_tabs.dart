@@ -471,7 +471,6 @@ class DocumentBreadcrumbSwitcher extends ConsumerWidget {
             color: tokens.text,
             fontSize: 13.0,
             fontWeight: FontWeight.w500,
-            letterSpacing: -0.1,
           ),
         ),
       );
@@ -547,7 +546,6 @@ class DocumentBreadcrumbSwitcher extends ConsumerWidget {
               color: tokens.text,
               fontSize: 13.0,
               fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-              letterSpacing: -0.1,
             ),
           ),
         ),
@@ -683,7 +681,6 @@ class DocumentBreadcrumbSwitcher extends ConsumerWidget {
                     color: labelColor,
                     fontSize: 12.5,
                     fontWeight: FontWeight.w500,
-                    letterSpacing: -0.1,
                   ),
                 ),
                 const SizedBox(width: AppSpacing.xxs),

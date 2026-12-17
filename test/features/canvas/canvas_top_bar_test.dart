@@ -984,6 +984,20 @@ void main() {
       final settingsRect = tester.getRect(settings);
       expect(collabRect.left, greaterThan(switcherRect.right + 100));
       expect(collabRect.right, lessThanOrEqualTo(settingsRect.left));
+
+      await tester.tap(collabChip);
+      await tester.pumpAndSettle();
+      expect(find.text('Collaboration Room'), findsOneWidget);
+      expect(find.text('Create Room ID'), findsOneWidget);
+      final dialogRect = tester.getRect(
+        find.byWidgetPredicate(
+          (w) => w is UiDialog && w.semanticsLabel == 'Collaboration room',
+        ),
+      );
+      expect(dialogRect.width, lessThanOrEqualTo(480));
+      await tester.tap(find.text('Close'));
+      await tester.pumpAndSettle();
+      expect(find.text('Collaboration Room'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );

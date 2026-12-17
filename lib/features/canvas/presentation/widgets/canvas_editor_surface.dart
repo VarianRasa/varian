@@ -6797,7 +6797,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         color: titleColor,
         fontSize: 13.0,
         fontWeight: FontWeight.w600,
-        letterSpacing: -0.1,
       ),
     );
     final textScaler = MediaQuery.textScalerOf(context);
@@ -7035,7 +7034,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                           color: tokens.text,
                           fontSize: 12.0,
                           fontWeight: FontWeight.w500,
-                          letterSpacing: -0.1,
                         ),
                       ),
                     ],
@@ -7169,7 +7167,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                 color: tokens.text,
                                 fontSize: 12.0,
                                 fontWeight: FontWeight.w500,
-                                letterSpacing: -0.1,
                               ),
                         ),
                       ],
@@ -21681,349 +21678,379 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       builder: (dialogContext) => StatefulBuilder(
         builder: (context, setDialogState) => UiDialog(
           semanticsLabel: 'Collaboration room',
-          builder: (context, style) => Padding(
-            padding: const EdgeInsets.all(AppSpacing.md + AppSpacing.sm),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text('COLLABORATION ROOM', style: style.titleTextStyle),
-                const SizedBox(height: AppSpacing.sm + AppSpacing.xxs),
-                Text(
-                  'Buat Room ID lalu bagikan enam angka ini kepada collaborator. Room disimpan sampai host mencabut atau masa berlakunya habis.',
-                  style: style.bodyTextStyle.copyWith(
-                    fontSize: AppTypography.metadataSize,
+          constraints: AppResponsive.dialogConstraints(context, maxWidth: 440),
+          builder: (context, style) {
+            final tokens = context.appTokens;
+            return SingleChildScrollView(
+              padding: const EdgeInsets.all(AppSpacing.lg),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const AppDialogHeader(
+                    title: 'Collaboration Room',
+                    subtitle:
+                        'Buat Room ID lalu bagikan 6 digit kode ke kolaborator. Room aktif hingga dicabut atau kedaluwarsa.',
+                    icon: LucideIcons.users,
                   ),
-                ),
-                const SizedBox(height: AppSpacing.md + AppSpacing.xxs),
-                UiTextField(
-                  controller: controller,
-                  label: 'Room ID',
-                  textAlign: TextAlign.center,
-                  readOnly: true,
-                ),
-                const SizedBox(height: AppSpacing.sm + AppSpacing.xxs),
-                UiSelect<String>(
-                  label: 'Room lifetime',
-                  items: const {
-                    '1 hour': '1h',
-                    '1 day': '1d',
-                    '7 days': '7d',
-                    'Never': 'never',
-                  },
-                  value: selectedDuration,
-                  enabled: !creating,
-                  onChanged: (value) {
-                    if (value != null) {
-                      setDialogState(() => selectedDuration = value);
-                    }
-                  },
-                ),
-                const SizedBox(height: AppSpacing.sm),
-                if (room != null)
-                  Text(
-                    expirationLabel(room!),
-                    style: style.bodyTextStyle.copyWith(
-                      fontSize: AppTypography.metadataSize,
-                    ),
+                  const SizedBox(height: AppSpacing.md + AppSpacing.xxs),
+                  UiTextField(
+                    controller: controller,
+                    label: 'Room ID',
+                    hint: 'Belum ada Room ID',
+                    prefix: const Icon(LucideIcons.hash, size: 15),
+                    textAlign: TextAlign.start,
+                    readOnly: true,
                   ),
-                const SizedBox(height: AppSpacing.sm),
-                Consumer(
-                  builder: (context, ref, _) {
-                    final collaboration = ref.watch(
-                      collaborationSessionProvider(widget.projectId),
-                    );
-                    return Text(
-                      'Peserta aktif: ${collaboration.participantCount}',
-                      style: style.bodyTextStyle.copyWith(
-                        fontSize: AppTypography.metadataSize,
-                      ),
-                    );
-                  },
-                ),
-                const SizedBox(height: AppSpacing.md),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    if (room != null)
-                      UiButton(
-                        onPressed: () async {
-                          await Clipboard.setData(
-                            ClipboardData(text: room!.roomCode),
-                          );
-                          if (dialogContext.mounted) {
-                            showUiToast(
-                              dialogContext,
-                              'Room ID copied.',
-                              variant: UiToastVariant.success,
+                  const SizedBox(height: AppSpacing.md),
+                  UiSelect<String>(
+                    label: 'Room lifetime',
+                    items: const {
+                      '1 hour': '1h',
+                      '1 day': '1d',
+                      '7 days': '7d',
+                      'Never': 'never',
+                    },
+                    value: selectedDuration,
+                    enabled: !creating,
+                    onChanged: (value) {
+                      if (value != null) {
+                        setDialogState(() => selectedDuration = value);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: AppSpacing.md),
+                  Consumer(
+                    builder: (context, ref, _) {
+                      final collaboration = ref.watch(
+                        collaborationSessionProvider(widget.projectId),
+                      );
+                      return Row(
+                        children: [
+                          UiBadge(
+                            'Peserta aktif: ${collaboration.participantCount}',
+                            variant: UiBadgeVariant.secondary,
+                          ),
+                          if (room != null) ...[
+                            const SizedBox(width: AppSpacing.sm),
+                            Expanded(
+                              child: Text(
+                                expirationLabel(room!),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: style.bodyTextStyle.copyWith(
+                                  fontSize: AppTypography.metadataSize,
+                                  color: tokens.textMuted,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      );
+                    },
+                  ),
+                  const AppDivider(
+                    padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+                  ),
+                  Wrap(
+                    alignment: WrapAlignment.end,
+                    spacing: AppSpacing.sm,
+                    runSpacing: AppSpacing.sm,
+                    children: [
+                      if (room != null)
+                        UiButton(
+                          onPressed: () async {
+                            await Clipboard.setData(
+                              ClipboardData(text: room!.roomCode),
                             );
-                          }
-                        },
-                        variant: UiButtonVariant.ghost,
-                        prefix: const Icon(LucideIcons.files),
-                        child: const Text('Copy'),
-                      ),
-                    if (room != null) const SizedBox(width: AppSpacing.sm),
-                    if (room != null)
+                            if (dialogContext.mounted) {
+                              showUiToast(
+                                dialogContext,
+                                'Room ID copied.',
+                                variant: UiToastVariant.success,
+                              );
+                            }
+                          },
+                          variant: UiButtonVariant.ghost,
+                          prefix: const Icon(LucideIcons.files),
+                          child: const Text('Copy'),
+                        ),
+                      if (room != null)
+                        UiButton(
+                          onPressed: creating
+                              ? null
+                              : () async {
+                                  final revokeClient = ref.read(
+                                    supabaseClientProvider,
+                                  );
+                                  final expectedAccountId =
+                                      revokeClient?.auth.currentUser?.id ??
+                                      revokeClient
+                                          ?.auth
+                                          .currentSession
+                                          ?.user
+                                          .id;
+                                  if (expectedAccountId == null) return;
+                                  String? currentAccountId() {
+                                    final client = ref.read(
+                                      supabaseClientProvider,
+                                    );
+                                    return client?.auth.currentUser?.id ??
+                                        client?.auth.currentSession?.user.id;
+                                  }
+
+                                  setDialogState(() => creating = true);
+                                  try {
+                                    try {
+                                      await _collaborationSession
+                                          ?.persistSnapshot();
+                                    } catch (error) {
+                                      debugPrint(
+                                        '[CanvasEditorSurface] Room revoke snapshot failed: $error',
+                                      );
+                                    }
+                                    if (currentAccountId() !=
+                                        expectedAccountId) {
+                                      throw StateError(
+                                        'Collaboration account changed during room revoke.',
+                                      );
+                                    }
+                                    await sync.revokeCollaborationRoom(
+                                      widget.projectId,
+                                      expectedUserId: expectedAccountId,
+                                    );
+                                    if (currentAccountId() !=
+                                        expectedAccountId) {
+                                      throw StateError(
+                                        'Collaboration account changed during room revoke.',
+                                      );
+                                    }
+                                    await CollaborationRoomCache.clear(
+                                      widget.projectId,
+                                      expectedAccountId: expectedAccountId,
+                                    );
+                                    if (currentAccountId() !=
+                                        expectedAccountId) {
+                                      throw StateError(
+                                        'Collaboration account changed during room revoke.',
+                                      );
+                                    }
+                                    await ref
+                                        .read(homeProjectsProvider.notifier)
+                                        .clearCollaborationRoom(
+                                          widget.projectId,
+                                          expectedAccountId: expectedAccountId,
+                                        );
+                                    if (currentAccountId() !=
+                                        expectedAccountId) {
+                                      throw StateError(
+                                        'Collaboration account changed before room disable.',
+                                      );
+                                    }
+                                    await _collaborationSession?.disableRoom();
+                                    if (!dialogContext.mounted) return;
+                                    setDialogState(() {
+                                      room = null;
+                                      controller.clear();
+                                      creating = false;
+                                    });
+                                  } catch (_) {
+                                    if (!dialogContext.mounted) return;
+                                    setDialogState(() => creating = false);
+                                    showUiToast(
+                                      dialogContext,
+                                      'Could not revoke the collaboration room.',
+                                      variant: UiToastVariant.error,
+                                    );
+                                  }
+                                },
+                          variant: UiButtonVariant.ghost,
+                          child: const Text('Revoke'),
+                        ),
                       UiButton(
                         onPressed: creating
                             ? null
                             : () async {
-                                final revokeClient = ref.read(
-                                  supabaseClientProvider,
-                                );
-                                final expectedAccountId =
-                                    revokeClient?.auth.currentUser?.id ??
-                                    revokeClient?.auth.currentSession?.user.id;
-                                if (expectedAccountId == null) return;
-                                String? currentAccountId() {
-                                  final client = ref.read(
-                                    supabaseClientProvider,
+                                final client = ref.read(supabaseClientProvider);
+                                final startingAccountId =
+                                    client?.auth.currentUser?.id ??
+                                    client?.auth.currentSession?.user.id;
+                                if (!sync.isAuthenticated ||
+                                    startingAccountId == null) {
+                                  showUiToast(
+                                    dialogContext,
+                                    'Sign in before creating a collaboration room.',
+                                    variant: UiToastVariant.error,
                                   );
-                                  return client?.auth.currentUser?.id ??
-                                      client?.auth.currentSession?.user.id;
+                                  return;
                                 }
-
                                 setDialogState(() => creating = true);
                                 try {
+                                  final projects = await ref
+                                      .read(localStorageServiceProvider)
+                                      .getProjects();
+                                  final metadata = projects
+                                      .where(
+                                        (project) =>
+                                            project.id == widget.projectId,
+                                      )
+                                      .firstOrNull;
+                                  final metadataClient = ref.read(
+                                    supabaseClientProvider,
+                                  );
+                                  final metadataAccountId =
+                                      metadataClient?.auth.currentUser?.id ??
+                                      metadataClient
+                                          ?.auth
+                                          .currentSession
+                                          ?.user
+                                          .id;
+                                  if (metadataAccountId != startingAccountId) {
+                                    throw StateError(
+                                      'Collaboration account changed while loading project metadata.',
+                                    );
+                                  }
+                                  if (metadata == null ||
+                                      metadata.cloudOwnerId !=
+                                          startingAccountId ||
+                                      metadata.isCollaborationRoom ||
+                                      metadata.status ==
+                                          ProjectStatus.trashed) {
+                                    throw const SyncException(
+                                      'Only a verified cloud owner can create a collaboration room.',
+                                    );
+                                  }
+                                  await sync.verifyProjectOwnership(
+                                    widget.projectId,
+                                    expectedUserId: startingAccountId,
+                                  );
+                                  final ownerVerifiedClient = ref.read(
+                                    supabaseClientProvider,
+                                  );
+                                  final ownerVerifiedAccountId =
+                                      ownerVerifiedClient
+                                          ?.auth
+                                          .currentUser
+                                          ?.id ??
+                                      ownerVerifiedClient
+                                          ?.auth
+                                          .currentSession
+                                          ?.user
+                                          .id;
+                                  if (ownerVerifiedAccountId !=
+                                      startingAccountId) {
+                                    throw StateError(
+                                      'Collaboration account changed during project ownership verification.',
+                                    );
+                                  }
+                                  final verifiedClient = ref.read(
+                                    supabaseClientProvider,
+                                  );
+                                  final verifiedAccountId =
+                                      verifiedClient?.auth.currentUser?.id ??
+                                      verifiedClient
+                                          ?.auth
+                                          .currentSession
+                                          ?.user
+                                          .id;
+                                  if (verifiedAccountId != startingAccountId) {
+                                    throw StateError(
+                                      'Collaboration account changed during project ownership verification.',
+                                    );
+                                  }
+                                  await sync.syncDocumentSnapshot(
+                                    _currentCanvasDocument(),
+                                    expectedUserId: startingAccountId,
+                                  );
+                                  final currentClient = ref.read(
+                                    supabaseClientProvider,
+                                  );
+                                  final currentAccountId =
+                                      currentClient?.auth.currentUser?.id ??
+                                      currentClient
+                                          ?.auth
+                                          .currentSession
+                                          ?.user
+                                          .id;
+                                  if (currentAccountId != startingAccountId) {
+                                    throw StateError(
+                                      'Collaboration account changed during room creation.',
+                                    );
+                                  }
+                                  final created = await sync
+                                      .createCollaborationRoom(
+                                        projectId: widget.projectId,
+                                        projectName: widget.projectName,
+                                        expiresAt: expirationFor(
+                                          selectedDuration,
+                                        ),
+                                        expectedUserId: startingAccountId,
+                                      );
+                                  final postCreateClient = ref.read(
+                                    supabaseClientProvider,
+                                  );
+                                  final postCreateAccountId =
+                                      postCreateClient?.auth.currentUser?.id ??
+                                      postCreateClient
+                                          ?.auth
+                                          .currentSession
+                                          ?.user
+                                          .id;
+                                  if (postCreateAccountId !=
+                                      startingAccountId) {
+                                    throw StateError(
+                                      'Collaboration account changed after room creation.',
+                                    );
+                                  }
                                   try {
-                                    await _collaborationSession
-                                        ?.persistSnapshot();
+                                    await CollaborationRoomCache.write(
+                                      created,
+                                      accountId: startingAccountId,
+                                    );
                                   } catch (error) {
                                     debugPrint(
-                                      '[CanvasEditorSurface] Room revoke snapshot failed: $error',
-                                    );
-                                  }
-                                  if (currentAccountId() != expectedAccountId) {
-                                    throw StateError(
-                                      'Collaboration account changed during room revoke.',
-                                    );
-                                  }
-                                  await sync.revokeCollaborationRoom(
-                                    widget.projectId,
-                                    expectedUserId: expectedAccountId,
-                                  );
-                                  if (currentAccountId() != expectedAccountId) {
-                                    throw StateError(
-                                      'Collaboration account changed during room revoke.',
-                                    );
-                                  }
-                                  await CollaborationRoomCache.clear(
-                                    widget.projectId,
-                                    expectedAccountId: expectedAccountId,
-                                  );
-                                  if (currentAccountId() != expectedAccountId) {
-                                    throw StateError(
-                                      'Collaboration account changed during room revoke.',
+                                      '[CanvasEditorSurface] Room cache write failed: $error',
                                     );
                                   }
                                   await ref
                                       .read(homeProjectsProvider.notifier)
-                                      .clearCollaborationRoom(
-                                        widget.projectId,
-                                        expectedAccountId: expectedAccountId,
+                                      .rememberCollaborationRoom(
+                                        created,
+                                        expectedAccountId: startingAccountId,
                                       );
-                                  if (currentAccountId() != expectedAccountId) {
-                                    throw StateError(
-                                      'Collaboration account changed before room disable.',
-                                    );
-                                  }
-                                  await _collaborationSession?.disableRoom();
                                   if (!dialogContext.mounted) return;
                                   setDialogState(() {
-                                    room = null;
-                                    controller.clear();
+                                    room = created;
+                                    controller.text = created.roomCode;
                                     creating = false;
                                   });
-                                } catch (_) {
+                                } catch (error) {
                                   if (!dialogContext.mounted) return;
                                   setDialogState(() => creating = false);
                                   showUiToast(
                                     dialogContext,
-                                    'Could not revoke the collaboration room.',
+                                    error is SyncException
+                                        ? error.message
+                                        : 'Could not create the collaboration room.',
                                     variant: UiToastVariant.error,
                                   );
                                 }
                               },
+                        child: Text(
+                          room == null ? 'Create Room ID' : 'Rotate ID',
+                        ),
+                      ),
+                      UiButton(
+                        onPressed: () => Navigator.pop(dialogContext),
                         variant: UiButtonVariant.ghost,
-                        child: const Text('Revoke'),
+                        child: const Text('Close'),
                       ),
-                    const SizedBox(width: AppSpacing.sm),
-                    UiButton(
-                      onPressed: creating
-                          ? null
-                          : () async {
-                              final client = ref.read(supabaseClientProvider);
-                              final startingAccountId =
-                                  client?.auth.currentUser?.id ??
-                                  client?.auth.currentSession?.user.id;
-                              if (!sync.isAuthenticated ||
-                                  startingAccountId == null) {
-                                showUiToast(
-                                  dialogContext,
-                                  'Sign in before creating a collaboration room.',
-                                  variant: UiToastVariant.error,
-                                );
-                                return;
-                              }
-                              setDialogState(() => creating = true);
-                              try {
-                                final projects = await ref
-                                    .read(localStorageServiceProvider)
-                                    .getProjects();
-                                final metadata = projects
-                                    .where(
-                                      (project) =>
-                                          project.id == widget.projectId,
-                                    )
-                                    .firstOrNull;
-                                final metadataClient = ref.read(
-                                  supabaseClientProvider,
-                                );
-                                final metadataAccountId =
-                                    metadataClient?.auth.currentUser?.id ??
-                                    metadataClient
-                                        ?.auth
-                                        .currentSession
-                                        ?.user
-                                        .id;
-                                if (metadataAccountId != startingAccountId) {
-                                  throw StateError(
-                                    'Collaboration account changed while loading project metadata.',
-                                  );
-                                }
-                                if (metadata == null ||
-                                    metadata.cloudOwnerId !=
-                                        startingAccountId ||
-                                    metadata.isCollaborationRoom ||
-                                    metadata.status == ProjectStatus.trashed) {
-                                  throw const SyncException(
-                                    'Only a verified cloud owner can create a collaboration room.',
-                                  );
-                                }
-                                await sync.verifyProjectOwnership(
-                                  widget.projectId,
-                                  expectedUserId: startingAccountId,
-                                );
-                                final ownerVerifiedClient = ref.read(
-                                  supabaseClientProvider,
-                                );
-                                final ownerVerifiedAccountId =
-                                    ownerVerifiedClient?.auth.currentUser?.id ??
-                                    ownerVerifiedClient
-                                        ?.auth
-                                        .currentSession
-                                        ?.user
-                                        .id;
-                                if (ownerVerifiedAccountId !=
-                                    startingAccountId) {
-                                  throw StateError(
-                                    'Collaboration account changed during project ownership verification.',
-                                  );
-                                }
-                                final verifiedClient = ref.read(
-                                  supabaseClientProvider,
-                                );
-                                final verifiedAccountId =
-                                    verifiedClient?.auth.currentUser?.id ??
-                                    verifiedClient
-                                        ?.auth
-                                        .currentSession
-                                        ?.user
-                                        .id;
-                                if (verifiedAccountId != startingAccountId) {
-                                  throw StateError(
-                                    'Collaboration account changed during project ownership verification.',
-                                  );
-                                }
-                                await sync.syncDocumentSnapshot(
-                                  _currentCanvasDocument(),
-                                  expectedUserId: startingAccountId,
-                                );
-                                final currentClient = ref.read(
-                                  supabaseClientProvider,
-                                );
-                                final currentAccountId =
-                                    currentClient?.auth.currentUser?.id ??
-                                    currentClient?.auth.currentSession?.user.id;
-                                if (currentAccountId != startingAccountId) {
-                                  throw StateError(
-                                    'Collaboration account changed during room creation.',
-                                  );
-                                }
-                                final created = await sync
-                                    .createCollaborationRoom(
-                                      projectId: widget.projectId,
-                                      projectName: widget.projectName,
-                                      expiresAt: expirationFor(
-                                        selectedDuration,
-                                      ),
-                                      expectedUserId: startingAccountId,
-                                    );
-                                final postCreateClient = ref.read(
-                                  supabaseClientProvider,
-                                );
-                                final postCreateAccountId =
-                                    postCreateClient?.auth.currentUser?.id ??
-                                    postCreateClient
-                                        ?.auth
-                                        .currentSession
-                                        ?.user
-                                        .id;
-                                if (postCreateAccountId != startingAccountId) {
-                                  throw StateError(
-                                    'Collaboration account changed after room creation.',
-                                  );
-                                }
-                                try {
-                                  await CollaborationRoomCache.write(
-                                    created,
-                                    accountId: startingAccountId,
-                                  );
-                                } catch (error) {
-                                  debugPrint(
-                                    '[CanvasEditorSurface] Room cache write failed: $error',
-                                  );
-                                }
-                                await ref
-                                    .read(homeProjectsProvider.notifier)
-                                    .rememberCollaborationRoom(
-                                      created,
-                                      expectedAccountId: startingAccountId,
-                                    );
-                                if (!dialogContext.mounted) return;
-                                setDialogState(() {
-                                  room = created;
-                                  controller.text = created.roomCode;
-                                  creating = false;
-                                });
-                              } catch (error) {
-                                if (!dialogContext.mounted) return;
-                                setDialogState(() => creating = false);
-                                showUiToast(
-                                  dialogContext,
-                                  error is SyncException
-                                      ? error.message
-                                      : 'Could not create the collaboration room.',
-                                  variant: UiToastVariant.error,
-                                );
-                              }
-                            },
-                      child: Text(
-                        room == null ? 'Create Room ID' : 'Rotate ID',
-                      ),
-                    ),
-                    const SizedBox(width: AppSpacing.sm),
-                    UiButton(
-                      onPressed: () => Navigator.pop(dialogContext),
-                      variant: UiButtonVariant.ghost,
-                      child: const Text('Close'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          },
         ),
       ),
     ).whenComplete(controller.dispose);
