@@ -240,7 +240,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       label: 'Creative Workstation',
       child: const VarianBrandMark(size: 22),
     );
-    final projectsList = projectsAsync.asData?.value ?? const [];
 
     Widget compactBarActions() => Row(
       mainAxisSize: MainAxisSize.min,
@@ -378,8 +377,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                         context,
                         localizations: localizations,
                         signedIn: signedIn,
-                        projects: projectsList,
-                        selectedStatus: selectedStatus,
                         mark: mark,
                       ),
                     ],
@@ -394,22 +391,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     BuildContext context, {
     required CreativeStudioLocalizations localizations,
     required bool signedIn,
-    required List<LocalProjectMetadata> projects,
-    required ProjectStatus selectedStatus,
     required Widget mark,
   }) {
     final palette = CanvasBezelPalette.of(context);
-    final tokens = context.appTokens;
     final viewportSize = MediaQuery.sizeOf(context);
     final concaveSpan = viewportSize.width < AppBreakpoints.compact
         ? 14.0
         : CanvasBezelMetrics.concaveSpan;
     final maxSideHeight = math.max(
       180.0,
-      viewportSize.height -
-          CanvasBezelMetrics.topLipHeight -
-          AppControlSize.minimumHitTarget -
-          AppSpacing.xl,
+      viewportSize.height - CanvasBezelMetrics.topLipHeight - AppSpacing.xl,
     );
     const pocketButtonHeight = 34.0;
 
@@ -500,7 +491,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       Positioned(
         left: 0,
         top: CanvasBezelMetrics.topLipHeight + AppSpacing.md,
-        bottom: AppControlSize.minimumHitTarget + AppSpacing.md,
+        bottom: AppSpacing.md,
         child: Align(
           alignment: Alignment.centerLeft,
           child: Listener(
@@ -640,73 +631,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           ),
         ),
       ),
-      Positioned(
-        left: 0,
-        right: 0,
-        bottom: 0,
-        child: Align(
-          alignment: Alignment.bottomCenter,
-          child: Listener(
-            behavior: HitTestBehavior.opaque,
-            child: CanvasBezelLiquidReveal(
-              key: const ValueKey('home-bezel-reveal-bottom'),
-              anchor: CanvasBezelEdgeAnchor.bottom,
-              cornerAlignment: Alignment.bottomCenter,
-              silhouetteLabel: 'WORKSPACE',
-              featureTickCount: 4,
-              hasActiveIndicator: _showFilters || _hasFilters,
-              forceExpanded: _showFilters || _hasFilters,
-              child: Padding(
-                padding: const EdgeInsets.only(
-                  bottom: CanvasBezelMetrics.thickness,
-                ),
-                child: Stack(
-                  clipBehavior: Clip.none,
-                  children: [
-                    const Positioned(
-                      left: -15,
-                      bottom: 0,
-                      child: CanvasBezelDockCradleWing(isLeft: true),
-                    ),
-                    const Positioned(
-                      right: -15,
-                      bottom: 0,
-                      child: CanvasBezelDockCradleWing(isLeft: false),
-                    ),
-                    UiOverlayHeaderScope(
-                      foreground: palette.foreground,
-                      foregroundMuted: palette.foregroundMuted,
-                      accentForeground: palette.activeForeground,
-                      surfaceTint: palette.bezelFill,
-                      borderColor: palette.innerBorder,
-                      child: AppFloatingBar(
-                        clipContent: false,
-                        color: palette.bezelFill,
-                        border: Border.all(color: Colors.transparent, width: 0),
-                        boxShadow: const [],
-                        borderRadius: BorderRadius.vertical(
-                          top: Radius.circular(tokens.panelRadius),
-                          bottom: Radius.zero,
-                        ),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppSpacing.sm,
-                          vertical: AppSpacing.xxs,
-                        ),
-                        child: _buildIntroActions(
-                          context,
-                          projects,
-                          selectedStatus,
-                          bezelDocked: true,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
     ];
   }
 
@@ -797,7 +721,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     compact,
                     projects,
                     selectedStatus,
-                    showActions: showInlineChrome,
+                    showActions: true,
                   ),
                   Divider(
                     color: context.appTokens.panelBorder,
@@ -841,10 +765,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     _LibraryView.notes => _buildNotesTab(context, user),
                     _LibraryView.trash => _buildTrashTab(context, projects),
                   },
-                  if (!showInlineChrome)
-                    const SizedBox(
-                      height: AppControlSize.minimumHitTarget + AppSpacing.md,
-                    ),
+                  if (!showInlineChrome) const SizedBox(height: AppSpacing.lg),
                 ],
               ),
             ),
@@ -1551,16 +1472,71 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     return Align(alignment: Alignment.centerRight, child: tabs);
   }
 
+  Widget _buildSearchActionButton(
+    BuildContext context, {
+    required Key buttonKey,
+    required String tooltip,
+  }) {
+    final copy = CreativeStudioLocalizations.of(context);
+    final active = _showFilters || _hasFilters;
+    return Tooltip(
+      message: tooltip,
+      excludeFromSemantics: true,
+      child: Semantics(
+        button: true,
+        label: tooltip,
+        child: UiButton(
+          key: buttonKey,
+          size: UiButtonSize.sm,
+          variant: active ? UiButtonVariant.primary : UiButtonVariant.outline,
+          prefix: const Icon(LucideIcons.search, size: 14),
+          onPressed: () => setState(() => _showFilters = !_showFilters),
+          child: Text(copy.isIndonesian ? 'Cari' : 'Search'),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPrimaryCreateButton(
+    BuildContext context, {
+    required Key buttonKey,
+    required String label,
+    required VoidCallback onPressed,
+    IconData icon = Icons.radio_button_unchecked,
+  }) {
+    final tokens = context.appTokens;
+    return OutlinedButton.icon(
+      key: buttonKey,
+      onPressed: onPressed,
+      style: OutlinedButton.styleFrom(
+        shape: const StadiumBorder(),
+        side: BorderSide(color: tokens.panelBorder),
+        backgroundColor: tokens.panelElevated,
+        foregroundColor: tokens.text,
+        minimumSize: const Size(0, AppControlSize.regular),
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+      ),
+      icon: Icon(icon, size: AppIconSize.compact, color: tokens.info),
+      label: Text(
+        label,
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+          color: tokens.text,
+          letterSpacing: AppTypography.spacedCtaTracking,
+        ),
+      ),
+    );
+  }
+
   Widget _buildIntroActions(
     BuildContext context,
     List<LocalProjectMetadata> projects,
-    ProjectStatus selected, {
-    bool bezelDocked = false,
-  }) {
+    ProjectStatus selected,
+  ) {
     final tokens = context.appTokens;
-    final palette = bezelDocked ? CanvasBezelPalette.of(context) : null;
     final copy = CreativeStudioLocalizations.of(context);
-    final mutedFg = palette?.foregroundMuted ?? tokens.textMuted;
+    final mutedFg = tokens.textMuted;
+    final isNotesView = _view == _LibraryView.notes;
+    final isEverythingView = _view == _LibraryView.everything;
     final children = <Widget>[
       if (_view == _LibraryView.spaces) ...[
         if (!_showFilters)
@@ -1595,17 +1571,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 ),
             ],
           ),
-        UiIconButton(
-          key: const ValueKey('home-search-toggle'),
-          icon: LucideIcons.search,
+        _buildSearchActionButton(
+          context,
+          buttonKey: const ValueKey('home-search-toggle'),
           tooltip: copy.homeSearchLabel,
-          selected: _showFilters || _hasFilters,
-          onPressed: () => setState(() => _showFilters = !_showFilters),
         ),
       ],
-      if (_view == _LibraryView.everything ||
-          _view == _LibraryView.notes ||
-          _view == _LibraryView.trash) ...[
+      if (isEverythingView || isNotesView || _view == _LibraryView.trash) ...[
         if (!_showFilters)
           UiMenuButton<NoteSort>(
             buttonKey: ValueKey('home-${_view.name}-sort-menu'),
@@ -1637,63 +1609,48 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 ),
             ],
           ),
-        UiIconButton(
-          key: ValueKey('home-${_view.name}-search-toggle'),
-          icon: LucideIcons.search,
+        _buildSearchActionButton(
+          context,
+          buttonKey: ValueKey('home-${_view.name}-search-toggle'),
           tooltip: switch (_view) {
             _LibraryView.everything => copy.homeSearchAllLabel,
             _LibraryView.notes => copy.homeSearchNotesLabel,
             _LibraryView.trash => copy.homeSearchTrashLabel,
             _LibraryView.spaces => copy.homeSearchLabel,
           },
-          selected: _showFilters || _hasFilters,
-          onPressed: () => setState(() => _showFilters = !_showFilters),
         ),
       ],
-      UiIconButton(
-        icon: LucideIcons.gitBranch,
-        tooltip: copy.homeTemplateAction,
-        onPressed: () => _showTemplatePicker(context),
-      ),
-      OutlinedButton.icon(
-        onPressed: () => _createNewProject(context),
-        style: OutlinedButton.styleFrom(
-          shape: const StadiumBorder(),
-          side: BorderSide(color: tokens.panelBorder),
-          backgroundColor: tokens.panelElevated,
-          foregroundColor: tokens.text,
-          minimumSize: Size(
-            0,
-            bezelDocked ? AppControlSize.compact : AppControlSize.regular,
-          ),
-          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+      if (isEverythingView)
+        UiButton(
+          key: const ValueKey('home-everything-create-note'),
+          size: UiButtonSize.sm,
+          variant: UiButtonVariant.outline,
+          prefix: const Icon(LucideIcons.notebookPen, size: 14),
+          onPressed: () => unawaited(_createNewNote(context)),
+          child: Text(copy.isIndonesian ? 'CATATAN BARU' : 'CREATE A NEW NOTE'),
         ),
-        icon: Icon(
-          Icons.radio_button_unchecked,
-          size: AppIconSize.compact,
-          color: tokens.info,
+      if (!isNotesView) ...[
+        UiIconButton(
+          icon: LucideIcons.gitBranch,
+          tooltip: copy.homeTemplateAction,
+          onPressed: () => _showTemplatePicker(context),
         ),
-        label: Text(
-          'CREATE A NEW SPACE',
-          style: Theme.of(context).textTheme.labelSmall?.copyWith(
-            color: tokens.text,
-            letterSpacing: AppTypography.spacedCtaTracking,
-          ),
+        _buildPrimaryCreateButton(
+          context,
+          buttonKey: const ValueKey('home-create-space-button'),
+          label: 'CREATE A NEW SPACE',
+          onPressed: () => _createNewProject(context),
         ),
-      ),
+      ] else
+        _buildPrimaryCreateButton(
+          context,
+          buttonKey: const ValueKey('home-create-note-button'),
+          label: copy.isIndonesian ? 'BUAT CATATAN BARU' : 'CREATE A NEW NOTE',
+          onPressed: () => unawaited(_createNewNote(context)),
+          icon: LucideIcons.notebookPen,
+        ),
     ];
 
-    if (bezelDocked) {
-      return Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (var i = 0; i < children.length; i++) ...[
-            if (i > 0) const SizedBox(width: AppSpacing.xs),
-            children[i],
-          ],
-        ],
-      );
-    }
     return Wrap(
       spacing: AppSpacing.xs,
       runSpacing: AppSpacing.xs,
@@ -2963,6 +2920,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ).homeDocumentPermanentlyDeletedSuccess
           : CreativeStudioLocalizations.of(context).homeDocumentDeletedSuccess,
     );
+  }
+
+  Future<void> _createNewNote(BuildContext context) async {
+    final note = await ref.read(workspaceNotesProvider.notifier).createNote();
+    if (!context.mounted) return;
+    if (note != null) {
+      context.go('/notes/${Uri.encodeComponent(note.id)}');
+      return;
+    }
+    GoRouter.maybeOf(context)?.go('/notes');
   }
 
   Future<void> _createNewProject(

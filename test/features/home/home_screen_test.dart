@@ -1495,7 +1495,6 @@ void main() {
         'home-bezel-reveal-top-left',
         'home-bezel-reveal-top-right',
         'home-bezel-reveal-left',
-        'home-bezel-reveal-bottom',
       ];
       for (final key in revealKeys) {
         final state = tester.state<CanvasBezelLiquidRevealState>(
@@ -1504,6 +1503,13 @@ void main() {
         expect(state.progress, 0.0, reason: '$key starts retracted');
         expect(state.isPinned, isFalse, reason: '$key starts unpinned');
       }
+
+      // Spaces header surfaces create-space and search directly.
+      expect(
+        find.byKey(const ValueKey('home-create-space-button')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('home-search-toggle')), findsOneWidget);
 
       // Hovering over the top-right Views pocket expands it smoothly.
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
@@ -1538,9 +1544,77 @@ void main() {
       await tester.pumpAndSettle();
       expect(topRightState.isPinned, isFalse);
       expect(topRightState.progress, 0.0);
+
+      // Everything view exposes both create-note and create-space plus search.
+      expect(
+        find.byKey(const ValueKey('home-everything-create-note')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('home-everything-search-toggle')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('home-create-space-button')),
+        findsOneWidget,
+      );
+
+      // Switching to Notes exposes create-note and notes search directly.
+      await switchView(tester, 'Notes');
+      expect(
+        find.byKey(const ValueKey('home-create-note-button')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('home-notes-search-toggle')),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('Create a new note on Notes tab creates note and opens route', (
+    tester,
+  ) async {
+    final store = DurableProjectStore(
+      database: ProjectDurableDatabase(NativeDatabase.memory()),
+    );
+    addTearDown(store.close);
+    final router = GoRouter(
+      initialLocation: '/library',
+      routes: [
+        GoRoute(path: '/library', builder: (_, _) => const HomeScreen()),
+        GoRoute(
+          path: '/notes/:id',
+          builder: (_, state) =>
+              Scaffold(body: Text('OpenedNote:${state.pathParameters['id']!}')),
+        ),
+      ],
+    );
+    addTearDown(router.dispose);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          durableProjectStoreProvider.overrideWithValue(store),
+          workspaceNotesProvider.overrideWith((ref) => _HomeNotesNotifier([])),
+        ],
+        child: MaterialApp.router(
+          theme: AppTheme.lightTheme,
+          routerConfig: router,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await switchView(tester, 'Notes');
+    await tester.tap(find.byKey(const ValueKey('home-create-note-button')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('OpenedNote:created-note-1'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 }
 
 class _HomeNotesNotifier extends WorkspaceNotesNotifier {
@@ -1553,6 +1627,25 @@ class _HomeNotesNotifier extends WorkspaceNotesNotifier {
 
   @override
   Future<void> loadTrash() async {}
+
+  @override
+  Future<WorkspaceNote?> createNote({
+    String title = 'Untitled Note',
+    String? projectId,
+    String? folderId,
+  }) async {
+    final now = DateTime(2026, 12, 17, 18, 0);
+    final created = WorkspaceNote(
+      id: 'created-note-1',
+      ownerUserId: 'local-user',
+      title: title,
+      markdownContent: '',
+      createdAt: now,
+      updatedAt: now,
+    );
+    state = state.copyWith(notes: [created, ...state.notes]);
+    return created;
+  }
 }
 
 /// Fake notes notifier for the Trash tab: carries trashed notes and records
