@@ -14,6 +14,8 @@ import 'package:varian/app/workspace_timestamp.dart';
 import 'package:go_router/go_router.dart';
 import 'package:varian/data/local/local_storage_service.dart';
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_bezel_chrome.dart';
+import 'package:varian/features/canvas/state/canvas_panel_preferences_provider.dart';
 import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
 import 'package:varian/features/home/state/home_provider.dart';
 import 'package:varian/features/notes/data/workspace_note_repository.dart';
@@ -3151,6 +3153,119 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(projectsNotifier.loadCount, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'bezel minimize reveals side pockets, bottom status bar, and focus mode bars',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1440, 900);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      final notes = _Notes(
+        WorkspaceNotesState(
+          accountId: 'owner-a',
+          notes: [_note(id: 'note-a', title: 'Alpha')],
+        ),
+      );
+      final router = _router(initialLocation: '/notes/note-a');
+      addTearDown(router.dispose);
+      final container = ProviderContainer(
+        overrides: [
+          workspaceNotesProvider.overrideWith((_) => notes),
+          activeDocumentTabControllerProvider.overrideWith(
+            (ref) => _TabController(ref),
+          ),
+        ],
+      );
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp.router(
+            theme: AppTheme.darkTheme,
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Perimeter bezel and minimized bottom status reveal are present.
+      expect(
+        find.byKey(const ValueKey('canvas-bezel-perimeter')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('notes-bezel-reveal-bottom')),
+        findsOneWidget,
+      );
+
+      // Minimize left and right sidebars -> bezel edge reveals appear.
+      await tester.tap(
+        find.byKey(const ValueKey('obsidian-left-minimize-sidebar')),
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('obsidian-right-minimize-sidebar')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('obsidian-left-sidebar')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('obsidian-right-sidebar')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('notes-bezel-reveal-left')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('notes-bezel-reveal-right')),
+        findsOneWidget,
+      );
+
+      // Default bezel mode keeps edge reveals auto-minimized until hovered/pinned.
+      final rightReveal = tester.state<CanvasBezelLiquidRevealState>(
+        find.byKey(const ValueKey('notes-bezel-reveal-right')),
+      );
+      expect(rightReveal.isTargetExpanded, isFalse);
+
+      // Enabling keepBezelPanelsMaximized expands bezel reveals automatically.
+      await container
+          .read(canvasPanelPreferencesProvider.notifier)
+          .setKeepBezelPanelsMaximized(true);
+      await tester.pumpAndSettle();
+      expect(rightReveal.isTargetExpanded, isTrue);
+
+      // Clicking the right bezel expand handle restores the right context panel.
+      await tester.tap(find.byKey(const ValueKey('notes-bezel-open-right')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('obsidian-right-sidebar')),
+        findsOneWidget,
+      );
+
+      // Focus mode minimizes the top tab bar into top bezel corner reveals.
+      await tester.tap(
+        find.byKey(const ValueKey('obsidian-focus-mode-toggle')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('obsidian-tab-bar')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('notes-bezel-reveal-top-left')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('notes-bezel-reveal-top-right')),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const ValueKey('obsidian-focus-mode-exit')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('obsidian-tab-bar')), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

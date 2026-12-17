@@ -3454,14 +3454,14 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
 
     final titleStyle = Theme.of(context).textTheme.headlineMedium?.copyWith(
       color: tokens.text,
-      fontWeight: FontWeight.w700,
-      letterSpacing: AppTypography.compactHeadingTracking,
+      fontWeight: FontWeight.w600,
+      letterSpacing: AppTypography.displayTracking,
     );
 
     final documentHeader = Padding(
       padding: EdgeInsets.fromLTRB(
         isSplit ? AppSpacing.md : AppSpacing.xl,
-        AppSpacing.lg,
+        AppSpacing.xl,
         isSplit ? AppSpacing.md : AppSpacing.xl,
         AppSpacing.xs,
       ),
@@ -3483,23 +3483,16 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
           ),
           const SizedBox(height: AppSpacing.xs),
           Wrap(
+            spacing: AppSpacing.xxs,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              UiButton(
+              UiIconButton(
                 key: const ValueKey('note-properties-action'),
+                tooltip: yamlMap != null && yamlMap.isNotEmpty
+                    ? 'Properties (${yamlMap.length})'
+                    : 'Properties',
                 onPressed: _openProperties,
-                variant: UiButtonVariant.ghost,
-                size: UiButtonSize.sm,
-                prefix: Icon(
-                  shadcn.LucideIcons.slidersHorizontal,
-                  size: 13,
-                  color: tokens.textMuted,
-                ),
-                child: Text(
-                  yamlMap != null && yamlMap.isNotEmpty
-                      ? 'Properties (${yamlMap.length})'
-                      : 'Add property',
-                ),
+                icon: shadcn.LucideIcons.slidersHorizontal,
               ),
               UiIconButton(
                 key: const ValueKey('note-template-insert-action'),
@@ -3913,6 +3906,12 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
               ),
             if (!isReading) ...[
               (() {
+                final groupDivider = Container(
+                  width: 1,
+                  height: 18,
+                  margin: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+                  color: tokens.panelBorder,
+                );
                 final formattingStrip = Focus(
                   canRequestFocus: false,
                   descendantsAreFocusable: false,
@@ -3953,6 +3952,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
                               _toggleFormat(prefix: '==', suffix: '=='),
                           icon: shadcn.LucideIcons.highlighter,
                         ),
+                        groupDivider,
                         UiIconButton(
                           key: const ValueKey('markdown-heading-action'),
                           tooltip: 'Heading',
@@ -4025,6 +4025,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
                           ),
                           icon: shadcn.LucideIcons.quote,
                         ),
+                        groupDivider,
                         UiIconButton(
                           key: const ValueKey('markdown-link-action'),
                           tooltip: 'Link',
@@ -4043,6 +4044,18 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
                           onPressed: _toggleCodeBlock,
                           icon: shadcn.LucideIcons.squareCode,
                         ),
+                        UiIconButton(
+                          key: const ValueKey('note-attachment-insert-action'),
+                          tooltip: 'Attach image or PDF',
+                          onPressed: _uploadingAttachment
+                              ? null
+                              : _insertNoteAttachment,
+                          icon: shadcn.LucideIcons.paperclip,
+                          iconWidget: _uploadingAttachment
+                              ? const UiProgressIndicator(size: 16)
+                              : const Icon(shadcn.LucideIcons.paperclip),
+                        ),
+                        groupDivider,
                         UiIconButton(
                           key: const ValueKey('note-find-action'),
                           tooltip: 'Find & replace',
@@ -4066,45 +4079,43 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
                               : _redoMarkdown,
                           icon: shadcn.LucideIcons.redo,
                         ),
-                        UiIconButton(
-                          key: const ValueKey('note-attachment-insert-action'),
-                          tooltip: 'Attach image or PDF',
-                          onPressed: _uploadingAttachment
-                              ? null
-                              : _insertNoteAttachment,
-                          icon: shadcn.LucideIcons.paperclip,
-                          iconWidget: _uploadingAttachment
-                              ? const UiProgressIndicator(size: 16)
-                              : const Icon(shadcn.LucideIcons.paperclip),
-                        ),
                       ],
                     ),
                   ),
                 );
                 if (isSplit) {
-                  return Container(
-                    height: AppControlSize.minimumHitTarget,
+                  return Padding(
                     padding: const EdgeInsets.symmetric(
                       horizontal: AppSpacing.md,
+                      vertical: AppSpacing.xs,
                     ),
-                    child: formattingStrip,
+                    child: AppFloatingBar(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.xs,
+                        vertical: AppSpacing.xxs,
+                      ),
+                      child: formattingStrip,
+                    ),
                   );
                 }
                 return obsidianDocumentFrame(
-                  Container(
-                    margin: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.xl,
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.xl,
+                      AppSpacing.xs,
+                      AppSpacing.xl,
+                      AppSpacing.xs,
                     ),
-                    height: AppControlSize.minimumHitTarget + AppBorder.thin,
-                    decoration: BoxDecoration(
-                      border: Border(
-                        bottom: BorderSide(
-                          color: tokens.panelBorder.withValues(alpha: 0.5),
-                          width: AppBorder.thin,
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: AppFloatingBar(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.xs,
+                          vertical: AppSpacing.xxs,
                         ),
+                        child: formattingStrip,
                       ),
                     ),
-                    child: formattingStrip,
                   ),
                 );
               })(),
@@ -4143,7 +4154,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
                           AppSpacing.xl,
                           AppSpacing.md,
                           AppSpacing.xl,
-                          AppSpacing.xl,
+                          AppSpacing.xl * 3,
                         ),
                       ),
                     ),
@@ -4196,7 +4207,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
                       AppSpacing.xl,
                       AppSpacing.md,
                       AppSpacing.xl,
-                      AppSpacing.xl,
+                      AppSpacing.xl * 3,
                     ),
                   ),
                   expandHeight: true,

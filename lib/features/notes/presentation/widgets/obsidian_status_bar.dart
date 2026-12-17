@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_bezel_chrome.dart';
 import 'package:varian/features/notes/domain/note_markdown_metadata.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
 import 'package:varian/features/notes/domain/workspace_note_links.dart';
@@ -21,6 +22,7 @@ class ObsidianStatusBar extends StatelessWidget {
     required this.onBackToCanvas,
     this.liveMarkdownContent,
     this.onSelectViewMode,
+    this.bezelMode = false,
     super.key,
   });
 
@@ -36,6 +38,7 @@ class ObsidianStatusBar extends StatelessWidget {
   final VoidCallback onOpenQuickSwitcher;
   final VoidCallback onOpenCommandPalette;
   final VoidCallback onBackToCanvas;
+  final bool bezelMode;
 
   static ({int words, int chars}) countStats(String text) {
     final body = parseNoteMarkdownMetadata(text).body;
@@ -69,6 +72,179 @@ class ObsidianStatusBar extends StatelessWidget {
       ObsidianViewMode.editing => shadcn.LucideIcons.pencil,
     };
 
+    Widget buildRowContent({required bool scrollable}) {
+      final row = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _StatusAction(
+            icon: isLocalVault
+                ? shadcn.LucideIcons.hardDrive
+                : shadcn.LucideIcons.cloud,
+            label: isLocalVault ? 'Local Vault · $accountLabel' : accountLabel,
+            onTap: null,
+          ),
+          const SizedBox(width: AppSpacing.md),
+          _StatusAction(
+            icon: shadcn.LucideIcons.arrowLeft,
+            label: 'Canvas Studio',
+            onTap: onBackToCanvas,
+          ),
+          const SizedBox(width: AppSpacing.md),
+          _StatusAction(
+            icon: shadcn.LucideIcons.compass,
+            label: 'Ctrl+O',
+            onTap: onOpenQuickSwitcher,
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          _StatusAction(
+            icon: shadcn.LucideIcons.terminal,
+            label: 'Ctrl+P',
+            onTap: onOpenCommandPalette,
+          ),
+          if (stats != null) ...[
+            const SizedBox(width: AppSpacing.md),
+            _StatusAction(
+              key: const ValueKey('obsidian-status-backlinks'),
+              icon: shadcn.LucideIcons.link2,
+              label:
+                  '$backlinkCount ${backlinkCount == 1 ? 'backlink' : 'backlinks'}',
+              onTap: onBacklinksTap,
+            ),
+            const SizedBox(width: AppSpacing.md),
+            if (MediaQuery.sizeOf(context).width >= 1000) ...[
+              Builder(
+                builder: (countContext) {
+                  final overlay = UiOverlayHeaderScope.maybeOf(countContext);
+                  return Text(
+                    '${stats.words} ${stats.words == 1 ? 'word' : 'words'} · ${stats.chars} characters',
+                    key: const ValueKey('obsidian-status-counts'),
+                    style: Theme.of(countContext).textTheme.labelSmall
+                        ?.copyWith(
+                          color: overlay?.foregroundMuted ?? tokens.textMuted,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                  );
+                },
+              ),
+              const SizedBox(width: AppSpacing.md),
+            ],
+            if (onSelectViewMode != null)
+              UiMenuButton<ObsidianViewMode>(
+                buttonKey: const ValueKey('obsidian-status-view-mode'),
+                tooltip: 'Editor view mode',
+                trigger: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minWidth: AppControlSize.minimumHitTarget,
+                    minHeight: AppControlSize.minimumHitTarget,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.xs,
+                    ),
+                    child: _StatusLabel(icon: modeIcon, label: modeLabel),
+                  ),
+                ),
+                items: [
+                  UiMenuAction(
+                    value: ObsidianViewMode.livePreview,
+                    label: 'Live Preview',
+                    icon: shadcn.LucideIcons.sparkles,
+                    selected: viewMode == ObsidianViewMode.livePreview,
+                  ),
+                  UiMenuAction(
+                    value: ObsidianViewMode.editing,
+                    label: 'Source (Editing)',
+                    icon: shadcn.LucideIcons.pencil,
+                    selected: viewMode == ObsidianViewMode.editing,
+                  ),
+                  UiMenuAction(
+                    value: ObsidianViewMode.split,
+                    label: 'Split Source & Preview',
+                    icon: shadcn.LucideIcons.columns2,
+                    selected: viewMode == ObsidianViewMode.split,
+                  ),
+                  UiMenuAction(
+                    value: ObsidianViewMode.reading,
+                    label: 'Reading view',
+                    icon: shadcn.LucideIcons.bookOpen,
+                    selected: viewMode == ObsidianViewMode.reading,
+                  ),
+                ],
+                onSelected: onSelectViewMode!,
+              )
+            else
+              _StatusAction(
+                key: const ValueKey('obsidian-status-view-mode'),
+                icon: modeIcon,
+                label: modeLabel,
+                onTap: onToggleViewMode,
+              ),
+          ],
+        ],
+      );
+      if (!scrollable) return row;
+      return SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: row,
+      );
+    }
+
+    if (bezelMode) {
+      final bezelPalette = CanvasBezelPalette.of(context);
+      final maxBarWidth = (MediaQuery.sizeOf(context).width - 140).clamp(
+        200.0,
+        920.0,
+      );
+      return KeyedSubtree(
+        key: const ValueKey('obsidian-status-bar'),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            const Padding(
+              padding: EdgeInsets.only(bottom: CanvasBezelMetrics.thickness),
+              child: CanvasBezelDockCradleWing(isLeft: true),
+            ),
+            CanvasBezelEdgeCluster(
+              minHeight: CanvasBezelMetrics.bottomLipHeight,
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+              borderRadius: BorderRadius.vertical(
+                top: Radius.circular(tokens.panelRadius),
+              ),
+              border: Border(
+                top: BorderSide(
+                  color: bezelPalette.innerBorder,
+                  width: AppBorder.thin,
+                ),
+                left: BorderSide(
+                  color: bezelPalette.innerBorder,
+                  width: AppBorder.thin,
+                ),
+                right: BorderSide(
+                  color: bezelPalette.innerBorder,
+                  width: AppBorder.thin,
+                ),
+              ),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxWidth: maxBarWidth,
+                  maxHeight: CanvasBezelMetrics.bottomLipHeight,
+                ),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: buildRowContent(scrollable: false),
+                ),
+              ),
+            ),
+            const Padding(
+              padding: EdgeInsets.only(bottom: CanvasBezelMetrics.thickness),
+              child: CanvasBezelDockCradleWing(isLeft: false),
+            ),
+          ],
+        ),
+      );
+    }
+
     return Container(
       key: const ValueKey('obsidian-status-bar'),
       constraints: const BoxConstraints(
@@ -81,113 +257,7 @@ class ObsidianStatusBar extends StatelessWidget {
           top: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
         ),
       ),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _StatusAction(
-              icon: isLocalVault
-                  ? shadcn.LucideIcons.hardDrive
-                  : shadcn.LucideIcons.cloud,
-              label: isLocalVault
-                  ? 'Local Vault · $accountLabel'
-                  : accountLabel,
-              onTap: null,
-            ),
-            const SizedBox(width: AppSpacing.md),
-            _StatusAction(
-              icon: shadcn.LucideIcons.arrowLeft,
-              label: 'Canvas Studio',
-              onTap: onBackToCanvas,
-            ),
-            const SizedBox(width: AppSpacing.md),
-            _StatusAction(
-              icon: shadcn.LucideIcons.compass,
-              label: 'Ctrl+O',
-              onTap: onOpenQuickSwitcher,
-            ),
-            const SizedBox(width: AppSpacing.sm),
-            _StatusAction(
-              icon: shadcn.LucideIcons.terminal,
-              label: 'Ctrl+P',
-              onTap: onOpenCommandPalette,
-            ),
-            if (stats != null) ...[
-              const SizedBox(width: AppSpacing.md),
-              _StatusAction(
-                key: const ValueKey('obsidian-status-backlinks'),
-                icon: shadcn.LucideIcons.link2,
-                label:
-                    '$backlinkCount ${backlinkCount == 1 ? 'backlink' : 'backlinks'}',
-                onTap: onBacklinksTap,
-              ),
-              const SizedBox(width: AppSpacing.md),
-              if (MediaQuery.sizeOf(context).width >= 1000) ...[
-                Text(
-                  '${stats.words} ${stats.words == 1 ? 'word' : 'words'} · ${stats.chars} characters',
-                  key: const ValueKey('obsidian-status-counts'),
-                  style: Theme.of(
-                    context,
-                  ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
-                ),
-                const SizedBox(width: AppSpacing.md),
-              ],
-              if (onSelectViewMode != null)
-                UiMenuButton<ObsidianViewMode>(
-                  buttonKey: const ValueKey('obsidian-status-view-mode'),
-                  tooltip: 'Editor view mode',
-                  trigger: ConstrainedBox(
-                    constraints: const BoxConstraints(
-                      minWidth: AppControlSize.minimumHitTarget,
-                      minHeight: AppControlSize.minimumHitTarget,
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.xs,
-                      ),
-                      child: _StatusLabel(icon: modeIcon, label: modeLabel),
-                    ),
-                  ),
-                  items: [
-                    UiMenuAction(
-                      value: ObsidianViewMode.livePreview,
-                      label: 'Live Preview',
-                      icon: shadcn.LucideIcons.sparkles,
-                      selected: viewMode == ObsidianViewMode.livePreview,
-                    ),
-                    UiMenuAction(
-                      value: ObsidianViewMode.editing,
-                      label: 'Source (Editing)',
-                      icon: shadcn.LucideIcons.pencil,
-                      selected: viewMode == ObsidianViewMode.editing,
-                    ),
-                    UiMenuAction(
-                      value: ObsidianViewMode.split,
-                      label: 'Split Source & Preview',
-                      icon: shadcn.LucideIcons.columns2,
-                      selected: viewMode == ObsidianViewMode.split,
-                    ),
-                    UiMenuAction(
-                      value: ObsidianViewMode.reading,
-                      label: 'Reading view',
-                      icon: shadcn.LucideIcons.bookOpen,
-                      selected: viewMode == ObsidianViewMode.reading,
-                    ),
-                  ],
-                  onSelected: onSelectViewMode!,
-                )
-              else
-                _StatusAction(
-                  key: const ValueKey('obsidian-status-view-mode'),
-                  icon: modeIcon,
-                  label: modeLabel,
-                  onTap: onToggleViewMode,
-                ),
-            ],
-          ],
-        ),
-      ),
+      child: buildRowContent(scrollable: true),
     );
   }
 }
@@ -201,16 +271,18 @@ class _StatusLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
+    final overlay = UiOverlayHeaderScope.maybeOf(context);
+    final labelColor = overlay?.foregroundMuted ?? tokens.textMuted;
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Icon(icon, size: 12, color: tokens.textMuted),
+        Icon(icon, size: 12, color: labelColor),
         const SizedBox(width: 4),
         Text(
           label,
           style: Theme.of(
             context,
-          ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
+          ).textTheme.labelSmall?.copyWith(color: labelColor),
         ),
       ],
     );

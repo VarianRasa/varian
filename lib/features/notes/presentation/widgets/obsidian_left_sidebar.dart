@@ -64,6 +64,7 @@ class ObsidianLeftSidebar extends ConsumerWidget {
     this.onOpenNoteAtLine,
     this.onNoteDeleted,
     this.resolveIds,
+    this.onMinimizeSidebar,
     super.key,
   });
 
@@ -109,6 +110,7 @@ class ObsidianLeftSidebar extends ConsumerWidget {
   final void Function(String query, String? selectedTag) onBookmarkSearch;
   final Map<String, String> projectNames;
   final Set<String>? resolveIds;
+  final VoidCallback? onMinimizeSidebar;
 
   Future<void> _createFolder(
     BuildContext context,
@@ -234,11 +236,12 @@ class ObsidianLeftSidebar extends ConsumerWidget {
     );
 
     final viewportWidth = MediaQuery.sizeOf(context).width;
+    final outerRadius = BorderRadius.circular(tokens.controlRadius + 2);
     return Container(
       key: const ValueKey('obsidian-left-sidebar'),
       width: viewportWidth < 840 ? viewportWidth : 268,
       decoration: BoxDecoration(
-        color: tokens.panel,
+        color: tokens.canvas,
         border: BorderDirectional(
           end: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
         ),
@@ -250,8 +253,12 @@ class ObsidianLeftSidebar extends ConsumerWidget {
             constraints: const BoxConstraints(
               minHeight: AppControlSize.minimumHitTarget,
             ),
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.xs,
+              vertical: AppSpacing.xs,
+            ),
             decoration: BoxDecoration(
+              color: tokens.canvas,
               border: Border(
                 bottom: BorderSide(
                   color: tokens.panelBorder,
@@ -261,29 +268,62 @@ class ObsidianLeftSidebar extends ConsumerWidget {
             ),
             child: Row(
               children: [
-                _SidebarTabButton(
-                  key: const ValueKey('notes-all-notes'),
-                  tooltip: 'All notes',
-                  icon: shadcn.LucideIcons.folder,
-                  selected: activeTab == ObsidianLeftTab.files,
-                  onPressed: () {
-                    onFolderSelected(null);
-                    onSelectTab(ObsidianLeftTab.files);
-                  },
-                ),
-                _SidebarTabButton(
-                  key: const ValueKey('obsidian-left-tab-search'),
-                  tooltip: 'Search',
-                  icon: shadcn.LucideIcons.search,
-                  selected: activeTab == ObsidianLeftTab.search,
-                  onPressed: () => onSelectTab(ObsidianLeftTab.search),
-                ),
-                _SidebarTabButton(
-                  key: const ValueKey('notes-bookmarks'),
-                  tooltip: 'Bookmarks',
-                  icon: shadcn.LucideIcons.bookmark,
-                  selected: activeTab == ObsidianLeftTab.bookmarks,
-                  onPressed: () => onSelectTab(ObsidianLeftTab.bookmarks),
+                if (onMinimizeSidebar != null) ...[
+                  UiIconButton(
+                    key: const ValueKey('obsidian-left-minimize-sidebar'),
+                    tooltip: 'Minimize sidebar',
+                    icon: shadcn.LucideIcons.panelLeftClose,
+                    size: UiButtonSize.sm,
+                    onPressed: onMinimizeSidebar,
+                  ),
+                  const SizedBox(width: AppSpacing.xxs),
+                ],
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.all(
+                      AppSpacing.xxs + AppBorder.thin,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.panel,
+                      borderRadius: outerRadius,
+                      border: Border.all(
+                        color: tokens.panelBorder,
+                        width: AppBorder.thin,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        _SidebarTabButton(
+                          key: const ValueKey('notes-all-notes'),
+                          tooltip: 'All notes',
+                          label: 'Files',
+                          icon: shadcn.LucideIcons.folder,
+                          selected: activeTab == ObsidianLeftTab.files,
+                          onPressed: () {
+                            onFolderSelected(null);
+                            onSelectTab(ObsidianLeftTab.files);
+                          },
+                        ),
+                        _SidebarTabButton(
+                          key: const ValueKey('obsidian-left-tab-search'),
+                          tooltip: 'Search',
+                          label: 'Search',
+                          icon: shadcn.LucideIcons.search,
+                          selected: activeTab == ObsidianLeftTab.search,
+                          onPressed: () => onSelectTab(ObsidianLeftTab.search),
+                        ),
+                        _SidebarTabButton(
+                          key: const ValueKey('notes-bookmarks'),
+                          tooltip: 'Bookmarks',
+                          label: 'Saved',
+                          icon: shadcn.LucideIcons.bookmark,
+                          selected: activeTab == ObsidianLeftTab.bookmarks,
+                          onPressed: () =>
+                              onSelectTab(ObsidianLeftTab.bookmarks),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -404,6 +444,7 @@ class ObsidianLeftSidebar extends ConsumerWidget {
             height: 44,
             padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
             decoration: BoxDecoration(
+              color: tokens.panel,
               border: Border(
                 top: BorderSide(
                   color: tokens.panelBorder,
@@ -428,9 +469,7 @@ class ObsidianLeftSidebar extends ConsumerWidget {
                         ? 'Local Notes Vault ($accountLabel)'
                         : 'Notes Vault ($accountLabel)',
                     child: Text(
-                      isLocalVault
-                          ? 'Notes Vault · $accountLabel'
-                          : accountLabel,
+                      isLocalVault ? 'Local Vault' : accountLabel,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.labelSmall?.copyWith(
@@ -443,25 +482,25 @@ class ObsidianLeftSidebar extends ConsumerWidget {
                 UiIconButton(
                   tooltip: 'Import Markdown notes',
                   icon: shadcn.LucideIcons.arrowUpToLine,
-                  size: UiButtonSize.sm,
+                  size: UiButtonSize.xs,
                   onPressed: onImportNotes,
                 ),
                 UiIconButton(
                   tooltip: 'Export notes',
                   icon: shadcn.LucideIcons.arrowDownToLine,
-                  size: UiButtonSize.sm,
+                  size: UiButtonSize.xs,
                   onPressed: onExportVault,
                 ),
                 UiIconButton(
                   tooltip: 'Manage templates',
                   icon: shadcn.LucideIcons.fileText,
-                  size: UiButtonSize.sm,
+                  size: UiButtonSize.xs,
                   onPressed: onOpenTemplates,
                 ),
                 UiIconButton(
                   tooltip: 'Trash',
                   icon: shadcn.LucideIcons.trash2,
-                  size: UiButtonSize.sm,
+                  size: UiButtonSize.xs,
                   onPressed: onOpenTrash,
                 ),
               ],
@@ -476,6 +515,7 @@ class ObsidianLeftSidebar extends ConsumerWidget {
 class _SidebarTabButton extends StatelessWidget {
   const _SidebarTabButton({
     required this.tooltip,
+    required this.label,
     required this.icon,
     required this.selected,
     required this.onPressed,
@@ -483,6 +523,7 @@ class _SidebarTabButton extends StatelessWidget {
   });
 
   final String tooltip;
+  final String label;
   final IconData icon;
   final bool selected;
   final VoidCallback onPressed;
@@ -490,23 +531,65 @@ class _SidebarTabButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final duration = AppMotion.durationFor(context, AppMotion.standard);
     return Expanded(
       child: Tooltip(
         message: tooltip,
-        child: InkWell(
-          onTap: onPressed,
-          borderRadius: BorderRadius.circular(tokens.controlRadius),
-          child: Container(
-            height: AppControlSize.minimumHitTarget,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: selected ? tokens.panelElevated : Colors.transparent,
+        child: Semantics(
+          button: true,
+          selected: selected,
+          label: tooltip,
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: onPressed,
               borderRadius: BorderRadius.circular(tokens.controlRadius),
-            ),
-            child: Icon(
-              icon,
-              size: 15,
-              color: selected ? tokens.text : tokens.textMuted,
+              child: AnimatedContainer(
+                duration: duration,
+                curve: AppMotion.smoothCurve,
+                height: AppControlSize.compact,
+                alignment: Alignment.center,
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+                decoration: BoxDecoration(
+                  color: selected ? tokens.panelElevated : Colors.transparent,
+                  borderRadius: BorderRadius.circular(tokens.controlRadius),
+                  border: selected
+                      ? Border.all(
+                          color: tokens.panelBorder.withValues(alpha: 0.7),
+                          width: AppBorder.thin,
+                        )
+                      : null,
+                  boxShadow: selected
+                      ? AppShadows.secondaryControl(tokens, dark: isDark)
+                      : const [],
+                ),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        icon,
+                        size: 13,
+                        color: selected ? tokens.text : tokens.textMuted,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        label,
+                        style: Theme.of(context).textTheme.labelMedium
+                            ?.copyWith(
+                              color: selected ? tokens.text : tokens.textMuted,
+                              fontWeight: selected
+                                  ? FontWeight.w600
+                                  : FontWeight.w500,
+                              letterSpacing: AppTypography.actionLabelTracking,
+                            ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
             ),
           ),
         ),

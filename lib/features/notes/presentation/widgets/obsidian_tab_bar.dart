@@ -27,6 +27,8 @@ class ObsidianTabBar extends StatelessWidget {
     required this.onToggleRightSidebar,
     this.routeLabel,
     this.trailingActions = const [],
+    this.focusMode = false,
+    this.onToggleFocusMode,
     super.key,
   });
 
@@ -41,6 +43,8 @@ class ObsidianTabBar extends StatelessWidget {
   final VoidCallback onToggleRightSidebar;
   final String? routeLabel;
   final List<Widget> trailingActions;
+  final bool focusMode;
+  final VoidCallback? onToggleFocusMode;
 
   @override
   Widget build(BuildContext context) {
@@ -50,6 +54,7 @@ class ObsidianTabBar extends StatelessWidget {
     return Container(
       key: const ValueKey('obsidian-tab-bar'),
       height: 44,
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.xxs),
       decoration: BoxDecoration(
         color: tokens.panel,
         border: Border(
@@ -61,25 +66,41 @@ class ObsidianTabBar extends StatelessWidget {
           if (showLeftSidebarButton) ...[
             const SizedBox(width: AppSpacing.xs),
             UiIconButton(
-              tooltip: 'Toggle sidebar',
+              tooltip: 'Expand sidebar',
               icon: shadcn.LucideIcons.panelLeft,
+              size: UiButtonSize.sm,
               onPressed: onToggleLeftSidebar,
             ),
           ],
           if (routeLabel != null)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-              child: Text(
-                routeLabel!,
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                  color: tokens.textMuted,
-                  fontWeight: FontWeight.w600,
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.sm,
+                  vertical: 3,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.panelElevated,
+                  borderRadius: BorderRadius.circular(tokens.controlRadius),
+                  border: Border.all(
+                    color: tokens.panelBorder.withValues(alpha: 0.7),
+                    width: AppBorder.thin,
+                  ),
+                ),
+                child: Text(
+                  routeLabel!,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: tokens.textMuted,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
               ),
             ),
           Expanded(
             child: ListView(
               scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xxs),
               children: [
                 for (final item in tabItems)
                   Builder(
@@ -94,13 +115,16 @@ class ObsidianTabBar extends StatelessWidget {
                       } else {
                         keySuffix = item.tabId;
                       }
-                      return _TabChip(
-                        note: note,
-                        keySuffix: keySuffix,
-                        active: item.tabId == activeTabId,
-                        isDirty: item.isDirty,
-                        onTap: () => onSelectTab(item.tabId),
-                        onClose: () => onCloseTab(item.tabId),
+                      return Padding(
+                        padding: const EdgeInsets.only(right: AppSpacing.xs),
+                        child: _TabChip(
+                          note: note,
+                          keySuffix: keySuffix,
+                          active: item.tabId == activeTabId,
+                          isDirty: item.isDirty,
+                          onTap: () => onSelectTab(item.tabId),
+                          onClose: () => onCloseTab(item.tabId),
+                        ),
                       );
                     },
                   ),
@@ -109,6 +133,7 @@ class ObsidianTabBar extends StatelessWidget {
                     key: const ValueKey('obsidian-new-tab'),
                     tooltip: 'New tab',
                     icon: shadcn.LucideIcons.plus,
+                    size: UiButtonSize.sm,
                     onPressed: onNewTab,
                   ),
                 ),
@@ -116,11 +141,25 @@ class ObsidianTabBar extends StatelessWidget {
             ),
           ),
           ...trailingActions,
+          if (onToggleFocusMode != null)
+            UiIconButton(
+              key: const ValueKey('obsidian-focus-mode-toggle'),
+              tooltip: focusMode ? 'Exit focus mode' : 'Minimize bars (Focus)',
+              icon: focusMode
+                  ? shadcn.LucideIcons.maximize2
+                  : shadcn.LucideIcons.minimize2,
+              selected: focusMode,
+              size: UiButtonSize.sm,
+              onPressed: onToggleFocusMode,
+            ),
           UiIconButton(
             key: const ValueKey('obsidian-toggle-right-sidebar'),
-            tooltip: rightSidebarOpen ? 'Hide right panel' : 'Show right panel',
+            tooltip: rightSidebarOpen
+                ? 'Minimize context panel'
+                : 'Expand context panel',
             icon: shadcn.LucideIcons.panelRight,
             selected: rightSidebarOpen,
+            size: UiButtonSize.sm,
             onPressed: onToggleRightSidebar,
           ),
           const SizedBox(width: AppSpacing.xs),
@@ -150,88 +189,97 @@ class _TabChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final label = note?.title ?? 'New tab';
-    return Material(
-      color: active ? tokens.canvas : Colors.transparent,
-      child: InkWell(
-        key: ValueKey('obsidian-tab-$keySuffix'),
-        onTap: onTap,
-        child: Container(
-          constraints: const BoxConstraints(minWidth: 108, maxWidth: 200),
-          padding: const EdgeInsets.only(
-            left: AppSpacing.sm,
-            right: AppSpacing.xs,
-          ),
-          decoration: BoxDecoration(
-            border: Border(
-              right: BorderSide(
-                color: tokens.panelBorder,
-                width: AppBorder.thin,
-              ),
-              top: BorderSide(
-                color: active ? tokens.accent : Colors.transparent,
-                width: 2,
-              ),
+    final radius = BorderRadius.circular(tokens.controlRadius);
+    return Center(
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: ValueKey('obsidian-tab-$keySuffix'),
+          onTap: onTap,
+          borderRadius: radius,
+          child: AnimatedContainer(
+            duration: AppMotion.durationFor(context, AppMotion.hover),
+            curve: AppMotion.smoothCurve,
+            height: 32,
+            constraints: const BoxConstraints(minWidth: 108, maxWidth: 204),
+            padding: const EdgeInsets.only(
+              left: AppSpacing.sm,
+              right: AppSpacing.xs,
             ),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                note == null
-                    ? shadcn.LucideIcons.compass
-                    : shadcn.LucideIcons.fileText,
-                size: 13,
-                color: active ? tokens.text : tokens.textMuted,
-              ),
-              const SizedBox(width: AppSpacing.xs),
-              Flexible(
-                child: Text(
-                  label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    color: active ? tokens.text : tokens.textMuted,
-                    fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                  ),
+            decoration: BoxDecoration(
+              color: active ? tokens.panelElevated : Colors.transparent,
+              borderRadius: radius,
+              border: active
+                  ? Border.all(
+                      color: tokens.panelBorder.withValues(alpha: 0.85),
+                      width: AppBorder.thin,
+                    )
+                  : null,
+              boxShadow: active
+                  ? AppShadows.secondaryControl(tokens, dark: isDark)
+                  : const [],
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  note == null
+                      ? shadcn.LucideIcons.compass
+                      : shadcn.LucideIcons.fileText,
+                  size: 13,
+                  color: active ? tokens.accent : tokens.textMuted,
                 ),
-              ),
-              if (isDirty) ...[
                 const SizedBox(width: AppSpacing.xs),
-                Tooltip(
-                  message: 'Unsaved changes',
-                  child: Container(
-                    key: ValueKey('obsidian-tab-dirty-$keySuffix'),
-                    width: 6,
-                    height: 6,
-                    decoration: BoxDecoration(
-                      color: tokens.accent,
-                      shape: BoxShape.circle,
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                      color: active ? tokens.text : tokens.textMuted,
+                      fontWeight: active ? FontWeight.w600 : FontWeight.w500,
                     ),
                   ),
                 ),
-              ],
-              const SizedBox(width: 2),
-              Tooltip(
-                message: 'Close tab',
-                child: InkWell(
-                  key: ValueKey('obsidian-close-tab-$keySuffix'),
-                  onTap: onClose,
-                  borderRadius: BorderRadius.circular(AppRadius.control),
-                  child: SizedBox(
-                    width: 24,
-                    height: 24,
-                    child: Center(
-                      child: Icon(
-                        shadcn.LucideIcons.x,
-                        size: 12,
-                        color: tokens.textMuted,
+                if (isDirty) ...[
+                  const SizedBox(width: AppSpacing.xs),
+                  Tooltip(
+                    message: 'Unsaved changes',
+                    child: Container(
+                      key: ValueKey('obsidian-tab-dirty-$keySuffix'),
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        color: tokens.accent,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(width: 2),
+                Tooltip(
+                  message: 'Close tab',
+                  child: InkWell(
+                    key: ValueKey('obsidian-close-tab-$keySuffix'),
+                    onTap: onClose,
+                    borderRadius: BorderRadius.circular(tokens.controlRadius),
+                    child: SizedBox(
+                      width: 24,
+                      height: 24,
+                      child: Center(
+                        child: Icon(
+                          shadcn.LucideIcons.x,
+                          size: 12,
+                          color: tokens.textMuted,
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

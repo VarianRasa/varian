@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
@@ -15,7 +16,9 @@ import 'package:varian/data/remote/supabase_service.dart';
 import 'package:varian/domain/models/connector_edge.dart';
 import 'package:varian/domain/models/document.dart';
 import 'package:varian/domain/models/node.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_bezel_chrome.dart';
 import 'package:varian/features/canvas/state/autosave_controller.dart';
+import 'package:varian/features/canvas/state/canvas_panel_preferences_provider.dart';
 import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
 import 'package:varian/features/home/state/home_provider.dart';
 import 'package:varian/features/export/data/export_file_saver.dart';
@@ -140,12 +143,18 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
   String _liveMarkdown = '';
   bool _liveDirty = false;
   bool _pendingDailyNoteOnStart = false;
+  bool _focusMode = false;
+  final CanvasBezelLatchController _bezelLatchController =
+      CanvasBezelLatchController();
 
   @override
   void initState() {
     super.initState();
     selectedId = widget.selectedNoteId;
     _pendingDailyNoteOnStart = widget.openDailyNoteOnStart;
+    _bezelLatchController.setAlwaysMaximize(
+      ref.read(canvasPanelPreferencesProvider).keepBezelPanelsMaximized,
+    );
     _scheduleSyncRouteNote(widget.selectedNoteId);
     _applyInitialSearchQuery(widget.initialSearchQuery);
     _ensureProjectsLoaded();
@@ -215,6 +224,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
 
   @override
   void dispose() {
+    _bezelLatchController.dispose();
     _searchController.dispose();
     _searchFocusNode.dispose();
     super.dispose();
@@ -1535,6 +1545,12 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
           .read(obsidianWorkspaceProvider.notifier)
           .applyNotesSettingsDefaults(next);
     });
+    ref.listen<CanvasPanelPreferences>(canvasPanelPreferencesProvider, (
+      _,
+      next,
+    ) {
+      _bezelLatchController.setAlwaysMaximize(next.keepBezelPanelsMaximized);
+    });
 
     final state = ref.watch(workspaceNotesProvider);
     final obsidian = ref.watch(obsidianWorkspaceProvider);
@@ -1946,7 +1962,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
     final centerEditorPane = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (!narrow)
+        if (!narrow && !_focusMode)
           ObsidianTabBar(
             routeLabel: widget.selectedNoteId == null
                 ? 'Notes'
@@ -1962,17 +1978,20 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
             onCloseTab: (tabId) => unawaited(_closeTabById(tabId)),
             onNewTab: _openEmptyTab,
             onToggleRightSidebar: obsidianCtrl.toggleRightSidebar,
+            focusMode: _focusMode,
+            onToggleFocusMode: () => setState(() => _focusMode = !_focusMode),
             trailingActions: [
               if (compact) actionsMenu,
               if (!localOnly && state.accountId != null)
                 UiIconButton(
                   tooltip: 'Set up or unlock offline Notes',
                   icon: shadcn.LucideIcons.lock,
+                  size: UiButtonSize.sm,
                   onPressed: _recoverNotesKey,
                 ),
             ],
           ),
-        if (selected != null)
+        if (selected != null && (!_focusMode || narrow))
           ObsidianPaneSubheader(
             canGoBack: obsidian.canGoBack,
             canGoForward: obsidian.canGoForward,
@@ -2080,9 +2099,15 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
           : (source) => unawaited(_linkUnlinkedMention(source, liveSelected)),
       onTagTap: (tag) => _searchByTag(tag, isNarrow: narrow),
       onOpenLocalGraph: () => _openGraphView(liveSelected?.id),
+      onMinimizeSidebar: narrow
+          ? null
+          : () => obsidianCtrl.setRightSidebarOpen(false),
     );
 
     final leftSidebar = ObsidianLeftSidebar(
+      onMinimizeSidebar: narrow
+          ? null
+          : () => obsidianCtrl.setLeftSidebarOpen(false),
       accountId: state.accountId,
       accountLabel: accountLabel,
       isLocalVault: localOnly,
@@ -2176,75 +2201,123 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
                     ],
                   ),
           )
-        : Scaffold(
-            backgroundColor: tokens.canvas,
-            body: SafeArea(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(
+        : () {
+            final bezelSurface = Color.alphaBlend(
+              tokens.text.withValues(alpha: .035),
+              tokens.canvas,
+            );
+            final bezelPalette = CanvasBezelPalette.ofSurface(
+              context,
+              bezelSurface,
+            );
+            final viewportSize = MediaQuery.sizeOf(context);
+            final maxSideHeight = math.max(
+              180.0,
+              viewportSize.height -
+                  CanvasBezelMetrics.topLipHeight -
+                  CanvasBezelMetrics.bottomLipHeight -
+                  AppSpacing.xl,
+            );
+            final backlinkCount = liveSelected == null
+                ? 0
+                : index.backlinksFor(liveSelected.id).length;
+            final leftEdgeTop = _focusMode
+                ? CanvasBezelMetrics.topLipHeight + AppSpacing.md
+                : 44.0 + AppSpacing.md;
+            final rightEdgeTop = _focusMode
+                ? CanvasBezelMetrics.topLipHeight + AppSpacing.md
+                : 44.0 + AppSpacing.md;
+
+            Widget buildRibbon({required bool bezelMode}) => ObsidianRibbon(
+              bezelMode: bezelMode,
+              focusMode: _focusMode,
+              onToggleFocusMode: () => setState(() => _focusMode = !_focusMode),
+              leftTab: obsidian.leftTab,
+              onSelectLeftTab: (tab) => _selectLeftTab(
+                tab,
+                clearFolder: tab == ObsidianLeftTab.files,
+              ),
+              onOpenSettings: () => context.go('/settings'),
+              leftSidebarOpen: obsidian.leftSidebarOpen,
+              onToggleLeftSidebar: obsidianCtrl.toggleLeftSidebar,
+              onQuickSwitcher: () =>
+                  unawaited(_openQuickSwitcher(scopedNotes, folderList)),
+              onNewNote: () => unawaited(_createAndOpenNote()),
+              onDailyNote: state.accountId == null
+                  ? null
+                  : () => unawaited(
+                      _openDailyNote(
+                        localDate: DateTime.now(),
+                        projectId: selectedScopeProjectId,
+                        accountId: state.accountId!,
+                      ),
+                    ),
+              onOpenGraph: () => _openGraphView(selected?.id),
+              onOpenCanvasBoards: () => context.go(
+                notesCanvasRoute(projectId: selectedScopeProjectId),
+              ),
+              onOpenTemplates: () => _openTemplates(selectedScopeProjectId),
+              onCommandPalette: () => unawaited(
+                _openCommandPalette(
+                  state: state,
+                  scopedNotes: scopedNotes,
+                  folderList: folderList,
+                  selectedScopeProjectId: selectedScopeProjectId,
+                  selected: selected,
+                  localOnly: localOnly,
+                  canManageScopeChange: canManageScopeChange,
+                ),
+              ),
+              onOpenTrash: () => context.go('/notes/trash'),
+              onBackToCanvas: () => _goBackToCanvas(context),
+              loading: state.loading,
+            );
+
+            return Scaffold(
+              backgroundColor: tokens.canvas,
+              body: SafeArea(
+                child: CanvasBezelPaletteScope(
+                  palette: bezelPalette,
+                  child: CanvasBezelLatchScope(
+                    controller: _bezelLatchController,
                     child: Stack(
+                      fit: StackFit.expand,
                       children: [
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            ObsidianRibbon(
-                              leftTab: obsidian.leftTab,
-                              onSelectLeftTab: (tab) => _selectLeftTab(
-                                tab,
-                                clearFolder: tab == ObsidianLeftTab.files,
-                              ),
-                              onOpenSettings: () => context.go('/settings'),
-                              leftSidebarOpen: obsidian.leftSidebarOpen,
-                              onToggleLeftSidebar:
-                                  obsidianCtrl.toggleLeftSidebar,
-                              onQuickSwitcher: () => unawaited(
-                                _openQuickSwitcher(scopedNotes, folderList),
-                              ),
-                              onNewNote: () => unawaited(_createAndOpenNote()),
-                              onDailyNote: state.accountId == null
-                                  ? null
-                                  : () => unawaited(
-                                      _openDailyNote(
-                                        localDate: DateTime.now(),
-                                        projectId: selectedScopeProjectId,
-                                        accountId: state.accountId!,
-                                      ),
-                                    ),
-                              onOpenGraph: () => _openGraphView(selected?.id),
-                              onOpenCanvasBoards: () => context.go(
-                                notesCanvasRoute(
-                                  projectId: selectedScopeProjectId,
-                                ),
-                              ),
-                              onOpenTemplates: () =>
-                                  _openTemplates(selectedScopeProjectId),
-                              onCommandPalette: () => unawaited(
-                                _openCommandPalette(
-                                  state: state,
-                                  scopedNotes: scopedNotes,
-                                  folderList: folderList,
-                                  selectedScopeProjectId:
-                                      selectedScopeProjectId,
-                                  selected: selected,
-                                  localOnly: localOnly,
-                                  canManageScopeChange: canManageScopeChange,
-                                ),
-                              ),
-                              onOpenTrash: () => context.go('/notes/trash'),
-                              onBackToCanvas: () => _goBackToCanvas(context),
-                              loading: state.loading,
+                        Listener(
+                          behavior: HitTestBehavior.translucent,
+                          onPointerDown: (_) =>
+                              _bezelLatchController.collapseAll(),
+                          child: Padding(
+                            padding: EdgeInsets.only(
+                              left: !obsidian.leftSidebarOpen
+                                  ? CanvasBezelMetrics.thickness
+                                  : 0,
+                              right: !showDockedRightPanel
+                                  ? CanvasBezelMetrics.thickness
+                                  : 0,
+                              top: _focusMode
+                                  ? CanvasBezelMetrics.thickness
+                                  : 0,
+                              bottom: CanvasBezelMetrics.thickness,
                             ),
-                            if (obsidian.leftSidebarOpen) leftSidebar,
-                            Expanded(child: centerEditorPane),
-                            if (showDockedRightPanel) rightSidebarWidget,
-                          ],
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (obsidian.leftSidebarOpen) ...[
+                                  buildRibbon(bezelMode: false),
+                                  leftSidebar,
+                                ],
+                                Expanded(child: centerEditorPane),
+                                if (showDockedRightPanel) rightSidebarWidget,
+                              ],
+                            ),
+                          ),
                         ),
                         if (showOverlayRightPanel) ...[
                           PositionedDirectional(
-                            top: 44,
-                            bottom: 0,
-                            start: 44,
+                            top: _focusMode ? 0 : 44,
+                            bottom: CanvasBezelMetrics.thickness,
+                            start: obsidian.leftSidebarOpen ? 312 : 0,
                             end: 0,
                             child: GestureDetector(
                               behavior: HitTestBehavior.opaque,
@@ -2256,8 +2329,8 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
                             ),
                           ),
                           PositionedDirectional(
-                            top: 44,
-                            bottom: 0,
+                            top: _focusMode ? 0 : 44,
+                            bottom: CanvasBezelMetrics.thickness,
                             end: 0,
                             child: Material(
                               color: tokens.canvas,
@@ -2266,41 +2339,332 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
                             ),
                           ),
                         ],
+                        Positioned.fill(
+                          child: CanvasBezelPerimeterOverlay(
+                            paintLeft: !obsidian.leftSidebarOpen,
+                            paintRight: !showDockedRightPanel,
+                            paintTop: _focusMode,
+                            paintBottom: true,
+                          ),
+                        ),
+                        if (_focusMode) ...[
+                          Positioned(
+                            top: 0,
+                            left: 0,
+                            child: Listener(
+                              behavior: HitTestBehavior.opaque,
+                              child: CanvasBezelLiquidReveal(
+                                key: const ValueKey(
+                                  'notes-bezel-reveal-top-left',
+                                ),
+                                anchor: CanvasBezelEdgeAnchor.top,
+                                cornerAlignment: Alignment.topLeft,
+                                silhouetteLabel: 'NOTE',
+                                featureTickCount: 2,
+                                child: CanvasBezelConcaveCorner(
+                                  location: CanvasBezelCornerLocation.topLeft,
+                                  fixedHeight: CanvasBezelMetrics.topLipHeight,
+                                  padding: const EdgeInsets.only(
+                                    left:
+                                        CanvasBezelMetrics.thickness +
+                                        AppSpacing.xxs,
+                                    right: AppSpacing.sm,
+                                  ),
+                                  child: SizedBox(
+                                    height: CanvasBezelMetrics.topLipHeight,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        CanvasBezelIconButton(
+                                          icon: shadcn.LucideIcons.chevronLeft,
+                                          tooltip: 'Back to Canvas',
+                                          onPressed: () =>
+                                              _goBackToCanvas(context),
+                                        ),
+                                        const SizedBox(width: AppSpacing.xs),
+                                        ConstrainedBox(
+                                          constraints: const BoxConstraints(
+                                            maxWidth: 220,
+                                          ),
+                                          child: Text(
+                                            selected?.title ?? 'Notes',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .labelMedium
+                                                ?.copyWith(
+                                                  color:
+                                                      bezelPalette.foreground,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          Positioned(
+                            top: 0,
+                            right: 0,
+                            child: Listener(
+                              behavior: HitTestBehavior.opaque,
+                              child: CanvasBezelLiquidReveal(
+                                key: const ValueKey(
+                                  'notes-bezel-reveal-top-right',
+                                ),
+                                anchor: CanvasBezelEdgeAnchor.top,
+                                cornerAlignment: Alignment.topRight,
+                                silhouetteLabel: 'ACTIONS',
+                                featureTickCount: 3,
+                                child: CanvasBezelConcaveCorner(
+                                  location: CanvasBezelCornerLocation.topRight,
+                                  fixedHeight: CanvasBezelMetrics.topLipHeight,
+                                  padding: const EdgeInsets.only(
+                                    left: AppSpacing.sm,
+                                    right:
+                                        CanvasBezelMetrics.thickness +
+                                        AppSpacing.xxs,
+                                  ),
+                                  child: SizedBox(
+                                    height: CanvasBezelMetrics.topLipHeight,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        CanvasBezelIconButton(
+                                          icon:
+                                              obsidian.viewMode ==
+                                                  ObsidianViewMode.reading
+                                              ? shadcn.LucideIcons.pencil
+                                              : shadcn.LucideIcons.bookOpen,
+                                          tooltip:
+                                              obsidian.viewMode ==
+                                                  ObsidianViewMode.reading
+                                              ? 'Switch to Editing view'
+                                              : 'Switch to Reading view',
+                                          selected:
+                                              obsidian.viewMode ==
+                                              ObsidianViewMode.reading,
+                                          onPressed:
+                                              obsidianCtrl.toggleReadingMode,
+                                        ),
+                                        const SizedBox(width: AppSpacing.xs),
+                                        CanvasBezelIconButton(
+                                          key: const ValueKey(
+                                            'obsidian-focus-mode-exit',
+                                          ),
+                                          icon: shadcn.LucideIcons.maximize2,
+                                          tooltip: 'Exit focus mode',
+                                          selected: true,
+                                          onPressed: () => setState(
+                                            () => _focusMode = false,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                        if (!obsidian.leftSidebarOpen)
+                          Positioned(
+                            left: 0,
+                            top: leftEdgeTop,
+                            bottom:
+                                CanvasBezelMetrics.bottomLipHeight +
+                                AppSpacing.md,
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: Listener(
+                                behavior: HitTestBehavior.opaque,
+                                child: CanvasBezelLiquidReveal(
+                                  key: const ValueKey(
+                                    'notes-bezel-reveal-left',
+                                  ),
+                                  anchor: CanvasBezelEdgeAnchor.left,
+                                  cornerAlignment: Alignment.centerLeft,
+                                  silhouetteLabel: 'TOOLS',
+                                  featureTickCount: 5,
+                                  hasActiveIndicator:
+                                      selected != null ||
+                                      query.trim().isNotEmpty ||
+                                      selectedTag != null,
+                                  child: ConstrainedBox(
+                                    constraints: BoxConstraints(
+                                      maxHeight: maxSideHeight,
+                                    ),
+                                    child: buildRibbon(bezelMode: true),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        if (!obsidian.rightSidebarOpen)
+                          Positioned(
+                            right: 0,
+                            top: rightEdgeTop,
+                            bottom:
+                                CanvasBezelMetrics.bottomLipHeight +
+                                AppSpacing.md,
+                            child: Align(
+                              alignment: Alignment.topRight,
+                              child: Listener(
+                                behavior: HitTestBehavior.opaque,
+                                child: CanvasBezelLiquidReveal(
+                                  key: const ValueKey(
+                                    'notes-bezel-reveal-right',
+                                  ),
+                                  anchor: CanvasBezelEdgeAnchor.right,
+                                  cornerAlignment: Alignment.topRight,
+                                  silhouetteLabel: 'CONTEXT',
+                                  featureTickCount: 4,
+                                  hasActiveIndicator: backlinkCount > 0,
+                                  child: CanvasBezelConcaveSidePocket(
+                                    side: SidebarPanelSide.right,
+                                    children: [
+                                      CanvasBezelPocketButton(
+                                        key: const ValueKey(
+                                          'notes-bezel-open-right',
+                                        ),
+                                        side: SidebarPanelSide.right,
+                                        tooltip: 'Expand context panel',
+                                        semanticsLabel: 'Expand context panel',
+                                        icon: const SidebarPanelToggleIcon(
+                                          side: SidebarPanelSide.right,
+                                          expanded: false,
+                                        ),
+                                        onPressed: () => obsidianCtrl
+                                            .setRightSidebarOpen(true),
+                                      ),
+                                      CanvasBezelPocketButton(
+                                        side: SidebarPanelSide.right,
+                                        tooltip: 'Backlinks ($backlinkCount)',
+                                        semanticsLabel: 'Open backlinks',
+                                        icon: const Icon(
+                                          shadcn.LucideIcons.link2,
+                                        ),
+                                        onPressed: () =>
+                                            obsidianCtrl.setRightTab(
+                                              ObsidianRightTab.backlinks,
+                                            ),
+                                      ),
+                                      CanvasBezelPocketButton(
+                                        side: SidebarPanelSide.right,
+                                        tooltip: 'Outgoing links',
+                                        semanticsLabel: 'Open outgoing links',
+                                        icon: const Icon(
+                                          shadcn.LucideIcons.arrowUpRight,
+                                        ),
+                                        onPressed: () =>
+                                            obsidianCtrl.setRightTab(
+                                              ObsidianRightTab.outgoing,
+                                            ),
+                                      ),
+                                      CanvasBezelPocketButton(
+                                        side: SidebarPanelSide.right,
+                                        tooltip: 'Outline',
+                                        semanticsLabel: 'Open outline',
+                                        icon: const Icon(
+                                          shadcn.LucideIcons.listTree,
+                                        ),
+                                        onPressed: () =>
+                                            obsidianCtrl.setRightTab(
+                                              ObsidianRightTab.outline,
+                                            ),
+                                      ),
+                                      CanvasBezelPocketButton(
+                                        side: SidebarPanelSide.right,
+                                        tooltip: 'Tags & Properties',
+                                        semanticsLabel:
+                                            'Open tags and properties',
+                                        icon: const Icon(
+                                          shadcn.LucideIcons.tags,
+                                        ),
+                                        onPressed: () => obsidianCtrl
+                                            .setRightTab(ObsidianRightTab.tags),
+                                      ),
+                                      if (liveSelected != null)
+                                        CanvasBezelPocketButton(
+                                          side: SidebarPanelSide.right,
+                                          tooltip: 'Local graph',
+                                          semanticsLabel: 'Open local graph',
+                                          icon: const Icon(
+                                            shadcn.LucideIcons.gitFork,
+                                          ),
+                                          onPressed: () =>
+                                              _openGraphView(liveSelected.id),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                        Positioned(
+                          bottom: 0,
+                          left: obsidian.leftSidebarOpen ? 44 : 0,
+                          right: 0,
+                          child: Align(
+                            alignment: Alignment.bottomCenter,
+                            child: Listener(
+                              behavior: HitTestBehavior.opaque,
+                              child: CanvasBezelLiquidReveal(
+                                key: const ValueKey(
+                                  'notes-bezel-reveal-bottom',
+                                ),
+                                anchor: CanvasBezelEdgeAnchor.bottom,
+                                cornerAlignment: Alignment.bottomCenter,
+                                silhouetteLabel: 'STATUS',
+                                featureTickCount: 4,
+                                hasActiveIndicator: isEditorDirty,
+                                child: ObsidianStatusBar(
+                                  bezelMode: true,
+                                  accountLabel: accountLabel,
+                                  isLocalVault: localOnly,
+                                  activeNote: liveSelected,
+                                  liveMarkdownContent: liveMarkdown,
+                                  backlinkCount: backlinkCount,
+                                  viewMode: obsidian.viewMode,
+                                  onBacklinksTap: () => obsidianCtrl
+                                      .setRightTab(ObsidianRightTab.backlinks),
+                                  onToggleViewMode:
+                                      obsidianCtrl.toggleReadingMode,
+                                  onSelectViewMode: obsidianCtrl.setViewMode,
+                                  onOpenQuickSwitcher: () => unawaited(
+                                    _openQuickSwitcher(scopedNotes, folderList),
+                                  ),
+                                  onOpenCommandPalette: () => unawaited(
+                                    _openCommandPalette(
+                                      state: state,
+                                      scopedNotes: scopedNotes,
+                                      folderList: folderList,
+                                      selectedScopeProjectId:
+                                          selectedScopeProjectId,
+                                      selected: selected,
+                                      localOnly: localOnly,
+                                      canManageScopeChange:
+                                          canManageScopeChange,
+                                    ),
+                                  ),
+                                  onBackToCanvas: () =>
+                                      _goBackToCanvas(context),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                   ),
-                  ObsidianStatusBar(
-                    accountLabel: accountLabel,
-                    isLocalVault: localOnly,
-                    activeNote: liveSelected,
-                    liveMarkdownContent: liveMarkdown,
-                    backlinkCount: liveSelected == null
-                        ? 0
-                        : index.backlinksFor(liveSelected.id).length,
-                    viewMode: obsidian.viewMode,
-                    onBacklinksTap: () =>
-                        obsidianCtrl.setRightTab(ObsidianRightTab.backlinks),
-                    onToggleViewMode: obsidianCtrl.toggleReadingMode,
-                    onSelectViewMode: obsidianCtrl.setViewMode,
-                    onOpenQuickSwitcher: () =>
-                        unawaited(_openQuickSwitcher(scopedNotes, folderList)),
-                    onOpenCommandPalette: () => unawaited(
-                      _openCommandPalette(
-                        state: state,
-                        scopedNotes: scopedNotes,
-                        folderList: folderList,
-                        selectedScopeProjectId: selectedScopeProjectId,
-                        selected: selected,
-                        localOnly: localOnly,
-                        canManageScopeChange: canManageScopeChange,
-                      ),
-                    ),
-                    onBackToCanvas: () => _goBackToCanvas(context),
-                  ),
-                ],
+                ),
               ),
-            ),
-          );
+            );
+          }();
 
     return Shortcuts(
       shortcuts: const <ShortcutActivator, Intent>{

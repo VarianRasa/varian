@@ -24,6 +24,7 @@ class ObsidianRightSidebar extends StatelessWidget {
     this.onLinkUnlinkedMention,
     this.onTagTap,
     this.onOpenLocalGraph,
+    this.onMinimizeSidebar,
     super.key,
   });
 
@@ -39,6 +40,7 @@ class ObsidianRightSidebar extends StatelessWidget {
   final ValueChanged<WorkspaceNote>? onLinkUnlinkedMention;
   final ValueChanged<String>? onTagTap;
   final VoidCallback? onOpenLocalGraph;
+  final VoidCallback? onMinimizeSidebar;
 
   Widget _mentionRow(
     BuildContext context,
@@ -197,11 +199,12 @@ class ObsidianRightSidebar extends StatelessWidget {
         ? const <WorkspaceOutlineHeading>[]
         : extractWorkspaceOutlineHeadings(active.markdownContent);
 
+    final outerRadius = BorderRadius.circular(tokens.controlRadius + 2);
     return Container(
       key: const ValueKey('obsidian-right-sidebar'),
       width: 276,
       decoration: BoxDecoration(
-        color: tokens.panel,
+        color: tokens.canvas,
         border: BorderDirectional(
           start: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
         ),
@@ -213,8 +216,12 @@ class ObsidianRightSidebar extends StatelessWidget {
             constraints: const BoxConstraints(
               minHeight: AppControlSize.minimumHitTarget,
             ),
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.xs,
+              vertical: AppSpacing.xs,
+            ),
             decoration: BoxDecoration(
+              color: tokens.canvas,
               border: Border(
                 bottom: BorderSide(
                   color: tokens.panelBorder,
@@ -224,36 +231,59 @@ class ObsidianRightSidebar extends StatelessWidget {
             ),
             child: Row(
               children: [
-                _RightTabIcon(
-                  key: const ValueKey('obsidian-right-tab-backlinks'),
-                  tooltip: 'Backlinks (${backlinks.length})',
-                  icon: shadcn.LucideIcons.link2,
-                  selected: activeTab == ObsidianRightTab.backlinks,
-                  onPressed: () => onSelectTab(ObsidianRightTab.backlinks),
+                Expanded(
+                  child: Container(
+                    padding: const EdgeInsets.all(
+                      AppSpacing.xxs + AppBorder.thin,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.panel,
+                      borderRadius: outerRadius,
+                      border: Border.all(
+                        color: tokens.panelBorder,
+                        width: AppBorder.thin,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        _RightTabIcon(
+                          key: const ValueKey('obsidian-right-tab-backlinks'),
+                          tooltip: 'Backlinks (${backlinks.length})',
+                          icon: shadcn.LucideIcons.link2,
+                          selected: activeTab == ObsidianRightTab.backlinks,
+                          onPressed: () =>
+                              onSelectTab(ObsidianRightTab.backlinks),
+                        ),
+                        _RightTabIcon(
+                          key: const ValueKey('obsidian-right-tab-outgoing'),
+                          tooltip:
+                              'Outgoing links (${outgoingLinks.length + unresolvedOutgoing.length})',
+                          icon: shadcn.LucideIcons.arrowUpRight,
+                          selected: activeTab == ObsidianRightTab.outgoing,
+                          onPressed: () =>
+                              onSelectTab(ObsidianRightTab.outgoing),
+                        ),
+                        _RightTabIcon(
+                          key: const ValueKey('obsidian-right-tab-outline'),
+                          tooltip: 'Outline',
+                          icon: shadcn.LucideIcons.listTree,
+                          selected: activeTab == ObsidianRightTab.outline,
+                          onPressed: () =>
+                              onSelectTab(ObsidianRightTab.outline),
+                        ),
+                        _RightTabIcon(
+                          key: const ValueKey('obsidian-right-tab-tags'),
+                          tooltip: 'Tags & Properties',
+                          icon: shadcn.LucideIcons.tags,
+                          selected: activeTab == ObsidianRightTab.tags,
+                          onPressed: () => onSelectTab(ObsidianRightTab.tags),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
-                _RightTabIcon(
-                  key: const ValueKey('obsidian-right-tab-outgoing'),
-                  tooltip:
-                      'Outgoing links (${outgoingLinks.length + unresolvedOutgoing.length})',
-                  icon: shadcn.LucideIcons.arrowUpRight,
-                  selected: activeTab == ObsidianRightTab.outgoing,
-                  onPressed: () => onSelectTab(ObsidianRightTab.outgoing),
-                ),
-                _RightTabIcon(
-                  key: const ValueKey('obsidian-right-tab-outline'),
-                  tooltip: 'Outline',
-                  icon: shadcn.LucideIcons.listTree,
-                  selected: activeTab == ObsidianRightTab.outline,
-                  onPressed: () => onSelectTab(ObsidianRightTab.outline),
-                ),
-                _RightTabIcon(
-                  key: const ValueKey('obsidian-right-tab-tags'),
-                  tooltip: 'Tags & Properties',
-                  icon: shadcn.LucideIcons.tags,
-                  selected: activeTab == ObsidianRightTab.tags,
-                  onPressed: () => onSelectTab(ObsidianRightTab.tags),
-                ),
-                if (active != null && onOpenLocalGraph != null)
+                if (active != null && onOpenLocalGraph != null) ...[
+                  const SizedBox(width: AppSpacing.xxs),
                   UiIconButton(
                     key: const ValueKey('obsidian-right-open-local-graph'),
                     tooltip: 'Local graph',
@@ -261,6 +291,17 @@ class ObsidianRightSidebar extends StatelessWidget {
                     size: UiButtonSize.sm,
                     onPressed: onOpenLocalGraph,
                   ),
+                ],
+                if (onMinimizeSidebar != null) ...[
+                  const SizedBox(width: AppSpacing.xxs),
+                  UiIconButton(
+                    key: const ValueKey('obsidian-right-minimize-sidebar'),
+                    tooltip: 'Minimize context panel',
+                    icon: shadcn.LucideIcons.panelRightClose,
+                    size: UiButtonSize.sm,
+                    onPressed: onMinimizeSidebar,
+                  ),
+                ],
               ],
             ),
           ),
@@ -300,7 +341,11 @@ class ObsidianRightSidebar extends StatelessWidget {
                         else
                           for (final item in linkedMentions)
                             _detailedMentionCard(context, tokens, item),
-                        const SizedBox(height: AppSpacing.md),
+                        const AppDivider(
+                          padding: EdgeInsets.symmetric(
+                            vertical: AppSpacing.md,
+                          ),
+                        ),
                         UiSectionHeader(
                           title:
                               'Unlinked mentions (${unlinkedMentions.length})',
@@ -590,23 +635,44 @@ class _RightTabIcon extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final duration = AppMotion.durationFor(context, AppMotion.standard);
     return Expanded(
       child: Tooltip(
         message: tooltip,
-        child: InkWell(
-          onTap: onPressed,
-          borderRadius: BorderRadius.circular(tokens.controlRadius),
-          child: Container(
-            height: AppControlSize.minimumHitTarget,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: selected ? tokens.panelElevated : Colors.transparent,
+        child: Semantics(
+          button: true,
+          selected: selected,
+          label: tooltip,
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: onPressed,
               borderRadius: BorderRadius.circular(tokens.controlRadius),
-            ),
-            child: Icon(
-              icon,
-              size: 15,
-              color: selected ? tokens.text : tokens.textMuted,
+              child: AnimatedContainer(
+                duration: duration,
+                curve: AppMotion.smoothCurve,
+                height: AppControlSize.compact,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: selected ? tokens.panelElevated : Colors.transparent,
+                  borderRadius: BorderRadius.circular(tokens.controlRadius),
+                  border: selected
+                      ? Border.all(
+                          color: tokens.panelBorder.withValues(alpha: 0.7),
+                          width: AppBorder.thin,
+                        )
+                      : null,
+                  boxShadow: selected
+                      ? AppShadows.secondaryControl(tokens, dark: isDark)
+                      : const [],
+                ),
+                child: Icon(
+                  icon,
+                  size: 14,
+                  color: selected ? tokens.text : tokens.textMuted,
+                ),
+              ),
             ),
           ),
         ),
