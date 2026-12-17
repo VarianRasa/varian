@@ -56,9 +56,23 @@ class CanvasBezelPalette {
   });
 
   factory CanvasBezelPalette.of(BuildContext context) {
+    final scoped = context
+        .dependOnInheritedWidgetOfExactType<CanvasBezelPaletteScope>()
+        ?.palette;
+    if (scoped != null) return scoped;
+    return CanvasBezelPalette.ofSurface(
+      context,
+      context.appTokens.blueprintCanvas.withValues(alpha: 1.0),
+    );
+  }
+
+  /// Derives a seamless bezel palette blended into an arbitrary page [surface]
+  /// (for instance, the Workspace Library background) while preserving WCAG
+  /// contrast and hover/active fills.
+  factory CanvasBezelPalette.ofSurface(BuildContext context, Color surface) {
     final tokens = context.appTokens;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final opaqueCanvas = tokens.blueprintCanvas.withValues(alpha: 1.0);
+    final opaqueCanvas = surface.withValues(alpha: 1.0);
     final accent = tokens.accent.withValues(alpha: 1.0);
     final fg = ensureWcagTextContrast(
       tokens.text.withValues(alpha: 1.0),
@@ -82,6 +96,24 @@ class CanvasBezelPalette {
       focusRing: tokens.selection,
     );
   }
+}
+
+/// Optional inherited override so non-canvas surfaces (such as the Library)
+/// can reuse all [CanvasBezelChrome] widgets matched to their own surface.
+class CanvasBezelPaletteScope extends InheritedWidget {
+  final CanvasBezelPalette palette;
+
+  const CanvasBezelPaletteScope({
+    required this.palette,
+    required super.child,
+    super.key,
+  });
+
+  @override
+  bool updateShouldNotify(covariant CanvasBezelPaletteScope oldWidget) =>
+      oldWidget.palette.bezelFill != palette.bezelFill ||
+      oldWidget.palette.foreground != palette.foreground ||
+      oldWidget.palette.activeFill != palette.activeFill;
 }
 
 /// Paints the thin 6 px continuous perimeter bezel with softly filleted inner
@@ -159,7 +191,7 @@ class _CanvasBezelPerimeterPainter extends CustomPainter {
     final framePath = Path()
       ..fillType = PathFillType.evenOdd
       ..addRect(outer);
-    if (!inner.isEmpty && seamColor.a > 0) {
+    if (!inner.isEmpty) {
       final cornerR = (inner.shortestSide * 0.25).clamp(0.0, 12.0);
       framePath.addRRect(
         RRect.fromRectAndCorners(

@@ -13,7 +13,14 @@ import '../../../onboarding/presentation/onboarding_dialog.dart';
 import '../../../onboarding/state/onboarding_provider.dart';
 
 class WorkspaceHelpButton extends ConsumerWidget {
-  const WorkspaceHelpButton({super.key});
+  final Widget Function(
+    BuildContext context,
+    MenuController controller,
+    String tooltip,
+  )?
+  triggerBuilder;
+
+  const WorkspaceHelpButton({this.triggerBuilder, super.key});
 
   Future<void> _resumeOnboarding(BuildContext context, WidgetRef ref) async {
     await ref.read(onboardingProvider.notifier).resume();
@@ -165,18 +172,23 @@ class WorkspaceHelpButton extends ConsumerWidget {
           ),
         ),
       ],
-      builder: (context, controller, child) => UiIconButton(
-        key: const ValueKey('workspace-help-button'),
-        icon: LucideIcons.circleHelp,
-        tooltip: copy.workspaceHelpLabel,
-        onPressed: () {
-          if (controller.isOpen) {
-            controller.close();
-          } else {
-            controller.open();
-          }
-        },
-      ),
+      builder: (context, controller, child) {
+        if (triggerBuilder != null) {
+          return triggerBuilder!(context, controller, copy.workspaceHelpLabel);
+        }
+        return UiIconButton(
+          key: const ValueKey('workspace-help-button'),
+          icon: LucideIcons.circleHelp,
+          tooltip: copy.workspaceHelpLabel,
+          onPressed: () {
+            if (controller.isOpen) {
+              controller.close();
+            } else {
+              controller.open();
+            }
+          },
+        );
+      },
     );
   }
 }

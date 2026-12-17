@@ -1,6 +1,6 @@
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:async';
-import 'dart:math' show Random;
+import 'dart:math' as math show Random, max;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -28,6 +28,7 @@ import 'package:varian/features/onboarding/presentation/onboarding_dialog.dart';
 import 'package:varian/features/onboarding/state/onboarding_provider.dart';
 import '../../auth/state/auth_provider.dart';
 import '../../auth/state/auth_recovery.dart';
+import '../../canvas/presentation/widgets/canvas_bezel_chrome.dart';
 import '../../canvas/state/autosave_controller.dart';
 import '../../capture/presentation/capture_inbox_panel.dart';
 import '../../notes/domain/workspace_note.dart';
@@ -64,6 +65,8 @@ class HomeScreen extends ConsumerStatefulWidget {
 
 class _HomeScreenState extends ConsumerState<HomeScreen> {
   late final TextEditingController _searchController;
+  final CanvasBezelLatchController _bezelLatchController =
+      CanvasBezelLatchController();
   _LibraryView _view = _LibraryView.spaces;
   bool _showFilters = false;
   bool _inboxExpanded = false;
@@ -106,7 +109,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     List<WorkspaceNote> shuffled;
     do {
       shuffled = List<WorkspaceNote>.of(notes);
-      final random = Random(attempt * 7919 + membership);
+      final random = math.Random(attempt * 7919 + membership);
       for (var i = shuffled.length - 1; i > 0; i--) {
         final j = random.nextInt(i + 1);
         final tmp = shuffled[i];
@@ -206,6 +209,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
 
   @override
   void dispose() {
+    _bezelLatchController.dispose();
     _searchController.dispose();
     super.dispose();
   }
@@ -226,26 +230,39 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     final localizations = CreativeStudioLocalizations.of(context);
     final tokens = context.appTokens;
     final compactHeader = AppResponsive.isNarrow(context);
+    final librarySurface = Color.alphaBlend(
+      tokens.text.withValues(alpha: .035),
+      tokens.canvas,
+    );
+    final bezelPalette = CanvasBezelPalette.ofSurface(context, librarySurface);
 
-    final actions = <Widget>[
-      UiIconButton(
-        icon: LucideIcons.layoutGrid,
-        tooltip: 'Back to Canvas',
-        onPressed: () => context.go('/'),
-      ),
-      UiIconButton(
-        icon: LucideIcons.inbox,
-        tooltip: 'Capture Inbox',
-        onPressed: _showInbox,
-      ),
-      UiIconButton(
-        icon: LucideIcons.refreshCw,
-        tooltip: localizations.homeRefreshProjects,
-        onPressed: () => ref.read(homeProjectsProvider.notifier).loadProjects(),
-      ),
-      const WorkspaceHelpButton(),
-      const UiThemeModeButton(),
-      if (compactHeader)
+    final mark = Semantics(
+      label: 'Creative Workstation',
+      child: const VarianBrandMark(size: 22),
+    );
+    final projectsList = projectsAsync.asData?.value ?? const [];
+
+    Widget compactBarActions() => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        UiIconButton(
+          icon: LucideIcons.layoutGrid,
+          tooltip: 'Back to Canvas',
+          onPressed: () => context.go('/'),
+        ),
+        UiIconButton(
+          icon: LucideIcons.inbox,
+          tooltip: 'Capture Inbox',
+          onPressed: _showInbox,
+        ),
+        UiIconButton(
+          icon: LucideIcons.refreshCw,
+          tooltip: localizations.homeRefreshProjects,
+          onPressed: () =>
+              ref.read(homeProjectsProvider.notifier).loadProjects(),
+        ),
+        const WorkspaceHelpButton(),
+        const UiThemeModeButton(),
         UiMenuButton<String>(
           buttonKey: const ValueKey('home-more-actions'),
           tooltip: localizations.homeMoreActions,
@@ -295,126 +312,402 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                 }
             }
           },
-        )
-      else ...[
-        if (signedIn)
-          UiIconButton(
-            icon: LucideIcons.users,
-            tooltip: localizations.homeJoinCollaborationRoom,
-            onPressed: () => _joinRoom(context),
-          ),
-        UiIconButton(
-          icon: LucideIcons.settings,
-          tooltip: localizations.homeBackendIntegrations,
-          onPressed: () => showUiDialog(
-            context: context,
-            builder: (_) => const BackendSettingsDialog(),
-          ),
-        ),
-        if (signedIn)
-          UiIconButton(
-            icon: LucideIcons.circleUser,
-            tooltip: localizations.homeEditCollaborationProfile,
-            onPressed: () => showCollaborationProfileDialog(context),
-          ),
-        UiIconButton(
-          icon: !signedIn ? LucideIcons.logIn : LucideIcons.logOut,
-          tooltip: !signedIn
-              ? localizations.homeSignInToCollaborate
-              : localizations.homeSignOut,
-          onPressed: !signedIn
-              ? () => context.push('/auth')
-              : () => unawaited(_signOut(context)),
         ),
       ],
-    ];
-    final body = Expanded(
-      child: projectsAsync.when(
-        loading: () => const UiLoadingState(),
-        error: (err, _) => _buildLoadError(context, err),
-        data: (projects) =>
-            _buildLibrary(context, projects, selectedStatus, user),
+    );
+
+    final libraryContent = projectsAsync.when(
+      loading: () => const UiLoadingState(),
+      error: (err, _) => _buildLoadError(context, err),
+      data: (projects) => _buildLibrary(
+        context,
+        projects,
+        selectedStatus,
+        user,
+        showInlineChrome: compactHeader,
       ),
     );
-    final mark = Semantics(
-      label: 'Creative Workstation',
-      child: const VarianBrandMark(size: 22),
-    );
+
     return Scaffold(
-      backgroundColor: Color.alphaBlend(
-        tokens.text.withValues(alpha: .035),
-        tokens.canvas,
-      ),
+      backgroundColor: librarySurface,
       body: SafeArea(
-        child: compactHeader
-            ? Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.md,
+        child: CanvasBezelPaletteScope(
+          palette: bezelPalette,
+          child: compactHeader
+              ? Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Column(
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.md,
+                          ),
+                          child: Row(
+                            children: [
+                              mark,
+                              const Spacer(),
+                              compactBarActions(),
+                            ],
+                          ),
+                        ),
+                        Expanded(child: libraryContent),
+                      ],
                     ),
-                    child: Row(children: [mark, const Spacer(), ...actions]),
+                    const Positioned.fill(child: CanvasBezelPerimeterOverlay()),
+                  ],
+                )
+              : CanvasBezelLatchScope(
+                  controller: _bezelLatchController,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Listener(
+                        behavior: HitTestBehavior.translucent,
+                        onPointerDown: (_) =>
+                            _bezelLatchController.collapseAll(),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 52),
+                          child: libraryContent,
+                        ),
+                      ),
+                      const Positioned.fill(
+                        child: CanvasBezelPerimeterOverlay(),
+                      ),
+                      ..._buildDesktopBezelChrome(
+                        context,
+                        localizations: localizations,
+                        signedIn: signedIn,
+                        projects: projectsList,
+                        selectedStatus: selectedStatus,
+                        mark: mark,
+                      ),
+                    ],
                   ),
-                  body,
-                ],
-              )
-            : Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  SizedBox(
-                    width: 52,
-                    child: LayoutBuilder(
-                      builder: (context, constraints) => SingleChildScrollView(
-                        child: ConstrainedBox(
-                          constraints: BoxConstraints(
-                            minHeight: constraints.maxHeight,
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              vertical: AppSpacing.xl,
+                ),
+        ),
+      ),
+    );
+  }
+
+  List<Widget> _buildDesktopBezelChrome(
+    BuildContext context, {
+    required CreativeStudioLocalizations localizations,
+    required bool signedIn,
+    required List<LocalProjectMetadata> projects,
+    required ProjectStatus selectedStatus,
+    required Widget mark,
+  }) {
+    final palette = CanvasBezelPalette.of(context);
+    final tokens = context.appTokens;
+    final viewportSize = MediaQuery.sizeOf(context);
+    final concaveSpan = viewportSize.width < AppBreakpoints.compact
+        ? 14.0
+        : CanvasBezelMetrics.concaveSpan;
+    final maxSideHeight = math.max(
+      180.0,
+      viewportSize.height -
+          CanvasBezelMetrics.topLipHeight -
+          AppControlSize.minimumHitTarget -
+          AppSpacing.xl,
+    );
+    const pocketButtonHeight = 34.0;
+
+    return [
+      Positioned(
+        top: 0,
+        left: 0,
+        child: Listener(
+          behavior: HitTestBehavior.opaque,
+          child: CanvasBezelLiquidReveal(
+            key: const ValueKey('home-bezel-reveal-top-left'),
+            anchor: CanvasBezelEdgeAnchor.top,
+            cornerAlignment: Alignment.topLeft,
+            silhouetteLabel: 'VARIAN',
+            featureTickCount: 2,
+            child: CanvasBezelConcaveCorner(
+              location: CanvasBezelCornerLocation.topLeft,
+              fixedHeight: CanvasBezelMetrics.topLipHeight,
+              concaveSpan: concaveSpan,
+              padding: const EdgeInsets.only(
+                left: CanvasBezelMetrics.thickness + AppSpacing.xxs,
+                right: AppSpacing.sm,
+              ),
+              child: Tooltip(
+                message: 'Back to Canvas',
+                child: InkWell(
+                  onTap: () => context.go('/'),
+                  borderRadius: BorderRadius.circular(AppRadius.pill),
+                  child: SizedBox(
+                    height: CanvasBezelMetrics.topLipHeight,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Transform.scale(scale: 0.85, child: mark),
+                        const SizedBox(width: AppSpacing.xxs),
+                        Icon(
+                          LucideIcons.chevronRight,
+                          size: 13,
+                          color: palette.foregroundMuted,
+                        ),
+                        const SizedBox(width: AppSpacing.xxs),
+                        Text(
+                          'varian',
+                          style: Theme.of(context).textTheme.labelMedium
+                              ?.copyWith(
+                                color: palette.foreground,
+                                letterSpacing:
+                                    AppTypography.sidebarBrandTracking,
+                              ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+      Positioned(
+        top: 0,
+        right: 0,
+        child: Listener(
+          behavior: HitTestBehavior.opaque,
+          child: CanvasBezelLiquidReveal(
+            key: const ValueKey('home-bezel-reveal-top-right'),
+            anchor: CanvasBezelEdgeAnchor.top,
+            cornerAlignment: Alignment.topRight,
+            silhouetteLabel: 'VIEWS',
+            featureTickCount: 4,
+            hasActiveIndicator: _view != _LibraryView.spaces,
+            child: CanvasBezelConcaveCorner(
+              location: CanvasBezelCornerLocation.topRight,
+              fixedHeight: CanvasBezelMetrics.topLipHeight,
+              concaveSpan: concaveSpan,
+              padding: const EdgeInsets.only(
+                left: AppSpacing.sm,
+                right: CanvasBezelMetrics.thickness + AppSpacing.xxs,
+              ),
+              child: SizedBox(
+                height: CanvasBezelMetrics.topLipHeight,
+                child: _buildViewTabs(context, bezelCompact: true),
+              ),
+            ),
+          ),
+        ),
+      ),
+      Positioned(
+        left: 0,
+        top: CanvasBezelMetrics.topLipHeight + AppSpacing.md,
+        bottom: AppControlSize.minimumHitTarget + AppSpacing.md,
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Listener(
+            behavior: HitTestBehavior.opaque,
+            child: CanvasBezelLiquidReveal(
+              key: const ValueKey('home-bezel-reveal-left'),
+              anchor: CanvasBezelEdgeAnchor.left,
+              cornerAlignment: Alignment.centerLeft,
+              silhouetteLabel: 'TOOLS',
+              featureTickCount: 5,
+              hasActiveIndicator: _view == _LibraryView.notes && _inboxExpanded,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxHeight: maxSideHeight),
+                child: SingleChildScrollView(
+                  child: CanvasBezelConcaveSidePocket(
+                    side: SidebarPanelSide.left,
+                    children: [
+                      CanvasBezelPocketButton(
+                        side: SidebarPanelSide.left,
+                        tooltip: 'Back to Canvas',
+                        semanticsLabel: 'Back to Canvas',
+                        icon: const Icon(LucideIcons.layoutGrid),
+                        visualHeight: pocketButtonHeight,
+                        onPressed: () => context.go('/'),
+                      ),
+                      CanvasBezelPocketButton(
+                        side: SidebarPanelSide.left,
+                        tooltip: 'Capture Inbox',
+                        semanticsLabel: 'Capture Inbox',
+                        selected: _view == _LibraryView.notes && _inboxExpanded,
+                        icon: const Icon(LucideIcons.inbox),
+                        visualHeight: pocketButtonHeight,
+                        onPressed: _showInbox,
+                      ),
+                      CanvasBezelPocketButton(
+                        side: SidebarPanelSide.left,
+                        tooltip: localizations.homeRefreshProjects,
+                        semanticsLabel: localizations.homeRefreshProjects,
+                        icon: const Icon(LucideIcons.refreshCw),
+                        visualHeight: pocketButtonHeight,
+                        onPressed: () => ref
+                            .read(homeProjectsProvider.notifier)
+                            .loadProjects(),
+                      ),
+                      Container(
+                        width: 14,
+                        height: 2,
+                        margin: const EdgeInsets.only(
+                          left: 12,
+                          top: 3,
+                          bottom: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: palette.foreground.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(AppRadius.pill),
+                        ),
+                      ),
+                      WorkspaceHelpButton(
+                        triggerBuilder: (_, controller, tooltip) =>
+                            CanvasBezelPocketButton(
+                              key: const ValueKey('workspace-help-button'),
+                              side: SidebarPanelSide.left,
+                              tooltip: tooltip,
+                              semanticsLabel: tooltip,
+                              selected: controller.isOpen,
+                              icon: const Icon(LucideIcons.circleHelp),
+                              visualHeight: pocketButtonHeight,
+                              onPressed: () => controller.isOpen
+                                  ? controller.close()
+                                  : controller.open(),
                             ),
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                              children: [
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: AppSpacing.xl,
-                                  ),
-                                  child: Column(
-                                    children: [
-                                      mark,
-                                      const SizedBox(height: AppSpacing.sm),
-                                      RotatedBox(
-                                        quarterTurns: 1,
-                                        child: Text(
-                                          'varian',
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .titleMedium
-                                              ?.copyWith(
-                                                color: tokens.text,
-                                                letterSpacing: AppTypography
-                                                    .sidebarBrandTracking,
-                                              ),
-                                        ),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                Column(children: actions),
-                              ],
+                      ),
+                      UiThemeModeButton(
+                        buttonBuilder: (_, tooltip, onPressed) =>
+                            CanvasBezelPocketButton(
+                              side: SidebarPanelSide.left,
+                              tooltip: tooltip,
+                              semanticsLabel: tooltip,
+                              icon: const Icon(LucideIcons.paintbrush),
+                              visualHeight: pocketButtonHeight,
+                              onPressed: onPressed,
                             ),
-                          ),
+                      ),
+                      if (signedIn)
+                        CanvasBezelPocketButton(
+                          side: SidebarPanelSide.left,
+                          tooltip: localizations.homeJoinCollaborationRoom,
+                          semanticsLabel:
+                              localizations.homeJoinCollaborationRoom,
+                          icon: const Icon(LucideIcons.users),
+                          visualHeight: pocketButtonHeight,
+                          onPressed: () => _joinRoom(context),
+                        ),
+                      CanvasBezelPocketButton(
+                        side: SidebarPanelSide.left,
+                        tooltip: localizations.homeBackendIntegrations,
+                        semanticsLabel: localizations.homeBackendIntegrations,
+                        icon: const Icon(LucideIcons.settings),
+                        visualHeight: pocketButtonHeight,
+                        onPressed: () => showUiDialog(
+                          context: context,
+                          builder: (_) => const BackendSettingsDialog(),
+                        ),
+                      ),
+                      if (signedIn)
+                        CanvasBezelPocketButton(
+                          side: SidebarPanelSide.left,
+                          tooltip: localizations.homeEditCollaborationProfile,
+                          semanticsLabel:
+                              localizations.homeEditCollaborationProfile,
+                          icon: const Icon(LucideIcons.circleUser),
+                          visualHeight: pocketButtonHeight,
+                          onPressed: () =>
+                              showCollaborationProfileDialog(context),
+                        ),
+                      CanvasBezelPocketButton(
+                        side: SidebarPanelSide.left,
+                        tooltip: !signedIn
+                            ? localizations.homeSignInToCollaborate
+                            : localizations.homeSignOut,
+                        semanticsLabel: !signedIn
+                            ? localizations.homeSignInToCollaborate
+                            : localizations.homeSignOut,
+                        icon: Icon(
+                          !signedIn ? LucideIcons.logIn : LucideIcons.logOut,
+                        ),
+                        visualHeight: pocketButtonHeight,
+                        onPressed: !signedIn
+                            ? () => context.push('/auth')
+                            : () => unawaited(_signOut(context)),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+      Positioned(
+        left: 0,
+        right: 0,
+        bottom: 0,
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          child: Listener(
+            behavior: HitTestBehavior.opaque,
+            child: CanvasBezelLiquidReveal(
+              key: const ValueKey('home-bezel-reveal-bottom'),
+              anchor: CanvasBezelEdgeAnchor.bottom,
+              cornerAlignment: Alignment.bottomCenter,
+              silhouetteLabel: 'WORKSPACE',
+              featureTickCount: 4,
+              hasActiveIndicator: _showFilters || _hasFilters,
+              forceExpanded: _showFilters || _hasFilters,
+              child: Padding(
+                padding: const EdgeInsets.only(
+                  bottom: CanvasBezelMetrics.thickness,
+                ),
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    const Positioned(
+                      left: -15,
+                      bottom: 0,
+                      child: CanvasBezelDockCradleWing(isLeft: true),
+                    ),
+                    const Positioned(
+                      right: -15,
+                      bottom: 0,
+                      child: CanvasBezelDockCradleWing(isLeft: false),
+                    ),
+                    UiOverlayHeaderScope(
+                      foreground: palette.foreground,
+                      foregroundMuted: palette.foregroundMuted,
+                      accentForeground: palette.activeForeground,
+                      surfaceTint: palette.bezelFill,
+                      borderColor: palette.innerBorder,
+                      child: AppFloatingBar(
+                        clipContent: false,
+                        color: palette.bezelFill,
+                        border: Border.all(color: Colors.transparent, width: 0),
+                        boxShadow: const [],
+                        borderRadius: BorderRadius.vertical(
+                          top: Radius.circular(tokens.panelRadius),
+                          bottom: Radius.zero,
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.sm,
+                          vertical: AppSpacing.xxs,
+                        ),
+                        child: _buildIntroActions(
+                          context,
+                          projects,
+                          selectedStatus,
+                          bezelDocked: true,
                         ),
                       ),
                     ),
-                  ),
-                  body,
-                  const SizedBox(width: 52),
-                ],
+                  ],
+                ),
               ),
+            ),
+          ),
+        ),
       ),
-    );
+    ];
   }
 
   Widget _buildLoadError(BuildContext context, Object _) {
@@ -478,8 +771,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     BuildContext context,
     List<LocalProjectMetadata> projects,
     ProjectStatus selectedStatus,
-    User? user,
-  ) {
+    User? user, {
+    required bool showInlineChrome,
+  }) {
     return LayoutBuilder(
       builder: (context, constraints) {
         final compact =
@@ -493,9 +787,18 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  _buildViewTabs(context),
-                  const SizedBox(height: AppSpacing.xl),
-                  _buildIntro(context, compact, projects, selectedStatus),
+                  if (showInlineChrome) ...[
+                    _buildViewTabs(context),
+                    const SizedBox(height: AppSpacing.xl),
+                  ] else
+                    const SizedBox(height: 24.0),
+                  _buildIntro(
+                    context,
+                    compact,
+                    projects,
+                    selectedStatus,
+                    showActions: showInlineChrome,
+                  ),
                   Divider(
                     color: context.appTokens.panelBorder,
                     height: AppSpacing.xl,
@@ -538,6 +841,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                     _LibraryView.notes => _buildNotesTab(context, user),
                     _LibraryView.trash => _buildTrashTab(context, projects),
                   },
+                  if (!showInlineChrome)
+                    const SizedBox(
+                      height: AppControlSize.minimumHitTarget + AppSpacing.md,
+                    ),
                 ],
               ),
             ),
@@ -1186,54 +1493,212 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
   }
 
-  Widget _buildViewTabs(BuildContext context) {
+  Widget _buildViewTabs(BuildContext context, {bool bezelCompact = false}) {
     final tokens = context.appTokens;
-    return Align(
-      alignment: Alignment.centerRight,
-      child: Wrap(
-        alignment: WrapAlignment.end,
-        children: [
-          for (final view in _LibraryView.values)
-            Semantics(
-              selected: _view == view,
-              child: TextButton(
-                onPressed: () => _selectView(view),
-                style: TextButton.styleFrom(
-                  minimumSize: const Size(0, AppControlSize.touch),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.md,
-                  ),
-                  foregroundColor: _view == view
-                      ? tokens.text
-                      : tokens.textMuted,
+    final palette = bezelCompact ? CanvasBezelPalette.of(context) : null;
+    final tabs = Wrap(
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        for (final view in _LibraryView.values)
+          Semantics(
+            selected: _view == view,
+            child: TextButton(
+              onPressed: () => _selectView(view),
+              style: TextButton.styleFrom(
+                minimumSize: Size(
+                  0,
+                  bezelCompact
+                      ? CanvasBezelMetrics.topLipHeight
+                      : AppControlSize.touch,
                 ),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    border: Border(
-                      top: BorderSide(
-                        color: _view == view ? tokens.info : Colors.transparent,
-                        width: AppBorder.focus,
-                      ),
+                padding: EdgeInsets.symmetric(
+                  horizontal: bezelCompact ? AppSpacing.sm : AppSpacing.md,
+                ),
+                foregroundColor: _view == view
+                    ? (palette?.foreground ?? tokens.text)
+                    : (palette?.foregroundMuted ?? tokens.textMuted),
+              ),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  border: Border(
+                    top: BorderSide(
+                      color: _view == view ? tokens.info : Colors.transparent,
+                      width: AppBorder.focus,
                     ),
                   ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      vertical: AppSpacing.sm,
-                    ),
-                    child: Text(
-                      _viewLabel(view),
-                      style: TextStyle(
-                        fontWeight: _view == view
-                            ? FontWeight.w600
-                            : FontWeight.w400,
-                      ),
+                ),
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    vertical: bezelCompact ? AppSpacing.xs : AppSpacing.sm,
+                  ),
+                  child: Text(
+                    _viewLabel(view),
+                    style: TextStyle(
+                      fontSize: bezelCompact ? 12 : null,
+                      fontWeight: _view == view
+                          ? FontWeight.w600
+                          : FontWeight.w400,
                     ),
                   ),
                 ),
               ),
             ),
-        ],
+          ),
+      ],
+    );
+    if (bezelCompact) return tabs;
+    return Align(alignment: Alignment.centerRight, child: tabs);
+  }
+
+  Widget _buildIntroActions(
+    BuildContext context,
+    List<LocalProjectMetadata> projects,
+    ProjectStatus selected, {
+    bool bezelDocked = false,
+  }) {
+    final tokens = context.appTokens;
+    final palette = bezelDocked ? CanvasBezelPalette.of(context) : null;
+    final copy = CreativeStudioLocalizations.of(context);
+    final mutedFg = palette?.foregroundMuted ?? tokens.textMuted;
+    final children = <Widget>[
+      if (_view == _LibraryView.spaces) ...[
+        if (!_showFilters)
+          UiMenuButton<ProjectStatus>(
+            buttonKey: const ValueKey('home-status-menu'),
+            tooltip: _statusLabel(selected),
+            trigger: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '${_statusLabel(selected)} (${_countFor(projects, selected)})',
+                  style: AppTypography.bodySmall(context, color: mutedFg)
+                      .copyWith(
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                ),
+                Icon(
+                  LucideIcons.chevronDown,
+                  size: AppIconSize.compact,
+                  color: mutedFg,
+                ),
+              ],
+            ),
+            onSelected: _setStatus,
+            items: [
+              for (final status in ProjectStatus.values)
+                UiMenuAction(
+                  value: status,
+                  label:
+                      '${_statusLabel(status)} (${_countFor(projects, status)})',
+                  icon: _statusIcon(status),
+                ),
+            ],
+          ),
+        UiIconButton(
+          key: const ValueKey('home-search-toggle'),
+          icon: LucideIcons.search,
+          tooltip: copy.homeSearchLabel,
+          selected: _showFilters || _hasFilters,
+          onPressed: () => setState(() => _showFilters = !_showFilters),
+        ),
+      ],
+      if (_view == _LibraryView.everything ||
+          _view == _LibraryView.notes ||
+          _view == _LibraryView.trash) ...[
+        if (!_showFilters)
+          UiMenuButton<NoteSort>(
+            buttonKey: ValueKey('home-${_view.name}-sort-menu'),
+            tooltip: _noteSortLabelText,
+            trigger: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '$_noteSortLabelText (${_visibleCountForView(projects)})',
+                  style: AppTypography.bodySmall(context, color: mutedFg)
+                      .copyWith(
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                ),
+                Icon(
+                  LucideIcons.chevronDown,
+                  size: AppIconSize.compact,
+                  color: mutedFg,
+                ),
+              ],
+            ),
+            onSelected: (value) => setState(() => _noteSort = value),
+            items: [
+              for (final sort in NoteSort.values)
+                UiMenuAction(
+                  value: sort,
+                  label: _noteSortOptionLabel(sort),
+                  icon: _noteSortIcon(sort),
+                ),
+            ],
+          ),
+        UiIconButton(
+          key: ValueKey('home-${_view.name}-search-toggle'),
+          icon: LucideIcons.search,
+          tooltip: switch (_view) {
+            _LibraryView.everything => copy.homeSearchAllLabel,
+            _LibraryView.notes => copy.homeSearchNotesLabel,
+            _LibraryView.trash => copy.homeSearchTrashLabel,
+            _LibraryView.spaces => copy.homeSearchLabel,
+          },
+          selected: _showFilters || _hasFilters,
+          onPressed: () => setState(() => _showFilters = !_showFilters),
+        ),
+      ],
+      UiIconButton(
+        icon: LucideIcons.gitBranch,
+        tooltip: copy.homeTemplateAction,
+        onPressed: () => _showTemplatePicker(context),
       ),
+      OutlinedButton.icon(
+        onPressed: () => _createNewProject(context),
+        style: OutlinedButton.styleFrom(
+          shape: const StadiumBorder(),
+          side: BorderSide(color: tokens.panelBorder),
+          backgroundColor: tokens.panelElevated,
+          foregroundColor: tokens.text,
+          minimumSize: Size(
+            0,
+            bezelDocked ? AppControlSize.compact : AppControlSize.regular,
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
+        ),
+        icon: Icon(
+          Icons.radio_button_unchecked,
+          size: AppIconSize.compact,
+          color: tokens.info,
+        ),
+        label: Text(
+          'CREATE A NEW SPACE',
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+            color: tokens.text,
+            letterSpacing: AppTypography.spacedCtaTracking,
+          ),
+        ),
+      ),
+    ];
+
+    if (bezelDocked) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var i = 0; i < children.length; i++) ...[
+            if (i > 0) const SizedBox(width: AppSpacing.xs),
+            children[i],
+          ],
+        ],
+      );
+    }
+    return Wrap(
+      spacing: AppSpacing.xs,
+      runSpacing: AppSpacing.xs,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: children,
     );
   }
 
@@ -1241,8 +1706,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     BuildContext context,
     bool compact,
     List<LocalProjectMetadata> projects,
-    ProjectStatus selected,
-  ) {
+    ProjectStatus selected, {
+    bool showActions = true,
+  }) {
     final tokens = context.appTokens;
     final copy = CreativeStudioLocalizations.of(context);
     final title = Text(
@@ -1260,135 +1726,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         color: tokens.text,
       ),
     );
-    final actions = Wrap(
-      spacing: AppSpacing.xs,
-      runSpacing: AppSpacing.xs,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        if (_view == _LibraryView.spaces) ...[
-          if (!_showFilters)
-            UiMenuButton<ProjectStatus>(
-              buttonKey: const ValueKey('home-status-menu'),
-              tooltip: _statusLabel(selected),
-              trigger: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    '${_statusLabel(selected)} (${_countFor(projects, selected)})',
-                    style:
-                        AppTypography.bodySmall(
-                          context,
-                          color: tokens.textMuted,
-                        ).copyWith(
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                  ),
-                  Icon(
-                    LucideIcons.chevronDown,
-                    size: AppIconSize.compact,
-                    color: tokens.textMuted,
-                  ),
-                ],
-              ),
-              onSelected: _setStatus,
-              items: [
-                for (final status in ProjectStatus.values)
-                  UiMenuAction(
-                    value: status,
-                    label:
-                        '${_statusLabel(status)} (${_countFor(projects, status)})',
-                    icon: _statusIcon(status),
-                  ),
-              ],
-            ),
-          UiIconButton(
-            key: const ValueKey('home-search-toggle'),
-            icon: LucideIcons.search,
-            tooltip: copy.homeSearchLabel,
-            selected: _showFilters || _hasFilters,
-            onPressed: () => setState(() => _showFilters = !_showFilters),
-          ),
-        ],
-        if (_view == _LibraryView.everything ||
-            _view == _LibraryView.notes ||
-            _view == _LibraryView.trash) ...[
-          if (!_showFilters)
-            UiMenuButton<NoteSort>(
-              buttonKey: ValueKey('home-${_view.name}-sort-menu'),
-              tooltip: _noteSortLabelText,
-              trigger: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    '$_noteSortLabelText (${_visibleCountForView(projects)})',
-                    style:
-                        AppTypography.bodySmall(
-                          context,
-                          color: tokens.textMuted,
-                        ).copyWith(
-                          fontFeatures: const [FontFeature.tabularFigures()],
-                        ),
-                  ),
-                  Icon(
-                    LucideIcons.chevronDown,
-                    size: AppIconSize.compact,
-                    color: tokens.textMuted,
-                  ),
-                ],
-              ),
-              onSelected: (value) => setState(() => _noteSort = value),
-              items: [
-                for (final sort in NoteSort.values)
-                  UiMenuAction(
-                    value: sort,
-                    label: _noteSortOptionLabel(sort),
-                    icon: _noteSortIcon(sort),
-                  ),
-              ],
-            ),
-          UiIconButton(
-            key: ValueKey('home-${_view.name}-search-toggle'),
-            icon: LucideIcons.search,
-            tooltip: switch (_view) {
-              _LibraryView.everything => copy.homeSearchAllLabel,
-              _LibraryView.notes => copy.homeSearchNotesLabel,
-              _LibraryView.trash => copy.homeSearchTrashLabel,
-              _LibraryView.spaces => copy.homeSearchLabel,
-            },
-            selected: _showFilters || _hasFilters,
-            onPressed: () => setState(() => _showFilters = !_showFilters),
-          ),
-        ],
-        UiIconButton(
-          icon: LucideIcons.gitBranch,
-          tooltip: copy.homeTemplateAction,
-          onPressed: () => _showTemplatePicker(context),
-        ),
-        OutlinedButton.icon(
-          onPressed: () => _createNewProject(context),
-          style: OutlinedButton.styleFrom(
-            shape: const StadiumBorder(),
-            side: BorderSide(color: tokens.panelBorder),
-            backgroundColor: tokens.panelElevated,
-            foregroundColor: tokens.text,
-            minimumSize: const Size(0, AppControlSize.regular),
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.lg),
-          ),
-          icon: Icon(
-            Icons.radio_button_unchecked,
-            size: AppIconSize.compact,
-            color: tokens.info,
-          ),
-          label: Text(
-            'CREATE A NEW SPACE',
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: tokens.text,
-              letterSpacing: AppTypography.spacedCtaTracking,
-            ),
-          ),
-        ),
-      ],
-    );
+    if (!showActions) return title;
+    final actions = _buildIntroActions(context, projects, selected);
     if (compact || MediaQuery.textScalerOf(context).scale(14) > 17) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,

@@ -3252,16 +3252,28 @@ class _AppColorThemeOptionTileState extends State<_AppColorThemeOptionTile> {
 }
 
 class UiThemeModeButton extends ConsumerWidget {
-  const UiThemeModeButton({super.key});
+  final Widget Function(
+    BuildContext context,
+    String tooltip,
+    VoidCallback onPressed,
+  )?
+  buttonBuilder;
+
+  const UiThemeModeButton({this.buttonBuilder, super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final palette = ref.watch(appColorThemeProvider);
     final copy = CreativeStudioLocalizations.of(context);
+    final tooltip = copy.settingsColorThemeTooltip(appColorThemeLabel(palette));
+    void onPressed() => showAppColorThemeDialog(context, ref);
+    if (buttonBuilder != null) {
+      return buttonBuilder!(context, tooltip, onPressed);
+    }
     return UiIconButton(
       icon: shadcn.LucideIcons.paintbrush,
-      tooltip: copy.settingsColorThemeTooltip(appColorThemeLabel(palette)),
-      onPressed: () => showAppColorThemeDialog(context, ref),
+      tooltip: tooltip,
+      onPressed: onPressed,
     );
   }
 }

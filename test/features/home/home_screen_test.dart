@@ -7,6 +7,7 @@ import 'package:varian/features/notes/state/workspace_notes_provider.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:convert';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -22,6 +23,7 @@ import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/app/widgets/varian_logo.dart';
 import 'package:varian/data/local/local_storage_service.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_bezel_chrome.dart';
 import 'package:varian/features/canvas/state/autosave_controller.dart';
 import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
 import 'package:varian/features/home/presentation/home_screen.dart';
@@ -1470,6 +1472,73 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
         await store.close();
       }
+    },
+  );
+
+  testWidgets(
+    'desktop library docks navigation and workspace tools in hover-reveal bezel pockets and unpins on empty tap',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 860);
+      addTearDown(tester.view.reset);
+
+      await pumpHome(tester, [
+        project('bezel-space', 'Bezel Space'),
+      ], providerOverrides: const []);
+
+      expect(
+        find.byKey(const ValueKey('canvas-bezel-perimeter')),
+        findsOneWidget,
+      );
+
+      final revealKeys = [
+        'home-bezel-reveal-top-left',
+        'home-bezel-reveal-top-right',
+        'home-bezel-reveal-left',
+        'home-bezel-reveal-bottom',
+      ];
+      for (final key in revealKeys) {
+        final state = tester.state<CanvasBezelLiquidRevealState>(
+          find.byKey(ValueKey(key)),
+        );
+        expect(state.progress, 0.0, reason: '$key starts retracted');
+        expect(state.isPinned, isFalse, reason: '$key starts unpinned');
+      }
+
+      // Hovering over the top-right Views pocket expands it smoothly.
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer(location: const Offset(640, 430));
+      await mouse.moveTo(
+        tester.getCenter(find.byKey(const ValueKey('home-bezel-reveal-left'))),
+      );
+      await tester.pumpAndSettle();
+      final leftState = tester.state<CanvasBezelLiquidRevealState>(
+        find.byKey(const ValueKey('home-bezel-reveal-left')),
+      );
+      expect(leftState.progress, 1.0);
+      expect(leftState.isPinned, isFalse);
+
+      // Moving pointer back to empty space retracts the unpinned pocket.
+      await mouse.moveTo(const Offset(640, 430));
+      await tester.pumpAndSettle();
+      expect(leftState.progress, 0.0);
+
+      // Clicking inside the top-right Views pocket pins it open.
+      await tester.tap(find.text('Everything'));
+      await tester.pumpAndSettle();
+      final topRightState = tester.state<CanvasBezelLiquidRevealState>(
+        find.byKey(const ValueKey('home-bezel-reveal-top-right')),
+      );
+      expect(topRightState.isPinned, isTrue);
+      expect(topRightState.progress, 1.0);
+
+      // Tapping empty library space collapses pinned bezel bars.
+      await tester.tapAt(const Offset(640, 650));
+      await tester.pumpAndSettle();
+      expect(topRightState.isPinned, isFalse);
+      expect(topRightState.progress, 0.0);
+      expect(tester.takeException(), isNull);
     },
   );
 }
