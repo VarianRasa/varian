@@ -128,20 +128,24 @@ class _ToolbarToolArtworkState extends State<_ToolbarToolArtwork> {
     final tokens = context.appTokens;
     final shadowColor = Theme.of(context).shadowColor;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    const artworkWidth = 34.0;
-    const artworkHeight = 50.0;
+    final isInstrument = CanvasToolArtwork.isDrawingInstrument(widget.tool);
+    final artworkWidth = isInstrument ? 34.0 : 31.0;
+    final artworkHeight = isInstrument ? 48.0 : 31.0;
     final inkColor = isDark ? tokens.text : const Color(0xFF14171F);
-    // Instruments stand tucked against the bottom bezel edge; hovering previews
-    // a modest rise and selecting elevates the active tool cleanly above peers.
-    final lift = widget.isSelected
+    final restLift = isInstrument ? 0.08 : 0.0;
+    final hoverLift = isInstrument ? -0.08 : -0.14;
+    final selectedLift = isInstrument
         ? (_isHovered ? -0.30 : -0.24)
+        : (_isHovered ? -0.32 : -0.26);
+    final lift = widget.isSelected
+        ? selectedLift
         : _isHovered
-        ? -0.08
-        : 0.08;
+        ? hoverLift
+        : restLift;
     final scale = widget.isSelected
-        ? (_isHovered ? 1.06 : 1.04)
+        ? (_isHovered ? 1.07 : 1.05)
         : _isHovered
-        ? 1.02
+        ? 1.03
         : 1.0;
 
     return MouseRegion(
@@ -153,7 +157,7 @@ class _ToolbarToolArtworkState extends State<_ToolbarToolArtwork> {
           clipBehavior: Clip.none,
           children: [
             Positioned(
-              bottom: -2,
+              bottom: isInstrument ? -2 : 2,
               child: AnimatedContainer(
                 duration: duration,
                 curve: Curves.easeOutCubic,
@@ -161,7 +165,7 @@ class _ToolbarToolArtworkState extends State<_ToolbarToolArtwork> {
                     ? 24
                     : _isHovered
                     ? 18
-                    : 10,
+                    : 12,
                 height: widget.isSelected
                     ? 4
                     : _isHovered
@@ -173,7 +177,7 @@ class _ToolbarToolArtworkState extends State<_ToolbarToolArtwork> {
                         ? 0.22
                         : _isHovered
                         ? 0.14
-                        : 0.04,
+                        : 0.05,
                   ),
                   borderRadius: BorderRadius.circular(AppRadius.pill),
                   boxShadow: [
@@ -197,7 +201,7 @@ class _ToolbarToolArtworkState extends State<_ToolbarToolArtwork> {
               ),
             ),
             Positioned(
-              bottom: -5.0,
+              bottom: isInstrument ? -5.0 : 6.0,
               child: AnimatedSlide(
                 offset: Offset(0, lift),
                 duration: duration,
@@ -214,7 +218,7 @@ class _ToolbarToolArtworkState extends State<_ToolbarToolArtwork> {
                     iconColor: inkColor,
                     accentColor: tokens.accent,
                     isSelected: widget.isSelected,
-                    dockAnchored: true,
+                    dockAnchored: isInstrument,
                   ),
                 ),
               ),
