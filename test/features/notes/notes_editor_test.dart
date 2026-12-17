@@ -1004,26 +1004,11 @@ void main() {
         find.byKey(const ValueKey('note-markdown-preview')),
         findsOneWidget,
       );
-      tester.view.physicalSize = const Size(400, 800);
-      await tester.pumpAndSettle();
-      await tester.tap(
-        find.byKey(const ValueKey('note-source-preview-toggle')),
-      );
-      await tester.pumpAndSettle();
       expect(
-        find.byKey(const ValueKey('note-markdown-preview')),
-        findsOneWidget,
-      );
-      expect(find.byKey(const ValueKey('note-markdown-editor')), findsNothing);
-      await tester.tap(
         find.byKey(const ValueKey('note-source-preview-toggle')),
+        findsNothing,
       );
-      await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('note-docs-quill-editor')),
-        findsOneWidget,
-      );
-      expect(find.byKey(const ValueKey('note-markdown-preview')), findsNothing);
+      expect(find.byKey(const ValueKey('markdown-bold-action')), findsNothing);
       await tester.binding.setSurfaceSize(null);
     },
   );
@@ -1241,51 +1226,19 @@ $x$
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('markdown toolbar wraps selection and preserves source on save', (
-    tester,
-  ) async {
+  testWidgets('docs editor has no static formatting toolbar', (tester) async {
     final notes = _FakeWorkspaceNotesNotifier('account-a');
-    await _openEditor(tester, notes);
-    await _completeOpen(tester, notes, _note());
-    await tester.enterText(
-      find.byKey(const ValueKey('note-markdown-editor')),
-      'hello',
-    );
-    final field = tester.widget<TextField>(
-      find.byKey(const ValueKey('note-markdown-editor')),
-    );
-    field.controller!.selection = const TextSelection(
-      baseOffset: 0,
-      extentOffset: 5,
-    );
-    await tester.pump();
-    final boldAction = find.byKey(const ValueKey('markdown-bold-action'));
-    final boldActionSize = tester.getSize(boldAction);
+    await _openEditor(tester, notes, initialViewMode: ObsidianViewMode.docs);
+    await _completeOpen(tester, notes, _note(markdown: 'hello'));
+    expect(find.byKey(const ValueKey('markdown-bold-action')), findsNothing);
     expect(
-      boldActionSize.width,
-      greaterThanOrEqualTo(AppControlSize.minimumHitTarget),
+      find.byKey(const ValueKey('note-source-preview-toggle')),
+      findsNothing,
     );
     expect(
-      boldActionSize.height,
-      greaterThanOrEqualTo(AppControlSize.minimumHitTarget),
+      find.byKey(const ValueKey('note-docs-quill-editor')),
+      findsOneWidget,
     );
-    await tester.tap(boldAction);
-    await tester.pump();
-    expect(field.controller!.text, '**hello**');
-    expect(
-      field.controller!.selection,
-      const TextSelection(baseOffset: 2, extentOffset: 7),
-    );
-    await tester.tap(find.byKey(const ValueKey('markdown-undo-action')));
-    await tester.pump();
-    expect(field.controller!.text, 'hello');
-    await tester.tap(find.byKey(const ValueKey('markdown-redo-action')));
-    await tester.pump();
-    expect(field.controller!.text, '**hello**');
-    await tester.pump(const Duration(milliseconds: 700));
-    await tester.pumpAndSettle();
-    expect(notes.saved.last.markdownContent, '**hello**');
-    await tester.binding.setSurfaceSize(null);
   });
 
   testWidgets('keyboard shortcuts format and undo Markdown source', (
@@ -1324,139 +1277,34 @@ $x$
     expect(field.controller!.text, '**word**');
   });
 
-  testWidgets('undo and redo cover typing and toolbar edits in order', (
-    tester,
-  ) async {
-    final notes = _FakeWorkspaceNotesNotifier('account-a');
-    await _openEditor(tester, notes);
-    await _completeOpen(tester, notes, _note());
-    final editor = find.byKey(const ValueKey('note-markdown-editor'));
-    final field = tester.widget<TextField>(editor);
+  testWidgets(
+    'keyboard italic and inline code toggle shortcuts preserve selection',
+    (tester) async {
+      final notes = _FakeWorkspaceNotesNotifier('account-a');
+      await _openEditor(tester, notes);
+      await _completeOpen(tester, notes, _note());
+      final editor = find.byKey(const ValueKey('note-markdown-editor'));
+      final field = tester.widget<TextField>(editor);
 
-    await tester.enterText(editor, 'plain');
-    await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('markdown-undo-action')));
-    await tester.pump();
-    expect(field.controller!.text, '');
+      await tester.enterText(editor, 'word');
+      field.controller!.selection = const TextSelection(
+        baseOffset: 1,
+        extentOffset: 4,
+      );
+      await tester.pump();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyI);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(field.controller!.text, 'w*ord*');
 
-    await tester.tap(find.byKey(const ValueKey('markdown-redo-action')));
-    await tester.pump();
-    expect(field.controller!.text, 'plain');
-
-    field.controller!.selection = const TextSelection(
-      baseOffset: 0,
-      extentOffset: 5,
-    );
-    await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('markdown-bold-action')));
-    await tester.pump();
-    expect(field.controller!.text, '**plain**');
-
-    await tester.tap(find.byKey(const ValueKey('markdown-undo-action')));
-    await tester.pump();
-    expect(field.controller!.text, 'plain');
-    await tester.tap(find.byKey(const ValueKey('markdown-undo-action')));
-    await tester.pump();
-    expect(field.controller!.text, '');
-    await tester.tap(find.byKey(const ValueKey('markdown-redo-action')));
-    await tester.pump();
-    expect(field.controller!.text, 'plain');
-    await tester.tap(find.byKey(const ValueKey('markdown-redo-action')));
-    await tester.pump();
-    expect(field.controller!.text, '**plain**');
-  });
-
-  testWidgets('italic and heading actions preserve source selection', (
-    tester,
-  ) async {
-    final notes = _FakeWorkspaceNotesNotifier('account-a');
-    await _openEditor(tester, notes);
-    await _completeOpen(tester, notes, _note());
-    final editor = find.byKey(const ValueKey('note-markdown-editor'));
-    final field = tester.widget<TextField>(editor);
-
-    await tester.enterText(editor, 'word');
-    field.controller!.selection = const TextSelection(
-      baseOffset: 1,
-      extentOffset: 4,
-    );
-    await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('markdown-italic-action')));
-    await tester.pump();
-    expect(field.controller!.text, 'w*ord*');
-    expect(
-      field.controller!.selection,
-      const TextSelection(baseOffset: 2, extentOffset: 5),
-    );
-    await tester.pump(const Duration(milliseconds: 700));
-    await tester.pumpAndSettle();
-    expect(notes.saved.last.markdownContent, 'w*ord*');
-
-    await tester.enterText(editor, 'Title');
-    field.controller!.selection = const TextSelection(
-      baseOffset: 0,
-      extentOffset: 5,
-    );
-    await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('markdown-heading-action')));
-    await tester.pump();
-    expect(field.controller!.text, '# Title');
-    expect(
-      field.controller!.selection,
-      const TextSelection(baseOffset: 2, extentOffset: 7),
-    );
-    await tester.tap(find.byKey(const ValueKey('markdown-heading-action')));
-    await tester.pump();
-    expect(field.controller!.text, '## Title');
-    expect(
-      field.controller!.selection,
-      const TextSelection(baseOffset: 3, extentOffset: 8),
-    );
-    await tester.pump(const Duration(milliseconds: 700));
-    await tester.pumpAndSettle();
-    expect(notes.saved.last.markdownContent, '## Title');
-  });
-
-  testWidgets('toggle formatting unwraps and inline code works', (
-    tester,
-  ) async {
-    final notes = _FakeWorkspaceNotesNotifier('account-a');
-    await _openEditor(tester, notes);
-    await _completeOpen(tester, notes, _note());
-    final editor = find.byKey(const ValueKey('note-markdown-editor'));
-    final field = tester.widget<TextField>(editor);
-
-    await tester.enterText(editor, 'word');
-    field.controller!.selection = const TextSelection(
-      baseOffset: 0,
-      extentOffset: 4,
-    );
-    await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('markdown-bold-action')));
-    await tester.pump();
-    expect(field.controller!.text, '**word**');
-    // Inner text stays selected after wrapping.
-    expect(
-      field.controller!.selection,
-      const TextSelection(baseOffset: 2, extentOffset: 6),
-    );
-    // Toggling again unwraps.
-    await tester.tap(find.byKey(const ValueKey('markdown-bold-action')));
-    await tester.pump();
-    expect(field.controller!.text, 'word');
-
-    field.controller!.selection = const TextSelection(
-      baseOffset: 0,
-      extentOffset: 4,
-    );
-    await tester.pump();
-    await tester.tap(find.byKey(const ValueKey('markdown-code-action')));
-    await tester.pump();
-    expect(field.controller!.text, '`word`');
-    await tester.tap(find.byKey(const ValueKey('markdown-code-action')));
-    await tester.pump();
-    expect(field.controller!.text, 'word');
-  });
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyI);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump();
+      expect(field.controller!.text, 'word');
+    },
+  );
 
   testWidgets('slash menu inserts a heading block', (tester) async {
     final notes = _FakeWorkspaceNotesNotifier('account-a');
@@ -2237,86 +2085,22 @@ $x$
     },
   );
 
-  testWidgets(
-    'bold button wraps word at collapsed caret without trailing **** and keeps focus',
-    (tester) async {
-      final notes = _FakeWorkspaceNotesNotifier('account-a');
-      await _openEditor(tester, notes);
-      await _completeOpen(tester, notes, _note());
-      final editor = find.byKey(const ValueKey('note-markdown-editor'));
-      final field = tester.widget<TextField>(editor);
+  testWidgets('Enter list continuation works cleanly in editing mode', (
+    tester,
+  ) async {
+    final notes = _FakeWorkspaceNotesNotifier('account-a');
+    await _openEditor(tester, notes);
+    await _completeOpen(tester, notes, _note());
+    final editor = find.byKey(const ValueKey('note-markdown-editor'));
+    final field = tester.widget<TextField>(editor);
 
-      await tester.enterText(editor, '## Notes');
-      field.controller!.selection = const TextSelection.collapsed(offset: 8);
-      await tester.pump();
-
-      await tester.tap(find.byKey(const ValueKey('markdown-bold-action')));
-      await tester.pump();
-      expect(field.controller!.text, '## **Notes**');
-      expect(
-        field.controller!.selection,
-        const TextSelection.collapsed(offset: 10),
-      );
-      expect(field.focusNode?.hasFocus, isTrue);
-
-      await tester.tap(find.byKey(const ValueKey('markdown-bold-action')));
-      await tester.pump();
-      expect(field.controller!.text, '## Notes');
-      expect(
-        field.controller!.selection,
-        const TextSelection.collapsed(offset: 8),
-      );
-      expect(field.focusNode?.hasFocus, isTrue);
-
-      await tester.enterText(editor, '## ');
-      field.controller!.selection = const TextSelection.collapsed(offset: 3);
-      await tester.pump();
-      await tester.tap(find.byKey(const ValueKey('markdown-bold-action')));
-      await tester.pump();
-      expect(field.controller!.text, '## ****');
-      await tester.tap(find.byKey(const ValueKey('markdown-bold-action')));
-      await tester.pump();
-      expect(field.controller!.text, '## ');
-    },
-  );
-
-  testWidgets(
-    'bullet, task, quote actions and Enter list continuation work cleanly',
-    (tester) async {
-      final notes = _FakeWorkspaceNotesNotifier('account-a');
-      await _openEditor(tester, notes);
-      await _completeOpen(tester, notes, _note());
-      final editor = find.byKey(const ValueKey('note-markdown-editor'));
-      final field = tester.widget<TextField>(editor);
-
-      await tester.enterText(editor, 'alpha');
-      field.controller!.selection = const TextSelection.collapsed(offset: 2);
-      await tester.pump();
-
-      await tester.tap(find.byKey(const ValueKey('markdown-bullet-action')));
-      await tester.pump();
-      expect(field.controller!.text, '- alpha');
-      expect(field.focusNode?.hasFocus, isTrue);
-
-      await tester.tap(find.byKey(const ValueKey('markdown-task-action')));
-      await tester.pump();
-      expect(field.controller!.text, '- [ ] alpha');
-
-      await tester.tap(find.byKey(const ValueKey('markdown-quote-action')));
-      await tester.pump();
-      expect(field.controller!.text, '> alpha');
-
-      await tester.tap(find.byKey(const ValueKey('markdown-bullet-action')));
-      await tester.pump();
-      expect(field.controller!.text, '- alpha');
-
-      field.controller!.selection = const TextSelection.collapsed(offset: 7);
-      await tester.pump();
-      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-      await tester.pump();
-      expect(field.controller!.text, '- alpha\n- ');
-    },
-  );
+    await tester.enterText(editor, '- alpha');
+    field.controller!.selection = const TextSelection.collapsed(offset: 7);
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+    await tester.pump();
+    expect(field.controller!.text, '- alpha\n- ');
+  });
 
   testWidgets(
     'local-guest vault opens notes and follows wikilinks without StateError',
@@ -2783,14 +2567,19 @@ $x$
     },
   );
 
-  testWidgets('table size picker inserts GFM table at selection', (
+  testWidgets('table size picker inserts GFM table via slash command', (
     tester,
   ) async {
     final notes = _FakeWorkspaceNotesNotifier('account-a');
     await _openEditor(tester, notes, initialViewMode: ObsidianViewMode.editing);
     await _completeOpen(tester, notes, _note());
 
-    await tester.tap(find.byKey(const ValueKey('markdown-table-action')));
+    await tester.enterText(
+      find.byKey(const ValueKey('note-markdown-editor')),
+      '/table',
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('slash-command-table')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('table-picker-cell-3-2')));
     await tester.pumpAndSettle();

@@ -1315,8 +1315,6 @@ void main() {
     // label so the expected row is built.
     const queriesById = {
       'close-tab': 'Close current tab',
-      'view-docs': 'Docs view',
-      'view-editing': 'Source Markdown',
       'go-back': 'Go back in tab history',
       'go-forward': 'Go forward in tab history',
       'open-files': 'File Explorer pane',
@@ -1395,27 +1393,30 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Obsidian toggles between editing and reading', (tester) async {
-    await pumpObsidian(tester, initialLocation: '/notes/note-a');
-    expect(
-      find.byKey(const ValueKey('note-docs-quill-editor')),
-      findsOneWidget,
-    );
-    expect(find.byKey(const ValueKey('note-markdown-preview')), findsNothing);
-
-    await tester.tap(find.byKey(const ValueKey('note-source-preview-toggle')));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('note-markdown-preview')), findsOneWidget);
-    expect(find.byKey(const ValueKey('note-docs-quill-editor')), findsNothing);
-
-    await tester.tap(find.byKey(const ValueKey('note-source-preview-toggle')));
-    await tester.pumpAndSettle();
-    expect(
-      find.byKey(const ValueKey('note-docs-quill-editor')),
-      findsOneWidget,
-    );
-    expect(tester.takeException(), isNull);
-  });
+  testWidgets(
+    'Obsidian opens in Docs mode without static formatting bar or mode toggles',
+    (tester) async {
+      await pumpObsidian(tester, initialLocation: '/notes/note-a');
+      expect(
+        find.byKey(const ValueKey('note-docs-quill-editor')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('markdown-bold-action')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('note-source-preview-toggle')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('obsidian-view-mode-menu')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('obsidian-status-view-mode')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('narrow selected note exposes an explicit library action', (
     tester,
@@ -2277,10 +2278,6 @@ void main() {
       );
       expect(
         find.byKey(const ValueKey('obsidian-history-forward')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey('obsidian-view-mode-menu')),
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);

@@ -6,7 +6,6 @@ import 'package:varian/features/canvas/presentation/widgets/canvas_bezel_chrome.
 import 'package:varian/features/notes/domain/note_markdown_metadata.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
 import 'package:varian/features/notes/domain/workspace_note_links.dart';
-import 'package:varian/features/notes/state/obsidian_workspace_state.dart';
 
 class ObsidianStatusBar extends StatelessWidget {
   const ObsidianStatusBar({
@@ -14,14 +13,11 @@ class ObsidianStatusBar extends StatelessWidget {
     required this.isLocalVault,
     required this.activeNote,
     required this.backlinkCount,
-    required this.viewMode,
     required this.onBacklinksTap,
-    required this.onToggleViewMode,
     required this.onOpenQuickSwitcher,
     required this.onOpenCommandPalette,
     required this.onBackToCanvas,
     this.liveMarkdownContent,
-    this.onSelectViewMode,
     this.bezelMode = false,
     super.key,
   });
@@ -31,10 +27,7 @@ class ObsidianStatusBar extends StatelessWidget {
   final WorkspaceNote? activeNote;
   final String? liveMarkdownContent;
   final int backlinkCount;
-  final ObsidianViewMode viewMode;
   final VoidCallback onBacklinksTap;
-  final VoidCallback onToggleViewMode;
-  final ValueChanged<ObsidianViewMode>? onSelectViewMode;
   final VoidCallback onOpenQuickSwitcher;
   final VoidCallback onOpenCommandPalette;
   final VoidCallback onBackToCanvas;
@@ -59,20 +52,6 @@ class ObsidianStatusBar extends StatelessWidget {
     final stats = activeNote == null || activeMarkdown == null
         ? null
         : countStats(activeMarkdown);
-    final modeLabel = switch (viewMode) {
-      ObsidianViewMode.docs => 'Docs',
-      ObsidianViewMode.editing => 'Markdown',
-      ObsidianViewMode.livePreview => 'Live Preview',
-      ObsidianViewMode.reading => 'Reading',
-      ObsidianViewMode.split => 'Split',
-    };
-    final modeIcon = switch (viewMode) {
-      ObsidianViewMode.docs => shadcn.LucideIcons.fileText,
-      ObsidianViewMode.reading => shadcn.LucideIcons.bookOpen,
-      ObsidianViewMode.livePreview => shadcn.LucideIcons.sparkles,
-      ObsidianViewMode.split => shadcn.LucideIcons.columns2,
-      ObsidianViewMode.editing => shadcn.LucideIcons.code,
-    };
 
     Widget buildRowContent({required bool scrollable}) {
       final row = Row(
@@ -128,65 +107,7 @@ class ObsidianStatusBar extends StatelessWidget {
                   );
                 },
               ),
-              const SizedBox(width: AppSpacing.md),
             ],
-            if (onSelectViewMode != null)
-              UiMenuButton<ObsidianViewMode>(
-                buttonKey: const ValueKey('obsidian-status-view-mode'),
-                tooltip: 'Editor view mode',
-                trigger: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    minWidth: AppControlSize.minimumHitTarget,
-                    minHeight: AppControlSize.minimumHitTarget,
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.xs,
-                    ),
-                    child: _StatusLabel(icon: modeIcon, label: modeLabel),
-                  ),
-                ),
-                items: [
-                  UiMenuAction(
-                    value: ObsidianViewMode.docs,
-                    label: 'Docs (Rich text)',
-                    icon: shadcn.LucideIcons.fileText,
-                    selected: viewMode == ObsidianViewMode.docs,
-                  ),
-                  UiMenuAction(
-                    value: ObsidianViewMode.livePreview,
-                    label: 'Live Preview',
-                    icon: shadcn.LucideIcons.sparkles,
-                    selected: viewMode == ObsidianViewMode.livePreview,
-                  ),
-                  UiMenuAction(
-                    value: ObsidianViewMode.editing,
-                    label: 'Source Markdown',
-                    icon: shadcn.LucideIcons.code,
-                    selected: viewMode == ObsidianViewMode.editing,
-                  ),
-                  UiMenuAction(
-                    value: ObsidianViewMode.split,
-                    label: 'Split Source & Preview',
-                    icon: shadcn.LucideIcons.columns2,
-                    selected: viewMode == ObsidianViewMode.split,
-                  ),
-                  UiMenuAction(
-                    value: ObsidianViewMode.reading,
-                    label: 'Reading view',
-                    icon: shadcn.LucideIcons.bookOpen,
-                    selected: viewMode == ObsidianViewMode.reading,
-                  ),
-                ],
-                onSelected: onSelectViewMode!,
-              )
-            else
-              _StatusAction(
-                key: const ValueKey('obsidian-status-view-mode'),
-                icon: modeIcon,
-                label: modeLabel,
-                onTap: onToggleViewMode,
-              ),
           ],
         ],
       );

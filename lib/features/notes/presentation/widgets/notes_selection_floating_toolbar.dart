@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_quill/flutter_quill.dart' as quill;
 import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
@@ -11,35 +13,32 @@ enum _SelectionPopoverPanel {
   size,
   textColor,
   highlight,
+  emoji,
 }
 
-/// Floating Docs formatting toolbar displayed near highlighted text.
+/// Floating Docs formatting popover displayed near highlighted text.
 ///
-/// Mirrors rich Docs selection popovers: segmented inline formatting, alignment,
-/// lists/blocks/inserts, and bottom-row dropdowns (Text style, Font, Size, Text
-/// color, and Highlight color) without permanently cluttering the document canvas.
+/// Mirrors the 3-row selection popover composition while adapting surface,
+/// hairline borders, elevation, and accent states to Varian [AppTokens].
 class NotesSelectionFloatingToolbar extends StatefulWidget {
   const NotesSelectionFloatingToolbar({
     required this.controller,
     required this.pointsUp,
     required this.caretNormalizedX,
     this.onInsertLink,
-    this.onInsertWikilink,
     this.onAttachMedia,
     super.key,
   });
 
   final quill.QuillController controller;
 
-  /// When true, the popover is rendered BELOW the selection and the caret
-  /// pointer points upward; when false, rendered ABOVE with caret pointing down.
+  /// When true, the popover sits BELOW the selection and the caret points up.
   final bool pointsUp;
 
   /// Horizontal caret offset fraction inside the toolbar width (0..1).
   final double caretNormalizedX;
 
   final Future<void> Function()? onInsertLink;
-  final VoidCallback? onInsertWikilink;
   final VoidCallback? onAttachMedia;
 
   @override
@@ -50,13 +49,6 @@ class NotesSelectionFloatingToolbar extends StatefulWidget {
 class _NotesSelectionFloatingToolbarState
     extends State<NotesSelectionFloatingToolbar> {
   _SelectionPopoverPanel _activePanel = _SelectionPopoverPanel.none;
-
-  static const _surfaceColor = Color(0xFF23252A);
-  static const _groupColor = Color(0xFF2C2F36);
-  static const _borderColor = Color(0xFF3A3E47);
-  static const _dividerColor = Color(0xFF3E434D);
-  static const _fgColor = Color(0xFFF3F4F6);
-  static const _mutedFgColor = Color(0xFFB4BAC5);
 
   static const _fontOptions = <({String label, String? family})>[
     (label: 'Default', family: null),
@@ -80,9 +72,9 @@ class _NotesSelectionFloatingToolbarState
   ];
 
   static const _textColors = <({String label, String hex, Color color})>[
-    (label: 'White / Light', hex: '#F3F4F6', color: Color(0xFFF3F4F6)),
-    (label: 'Slate', hex: '#94A3B8', color: Color(0xFF94A3B8)),
+    (label: 'Slate', hex: '#64748B', color: Color(0xFF64748B)),
     (label: 'Ink Dark', hex: '#1F2937', color: Color(0xFF1F2937)),
+    (label: 'Cloud Light', hex: '#F3F4F6', color: Color(0xFFF3F4F6)),
     (label: 'Crimson', hex: '#EF4444', color: Color(0xFFEF4444)),
     (label: 'Amber', hex: '#F59E0B', color: Color(0xFFF59E0B)),
     (label: 'Emerald', hex: '#10B981', color: Color(0xFF10B981)),
@@ -101,6 +93,21 @@ class _NotesSelectionFloatingToolbarState
     (label: 'Sky Tint', hex: '#BAE6FD', color: Color(0xFFBAE6FD)),
     (label: 'Lavender Tint', hex: '#DDD6FE', color: Color(0xFFDDD6FE)),
     (label: 'Rose Tint', hex: '#FECDD3', color: Color(0xFFFECDD3)),
+  ];
+
+  static const _emojiChoices = <String>[
+    '✨',
+    '✅',
+    '🔥',
+    '💡',
+    '📌',
+    '🚀',
+    '📝',
+    '⭐',
+    '👏',
+    '❤️',
+    '⚡',
+    '📅',
   ];
 
   @override
@@ -170,9 +177,8 @@ class _NotesSelectionFloatingToolbarState
 
   void _insertDivider() {
     final sel = widget.controller.selection;
-    final offset = sel.isValid
-        ? sel.extentOffset
-        : widget.controller.document.length;
+    final maxLen = math.max(0, widget.controller.document.length - 1);
+    final offset = sel.isValid ? sel.extentOffset.clamp(0, maxLen) : maxLen;
     widget.controller.replaceText(
       offset,
       0,
@@ -185,6 +191,19 @@ class _NotesSelectionFloatingToolbarState
       '\n',
       TextSelection.collapsed(offset: offset + 2),
     );
+  }
+
+  void _insertEmoji(String emoji) {
+    final sel = widget.controller.selection;
+    final maxLen = math.max(0, widget.controller.document.length - 1);
+    final insertAt = sel.isValid ? sel.end.clamp(0, maxLen) : maxLen;
+    widget.controller.replaceText(
+      insertAt,
+      0,
+      emoji,
+      TextSelection.collapsed(offset: insertAt + emoji.length),
+    );
+    setState(() => _activePanel = _SelectionPopoverPanel.none);
   }
 
   void _togglePanel(_SelectionPopoverPanel panel) {
@@ -240,7 +259,9 @@ class _NotesSelectionFloatingToolbarState
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final style = widget.controller.getSelectionStyle();
+
     final isBold = style.containsKey(quill.Attribute.bold.key);
     final isItalic = style.containsKey(quill.Attribute.italic.key);
     final isUnderline = style.containsKey(quill.Attribute.underline.key);
@@ -252,7 +273,6 @@ class _NotesSelectionFloatingToolbarState
     final listVal = style.attributes[quill.Attribute.list.key]?.value
         ?.toString();
     final isQuote = style.containsKey(quill.Attribute.blockQuote.key);
-    final isCodeBlock = style.containsKey(quill.Attribute.codeBlock.key);
     final isLink = style.containsKey(quill.Attribute.link.key);
 
     final currentTextColor = _parseHex(
@@ -270,8 +290,8 @@ class _NotesSelectionFloatingToolbarState
       child: CustomPaint(
         size: const Size(14, 7),
         painter: _PopoverCaretPainter(
-          fillColor: _surfaceColor,
-          borderColor: _borderColor,
+          fillColor: tokens.panelElevated,
+          borderColor: tokens.panelBorder,
           pointsUp: widget.pointsUp,
         ),
       ),
@@ -279,18 +299,12 @@ class _NotesSelectionFloatingToolbarState
 
     final card = Container(
       key: const ValueKey('notes-selection-floating-toolbar'),
-      padding: const EdgeInsets.all(8),
+      padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
-        color: _surfaceColor,
+        color: tokens.panelElevated,
         borderRadius: BorderRadius.circular(AppRadius.panel),
-        border: Border.all(color: _borderColor, width: AppBorder.thin),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x4D000000),
-            blurRadius: 20,
-            offset: Offset(0, 8),
-          ),
-        ],
+        border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
+        boxShadow: AppShadows.popover(tokens, dark: isDark),
       ),
       child: Focus(
         canRequestFocus: false,
@@ -301,17 +315,19 @@ class _NotesSelectionFloatingToolbarState
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Row 1: Inline formatting + Alignment + Indent & Clear
+              // Row 1: [B | I | U | S]  [Left | Center | Right]  [Clear | Code]  [Checklist]
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   _SegmentedToolbarGroup(
+                    tokens: tokens,
+                    dark: isDark,
                     children: [
                       _ToolbarGlyphButton(
                         key: const ValueKey('selection-bold-action'),
                         tooltip: 'Bold (Ctrl+B)',
                         active: isBold,
-                        accent: tokens.accent,
+                        tokens: tokens,
                         onPressed: () =>
                             _toggleInline(quill.Attribute.bold, style),
                         child: const Text(
@@ -326,7 +342,7 @@ class _NotesSelectionFloatingToolbarState
                         key: const ValueKey('selection-italic-action'),
                         tooltip: 'Italic (Ctrl+I)',
                         active: isItalic,
-                        accent: tokens.accent,
+                        tokens: tokens,
                         onPressed: () =>
                             _toggleInline(quill.Attribute.italic, style),
                         child: const Text(
@@ -343,7 +359,7 @@ class _NotesSelectionFloatingToolbarState
                         key: const ValueKey('selection-underline-action'),
                         tooltip: 'Underline (Ctrl+U)',
                         active: isUnderline,
-                        accent: tokens.accent,
+                        tokens: tokens,
                         onPressed: () =>
                             _toggleInline(quill.Attribute.underline, style),
                         child: const Text(
@@ -359,7 +375,7 @@ class _NotesSelectionFloatingToolbarState
                         key: const ValueKey('selection-strike-action'),
                         tooltip: 'Strikethrough',
                         active: isStrike,
-                        accent: tokens.accent,
+                        tokens: tokens,
                         onPressed: () =>
                             _toggleInline(quill.Attribute.strikeThrough, style),
                         child: const Text(
@@ -371,26 +387,19 @@ class _NotesSelectionFloatingToolbarState
                           ),
                         ),
                       ),
-                      _ToolbarIconButton(
-                        key: const ValueKey('selection-code-action'),
-                        tooltip: 'Inline code',
-                        icon: shadcn.LucideIcons.code,
-                        active: isCode,
-                        accent: tokens.accent,
-                        onPressed: () =>
-                            _toggleInline(quill.Attribute.inlineCode, style),
-                      ),
                     ],
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: AppSpacing.sm),
                   _SegmentedToolbarGroup(
+                    tokens: tokens,
+                    dark: isDark,
                     children: [
                       _ToolbarIconButton(
                         key: const ValueKey('selection-align-left'),
                         tooltip: 'Align left',
                         icon: shadcn.LucideIcons.alignLeft,
                         active: alignVal == null || alignVal == 'left',
-                        accent: tokens.accent,
+                        tokens: tokens,
                         onPressed: () => widget.controller.formatSelection(
                           quill.Attribute.clone(quill.Attribute.align, null),
                         ),
@@ -400,7 +409,7 @@ class _NotesSelectionFloatingToolbarState
                         tooltip: 'Align center',
                         icon: shadcn.LucideIcons.alignCenter,
                         active: alignVal == 'center',
-                        accent: tokens.accent,
+                        tokens: tokens,
                         onPressed: () => _toggleBlock(
                           quill.Attribute.centerAlignment,
                           style,
@@ -411,86 +420,47 @@ class _NotesSelectionFloatingToolbarState
                         tooltip: 'Align right',
                         icon: shadcn.LucideIcons.alignRight,
                         active: alignVal == 'right',
-                        accent: tokens.accent,
+                        tokens: tokens,
                         onPressed: () =>
                             _toggleBlock(quill.Attribute.rightAlignment, style),
                       ),
-                      _ToolbarIconButton(
-                        key: const ValueKey('selection-align-justify'),
-                        tooltip: 'Justify',
-                        icon: shadcn.LucideIcons.alignJustify,
-                        active: alignVal == 'justify',
-                        accent: tokens.accent,
-                        onPressed: () => _toggleBlock(
-                          quill.Attribute.justifyAlignment,
-                          style,
-                        ),
-                      ),
                     ],
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: AppSpacing.sm),
                   _SegmentedToolbarGroup(
+                    tokens: tokens,
+                    dark: isDark,
                     children: [
                       _ToolbarIconButton(
-                        key: const ValueKey('selection-outdent'),
-                        tooltip: 'Decrease indent',
-                        icon: Icons.format_indent_decrease,
-                        active: false,
-                        accent: tokens.accent,
-                        onPressed: () => _adjustIndent(-1),
-                      ),
-                      _ToolbarIconButton(
-                        key: const ValueKey('selection-indent'),
-                        tooltip: 'Increase indent',
-                        icon: Icons.format_indent_increase,
-                        active: false,
-                        accent: tokens.accent,
-                        onPressed: () => _adjustIndent(1),
+                        key: const ValueKey('selection-code-action'),
+                        tooltip: 'Inline code',
+                        icon: shadcn.LucideIcons.code,
+                        active: isCode,
+                        tokens: tokens,
+                        onPressed: () =>
+                            _toggleInline(quill.Attribute.inlineCode, style),
                       ),
                       _ToolbarIconButton(
                         key: const ValueKey('selection-clear-formatting'),
                         tooltip: 'Clear formatting',
                         icon: shadcn.LucideIcons.removeFormatting,
                         active: false,
-                        accent: tokens.accent,
+                        tokens: tokens,
                         onPressed: _clearFormatting,
                       ),
                     ],
                   ),
-                ],
-              ),
-              const SizedBox(height: 6),
-
-              // Row 2: Lists + Blocks & Links + History
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
+                  const SizedBox(width: AppSpacing.sm),
                   _SegmentedToolbarGroup(
+                    tokens: tokens,
+                    dark: isDark,
                     children: [
-                      _ToolbarIconButton(
-                        key: const ValueKey('selection-ordered-list'),
-                        tooltip: 'Numbered list',
-                        icon: shadcn.LucideIcons.listOrdered,
-                        active: listVal == 'ordered',
-                        accent: tokens.accent,
-                        onPressed: () =>
-                            _toggleBlock(quill.Attribute.ol, style),
-                      ),
-                      _ToolbarIconButton(
-                        key: const ValueKey('selection-bullet-list'),
-                        tooltip: 'Bullet list',
-                        icon: shadcn.LucideIcons.list,
-                        active: listVal == 'bullet',
-                        accent: tokens.accent,
-                        onPressed: () =>
-                            _toggleBlock(quill.Attribute.ul, style),
-                      ),
                       _ToolbarIconButton(
                         key: const ValueKey('selection-checklist'),
                         tooltip: 'Checklist',
                         icon: shadcn.LucideIcons.listTodo,
                         active: listVal == 'unchecked' || listVal == 'checked',
-                        accent: tokens.accent,
+                        tokens: tokens,
                         onPressed: () {
                           final active =
                               listVal == 'unchecked' || listVal == 'checked';
@@ -506,94 +476,128 @@ class _NotesSelectionFloatingToolbarState
                       ),
                     ],
                   ),
-                  const SizedBox(width: 6),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.sm),
+
+              // Row 2: [Image | Justify | Emoji]  [1. | Bullet | Indent | Outdent | Quote]  [Link]
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
                   _SegmentedToolbarGroup(
+                    tokens: tokens,
+                    dark: isDark,
                     children: [
+                      _ToolbarIconButton(
+                        key: const ValueKey('selection-attach-action'),
+                        tooltip: 'Insert image',
+                        icon: shadcn.LucideIcons.image,
+                        active: false,
+                        tokens: tokens,
+                        onPressed: widget.onAttachMedia,
+                      ),
+                      _ToolbarIconButton(
+                        key: const ValueKey('selection-align-justify'),
+                        tooltip: 'Justify text',
+                        icon: shadcn.LucideIcons.alignJustify,
+                        active: alignVal == 'justify',
+                        tokens: tokens,
+                        onPressed: () => _toggleBlock(
+                          quill.Attribute.justifyAlignment,
+                          style,
+                        ),
+                      ),
+                      _ToolbarIconButton(
+                        key: const ValueKey('selection-emoji-btn'),
+                        tooltip: 'Insert emoji',
+                        icon: shadcn.LucideIcons.smile,
+                        active: _activePanel == _SelectionPopoverPanel.emoji,
+                        tokens: tokens,
+                        onPressed: () =>
+                            _togglePanel(_SelectionPopoverPanel.emoji),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  _SegmentedToolbarGroup(
+                    tokens: tokens,
+                    dark: isDark,
+                    children: [
+                      _ToolbarIconButton(
+                        key: const ValueKey('selection-ordered-list'),
+                        tooltip: 'Numbered list',
+                        icon: shadcn.LucideIcons.listOrdered,
+                        active: listVal == 'ordered',
+                        tokens: tokens,
+                        onPressed: () =>
+                            _toggleBlock(quill.Attribute.ol, style),
+                      ),
+                      _ToolbarIconButton(
+                        key: const ValueKey('selection-bullet-list'),
+                        tooltip: 'Bullet list',
+                        icon: shadcn.LucideIcons.list,
+                        active: listVal == 'bullet',
+                        tokens: tokens,
+                        onPressed: () =>
+                            _toggleBlock(quill.Attribute.ul, style),
+                      ),
+                      _ToolbarIconButton(
+                        key: const ValueKey('selection-indent'),
+                        tooltip: 'Increase indent',
+                        icon: Icons.format_indent_increase,
+                        active: false,
+                        tokens: tokens,
+                        onPressed: () => _adjustIndent(1),
+                      ),
+                      _ToolbarIconButton(
+                        key: const ValueKey('selection-outdent'),
+                        tooltip: 'Decrease indent',
+                        icon: Icons.format_indent_decrease,
+                        active: false,
+                        tokens: tokens,
+                        onPressed: () => _adjustIndent(-1),
+                      ),
                       _ToolbarIconButton(
                         key: const ValueKey('selection-blockquote'),
                         tooltip: 'Quote',
                         icon: shadcn.LucideIcons.quote,
                         active: isQuote,
-                        accent: tokens.accent,
+                        tokens: tokens,
                         onPressed: () =>
                             _toggleBlock(quill.Attribute.blockQuote, style),
                       ),
-                      _ToolbarIconButton(
-                        key: const ValueKey('selection-code-block'),
-                        tooltip: 'Code block',
-                        icon: shadcn.LucideIcons.squareCode,
-                        active: isCodeBlock,
-                        accent: tokens.accent,
-                        onPressed: () =>
-                            _toggleBlock(quill.Attribute.codeBlock, style),
-                      ),
-                      _ToolbarIconButton(
-                        key: const ValueKey('selection-divider'),
-                        tooltip: 'Insert divider',
-                        icon: shadcn.LucideIcons.minus,
-                        active: false,
-                        accent: tokens.accent,
-                        onPressed: _insertDivider,
-                      ),
+                    ],
+                  ),
+                  const SizedBox(width: AppSpacing.sm),
+                  _SegmentedToolbarGroup(
+                    tokens: tokens,
+                    dark: isDark,
+                    children: [
                       _ToolbarIconButton(
                         key: const ValueKey('selection-link-action'),
                         tooltip: 'Add link',
-                        icon: shadcn.LucideIcons.link,
+                        icon: shadcn.LucideIcons.globe,
                         active: isLink,
-                        accent: tokens.accent,
+                        tokens: tokens,
                         onPressed: widget.onInsertLink == null
                             ? null
                             : () => widget.onInsertLink!(),
                       ),
                       _ToolbarIconButton(
-                        key: const ValueKey('selection-wikilink-action'),
-                        tooltip: 'Link to note [[...]]',
-                        icon: shadcn.LucideIcons.gitBranchPlus,
+                        key: const ValueKey('selection-divider'),
+                        tooltip: 'Insert divider line',
+                        icon: shadcn.LucideIcons.minus,
                         active: false,
-                        accent: tokens.accent,
-                        onPressed: widget.onInsertWikilink,
-                      ),
-                      if (widget.onAttachMedia != null)
-                        _ToolbarIconButton(
-                          key: const ValueKey('selection-attach-action'),
-                          tooltip: 'Insert image or PDF',
-                          icon: shadcn.LucideIcons.imagePlus,
-                          active: false,
-                          accent: tokens.accent,
-                          onPressed: widget.onAttachMedia,
-                        ),
-                    ],
-                  ),
-                  const SizedBox(width: 6),
-                  _SegmentedToolbarGroup(
-                    children: [
-                      _ToolbarIconButton(
-                        key: const ValueKey('selection-undo'),
-                        tooltip: 'Undo (Ctrl+Z)',
-                        icon: shadcn.LucideIcons.undo,
-                        active: false,
-                        accent: tokens.accent,
-                        onPressed: widget.controller.hasUndo
-                            ? widget.controller.undo
-                            : null,
-                      ),
-                      _ToolbarIconButton(
-                        key: const ValueKey('selection-redo'),
-                        tooltip: 'Redo (Ctrl+Y)',
-                        icon: shadcn.LucideIcons.redo,
-                        active: false,
-                        accent: tokens.accent,
-                        onPressed: widget.controller.hasRedo
-                            ? widget.controller.redo
-                            : null,
+                        tokens: tokens,
+                        onPressed: _insertDivider,
                       ),
                     ],
                   ),
                 ],
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: AppSpacing.sm),
 
-              // Row 3: Dropdown controls + Color swatches
+              // Row 3: [Text style v] [Font v] [Size v] [A v | Highlight v]
               Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -601,36 +605,42 @@ class _NotesSelectionFloatingToolbarState
                     key: const ValueKey('selection-text-style-btn'),
                     label: _textStyleLabel(style),
                     expanded: _activePanel == _SelectionPopoverPanel.textStyle,
-                    accent: tokens.accent,
+                    tokens: tokens,
+                    dark: isDark,
                     onPressed: () =>
                         _togglePanel(_SelectionPopoverPanel.textStyle),
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: AppSpacing.sm),
                   _ToolbarDropdownPill(
                     key: const ValueKey('selection-font-btn'),
                     label: _fontLabel(style),
                     expanded: _activePanel == _SelectionPopoverPanel.font,
-                    accent: tokens.accent,
+                    tokens: tokens,
+                    dark: isDark,
                     onPressed: () => _togglePanel(_SelectionPopoverPanel.font),
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: AppSpacing.sm),
                   _ToolbarDropdownPill(
                     key: const ValueKey('selection-size-btn'),
                     label: _sizeLabel(style),
                     expanded: _activePanel == _SelectionPopoverPanel.size,
-                    accent: tokens.accent,
+                    tokens: tokens,
+                    dark: isDark,
                     onPressed: () => _togglePanel(_SelectionPopoverPanel.size),
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: AppSpacing.sm),
                   _SegmentedToolbarGroup(
+                    tokens: tokens,
+                    dark: isDark,
                     children: [
                       _ToolbarColorButton(
                         key: const ValueKey('selection-text-color-btn'),
                         tooltip: 'Text color',
-                        indicatorColor: currentTextColor ?? _fgColor,
+                        indicatorColor: currentTextColor ?? tokens.text,
                         isBackgroundChip: false,
                         expanded:
                             _activePanel == _SelectionPopoverPanel.textColor,
+                        tokens: tokens,
                         onPressed: () =>
                             _togglePanel(_SelectionPopoverPanel.textColor),
                       ),
@@ -642,6 +652,7 @@ class _NotesSelectionFloatingToolbarState
                         isBackgroundChip: true,
                         expanded:
                             _activePanel == _SelectionPopoverPanel.highlight,
+                        tokens: tokens,
                         onPressed: () =>
                             _togglePanel(_SelectionPopoverPanel.highlight),
                       ),
@@ -650,7 +661,6 @@ class _NotesSelectionFloatingToolbarState
                 ],
               ),
 
-              // Inline sub-panel drawer for Text style / Font / Size / Colors
               AnimatedSize(
                 duration: AppMotion.short,
                 curve: AppMotion.smoothCurve,
@@ -683,18 +693,18 @@ class _NotesSelectionFloatingToolbarState
       return const SizedBox.shrink();
     }
     return Padding(
-      padding: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.only(top: AppSpacing.sm),
       child: Container(
-        padding: const EdgeInsets.all(6),
+        padding: const EdgeInsets.all(AppSpacing.sm),
         decoration: BoxDecoration(
-          color: _groupColor,
+          color: tokens.panel,
           borderRadius: BorderRadius.circular(AppRadius.control),
-          border: Border.all(color: _borderColor, width: AppBorder.thin),
+          border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
         ),
         child: switch (_activePanel) {
           _SelectionPopoverPanel.textStyle => Wrap(
-            spacing: 4,
-            runSpacing: 4,
+            spacing: AppSpacing.xs,
+            runSpacing: AppSpacing.xs,
             children: [
               for (final item
                   in <
@@ -758,7 +768,7 @@ class _NotesSelectionFloatingToolbarState
                 _PopoverChoiceChip(
                   label: item.label,
                   selected: item.selected,
-                  accent: tokens.accent,
+                  tokens: tokens,
                   onTap: () {
                     if (item.label == 'Normal') {
                       widget.controller.formatSelection(
@@ -779,8 +789,8 @@ class _NotesSelectionFloatingToolbarState
             ],
           ),
           _SelectionPopoverPanel.font => Wrap(
-            spacing: 4,
-            runSpacing: 4,
+            spacing: AppSpacing.xs,
+            runSpacing: AppSpacing.xs,
             children: [
               for (final font in _fontOptions)
                 _PopoverChoiceChip(
@@ -790,7 +800,7 @@ class _NotesSelectionFloatingToolbarState
                       style.attributes[quill.Attribute.font.key]?.value
                           ?.toString() ==
                       font.family,
-                  accent: tokens.accent,
+                  tokens: tokens,
                   onTap: () {
                     widget.controller.formatSelection(
                       font.family == null
@@ -803,8 +813,8 @@ class _NotesSelectionFloatingToolbarState
             ],
           ),
           _SelectionPopoverPanel.size => Wrap(
-            spacing: 4,
-            runSpacing: 4,
+            spacing: AppSpacing.xs,
+            runSpacing: AppSpacing.xs,
             children: [
               for (final opt in _sizeOptions)
                 _PopoverChoiceChip(
@@ -813,7 +823,7 @@ class _NotesSelectionFloatingToolbarState
                       style.attributes[quill.Attribute.size.key]?.value
                           ?.toString() ==
                       opt.size,
-                  accent: tokens.accent,
+                  tokens: tokens,
                   onTap: () {
                     widget.controller.formatSelection(
                       opt.size == null
@@ -826,14 +836,14 @@ class _NotesSelectionFloatingToolbarState
             ],
           ),
           _SelectionPopoverPanel.textColor => Wrap(
-            spacing: 6,
-            runSpacing: 6,
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.sm,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               _PopoverChoiceChip(
                 label: 'Reset',
                 selected: !style.containsKey(quill.Attribute.color.key),
-                accent: tokens.accent,
+                tokens: tokens,
                 onTap: () {
                   widget.controller.formatSelection(
                     quill.Attribute.clone(quill.Attribute.color, null),
@@ -845,6 +855,8 @@ class _NotesSelectionFloatingToolbarState
                 _SwatchDot(
                   tooltip: swatch.label,
                   color: swatch.color,
+                  borderColor: tokens.panelBorder,
+                  accent: tokens.accent,
                   selected:
                       style.attributes[quill.Attribute.color.key]?.value
                           ?.toString()
@@ -860,14 +872,14 @@ class _NotesSelectionFloatingToolbarState
             ],
           ),
           _SelectionPopoverPanel.highlight => Wrap(
-            spacing: 6,
-            runSpacing: 6,
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.sm,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
               _PopoverChoiceChip(
                 label: 'No highlight',
                 selected: !style.containsKey(quill.Attribute.background.key),
-                accent: tokens.accent,
+                tokens: tokens,
                 onTap: () {
                   widget.controller.formatSelection(
                     quill.Attribute.clone(quill.Attribute.background, null),
@@ -879,6 +891,8 @@ class _NotesSelectionFloatingToolbarState
                 _SwatchDot(
                   tooltip: swatch.label,
                   color: swatch.color,
+                  borderColor: tokens.panelBorder,
+                  accent: tokens.accent,
                   selected:
                       style.attributes[quill.Attribute.background.key]?.value
                           ?.toString()
@@ -893,6 +907,32 @@ class _NotesSelectionFloatingToolbarState
                 ),
             ],
           ),
+          _SelectionPopoverPanel.emoji => Wrap(
+            spacing: AppSpacing.xs,
+            runSpacing: AppSpacing.xs,
+            children: [
+              for (final emoji in _emojiChoices)
+                Material(
+                  color: tokens.panelElevated,
+                  borderRadius: BorderRadius.circular(AppRadius.control),
+                  child: InkWell(
+                    canRequestFocus: false,
+                    onTap: () => _insertEmoji(emoji),
+                    borderRadius: BorderRadius.circular(AppRadius.control),
+                    child: SizedBox(
+                      width: 28,
+                      height: 28,
+                      child: Center(
+                        child: Text(
+                          emoji,
+                          style: const TextStyle(fontSize: 15),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
           _SelectionPopoverPanel.none => const SizedBox.shrink(),
         },
       ),
@@ -901,20 +941,24 @@ class _NotesSelectionFloatingToolbarState
 }
 
 class _SegmentedToolbarGroup extends StatelessWidget {
-  const _SegmentedToolbarGroup({required this.children});
+  const _SegmentedToolbarGroup({
+    required this.tokens,
+    required this.dark,
+    required this.children,
+  });
 
+  final AppTokens tokens;
+  final bool dark;
   final List<Widget> children;
 
   @override
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        color: _NotesSelectionFloatingToolbarState._groupColor,
+        color: tokens.panel,
         borderRadius: BorderRadius.circular(AppRadius.control),
-        border: Border.all(
-          color: _NotesSelectionFloatingToolbarState._borderColor,
-          width: AppBorder.thin,
-        ),
+        border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
+        boxShadow: AppShadows.secondaryControl(tokens, dark: dark),
       ),
       clipBehavior: Clip.antiAlias,
       child: Row(
@@ -922,11 +966,7 @@ class _SegmentedToolbarGroup extends StatelessWidget {
         children: [
           for (var i = 0; i < children.length; i++) ...[
             if (i > 0)
-              Container(
-                width: 1,
-                height: 18,
-                color: _NotesSelectionFloatingToolbarState._dividerColor,
-              ),
+              Container(width: 1, height: 18, color: tokens.panelBorder),
             children[i],
           ],
         ],
@@ -940,7 +980,7 @@ class _ToolbarIconButton extends StatelessWidget {
     required this.tooltip,
     required this.icon,
     required this.active,
-    required this.accent,
+    required this.tokens,
     required this.onPressed,
     super.key,
   });
@@ -948,7 +988,7 @@ class _ToolbarIconButton extends StatelessWidget {
   final String tooltip;
   final IconData icon;
   final bool active;
-  final Color accent;
+  final AppTokens tokens;
   final VoidCallback? onPressed;
 
   @override
@@ -956,7 +996,7 @@ class _ToolbarIconButton extends StatelessWidget {
     return _ToolbarGlyphButton(
       tooltip: tooltip,
       active: active,
-      accent: accent,
+      tokens: tokens,
       onPressed: onPressed,
       child: Icon(icon, size: 14),
     );
@@ -967,7 +1007,7 @@ class _ToolbarGlyphButton extends StatelessWidget {
   const _ToolbarGlyphButton({
     required this.tooltip,
     required this.active,
-    required this.accent,
+    required this.tokens,
     required this.onPressed,
     required this.child,
     super.key,
@@ -975,7 +1015,7 @@ class _ToolbarGlyphButton extends StatelessWidget {
 
   final String tooltip;
   final bool active;
-  final Color accent;
+  final AppTokens tokens;
   final VoidCallback? onPressed;
   final Widget child;
 
@@ -983,20 +1023,18 @@ class _ToolbarGlyphButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final enabled = onPressed != null;
     final fg = active
-        ? Colors.white
+        ? tokens.accent
         : enabled
-        ? _NotesSelectionFloatingToolbarState._fgColor
-        : _NotesSelectionFloatingToolbarState._mutedFgColor.withValues(
-            alpha: 0.4,
-          );
+        ? tokens.text
+        : tokens.textMuted.withValues(alpha: AppOpacity.disabled);
     return Tooltip(
       message: tooltip,
       child: Material(
-        color: active ? accent.withValues(alpha: 0.28) : Colors.transparent,
+        color: active ? tokens.accentSoft : Colors.transparent,
         child: InkWell(
           canRequestFocus: false,
           onTap: onPressed,
-          hoverColor: Colors.white.withValues(alpha: 0.08),
+          hoverColor: tokens.accent.withValues(alpha: AppOpacity.hover),
           child: SizedBox(
             width: 30,
             height: 28,
@@ -1020,22 +1058,22 @@ class _ToolbarDropdownPill extends StatelessWidget {
   const _ToolbarDropdownPill({
     required this.label,
     required this.expanded,
-    required this.accent,
+    required this.tokens,
+    required this.dark,
     required this.onPressed,
     super.key,
   });
 
   final String label;
   final bool expanded;
-  final Color accent;
+  final AppTokens tokens;
+  final bool dark;
   final VoidCallback onPressed;
 
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: expanded
-          ? accent.withValues(alpha: 0.24)
-          : _NotesSelectionFloatingToolbarState._groupColor,
+      color: expanded ? tokens.accentSoft : tokens.panel,
       borderRadius: BorderRadius.circular(AppRadius.control),
       child: InkWell(
         canRequestFocus: false,
@@ -1047,30 +1085,28 @@ class _ToolbarDropdownPill extends StatelessWidget {
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(AppRadius.control),
             border: Border.all(
-              color: expanded
-                  ? accent
-                  : _NotesSelectionFloatingToolbarState._borderColor,
+              color: expanded ? tokens.accent : tokens.panelBorder,
               width: AppBorder.thin,
             ),
+            boxShadow: AppShadows.secondaryControl(tokens, dark: dark),
           ),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
                 label,
-                style: const TextStyle(
-                  color: _NotesSelectionFloatingToolbarState._fgColor,
-                  fontSize: 12,
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: expanded ? tokens.accent : tokens.text,
                   fontWeight: FontWeight.w500,
                 ),
               ),
-              const SizedBox(width: 6),
+              const SizedBox(width: AppSpacing.sm),
               Icon(
                 expanded
                     ? shadcn.LucideIcons.chevronUp
                     : shadcn.LucideIcons.chevronDown,
                 size: 12,
-                color: _NotesSelectionFloatingToolbarState._mutedFgColor,
+                color: expanded ? tokens.accent : tokens.textMuted,
               ),
             ],
           ),
@@ -1086,6 +1122,7 @@ class _ToolbarColorButton extends StatelessWidget {
     required this.indicatorColor,
     required this.isBackgroundChip,
     required this.expanded,
+    required this.tokens,
     required this.onPressed,
     super.key,
   });
@@ -1094,6 +1131,7 @@ class _ToolbarColorButton extends StatelessWidget {
   final Color indicatorColor;
   final bool isBackgroundChip;
   final bool expanded;
+  final AppTokens tokens;
   final VoidCallback onPressed;
 
   @override
@@ -1102,9 +1140,9 @@ class _ToolbarColorButton extends StatelessWidget {
       message: tooltip,
       child: Material(
         color: isBackgroundChip
-            ? indicatorColor.withValues(alpha: 0.85)
+            ? indicatorColor.withValues(alpha: 0.9)
             : expanded
-            ? Colors.white.withValues(alpha: 0.12)
+            ? tokens.accentSoft
             : Colors.transparent,
         child: InkWell(
           canRequestFocus: false,
@@ -1124,7 +1162,7 @@ class _ToolbarColorButton extends StatelessWidget {
                         style: TextStyle(
                           color: isBackgroundChip
                               ? const Color(0xFF141619)
-                              : _NotesSelectionFloatingToolbarState._fgColor,
+                              : tokens.text,
                           fontWeight: FontWeight.w700,
                           fontSize: 12,
                           height: 1.0,
@@ -1142,7 +1180,7 @@ class _ToolbarColorButton extends StatelessWidget {
                     size: 10,
                     color: isBackgroundChip
                         ? const Color(0xFF1F242A)
-                        : _NotesSelectionFloatingToolbarState._mutedFgColor,
+                        : tokens.textMuted,
                   ),
                 ],
               ),
@@ -1158,45 +1196,43 @@ class _PopoverChoiceChip extends StatelessWidget {
   const _PopoverChoiceChip({
     required this.label,
     required this.selected,
-    required this.accent,
+    required this.tokens,
     required this.onTap,
     this.fontFamily,
   });
 
   final String label;
   final bool selected;
-  final Color accent;
+  final AppTokens tokens;
   final VoidCallback onTap;
   final String? fontFamily;
 
   @override
   Widget build(BuildContext context) {
     return Material(
-      color: selected
-          ? accent.withValues(alpha: 0.25)
-          : _NotesSelectionFloatingToolbarState._surfaceColor,
+      color: selected ? tokens.accentSoft : tokens.panelElevated,
       borderRadius: BorderRadius.circular(AppRadius.control),
       child: InkWell(
         canRequestFocus: false,
         onTap: onTap,
         borderRadius: BorderRadius.circular(AppRadius.control),
         child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.sm,
+            vertical: AppSpacing.xs,
+          ),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(AppRadius.control),
             border: Border.all(
-              color: selected
-                  ? accent
-                  : _NotesSelectionFloatingToolbarState._borderColor,
+              color: selected ? tokens.accent : tokens.panelBorder,
               width: AppBorder.thin,
             ),
           ),
           child: Text(
             label,
-            style: TextStyle(
+            style: Theme.of(context).textTheme.labelMedium?.copyWith(
               fontFamily: fontFamily,
-              color: _NotesSelectionFloatingToolbarState._fgColor,
-              fontSize: 12,
+              color: selected ? tokens.accent : tokens.text,
               fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
             ),
           ),
@@ -1210,12 +1246,16 @@ class _SwatchDot extends StatelessWidget {
   const _SwatchDot({
     required this.tooltip,
     required this.color,
+    required this.borderColor,
+    required this.accent,
     required this.selected,
     required this.onTap,
   });
 
   final String tooltip;
   final Color color;
+  final Color borderColor;
+  final Color accent;
   final bool selected;
   final VoidCallback onTap;
 
@@ -1232,7 +1272,7 @@ class _SwatchDot extends StatelessWidget {
             color: color,
             shape: BoxShape.circle,
             border: Border.all(
-              color: selected ? Colors.white : const Color(0x66FFFFFF),
+              color: selected ? accent : borderColor,
               width: selected ? 2 : 1,
             ),
           ),

@@ -57,68 +57,6 @@ class ObsidianDocsEditorState extends State<ObsidianDocsEditor> {
   Rect? _selectionViewportRect;
   Size _viewportSize = Size.zero;
 
-  // ignore: experimental_member_use
-  static final List<quill.SpaceShortcutEvent> _spaceShortcuts = [
-    ...quill.standardSpaceShorcutEvents,
-    // ignore: experimental_member_use
-    quill.SpaceShortcutEvent(
-      character: '####',
-      handler: (_, controller) => _applySpaceBlockFormat(
-        controller,
-        '####',
-        const quill.HeaderAttribute(level: 4),
-      ),
-    ),
-    // ignore: experimental_member_use
-    quill.SpaceShortcutEvent(
-      character: '[]',
-      handler: (_, controller) =>
-          _applySpaceBlockFormat(controller, '[]', quill.Attribute.unchecked),
-    ),
-    // ignore: experimental_member_use
-    quill.SpaceShortcutEvent(
-      character: '[ ]',
-      handler: (_, controller) =>
-          _applySpaceBlockFormat(controller, '[ ]', quill.Attribute.unchecked),
-    ),
-    // ignore: experimental_member_use
-    quill.SpaceShortcutEvent(
-      character: '>',
-      handler: (_, controller) =>
-          _applySpaceBlockFormat(controller, '>', quill.Attribute.blockQuote),
-    ),
-    // ignore: experimental_member_use
-    quill.SpaceShortcutEvent(
-      character: '```',
-      handler: (_, controller) =>
-          _applySpaceBlockFormat(controller, '```', quill.Attribute.codeBlock),
-    ),
-  ];
-
-  static bool _applySpaceBlockFormat(
-    quill.QuillController controller,
-    String phrase,
-    quill.Attribute<dynamic> attribute,
-  ) {
-    final offset = controller.selection.baseOffset;
-    if (!controller.selection.isCollapsed || offset < phrase.length) {
-      return false;
-    }
-    final plain = controller.document.toPlainText();
-    final start = offset - phrase.length;
-    if (start > 0 && plain[start - 1] != '\n') return false;
-    if (plain.substring(start, offset) != phrase) return false;
-    controller
-      ..replaceText(start, phrase.length, '\n', null)
-      ..updateSelection(
-        TextSelection.collapsed(offset: start),
-        quill.ChangeSource.local,
-      )
-      ..formatSelection(attribute)
-      ..replaceText(start + 1, 1, '', null);
-    return true;
-  }
-
   quill.QuillController get controller => _quillController;
   bool get canUndo => _quillController.hasUndo;
   bool get canRedo => _quillController.hasRedo;
@@ -395,26 +333,6 @@ class ObsidianDocsEditorState extends State<ObsidianDocsEditor> {
     widget.focusNode.requestFocus();
   }
 
-  void _wrapSelectionAsWikilink() {
-    final sel = _quillController.selection;
-    if (!sel.isValid || sel.isCollapsed) return;
-    final plain = _quillController.document.toPlainText();
-    final maxLen = math.max(0, plain.length - 1);
-    final int start = math.min(maxLen, math.max(0, sel.start));
-    final int end = math.min(maxLen, math.max(start, sel.end));
-    final text = plain.substring(start, end).trim();
-    if (text.isEmpty) return;
-    final wrapped = text.startsWith('[[') && text.endsWith(']]')
-        ? text
-        : '[[$text]]';
-    _quillController.replaceText(
-      start,
-      end - start,
-      wrapped,
-      TextSelection.collapsed(offset: start + wrapped.length),
-    );
-  }
-
   quill.DefaultStyles _buildDocsStyles(AppTokens tokens) {
     const zeroH = quill.HorizontalSpacing(0, 0);
     const zeroV = quill.VerticalSpacing(0, 0);
@@ -558,7 +476,7 @@ class ObsidianDocsEditorState extends State<ObsidianDocsEditor> {
     if (rect == null || _viewportSize == Size.zero) return null;
 
     const toolbarEstimatedWidth = 448.0;
-    const toolbarEstimatedHeight = 128.0;
+    const toolbarEstimatedHeight = 140.0;
     const edgePadding = 12.0;
 
     final maxToolbarWidth = math.max(
@@ -566,13 +484,17 @@ class ObsidianDocsEditorState extends State<ObsidianDocsEditor> {
       _viewportSize.width - (edgePadding * 2),
     );
     final effectiveWidth = math.min(toolbarEstimatedWidth, maxToolbarWidth);
-    final placeBelow = rect.top < toolbarEstimatedHeight + 16;
+    // Prefer below the highlighted text (pointing up) like the reference Docs
+    // popover; flip above if near the bottom viewport edge.
+    final fitsBelow =
+        rect.bottom + 8 + toolbarEstimatedHeight <=
+        _viewportSize.height - edgePadding;
     final desiredLeft = rect.center.dx - (effectiveWidth / 2);
     final double clampedLeft = desiredLeft.clamp(
       edgePadding,
       math.max(edgePadding, _viewportSize.width - effectiveWidth - edgePadding),
     );
-    final double top = placeBelow
+    final double top = fitsBelow
         ? (rect.bottom + 8).clamp(
             edgePadding,
             math.max(edgePadding, _viewportSize.height - 64),
@@ -591,10 +513,9 @@ class ObsidianDocsEditorState extends State<ObsidianDocsEditor> {
         constraints: BoxConstraints(maxWidth: maxToolbarWidth),
         child: NotesSelectionFloatingToolbar(
           controller: _quillController,
-          pointsUp: placeBelow,
+          pointsUp: fitsBelow,
           caretNormalizedX: normalizedCaretX,
           onInsertLink: _promptAndApplyLink,
-          onInsertWikilink: _wrapSelectionAsWikilink,
           onAttachMedia: widget.onAttachMedia,
         ),
       ),
@@ -648,8 +569,7 @@ class ObsidianDocsEditorState extends State<ObsidianDocsEditor> {
                 scrollController: widget.scrollController,
                 config: quill.QuillEditorConfig(
                   editorKey: _quillEditorKey,
-                  placeholder:
-                      'Start writing… (highlight text for rich tools, type / for blocks, [[ to link)',
+                  placeholder: 'Start writing…',
                   expands: true,
                   scrollable: true,
                   padding: const EdgeInsets.fromLTRB(
@@ -659,11 +579,6 @@ class ObsidianDocsEditorState extends State<ObsidianDocsEditor> {
                     AppSpacing.xl * 3,
                   ),
                   customStyles: _buildDocsStyles(tokens),
-                  // ignore: experimental_member_use
-                  spaceShortcutEvents: _spaceShortcuts,
-                  // ignore: experimental_member_use
-                  characterShortcutEvents:
-                      quill.standardCharactersShortcutEvents,
                   onLaunchUrl: (url) => unawaited(widget.onTapLink(url)),
                   embedBuilders: [
                     const _DocsDividerEmbedBuilder(),

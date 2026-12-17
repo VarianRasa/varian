@@ -140,9 +140,7 @@ class ObsidianWorkspaceController
               (initial ?? NotesSettings.defaults).startWithLeftSidebarOpen,
           rightSidebarOpen:
               (initial ?? NotesSettings.defaults).startWithRightSidebarOpen,
-          viewMode: _obsidianViewModeFromNotes(
-            (initial ?? NotesSettings.defaults).defaultViewMode,
-          ),
+          viewMode: ObsidianViewMode.docs,
           sortAlphabetical:
               (initial ?? NotesSettings.defaults).sortAlphabeticalByDefault,
         ),
@@ -177,7 +175,7 @@ class ObsidianWorkspaceController
         : state.rightSidebarOpen;
     final nextViewMode = _viewModeExplicit
         ? state.viewMode
-        : _obsidianViewModeFromNotes(settings.defaultViewMode);
+        : ObsidianViewMode.docs;
     final nextSort = _sortExplicit
         ? state.sortAlphabetical
         : settings.sortAlphabeticalByDefault;

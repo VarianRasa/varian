@@ -132,6 +132,10 @@ Write **bold**, *italic*, <u>underlined</u>, and ==highlighted== text with [[Pro
           findsOneWidget,
         );
         expect(
+          find.byKey(const ValueKey('selection-emoji-btn')),
+          findsOneWidget,
+        );
+        expect(
           find.byKey(const ValueKey('selection-text-style-btn')),
           findsOneWidget,
         );
@@ -157,7 +161,26 @@ Write **bold**, *italic*, <u>underlined</u>, and ==highlighted== text with [[Pro
         await tester.pumpAndSettle();
         expect(markdownController.text, contains('**this sample**'));
 
-        // Apply Heading 1 via the inline Text style selector.
+        // Apply Underline via the floating selection toolbar.
+        await tester.tap(
+          find.byKey(const ValueKey('selection-underline-action')),
+        );
+        await tester.pumpAndSettle();
+        expect(markdownController.text, contains('<u>'));
+
+        // Insert emoji from the floating popover drawer.
+        await tester.tap(find.byKey(const ValueKey('selection-emoji-btn')));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('✨'));
+        await tester.pumpAndSettle();
+        expect(markdownController.text, contains('✨'));
+
+        // Re-select a range and apply Heading 1 via the inline Text style selector.
+        editorState.controller.updateSelection(
+          const TextSelection(baseOffset: 0, extentOffset: 6),
+          quill.ChangeSource.local,
+        );
+        await tester.pumpAndSettle();
         await tester.tap(
           find.byKey(const ValueKey('selection-text-style-btn')),
         );

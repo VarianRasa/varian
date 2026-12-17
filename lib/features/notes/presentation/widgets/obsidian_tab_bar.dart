@@ -4,7 +4,6 @@ import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
-import 'package:varian/features/notes/state/obsidian_workspace_state.dart';
 
 class ObsidianTabItem {
   const ObsidianTabItem({required this.tabId, this.note, this.isDirty = false});
@@ -280,9 +279,6 @@ class ObsidianPaneSubheader extends StatelessWidget {
     required this.onGoBack,
     required this.onGoForward,
     required this.breadcrumb,
-    required this.viewMode,
-    required this.onToggleReadingMode,
-    required this.onSelectViewMode,
     this.isSaving = false,
     this.isDirty = false,
     this.trailingActions = const [],
@@ -294,9 +290,6 @@ class ObsidianPaneSubheader extends StatelessWidget {
   final VoidCallback onGoBack;
   final VoidCallback onGoForward;
   final String breadcrumb;
-  final ObsidianViewMode viewMode;
-  final VoidCallback onToggleReadingMode;
-  final ValueChanged<ObsidianViewMode> onSelectViewMode;
   final bool isSaving;
   final bool isDirty;
   final List<Widget> trailingActions;
@@ -305,7 +298,6 @@ class ObsidianPaneSubheader extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
     final narrow = AppResponsive.isNarrow(context);
-    final isReading = viewMode == ObsidianViewMode.reading;
     final buttonSize = narrow ? UiButtonSize.sm : UiButtonSize.md;
     return Container(
       height: 44,
@@ -367,56 +359,6 @@ class ObsidianPaneSubheader extends StatelessWidget {
                 ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
               ),
             ),
-          UiIconButton(
-            key: const ValueKey('note-source-preview-toggle'),
-            tooltip: isReading
-                ? 'Switch to Editing view'
-                : 'Switch to Reading view',
-            icon: isReading
-                ? shadcn.LucideIcons.pencil
-                : shadcn.LucideIcons.bookOpen,
-            size: buttonSize,
-            selected: isReading,
-            onPressed: onToggleReadingMode,
-          ),
-          UiMenuButton<ObsidianViewMode>(
-            key: const ValueKey('obsidian-view-mode-menu'),
-            tooltip: 'Editor layout mode',
-            icon: shadcn.LucideIcons.columns2,
-            items: [
-              UiMenuAction(
-                value: ObsidianViewMode.docs,
-                label: 'Docs (Rich text)',
-                icon: shadcn.LucideIcons.fileText,
-                enabled: viewMode != ObsidianViewMode.docs,
-              ),
-              UiMenuAction(
-                value: ObsidianViewMode.livePreview,
-                label: 'Live Preview',
-                icon: shadcn.LucideIcons.sparkles,
-                enabled: viewMode != ObsidianViewMode.livePreview,
-              ),
-              UiMenuAction(
-                value: ObsidianViewMode.editing,
-                label: 'Source Markdown',
-                icon: shadcn.LucideIcons.code,
-                enabled: viewMode != ObsidianViewMode.editing,
-              ),
-              UiMenuAction(
-                value: ObsidianViewMode.reading,
-                label: 'Reading view',
-                icon: shadcn.LucideIcons.bookOpen,
-                enabled: viewMode != ObsidianViewMode.reading,
-              ),
-              UiMenuAction(
-                value: ObsidianViewMode.split,
-                label: 'Split Source & Preview',
-                icon: shadcn.LucideIcons.columns2,
-                enabled: viewMode != ObsidianViewMode.split,
-              ),
-            ],
-            onSelected: onSelectViewMode,
-          ),
           if (!narrow) ...trailingActions,
         ],
       ),

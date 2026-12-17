@@ -1245,49 +1245,6 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
           onExecute: () => _revealCurrentFile(selected),
         ),
         ObsidianPaletteCommand(
-          id: 'toggle-reading',
-          label: obsidian.viewMode == ObsidianViewMode.reading
-              ? 'Switch to Editing view'
-              : 'Switch to Reading view',
-          icon: obsidian.viewMode == ObsidianViewMode.reading
-              ? shadcn.LucideIcons.pencil
-              : shadcn.LucideIcons.bookOpen,
-          onExecute: () =>
-              ref.read(obsidianWorkspaceProvider.notifier).toggleReadingMode(),
-        ),
-        ObsidianPaletteCommand(
-          id: 'split-mode',
-          label: 'Split Source & Preview',
-          icon: shadcn.LucideIcons.columns2,
-          onExecute: () => ref
-              .read(obsidianWorkspaceProvider.notifier)
-              .setViewMode(ObsidianViewMode.split),
-        ),
-        ObsidianPaletteCommand(
-          id: 'view-docs',
-          label: 'Switch to Docs view',
-          icon: shadcn.LucideIcons.fileText,
-          onExecute: () => ref
-              .read(obsidianWorkspaceProvider.notifier)
-              .setViewMode(ObsidianViewMode.docs),
-        ),
-        ObsidianPaletteCommand(
-          id: 'view-live-preview',
-          label: 'Switch to Live Preview',
-          icon: shadcn.LucideIcons.sparkles,
-          onExecute: () => ref
-              .read(obsidianWorkspaceProvider.notifier)
-              .setViewMode(ObsidianViewMode.livePreview),
-        ),
-        ObsidianPaletteCommand(
-          id: 'view-editing',
-          label: 'Switch to Source Markdown',
-          icon: shadcn.LucideIcons.code,
-          onExecute: () => ref
-              .read(obsidianWorkspaceProvider.notifier)
-              .setViewMode(ObsidianViewMode.editing),
-        ),
-        ObsidianPaletteCommand(
           id: 'bookmark-file',
           label: 'Bookmark current file',
           icon: shadcn.LucideIcons.fileText,
@@ -1714,14 +1671,6 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
             label: showNarrowContext ? 'Hide context panel' : 'Context panel',
             icon: shadcn.LucideIcons.info,
           ),
-        if (narrow && selected != null)
-          UiMenuAction(
-            value: 'toggleSplit',
-            label: obsidian.viewMode == ObsidianViewMode.split
-                ? 'Single pane mode'
-                : 'Split Source & Preview',
-            icon: shadcn.LucideIcons.columns2,
-          ),
         if (narrow)
           const UiMenuAction(
             value: 'quickSwitcher',
@@ -1805,12 +1754,6 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
       onSelected: (action) async {
         if (action == 'toggleContext') {
           setState(() => showNarrowContext = !showNarrowContext);
-        } else if (action == 'toggleSplit') {
-          obsidianCtrl.setViewMode(
-            obsidian.viewMode == ObsidianViewMode.split
-                ? ObsidianViewMode.docs
-                : ObsidianViewMode.split,
-          );
         } else if (action == 'quickSwitcher') {
           await _openQuickSwitcher(scopedNotes, folderList);
         } else if (action == 'commandPalette') {
@@ -2006,9 +1949,6 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
             onGoBack: () => unawaited(_stepHistory(-1)),
             onGoForward: () => unawaited(_stepHistory(1)),
             breadcrumb: _breadcrumbFor(selected, folderList, accountLabel),
-            viewMode: obsidian.viewMode,
-            onToggleReadingMode: obsidianCtrl.toggleReadingMode,
-            onSelectViewMode: obsidianCtrl.setViewMode,
             isSaving: state.savingNoteIds.contains(selected.id),
             isDirty: isEditorDirty,
             trailingActions: [
@@ -2440,24 +2380,6 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
                                         CanvasBezelIconButton(
-                                          icon:
-                                              obsidian.viewMode ==
-                                                  ObsidianViewMode.reading
-                                              ? shadcn.LucideIcons.pencil
-                                              : shadcn.LucideIcons.bookOpen,
-                                          tooltip:
-                                              obsidian.viewMode ==
-                                                  ObsidianViewMode.reading
-                                              ? 'Switch to Editing view'
-                                              : 'Switch to Reading view',
-                                          selected:
-                                              obsidian.viewMode ==
-                                              ObsidianViewMode.reading,
-                                          onPressed:
-                                              obsidianCtrl.toggleReadingMode,
-                                        ),
-                                        const SizedBox(width: AppSpacing.xs),
-                                        CanvasBezelIconButton(
                                           key: const ValueKey(
                                             'obsidian-focus-mode-exit',
                                           ),
@@ -2634,12 +2556,8 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
                                   activeNote: liveSelected,
                                   liveMarkdownContent: liveMarkdown,
                                   backlinkCount: backlinkCount,
-                                  viewMode: obsidian.viewMode,
                                   onBacklinksTap: () => obsidianCtrl
                                       .setRightTab(ObsidianRightTab.backlinks),
-                                  onToggleViewMode:
-                                      obsidianCtrl.toggleReadingMode,
-                                  onSelectViewMode: obsidianCtrl.setViewMode,
                                   onOpenQuickSwitcher: () => unawaited(
                                     _openQuickSwitcher(scopedNotes, folderList),
                                   ),
