@@ -1,5 +1,6 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter_quill/flutter_quill.dart' as quill;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/features/notes/domain/notes_markdown_quill_bridge.dart';
@@ -380,6 +381,73 @@ Write **bold**, *italic*, <u>underlined</u>, and ==highlighted== text with [[Pro
         expect(find.byKey(const ValueKey('docs-preview-$id')), findsOneWidget);
         expect(find.text('Preview for compact'), findsOneWidget);
         expect(find.textContaining('![[attachment:'), findsNothing);
+      },
+    );
+
+    testWidgets(
+      'schedules frame on mouse drag release so toolbar opens immediately without keypress',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(1280, 800);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final markdownController = TextEditingController(text: 'Notes');
+        final focusNode = FocusNode();
+        final scrollController = ScrollController();
+        addTearDown(() {
+          markdownController.dispose();
+          focusNode.dispose();
+          scrollController.dispose();
+        });
+
+        await tester.pumpWidget(
+          testApp(
+            SizedBox.expand(
+              child: ObsidianDocsEditor(
+                markdownController: markdownController,
+                focusNode: focusNode,
+                scrollController: scrollController,
+                onTapLink: (_) async {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final editorTopLeft = tester.getTopLeft(
+          find.byKey(const ValueKey('note-docs-quill-editor')),
+        );
+        final gesture = await tester.startGesture(
+          editorTopLeft + const Offset(77, 24),
+          kind: PointerDeviceKind.mouse,
+        );
+        await gesture.moveBy(const Offset(30, 0));
+        // Advance past the 50ms drag throttle so selection already settled while mouse stays down.
+        await tester.pump(const Duration(milliseconds: 120));
+        expect(
+          find.byKey(const ValueKey('notes-selection-floating-toolbar')),
+          findsNothing,
+        );
+
+        await gesture.up();
+        expect(
+          SchedulerBinding.instance.hasScheduledFrame,
+          isTrue,
+          reason:
+              'Releasing pointer after drag must schedule a visual frame immediately',
+        );
+
+        // Drain only scheduled frames (simulates natural browser vsync without any keypress).
+        await tester.pump();
+        if (SchedulerBinding.instance.hasScheduledFrame) {
+          await tester.pump();
+        }
+
+        expect(
+          find.byKey(const ValueKey('notes-selection-floating-toolbar')),
+          findsOneWidget,
+        );
       },
     );
   });

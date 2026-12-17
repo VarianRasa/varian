@@ -257,10 +257,12 @@ class ObsidianDocsEditorState extends State<ObsidianDocsEditor> {
   }
 
   void _scheduleSelectionOverlayUpdate() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    final binding = WidgetsBinding.instance;
+    binding.addPostFrameCallback((_) {
       if (!mounted) return;
       _updateSelectionOverlay();
     });
+    binding.ensureVisualUpdate();
   }
 
   void _updateSelectionOverlay() {
