@@ -635,6 +635,524 @@ class _CanvasBezelCornerPainter extends CustomPainter {
       oldDelegate.pocketHeight != pocketHeight;
 }
 
+/// Screen edge toward which a bezel pocket retracts when not hovered.
+enum CanvasBezelEdgeAnchor { top, left, right, bottom }
+
+/// Auto-hiding liquid reveal container for bezel-attached pockets and bars.
+///
+/// At rest (not hovered, focused, or forced expanded), the full bar retracts
+/// smoothly into the thin 6 px bezel leaving only a subtle carved silhouette
+/// bar with mini feature lines and a compact label. Hovering anywhere inside
+/// the edge region or focusing a child control triggers a fluid cubic-out
+/// emergence of the full bar.
+class CanvasBezelLiquidReveal extends StatefulWidget {
+  final CanvasBezelEdgeAnchor anchor;
+  final Alignment cornerAlignment;
+  final String silhouetteLabel;
+  final int featureTickCount;
+  final bool hasActiveIndicator;
+  final bool forceExpanded;
+  final Widget child;
+
+  const CanvasBezelLiquidReveal({
+    required this.anchor,
+    required this.cornerAlignment,
+    required this.silhouetteLabel,
+    this.featureTickCount = 3,
+    this.hasActiveIndicator = false,
+    this.forceExpanded = false,
+    required this.child,
+    super.key,
+  });
+
+  @override
+  State<CanvasBezelLiquidReveal> createState() =>
+      CanvasBezelLiquidRevealState();
+}
+
+class CanvasBezelLiquidRevealState extends State<CanvasBezelLiquidReveal>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  bool _hovered = false;
+  bool _focused = false;
+  bool _disableAnimations = false;
+
+  /// Current expansion progress in `[0.0, 1.0]`.
+  double get progress => _controller.value;
+
+  /// Whether the reveal is currently targeting the expanded state.
+  bool get isTargetExpanded => widget.forceExpanded || _hovered || _focused;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 260),
+      reverseDuration: const Duration(milliseconds: 300),
+      value: widget.forceExpanded ? 1.0 : 0.0,
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _disableAnimations = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    _syncTarget();
+  }
+
+  @override
+  void didUpdateWidget(covariant CanvasBezelLiquidReveal oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.forceExpanded != widget.forceExpanded) {
+      _syncTarget();
+    }
+  }
+
+  void _syncTarget() {
+    if (!mounted) return;
+    final shouldExpand = isTargetExpanded;
+    if (_disableAnimations) {
+      _controller.value = shouldExpand ? 1.0 : 0.0;
+      return;
+    }
+    if (shouldExpand) {
+      _controller.forward();
+    } else {
+      _controller.reverse();
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CanvasBezelPalette.of(context);
+    final isHorizontal =
+        widget.anchor == CanvasBezelEdgeAnchor.top ||
+        widget.anchor == CanvasBezelEdgeAnchor.bottom;
+    final isLeft = widget.cornerAlignment.x <= 0;
+    final isTop = widget.anchor == CanvasBezelEdgeAnchor.top;
+
+    return MouseRegion(
+      hitTestBehavior: HitTestBehavior.deferToChild,
+      onEnter: (_) {
+        if (!_hovered) {
+          _hovered = true;
+          _syncTarget();
+        }
+      },
+      onExit: (_) {
+        if (_hovered) {
+          _hovered = false;
+          _syncTarget();
+        }
+      },
+      child: Focus(
+        canRequestFocus: false,
+        skipTraversal: true,
+        onFocusChange: (focused) {
+          if (_focused != focused) {
+            _focused = focused;
+            _syncTarget();
+          }
+        },
+        child: AnimatedBuilder(
+          animation: _controller,
+          child: widget.child,
+          builder: (context, child) {
+            final raw = _controller.value;
+            final expandT = _controller.status == AnimationStatus.reverse
+                ? Curves.easeInOutCubic.transform(raw)
+                : Curves.easeOutCubic.transform(raw);
+            final contentOpacity = ((expandT - 0.18) / 0.82).clamp(0.0, 1.0);
+            final waveOpacity = (1.0 - (expandT - 0.55).clamp(0.0, 0.45) / 0.45)
+                .clamp(0.0, 1.0);
+            final labelOpacity = (1.0 - expandT * 2.2).clamp(0.0, 1.0);
+
+            return Stack(
+              clipBehavior: Clip.none,
+              children: [
+                if (waveOpacity > 0.01)
+                  Positioned(
+                    top: isHorizontal ? (isTop ? 0.0 : null) : 4.0,
+                    bottom: isHorizontal ? (!isTop ? 0.0 : null) : null,
+                    left: !isHorizontal
+                        ? (widget.anchor == CanvasBezelEdgeAnchor.left
+                              ? 0.0
+                              : null)
+                        : (isLeft ? 0.0 : null),
+                    right: !isHorizontal
+                        ? (widget.anchor == CanvasBezelEdgeAnchor.right
+                              ? 0.0
+                              : null)
+                        : (!isLeft ? 0.0 : null),
+                    child: IgnorePointer(
+                      child: ExcludeSemantics(
+                        child: Opacity(
+                          opacity: waveOpacity,
+                          child: _BezelSilhouetteCue(
+                            anchor: widget.anchor,
+                            cornerAlignment: widget.cornerAlignment,
+                            palette: palette,
+                            label: widget.silhouetteLabel,
+                            featureTickCount: widget.featureTickCount,
+                            hasActiveIndicator: widget.hasActiveIndicator,
+                            expandT: expandT,
+                            labelOpacity: labelOpacity,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                Opacity(
+                  opacity: contentOpacity,
+                  alwaysIncludeSemantics: true,
+                  child: child,
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _BezelSilhouetteCue extends StatelessWidget {
+  final CanvasBezelEdgeAnchor anchor;
+  final Alignment cornerAlignment;
+  final CanvasBezelPalette palette;
+  final String label;
+  final int featureTickCount;
+  final bool hasActiveIndicator;
+  final double expandT;
+  final double labelOpacity;
+
+  const _BezelSilhouetteCue({
+    required this.anchor,
+    required this.cornerAlignment,
+    required this.palette,
+    required this.label,
+    required this.featureTickCount,
+    required this.hasActiveIndicator,
+    required this.expandT,
+    required this.labelOpacity,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final isHorizontal =
+        anchor == CanvasBezelEdgeAnchor.top ||
+        anchor == CanvasBezelEdgeAnchor.bottom;
+    final lineColor = palette.foreground.withValues(alpha: 0.42);
+    final labelColor = palette.foreground.withValues(alpha: 0.85);
+    final dotColor = hasActiveIndicator
+        ? palette.focusRing
+        : palette.foreground.withValues(alpha: 0.55);
+
+    if (isHorizontal) {
+      final isLeft = cornerAlignment.x <= 0;
+      final isTop = anchor == CanvasBezelEdgeAnchor.top;
+      final targetHeight = isTop
+          ? CanvasBezelMetrics.topLipHeight
+          : CanvasBezelMetrics.bottomLipHeight;
+      final morphedHeight = 15.0 + (targetHeight - 15.0) * expandT;
+      final ticks = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 16,
+            height: 2,
+            decoration: BoxDecoration(
+              color: lineColor,
+              borderRadius: BorderRadius.circular(AppRadius.pill),
+            ),
+          ),
+          for (var i = 0; i < featureTickCount.clamp(1, 5); i++) ...[
+            const SizedBox(width: 2.5),
+            Container(
+              width: 2.5,
+              height: 2.5,
+              decoration: BoxDecoration(
+                color: i == 0 && hasActiveIndicator
+                    ? dotColor
+                    : palette.foreground.withValues(alpha: 0.35),
+                borderRadius: BorderRadius.circular(AppRadius.pill),
+              ),
+            ),
+          ],
+        ],
+      );
+      final labelWidget = Text(
+        label,
+        maxLines: 1,
+        softWrap: false,
+        style: TextStyle(
+          color: labelColor,
+          fontSize: 8.5,
+          height: 1.0,
+          letterSpacing: 0.85,
+          fontWeight: FontWeight.w700,
+        ),
+      );
+      return CustomPaint(
+        painter: _SilhouetteLipPainter(
+          isHorizontal: true,
+          isStartEdge: isTop,
+          isLeftCorner: isLeft,
+          fillColor: palette.bezelFill,
+          seamColor: palette.innerBorder,
+          expandT: expandT,
+        ),
+        child: Container(
+          height: morphedHeight,
+          padding: EdgeInsets.only(
+            left: isLeft
+                ? CanvasBezelMetrics.thickness + 4
+                : 16.0 + 10.0 * expandT,
+            right: isLeft
+                ? 16.0 + 10.0 * expandT
+                : CanvasBezelMetrics.thickness + 4,
+            top: isTop ? 2.0 : 0.0,
+            bottom: isTop ? 0.0 : 2.0,
+          ),
+          alignment: Alignment.center,
+          child: Opacity(
+            opacity: labelOpacity,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: isLeft
+                  ? [ticks, const SizedBox(width: 6), labelWidget]
+                  : [labelWidget, const SizedBox(width: 6), ticks],
+            ),
+          ),
+        ),
+      );
+    }
+
+    final isLeftSide = anchor == CanvasBezelEdgeAnchor.left;
+    final morphedWidth =
+        16.0 + (CanvasBezelMetrics.sidePocketWidth - 16.0) * expandT;
+    return CustomPaint(
+      painter: _SilhouetteLipPainter(
+        isHorizontal: false,
+        isStartEdge: isLeftSide,
+        isLeftCorner: isLeftSide,
+        fillColor: palette.bezelFill,
+        seamColor: palette.innerBorder,
+        expandT: expandT,
+      ),
+      child: Container(
+        width: morphedWidth,
+        padding: EdgeInsets.only(
+          left: isLeftSide ? CanvasBezelMetrics.thickness : 2.0,
+          right: isLeftSide ? 2.0 : CanvasBezelMetrics.thickness,
+          top: 8.0 + 8.0 * expandT,
+          bottom: 8.0 + 8.0 * expandT,
+        ),
+        child: Opacity(
+          opacity: labelOpacity,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 2,
+                height: 10,
+                decoration: BoxDecoration(
+                  color: lineColor,
+                  borderRadius: BorderRadius.circular(AppRadius.pill),
+                ),
+              ),
+              const SizedBox(height: 3),
+              for (var i = 0; i < featureTickCount.clamp(1, 5); i++) ...[
+                Container(
+                  width: 6,
+                  height: 1.5,
+                  margin: const EdgeInsets.symmetric(vertical: 1.0),
+                  decoration: BoxDecoration(
+                    color: i == featureTickCount - 1 && hasActiveIndicator
+                        ? dotColor
+                        : palette.foreground.withValues(alpha: 0.4),
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 4),
+              RotatedBox(
+                quarterTurns: isLeftSide ? 3 : 1,
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: TextStyle(
+                    color: labelColor,
+                    fontSize: 7.5,
+                    height: 1.0,
+                    letterSpacing: 1.0,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SilhouetteLipPainter extends CustomPainter {
+  final bool isHorizontal;
+  final bool isStartEdge;
+  final bool isLeftCorner;
+  final Color fillColor;
+  final Color seamColor;
+  final double expandT;
+
+  const _SilhouetteLipPainter({
+    required this.isHorizontal,
+    required this.isStartEdge,
+    required this.isLeftCorner,
+    required this.fillColor,
+    required this.seamColor,
+    this.expandT = 0.0,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final w = size.width;
+    final h = size.height;
+    const rim = CanvasBezelMetrics.thickness;
+    final path = Path();
+    final seam = Path();
+
+    if (isHorizontal) {
+      final span = (14.0 + 18.0 * expandT).clamp(8.0, w);
+      if (isStartEdge && isLeftCorner) {
+        final shoulderX = (w - span).clamp(rim, w);
+        path
+          ..moveTo(0, 0)
+          ..lineTo(w, 0)
+          ..lineTo(w, rim)
+          ..cubicTo(
+            w - span * 0.6,
+            rim,
+            shoulderX + span * 0.4,
+            h,
+            shoulderX,
+            h,
+          )
+          ..lineTo(0, h)
+          ..close();
+        seam
+          ..moveTo(rim, h)
+          ..lineTo(shoulderX, h)
+          ..cubicTo(shoulderX + span * 0.4, h, w - span * 0.6, rim, w, rim);
+      } else if (isStartEdge && !isLeftCorner) {
+        path
+          ..moveTo(0, 0)
+          ..lineTo(w, 0)
+          ..lineTo(w, h)
+          ..lineTo(span.clamp(0.0, w), h)
+          ..cubicTo(span * 0.6, h, span * 0.4, rim, 0, rim)
+          ..close();
+        seam
+          ..moveTo(0, rim)
+          ..cubicTo(span * 0.4, rim, span * 0.6, h, span.clamp(0.0, w), h)
+          ..lineTo(w - rim, h);
+      } else if (!isStartEdge && isLeftCorner) {
+        final shoulderX = (w - span).clamp(rim, w);
+        final rimY = (h - rim).clamp(0.0, h);
+        path
+          ..moveTo(0, h)
+          ..lineTo(0, 0)
+          ..lineTo(shoulderX, 0)
+          ..cubicTo(shoulderX + span * 0.4, 0, w - span * 0.6, rimY, w, rimY)
+          ..lineTo(w, h)
+          ..close();
+        seam
+          ..moveTo(rim, 0)
+          ..lineTo(shoulderX, 0)
+          ..cubicTo(shoulderX + span * 0.4, 0, w - span * 0.6, rimY, w, rimY);
+      } else {
+        final rimY = (h - rim).clamp(0.0, h);
+        path
+          ..moveTo(w, h)
+          ..lineTo(0, h)
+          ..lineTo(0, rimY)
+          ..cubicTo(span * 0.6, rimY, span * 0.4, 0, span.clamp(0.0, w), 0)
+          ..lineTo(w, 0)
+          ..close();
+        seam
+          ..moveTo(0, rimY)
+          ..cubicTo(span * 0.6, rimY, span * 0.4, 0, span.clamp(0.0, w), 0)
+          ..lineTo(w - rim, 0);
+      }
+    } else {
+      const f = 14.0;
+      if (isStartEdge) {
+        path
+          ..moveTo(0, 0)
+          ..lineTo(rim, 0)
+          ..cubicTo(rim, f * 0.6, w, f * 0.4, w, f)
+          ..lineTo(w, h - f)
+          ..cubicTo(w, h - f * 0.4, rim, h - f * 0.6, rim, h)
+          ..lineTo(0, h)
+          ..close();
+        seam
+          ..moveTo(rim, 0)
+          ..cubicTo(rim, f * 0.6, w, f * 0.4, w, f)
+          ..lineTo(w, h - f)
+          ..cubicTo(w, h - f * 0.4, rim, h - f * 0.6, rim, h);
+      } else {
+        final rimX = (w - rim).clamp(0.0, w);
+        path
+          ..moveTo(w, 0)
+          ..lineTo(rimX, 0)
+          ..cubicTo(rimX, f * 0.6, 0, f * 0.4, 0, f)
+          ..lineTo(0, h - f)
+          ..cubicTo(0, h - f * 0.4, rimX, h - f * 0.6, rimX, h)
+          ..lineTo(w, h)
+          ..close();
+        seam
+          ..moveTo(rimX, 0)
+          ..cubicTo(rimX, f * 0.6, 0, f * 0.4, 0, f)
+          ..lineTo(0, h - f)
+          ..cubicTo(0, h - f * 0.4, rimX, h - f * 0.6, rimX, h);
+      }
+    }
+
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = fillColor
+        ..style = PaintingStyle.fill,
+    );
+    canvas.drawPath(
+      seam,
+      Paint()
+        ..color = seamColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = AppBorder.thin,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _SilhouetteLipPainter oldDelegate) =>
+      oldDelegate.isHorizontal != isHorizontal ||
+      oldDelegate.isStartEdge != isStartEdge ||
+      oldDelegate.isLeftCorner != isLeftCorner ||
+      oldDelegate.fillColor != fillColor ||
+      oldDelegate.seamColor != seamColor ||
+      oldDelegate.expandT != expandT;
+}
+
 /// Sculpted concave bezel wing pair for seating the floating bottom toolbar
 /// smoothly onto the 6 px bottom bezel rim.
 class CanvasBezelDockCradleWing extends StatelessWidget {

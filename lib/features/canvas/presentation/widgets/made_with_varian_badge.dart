@@ -69,55 +69,63 @@ class _MadeWithVarianBadgeState extends State<MadeWithVarianBadge> {
         child: Tooltip(
           message: 'Made with Varian',
           excludeFromSemantics: true,
-          child: AnimatedOpacity(
-            opacity: _lit || _focused || MediaQuery.highContrastOf(context)
-                ? 1
-                : .78,
-            duration: AppMotion.smooth,
-            curve: AppMotion.smoothCurve,
-            child: Material(
-              color: Colors.transparent,
-              child: InkWell(
-                borderRadius: const BorderRadius.only(
-                  topLeft: Radius.circular(AppRadius.control),
-                ),
-                onTap: _openLanding,
-                onHover: _hover,
-                onFocusChange: (value) => setState(() => _focused = value),
-                child: SizedBox(
-                  width: MadeWithVarianBadge.bezelWidth,
-                  height: MadeWithVarianBadge.bezelHeight,
-                  child: CanvasBezelConcaveCorner(
-                    location: CanvasBezelCornerLocation.bottomRight,
-                    fixedHeight: MadeWithVarianBadge.bezelHeight,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.xs,
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        const VarianBrandMark(
-                          size: CanvasBezelMetrics.iconSize,
-                        ),
-                        const SizedBox(width: AppSpacing.xs),
-                        Expanded(
-                          child: FittedBox(
-                            fit: BoxFit.scaleDown,
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              'MADE WITH VARIAN',
-                              maxLines: 1,
-                              style: TextStyle(
-                                color: palette.foreground,
-                                fontSize: 9.0,
-                                letterSpacing: 0.6,
-                                height: 1.0,
-                                fontWeight: FontWeight.w800,
+          child: CanvasBezelLiquidReveal(
+            key: const ValueKey('canvas-bezel-reveal-bottom-right'),
+            anchor: CanvasBezelEdgeAnchor.bottom,
+            cornerAlignment: Alignment.bottomRight,
+            silhouetteLabel: 'VARIAN',
+            featureTickCount: 1,
+            forceExpanded: _focused || MediaQuery.highContrastOf(context),
+            child: AnimatedOpacity(
+              opacity: _lit || _focused || MediaQuery.highContrastOf(context)
+                  ? 1
+                  : .82,
+              duration: AppMotion.smooth,
+              curve: AppMotion.smoothCurve,
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  borderRadius: const BorderRadius.only(
+                    topLeft: Radius.circular(AppRadius.control),
+                  ),
+                  onTap: _openLanding,
+                  onHover: _hover,
+                  onFocusChange: (value) => setState(() => _focused = value),
+                  child: SizedBox(
+                    width: MadeWithVarianBadge.bezelWidth,
+                    height: MadeWithVarianBadge.bezelHeight,
+                    child: CanvasBezelConcaveCorner(
+                      location: CanvasBezelCornerLocation.bottomRight,
+                      fixedHeight: MadeWithVarianBadge.bezelHeight,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.xs,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const VarianBrandMark(
+                            size: CanvasBezelMetrics.iconSize,
+                          ),
+                          const SizedBox(width: AppSpacing.xs),
+                          Expanded(
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                'MADE WITH VARIAN',
+                                maxLines: 1,
+                                style: TextStyle(
+                                  color: palette.foreground,
+                                  fontSize: 9.0,
+                                  letterSpacing: 0.6,
+                                  height: 1.0,
+                                  fontWeight: FontWeight.w800,
+                                ),
                               ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),

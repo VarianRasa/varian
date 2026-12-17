@@ -1,3 +1,5 @@
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -276,6 +278,62 @@ void main() {
         settingsRect.right,
         closeTo(1907 - CanvasBezelMetrics.thickness - 2, 6.0),
       );
+    },
+  );
+
+  testWidgets(
+    'bezel bars show compact silhouettes when unhovered and bloom liquidly on hover',
+    (tester) async {
+      await pumpBezelCanvas(
+        tester,
+        size: const Size(1440, 900),
+        theme: AppColorTheme.blue,
+      );
+
+      final revealKeys = [
+        const ValueKey('canvas-bezel-reveal-top-left'),
+        const ValueKey('canvas-bezel-reveal-top-right'),
+        const ValueKey('canvas-bezel-reveal-left'),
+        const ValueKey('canvas-bezel-reveal-right'),
+        const ValueKey('canvas-bezel-reveal-bottom-left'),
+        const ValueKey('canvas-bezel-reveal-bottom-right'),
+      ];
+      for (final key in revealKeys) {
+        final state = tester.state<CanvasBezelLiquidRevealState>(
+          find.byKey(key),
+        );
+        expect(state.progress, equals(0.0), reason: '$key starts collapsed');
+      }
+      // Compact silhouettes remain present in unhovered resting state.
+      expect(find.text('DOC'), findsOneWidget);
+      expect(find.text('ACTIONS'), findsOneWidget);
+      expect(find.text('STUDIO'), findsOneWidget);
+      expect(find.text('STYLE'), findsOneWidget);
+      expect(find.text('ZOOM'), findsOneWidget);
+      expect(find.text('VARIAN'), findsOneWidget);
+
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(720, 450));
+      await tester.pumpAndSettle();
+
+      for (final key in revealKeys) {
+        final finder = find.byKey(key);
+        final state = tester.state<CanvasBezelLiquidRevealState>(finder);
+        await mouse.moveTo(tester.getCenter(finder));
+        await tester.pumpAndSettle();
+        expect(state.progress, equals(1.0), reason: '$key expands on hover');
+      }
+
+      // Move pointer back into canvas center: all pockets retract smoothly.
+      await mouse.moveTo(const Offset(720, 450));
+      await tester.pumpAndSettle();
+      for (final key in revealKeys) {
+        final state = tester.state<CanvasBezelLiquidRevealState>(
+          find.byKey(key),
+        );
+        expect(state.progress, equals(0.0), reason: '$key retracts on exit');
+      }
+      await mouse.removePointer();
     },
   );
 }

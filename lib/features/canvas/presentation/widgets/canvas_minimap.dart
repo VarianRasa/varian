@@ -242,14 +242,21 @@ class _CanvasMinimapState extends State<CanvasMinimap> {
             if (!widget.bezelLiftedAboveDock) {
               return Align(
                 alignment: widget.collapsedAlignment,
-                child: CanvasBezelConcaveCorner(
-                  location: CanvasBezelCornerLocation.bottomLeft,
-                  fixedHeight: CanvasBezelMetrics.bottomLipHeight,
-                  padding: const EdgeInsets.only(
-                    left: CanvasBezelMetrics.thickness + AppSpacing.xxs,
-                    right: AppSpacing.xs,
+                child: CanvasBezelLiquidReveal(
+                  key: const ValueKey('canvas-bezel-reveal-bottom-left'),
+                  anchor: CanvasBezelEdgeAnchor.bottom,
+                  cornerAlignment: Alignment.bottomLeft,
+                  silhouetteLabel: 'ZOOM',
+                  featureTickCount: 2,
+                  child: CanvasBezelConcaveCorner(
+                    location: CanvasBezelCornerLocation.bottomLeft,
+                    fixedHeight: CanvasBezelMetrics.bottomLipHeight,
+                    padding: const EdgeInsets.only(
+                      left: CanvasBezelMetrics.thickness + AppSpacing.xxs,
+                      right: AppSpacing.xs,
+                    ),
+                    child: innerCluster,
                   ),
-                  child: innerCluster,
                 ),
               );
             }
@@ -272,12 +279,21 @@ class _CanvasMinimapState extends State<CanvasMinimap> {
             );
             return Align(
               alignment: widget.collapsedAlignment,
-              child: CanvasBezelEdgeCluster(
-                minHeight: CanvasBezelMetrics.bottomLipHeight,
-                borderRadius: cornerRadius,
-                border: border,
-                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
-                child: innerCluster,
+              child: CanvasBezelLiquidReveal(
+                key: const ValueKey('canvas-bezel-reveal-bottom-left'),
+                anchor: CanvasBezelEdgeAnchor.bottom,
+                cornerAlignment: Alignment.bottomLeft,
+                silhouetteLabel: 'ZOOM',
+                featureTickCount: 2,
+                child: CanvasBezelEdgeCluster(
+                  minHeight: CanvasBezelMetrics.bottomLipHeight,
+                  borderRadius: cornerRadius,
+                  border: border,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.xs,
+                  ),
+                  child: innerCluster,
+                ),
               ),
             );
           }
