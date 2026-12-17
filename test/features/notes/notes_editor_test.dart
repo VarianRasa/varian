@@ -2924,4 +2924,87 @@ $x$
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'renders non-image attachment preview in Docs mode and applies working attachment settings',
+    (tester) async {
+      const attachmentId = '1c1aca15-de6b-45ae-bfeb-5ad1bb9a1234';
+      final jsonBytes = Uint8List.fromList(
+        utf8.encode('{\n  "service": "varian",\n  "status": "ready"\n}'),
+      );
+      final attachment = WorkspaceNoteAttachment(
+        id: attachmentId,
+        noteId: 'note-1',
+        ownerUserId: 'account-a',
+        projectId: null,
+        storagePath: 'private/account-a/$attachmentId',
+        originalName: 'notes-config.json',
+        type: WorkspaceNoteAttachmentType.json,
+        mimeType: 'application/json',
+        sizeBytes: jsonBytes.length,
+        sha256: 'a' * 64,
+      );
+      final attachments = _FakeAttachmentRepository(jsonBytes, [attachment]);
+      final notes = _FakeWorkspaceNotesNotifier('account-a');
+      await _openEditor(
+        tester,
+        notes,
+        attachmentRepository: attachments,
+        initialViewMode: ObsidianViewMode.docs,
+      );
+      await _completeOpen(
+        tester,
+        notes,
+        _note(markdown: 'Header line\n\n![[attachment:$attachmentId]]'),
+      );
+      await tester.pumpAndSettle();
+
+      // Inline preview renders actual file content and metadata instead of raw ID.
+      expect(
+        find.byKey(const ValueKey('note-attachment-$attachmentId')),
+        findsOneWidget,
+      );
+      expect(find.text('notes-config.json'), findsOneWidget);
+      expect(find.textContaining('"service": "varian"'), findsOneWidget);
+      expect(find.textContaining('![[attachment:'), findsNothing);
+
+      // Open Attachment settings and adjust width, alignment, display mode, and caption.
+      await tester.tap(
+        find.byKey(const ValueKey('note-attachment-settings-$attachmentId')),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const ValueKey('attachment-setting-display-card')),
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('attachment-setting-size-compact')),
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('attachment-setting-align-center')),
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('attachment-setting-caption-field')),
+        'Team config',
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('attachment-setting-apply-btn')),
+      );
+      await tester.pumpAndSettle();
+
+      // Card mode collapses tall JSON content while caption & persisted settings appear.
+      expect(find.text('Team config'), findsOneWidget);
+      expect(find.textContaining('"service": "varian"'), findsNothing);
+
+      await tester.pump(const Duration(milliseconds: 700));
+      await tester.pumpAndSettle();
+      expect(
+        notes.saved.last.markdownContent,
+        contains(
+          '![[attachment:$attachmentId|display=card&size=compact&align=center&caption=Team+config]]',
+        ),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

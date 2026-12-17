@@ -26,6 +26,8 @@ class ObsidianDocsEditor extends StatefulWidget {
     required this.scrollController,
     required this.onTapLink,
     this.imageBuilder,
+    this.attachmentBuilder,
+    this.attachmentListenable,
     this.onAttachMedia,
     this.onPlainTextContextChanged,
     super.key,
@@ -36,6 +38,8 @@ class ObsidianDocsEditor extends StatefulWidget {
   final ScrollController scrollController;
   final Future<void> Function(String? href) onTapLink;
   final Widget Function(String src)? imageBuilder;
+  final Widget Function(Uri uri)? attachmentBuilder;
+  final Listenable? attachmentListenable;
   final VoidCallback? onAttachMedia;
   final void Function(String plainText, TextSelection selection)?
   onPlainTextContextChanged;
@@ -633,7 +637,15 @@ class ObsidianDocsEditorState extends State<ObsidianDocsEditor> {
                 embedBuilders: [
                   const _DocsDividerEmbedBuilder(),
                   const _DocsTableEmbedBuilder(),
-                  _DocsImageEmbedBuilder(imageBuilder: widget.imageBuilder),
+                  _DocsNoteAttachmentEmbedBuilder(
+                    attachmentBuilder: widget.attachmentBuilder,
+                    attachmentListenable: widget.attachmentListenable,
+                  ),
+                  _DocsImageEmbedBuilder(
+                    imageBuilder: widget.imageBuilder,
+                    attachmentBuilder: widget.attachmentBuilder,
+                    attachmentListenable: widget.attachmentListenable,
+                  ),
                 ],
                 contextMenuBuilder: (ctx, rawEditorState) {
                   if (!rawEditorState.textEditingValue.selection.isCollapsed) {
@@ -678,10 +690,47 @@ class _DocsDividerEmbedBuilder extends quill.EmbedBuilder {
   }
 }
 
+class _DocsNoteAttachmentEmbedBuilder extends quill.EmbedBuilder {
+  const _DocsNoteAttachmentEmbedBuilder({
+    this.attachmentBuilder,
+    this.attachmentListenable,
+  });
+
+  final Widget Function(Uri uri)? attachmentBuilder;
+  final Listenable? attachmentListenable;
+
+  @override
+  String get key => NotesMarkdownQuillBridge.noteAttachmentEmbedType;
+
+  @override
+  Widget build(BuildContext context, quill.EmbedContext embedContext) {
+    final raw = embedContext.node.value.data?.toString() ?? '';
+    final uri = Uri.tryParse(raw);
+    final builder = attachmentBuilder;
+    if (uri == null || builder == null) {
+      return const SizedBox.shrink();
+    }
+    final listenable = attachmentListenable;
+    if (listenable == null) {
+      return builder(uri);
+    }
+    return ListenableBuilder(
+      listenable: listenable,
+      builder: (_, _) => builder(uri),
+    );
+  }
+}
+
 class _DocsImageEmbedBuilder extends quill.EmbedBuilder {
-  const _DocsImageEmbedBuilder({this.imageBuilder});
+  const _DocsImageEmbedBuilder({
+    this.imageBuilder,
+    this.attachmentBuilder,
+    this.attachmentListenable,
+  });
 
   final Widget Function(String src)? imageBuilder;
+  final Widget Function(Uri uri)? attachmentBuilder;
+  final Listenable? attachmentListenable;
 
   @override
   String get key => quill.BlockEmbed.imageType;
@@ -689,6 +738,19 @@ class _DocsImageEmbedBuilder extends quill.EmbedBuilder {
   @override
   Widget build(BuildContext context, quill.EmbedContext embedContext) {
     final src = embedContext.node.value.data?.toString() ?? '';
+    if (src.startsWith('varian-note-attachment://') &&
+        attachmentBuilder != null) {
+      final uri = Uri.tryParse(src);
+      if (uri != null) {
+        final listenable = attachmentListenable;
+        return listenable == null
+            ? attachmentBuilder!(uri)
+            : ListenableBuilder(
+                listenable: listenable,
+                builder: (_, _) => attachmentBuilder!(uri),
+              );
+      }
+    }
     final custom = imageBuilder?.call(src);
     if (custom != null) return custom;
     if (src.startsWith('http://') || src.startsWith('https://')) {

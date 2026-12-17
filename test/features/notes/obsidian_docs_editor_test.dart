@@ -65,6 +65,29 @@ Write **bold**, *italic*, <u>underlined</u>, and ==highlighted== text with [[Pro
       );
       expect(roundtrip, isEmpty);
     });
+
+    test('round-trips note attachment embeds and custom settings', () {
+      const id1 = '123e4567-e89b-12d3-a456-426614174000';
+      const id2 = '223e4567-e89b-12d3-a456-426614174001';
+      const source =
+          'Above\n\n![[attachment:$id1]]\n\n'
+          '![[attachment:$id2|display=card&size=full&align=center&caption=Spec%20sheet]]';
+
+      final parsed = NotesMarkdownQuillBridge.fromFullMarkdown(source);
+      expect(parsed.document.toPlainText(), isNot(contains('attachment:$id1')));
+
+      final roundtrip = NotesMarkdownQuillBridge.toFullMarkdown(
+        metadata: parsed.metadata,
+        document: parsed.document,
+      );
+      expect(roundtrip, contains('![[attachment:$id1]]'));
+      expect(
+        roundtrip,
+        contains(
+          '![[attachment:$id2|display=card&size=full&align=center&caption=Spec+sheet]]',
+        ),
+      );
+    });
   });
 
   group('ObsidianDocsEditor selection toolbar', () {
@@ -312,6 +335,51 @@ Write **bold**, *italic*, <u>underlined</u>, and ==highlighted== text with [[Pro
           find.byKey(const ValueKey('notes-selection-floating-toolbar')),
           findsOneWidget,
         );
+      },
+    );
+
+    testWidgets(
+      'renders attachmentBuilder widget instead of raw attachment embed ID in docs mode',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(1280, 800);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        const id = '1c1aca15-de6b-45ae-bfeb-5ad1bb9a1111';
+        final markdownController = TextEditingController(
+          text: 'Hello docs\n![[attachment:$id|size=compact&align=center]]',
+        );
+        final focusNode = FocusNode();
+        final scrollController = ScrollController();
+        addTearDown(() {
+          markdownController.dispose();
+          focusNode.dispose();
+          scrollController.dispose();
+        });
+
+        await tester.pumpWidget(
+          testApp(
+            SizedBox.expand(
+              child: ObsidianDocsEditor(
+                markdownController: markdownController,
+                focusNode: focusNode,
+                scrollController: scrollController,
+                onTapLink: (_) async {},
+                attachmentBuilder: (uri) => Container(
+                  key: ValueKey('docs-preview-${uri.host}'),
+                  padding: const EdgeInsets.all(8),
+                  child: Text('Preview for ${uri.queryParameters['size']}'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const ValueKey('docs-preview-$id')), findsOneWidget);
+        expect(find.text('Preview for compact'), findsOneWidget);
+        expect(find.textContaining('![[attachment:'), findsNothing);
       },
     );
   });

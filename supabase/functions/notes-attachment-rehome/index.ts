@@ -129,7 +129,15 @@ async function finalizeUpload(
   if (row.storage_path !== expectedPath) throw new RehomeError("OBJECT_PATH_INVALID");
 
   const bytes = await downloadBytes(client, expectedPath, "UPLOAD_READ_FAILED");
-  const mimeType = detectAttachmentMimeType(bytes);
+  const { data: nameRow } = await client
+    .from("workspace_note_attachments")
+    .select("original_name")
+    .eq("id", attachmentId)
+    .maybeSingle();
+  const originalName = typeof nameRow?.original_name === "string"
+    ? nameRow.original_name
+    : undefined;
+  const mimeType = detectAttachmentMimeType(bytes, originalName);
   if (mimeType === null) throw new RehomeError("OBJECT_SIGNATURE_INVALID");
   const digest = await sha256Hex(bytes);
   const { error: finalizeError } = await client.rpc(

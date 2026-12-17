@@ -20,6 +20,7 @@ import 'package:varian/features/home/state/home_provider.dart';
 import 'package:varian/features/assets/data/asset_service.dart'
     show readPlatformFileBytes;
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/features/canvas/presentation/widgets/file_preview/file_preview_router.dart';
 import 'package:varian/features/canvas/presentation/widgets/pdf_viewer_dialog.dart';
 import 'package:varian/features/notes/data/workspace_note_repository.dart';
 import 'package:varian/features/notes/domain/note_markdown_metadata.dart';
@@ -44,6 +45,7 @@ import 'package:uuid/uuid.dart';
 import 'package:varian/features/notes/presentation/notes_history_panel.dart';
 import 'package:varian/features/notes/presentation/notes_markdown_syntax.dart';
 import 'package:varian/features/notes/presentation/notes_properties_panel.dart';
+import 'package:varian/features/notes/presentation/widgets/note_attachment_preview_widget.dart';
 import 'package:varian/features/notes/presentation/widgets/notes_inline_properties.dart';
 import 'package:varian/features/notes/presentation/widgets/obsidian_docs_editor.dart';
 import 'package:varian/features/notes/presentation/widgets/obsidian_live_preview_editor.dart';
@@ -183,6 +185,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
   final Map<String, Uint8List> _attachmentBytes = {};
   final Set<String> _loadingAttachmentIds = {};
   final Set<String> _failedAttachmentIds = {};
+  final ValueNotifier<int> _attachmentRevision = ValueNotifier<int>(0);
   bool _attachmentMetadataReady = false;
   bool _attachmentMetadataLoading = false;
   bool _uploadingAttachment = false;
@@ -307,6 +310,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
     _previewScrollController.dispose();
     _findController.dispose();
     _replaceController.dispose();
+    _attachmentRevision.dispose();
     super.dispose();
   }
 
@@ -388,6 +392,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
     _attachmentMetadataReady = false;
     _attachmentMetadataLoading = false;
     _uploadingAttachment = false;
+    _attachmentRevision.value++;
   }
 
   void _handleAccountChange(String? accountId) {
@@ -673,6 +678,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
       _failedAttachmentIds.clear();
       _attachmentMetadataReady = true;
       _attachmentMetadataLoading = false;
+      _attachmentRevision.value++;
       setState(() {});
       _loadReferencedAttachmentBytes();
     } catch (_) {
@@ -687,6 +693,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
           _markdownController.text,
         ).map((embed) => embed.attachmentId),
       );
+      _attachmentRevision.value++;
       setState(() {});
     }
   }
@@ -722,6 +729,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
     final markdown = _markdownController.text;
     final repository = ref.read(workspaceNoteAttachmentRepositoryProvider);
     _loadingAttachmentIds.add(attachmentId);
+    _attachmentRevision.value++;
     if (mounted) setState(() {});
     try {
       var bytes = await repository.readCachedBytes(
@@ -759,6 +767,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
       }
     } finally {
       _loadingAttachmentIds.remove(attachmentId);
+      _attachmentRevision.value++;
       if (mounted) setState(() {});
     }
   }
@@ -772,10 +781,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
       final attachment = _attachmentMetadata[embed.attachmentId];
       if (attachment == null) continue;
       output.write(markdown.substring(cursor, embed.start));
-      final destination = Uri(
-        scheme: 'varian-note-attachment',
-        host: attachment.id,
-      );
+      final destination = embed.settings.toEmbedUri(attachment.id);
       output.write('![Attachment]($destination)');
       cursor = embed.end;
     }
@@ -884,8 +890,14 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
       _clearWikiSuggestion();
       return;
     }
+    if (open > 0 && beforeCaret[open - 1] == '!') {
+      _clearWikiSuggestion();
+      return;
+    }
     final query = beforeCaret.substring(open + 2);
-    if (query.contains('\n') || query.contains(']')) {
+    if (query.contains('\n') ||
+        query.contains(']') ||
+        query.startsWith('attachment:')) {
       _clearWikiSuggestion();
       return;
     }
@@ -1344,14 +1356,13 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
     if (uri.scheme != 'varian-note-attachment' ||
         uri.userInfo.isNotEmpty ||
         uri.hasPort ||
-        uri.hasQuery ||
         uri.hasFragment ||
-        uri.path.isNotEmpty) {
+        uri.path.isNotEmpty ||
+        uri.host.isEmpty) {
       return _blockedNoteImage(uri, title, alt);
     }
     final attachmentId = uri.host.toLowerCase();
     final attachment = _attachmentMetadata[attachmentId];
-    final bytes = _attachmentBytes[attachmentId];
     if (attachment == null) {
       return Text(
         _attachmentMetadataLoading
@@ -1359,119 +1370,110 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
             : 'Notes attachment is unavailable.',
       );
     }
+    final bytes = _attachmentBytes[attachmentId];
+    final loading = _loadingAttachmentIds.contains(attachmentId);
+    final hasError = _failedAttachmentIds.contains(attachmentId);
+    final settings = NoteAttachmentSettings.fromUri(uri);
+    return NoteAttachmentPreviewWidget(
+      attachment: attachment,
+      bytes: bytes,
+      isLoading: loading,
+      hasLoadError: hasError,
+      settings: settings,
+      onUpdateSettings: (next) => _updateAttachmentSettings(attachmentId, next),
+      onOpenFullPreview: () => _openAttachmentFullPreview(attachmentId),
+      onDelete: () => _deleteNoteAttachment(attachmentId),
+      onRetryLoad: () {
+        _failedAttachmentIds.remove(attachmentId);
+        _attachmentRevision.value++;
+        unawaited(_loadAttachmentPreviewBytes(attachmentId));
+      },
+    );
+  }
+
+  void _updateAttachmentSettings(
+    String attachmentId,
+    NoteAttachmentSettings next,
+  ) {
+    final current = _markdownController.value;
+    final embeds = parseWorkspaceNoteAttachmentEmbeds(current.text)
+        .where((embed) => embed.attachmentId == attachmentId)
+        .toList(growable: false);
+    if (embeds.isEmpty) return;
+    var updated = current.text;
+    final replacement = next.toEmbedMarkdown(attachmentId);
+    for (final embed in embeds.reversed) {
+      updated = updated.replaceRange(embed.start, embed.end, replacement);
+    }
+    _markdownController.value = current.copyWith(
+      text: updated,
+      selection: TextSelection.collapsed(
+        offset: current.selection.isValid
+            ? current.selection.extentOffset.clamp(0, updated.length)
+            : updated.length,
+      ),
+      composing: TextRange.empty,
+    );
+    _attachmentRevision.value++;
+    setState(() {});
+  }
+
+  Future<void> _openAttachmentFullPreview(String attachmentId) async {
+    final note = _note;
+    final accountId = _loadingAccountId;
+    final attachment = _attachmentMetadata[attachmentId];
+    if (note == null ||
+        accountId == null ||
+        attachment == null ||
+        !_noteIsCurrent) {
+      return;
+    }
+    if (!_attachmentBytes.containsKey(attachmentId)) {
+      await _loadAttachmentPreviewBytes(attachmentId);
+    }
+    if (!mounted || !_isCurrentAttachmentContext(note, accountId)) return;
+    final bytes = _attachmentBytes[attachmentId];
     if (bytes == null) {
-      final loading = _loadingAttachmentIds.contains(attachmentId);
-      final tokens = context.appTokens;
-      return UiSurface(
-        child: Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.md,
-            vertical: AppSpacing.sm,
-          ),
-          child: Row(
-            children: [
-              Icon(
-                attachment.type == WorkspaceNoteAttachmentType.pdf
-                    ? shadcn.LucideIcons.fileText
-                    : shadcn.LucideIcons.image,
-                size: AppIconSize.regular,
-                color: tokens.textMuted,
-              ),
-              const SizedBox(width: AppSpacing.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      attachment.originalName,
-                      style: TextStyle(color: tokens.text),
-                    ),
-                    Text(
-                      loading
-                          ? 'Loading attachment…'
-                          : 'Attachment bytes unavailable.',
-                      style: Theme.of(
-                        context,
-                      ).textTheme.bodySmall?.copyWith(color: tokens.textMuted),
-                    ),
-                  ],
-                ),
-              ),
-              UiIconButton(
-                tooltip: 'Delete attachment',
-                onPressed: loading
-                    ? null
-                    : () => unawaited(_deleteNoteAttachment(attachmentId)),
-                icon: shadcn.LucideIcons.trash2,
-              ),
-            ],
-          ),
-        ),
+      showUiToast(
+        context,
+        'Attachment is unavailable offline.',
+        variant: UiToastVariant.warning,
       );
+      return;
     }
     if (attachment.type == WorkspaceNoteAttachmentType.pdf) {
-      final tokens = context.appTokens;
-      return UiSurface(
-        child: AppInteractiveRow(
-          key: ValueKey('note-attachment-$attachmentId'),
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.md,
-            vertical: AppSpacing.sm,
-          ),
-          onTap: () => unawaited(_openAttachmentPdf(attachmentId)),
-          child: Row(
-            children: [
-              Icon(
-                shadcn.LucideIcons.fileText,
-                size: AppIconSize.regular,
-                color: tokens.textMuted,
-              ),
-              const SizedBox(width: AppSpacing.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      attachment.originalName,
-                      style: TextStyle(color: tokens.text),
-                    ),
-                    Text(
-                      'PDF attachment',
-                      style: Theme.of(
-                        context,
-                      ).textTheme.bodySmall?.copyWith(color: tokens.textMuted),
-                    ),
-                  ],
-                ),
-              ),
-              UiIconButton(
-                tooltip: 'Delete attachment',
-                onPressed: () => unawaited(_deleteNoteAttachment(attachmentId)),
-                icon: shadcn.LucideIcons.trash2,
-              ),
-            ],
-          ),
-        ),
-      );
+      await _openAttachmentPdf(attachmentId);
+      return;
     }
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        Image.memory(
-          bytes,
-          key: ValueKey('note-attachment-$attachmentId'),
-          fit: BoxFit.contain,
-          errorBuilder: (_, _, _) => const Text('Image attachment is invalid.'),
-        ),
-        UiIconButton(
-          tooltip: 'Delete attachment',
-          onPressed: () => unawaited(_deleteNoteAttachment(attachmentId)),
-          icon: shadcn.LucideIcons.trash2,
-        ),
-      ],
+    final name = attachment.originalName.trim();
+    final dot = name.lastIndexOf('.');
+    final ext = (dot >= 0 && dot < name.length - 1)
+        ? name.substring(dot + 1).toLowerCase()
+        : attachment.effectiveMimeType.split('/').last.toLowerCase();
+    final payload = FilePayload(
+      fileName: attachment.originalName,
+      fileExtension: ext.toUpperCase(),
+      fileSizeText: '${attachment.sizeBytes} bytes',
+      base64Data: base64Encode(bytes),
+    );
+    final inApp = buildInAppFilePreviewScreen(payload);
+    if (inApp == null) {
+      await ExportFileSaver().save(
+        fileName: attachment.originalName,
+        bytes: bytes,
+        mimeType: attachment.effectiveMimeType,
+        dialogTitle: 'Save attachment',
+      );
+      return;
+    }
+    await showUiDialog<void>(
+      context: context,
+      builder: (dialogContext) => Dialog.fullscreen(
+        child: buildInAppFilePreviewScreen(
+          payload,
+          onClose: () => Navigator.of(dialogContext).pop(),
+        )!,
+      ),
     );
   }
 
@@ -1532,10 +1534,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
   Future<({String name, Uint8List bytes})?> _pickNoteAttachment() async {
     final injectedPicker = widget.attachmentPicker;
     if (injectedPicker != null) return injectedPicker();
-    final file = await FilePicker.pickFile(
-      type: FileType.custom,
-      allowedExtensions: ['png', 'jpg', 'jpeg', 'gif', 'webp', 'pdf'],
-    );
+    final file = await FilePicker.pickFile(type: FileType.any);
     if (file == null) return null;
     final bytes = await readPlatformFileBytes(
       file,
@@ -1566,7 +1565,11 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
           !_isCurrentAttachmentContext(note, accountId)) {
         return;
       }
-      if (detectWorkspaceNoteAttachmentType(picked.bytes) == null) {
+      if (detectWorkspaceNoteAttachmentType(
+            picked.bytes,
+            fileName: picked.name,
+          ) ==
+          null) {
         throw const FormatException('Unsupported Notes attachment.');
       }
       final attachment = await ref
@@ -1582,6 +1585,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
       _attachmentMetadata[attachment.id] = attachment;
       _attachmentBytes[attachment.id] = picked.bytes;
       _failedAttachmentIds.remove(attachment.id);
+      _attachmentRevision.value++;
       final current = _markdownController.value;
       final selection = current.selection;
       final start = selection.isValid ? selection.start : current.text.length;
@@ -1689,6 +1693,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
       _attachmentBytes.remove(attachmentId);
       _attachmentMetadata.remove(attachmentId);
       _failedAttachmentIds.remove(attachmentId);
+      _attachmentRevision.value++;
       _markdownController.value = value.copyWith(
         text: updated,
         selection: TextSelection.collapsed(
@@ -4006,6 +4011,9 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
                       focusNode: _markdownFocusNode,
                       scrollController: _editorScrollController,
                       onTapLink: _openPreviewLink,
+                      attachmentBuilder: (uri) =>
+                          _notePreviewImage(uri, null, null),
+                      attachmentListenable: _attachmentRevision,
                       imageBuilder: (src) {
                         final uri = Uri.tryParse(src);
                         return uri == null

@@ -100,7 +100,7 @@ void main() {
         attachmentId: attachmentId,
         noteId: noteId,
         scopeId: privateScopeId,
-        bytes: Uint8List.fromList('not a supported attachment'.codeUnits),
+        bytes: Uint8List.fromList([137, 80, 78, 71, 0, 0, 0, 0]),
         key: key,
       );
 

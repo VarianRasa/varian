@@ -30,11 +30,11 @@ class WorkspaceNoteAttachmentRepository {
     required Uint8List bytes,
   }) async {
     _requireCurrentAccount(accountId);
-    final type = detectWorkspaceNoteAttachmentType(bytes);
+    final fileName = _validatedFileName(originalName);
+    final type = detectWorkspaceNoteAttachmentType(bytes, fileName: fileName);
     if (type == null) {
       throw const FormatException('Unsupported Notes attachment.');
     }
-    final fileName = _validatedFileName(originalName);
 
     final note = await _client
         .from('workspace_notes')
@@ -87,11 +87,16 @@ class WorkspaceNoteAttachmentRepository {
       body: {'action': 'finalize_upload', 'attachmentId': attachmentId},
     );
     _requireCurrentAccount(accountId);
+    final serverMimeType = response.data is Map
+        ? response.data['mimeType']
+        : null;
     if (response.status < 200 ||
         response.status >= 300 ||
         response.data is! Map ||
         response.data['attachmentId'] != attachmentId ||
-        response.data['mimeType'] != type.mimeType ||
+        serverMimeType is! String ||
+        !isValidWorkspaceNoteMimeType(serverMimeType) ||
+        !assetBytesMatchMimeSignature(bytes, serverMimeType) ||
         response.data['sizeBytes'] != bytes.length) {
       throw const FormatException('Notes attachment verification failed.');
     }
@@ -165,7 +170,7 @@ class WorkspaceNoteAttachmentRepository {
         .download(metadata.storagePath);
     _requireCurrentAccount(accountId);
     if (bytes.length != metadata.sizeBytes ||
-        !assetBytesMatchMimeSignature(bytes, metadata.type.mimeType) ||
+        !assetBytesMatchMimeSignature(bytes, metadata.effectiveMimeType) ||
         sha256.convert(bytes).toString() != metadata.sha256) {
       throw const FormatException(
         'Notes attachment bytes failed verification.',

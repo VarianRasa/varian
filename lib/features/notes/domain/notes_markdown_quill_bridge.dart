@@ -5,15 +5,18 @@ import 'package:flutter_quill/quill_delta.dart' as qd;
 import 'package:markdown/markdown.dart' as md;
 import 'package:markdown_quill/markdown_quill.dart';
 import 'package:varian/features/notes/domain/note_markdown_metadata.dart';
+import 'package:varian/features/notes/domain/workspace_note_attachments.dart';
 
 /// Bidirectional Markdown <-> Quill [qd.Delta] converter for Obsidian Docs mode.
 ///
 /// Preserves leading YAML frontmatter, GFM blocks (headings H1..H6, lists,
 /// checklists, blockquotes, fenced code blocks, dividers, tables), wikilinks,
-/// `#tags`, and extended Docs formatting (`underline`, `highlight`, `color`,
-/// `font`, `size`, and line `align`).
+/// `#tags`, attachment embeds (including per-embed settings), and extended Docs
+/// formatting (`underline`, `highlight`, `color`, `font`, `size`, and line `align`).
 class NotesMarkdownQuillBridge {
   const NotesMarkdownQuillBridge._();
+
+  static const String noteAttachmentEmbedType = 'note-attachment';
 
   static const String defaultHighlightHex = '#FEF08A';
 
@@ -36,12 +39,18 @@ class NotesMarkdownQuillBridge {
     extensionSet: md.ExtensionSet.gitHubFlavored,
     blockSyntaxes: const [EmbeddableTableSyntax()],
     inlineSyntaxes: [
+      _NoteAttachmentEmbedSyntax(),
       _UnderlineTagSyntax(),
       _HighlightEqualsSyntax(),
       _HighlightMarkTagSyntax(),
       _StyledSpanTagSyntax(),
     ],
   );
+
+  static Map<String, ElementToEmbeddableConvertor> get _customEmbedAttrs => {
+    noteAttachmentEmbedType: (elAttrs) =>
+        quill.BlockEmbed(noteAttachmentEmbedType, elAttrs['src'] ?? ''),
+  };
 
   static Map<String, ElementToAttributeConvertor> get _customBlockAttrs => {
     'h4': (_) => [const quill.HeaderAttribute(level: 4)],
@@ -138,6 +147,7 @@ class NotesMarkdownQuillBridge {
         markdownDocument: _buildMarkdownDocument(),
         customElementToBlockAttribute: _customBlockAttrs,
         customElementToInlineAttribute: _customInlineAttrs,
+        customElementToEmbeddable: _customEmbedAttrs,
         softLineBreak: true,
       );
       var delta = converter.convert(cleanedLines.join('\n'));
@@ -222,6 +232,18 @@ class NotesMarkdownQuillBridge {
     final converter = DeltaToMarkdown(
       customContentHandler: _writeUnescapedText,
       customTextAttrsHandlers: _customExportTextHandlers,
+      customEmbedHandlers: {
+        noteAttachmentEmbedType: (embed, out) {
+          final raw = embed.value.data?.toString() ?? '';
+          final uri = Uri.tryParse(raw);
+          if (uri != null &&
+              uri.scheme == 'varian-note-attachment' &&
+              uri.host.isNotEmpty) {
+            final settings = NoteAttachmentSettings.fromUri(uri);
+            out.write(settings.toEmbedMarkdown(uri.host));
+          }
+        },
+      },
     );
 
     // Export line by line so we can keep clean Markdown while preserving
@@ -400,6 +422,32 @@ class NotesMarkdownQuillBridge {
       if (i < outLines.length - 1) buffer.writeln();
     }
     return buffer.toString();
+  }
+}
+
+class _NoteAttachmentEmbedSyntax extends md.InlineSyntax {
+  _NoteAttachmentEmbedSyntax()
+    : super(
+        r'!\[\[attachment:([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})(?:\|([^\[\]\r\n]+))?\]\]',
+      );
+
+  @override
+  bool onMatch(md.InlineParser parser, Match match) {
+    var slashCount = 0;
+    for (var i = match.start - 1; i >= 0 && parser.source[i] == r'\'; i--) {
+      slashCount++;
+    }
+    if (slashCount.isOdd) {
+      return false;
+    }
+    final attachmentId = (match[1] ?? '').toLowerCase();
+    final settings = NoteAttachmentSettings.fromQueryString(match[2]);
+    final element = md.Element.empty(
+      NotesMarkdownQuillBridge.noteAttachmentEmbedType,
+    );
+    element.attributes['src'] = settings.toEmbedUri(attachmentId).toString();
+    parser.addNode(element);
+    return true;
   }
 }
 

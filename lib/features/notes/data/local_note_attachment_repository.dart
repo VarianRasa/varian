@@ -99,10 +99,6 @@ class LocalWorkspaceNoteAttachmentRepository
     required Uint8List bytes,
   }) => _synchronized(() async {
     _requireCurrentAccount(accountId);
-    final type = detectWorkspaceNoteAttachmentType(bytes);
-    if (type == null || bytes.length > workspaceNoteAttachmentMaxBytes) {
-      throw const FormatException('Unsupported Notes attachment.');
-    }
     final sanitizedName = originalName
         .replaceAll(RegExp(r'[\r\n\t\\/]'), ' ')
         .trim();
@@ -111,6 +107,10 @@ class LocalWorkspaceNoteAttachmentRepository
         : sanitizedName.length > 160
         ? sanitizedName.substring(0, 160)
         : sanitizedName;
+    final type = detectWorkspaceNoteAttachmentType(bytes, fileName: fileName);
+    if (type == null || bytes.length > workspaceNoteAttachmentMaxBytes) {
+      throw const FormatException('Unsupported Notes attachment.');
+    }
     final attachmentId = _uuid.v4();
     final metadata = WorkspaceNoteAttachment(
       id: attachmentId,
@@ -120,6 +120,7 @@ class LocalWorkspaceNoteAttachmentRepository
       storagePath: 'local/$accountId/$attachmentId',
       originalName: fileName,
       type: type,
+      mimeType: type.mimeType,
       sizeBytes: bytes.length,
       sha256: sha256.convert(bytes).toString(),
     );
@@ -210,12 +211,13 @@ class _StoredAttachment {
 
   factory _StoredAttachment.fromJson(Map<String, dynamic> json) {
     final meta = Map<String, dynamic>.from(json['metadata'] as Map);
-    final type = WorkspaceNoteAttachmentType.fromMimeType(
-      meta['mime_type'] as String? ?? '',
-    );
-    if (type == null) {
+    final rawMime = (meta['mime_type'] as String? ?? '').trim().toLowerCase();
+    if (!isValidWorkspaceNoteMimeType(rawMime)) {
       throw const FormatException('Unsupported local Notes attachment type.');
     }
+    final type =
+        WorkspaceNoteAttachmentType.fromMimeType(rawMime) ??
+        WorkspaceNoteAttachmentType.binary;
     return _StoredAttachment(
       metadata: WorkspaceNoteAttachment(
         id: meta['id'] as String,
@@ -225,6 +227,7 @@ class _StoredAttachment {
         storagePath: meta['storage_path'] as String,
         originalName: meta['original_name'] as String,
         type: type,
+        mimeType: rawMime,
         sizeBytes: meta['size_bytes'] as int,
         sha256: meta['sha256'] as String,
       ),
@@ -240,7 +243,7 @@ class _StoredAttachment {
       'project_id': metadata.projectId,
       'storage_path': metadata.storagePath,
       'original_name': metadata.originalName,
-      'mime_type': metadata.type.mimeType,
+      'mime_type': metadata.effectiveMimeType,
       'size_bytes': metadata.sizeBytes,
       'sha256': metadata.sha256,
     },

@@ -66,10 +66,24 @@ void main() {
       }),
       throwsFormatException,
     );
+    final svgAttachment = WorkspaceNoteAttachment.fromJson({
+      ...metadata,
+      'original_name': 'diagram.svg',
+      'mime_type': 'image/svg+xml',
+    });
+    expect(svgAttachment.type, WorkspaceNoteAttachmentType.svg);
+    expect(svgAttachment.effectiveMimeType, 'image/svg+xml');
+    final customAttachment = WorkspaceNoteAttachment.fromJson({
+      ...metadata,
+      'original_name': 'archive.tar',
+      'mime_type': 'application/x-tar',
+    });
+    expect(customAttachment.type, WorkspaceNoteAttachmentType.binary);
+    expect(customAttachment.effectiveMimeType, 'application/x-tar');
     expect(
       () => WorkspaceNoteAttachment.fromJson({
         ...metadata,
-        'mime_type': 'image/svg+xml',
+        'mime_type': 'not-a-mime',
       }),
       throwsFormatException,
     );
