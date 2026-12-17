@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart' hide Viewport;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:varian/app/theme.dart';
 import 'package:varian/domain/models/connector_edge.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
@@ -365,5 +366,91 @@ void main() {
       expect(_hasVisiblePixelNear(rgba, 75, 40), isTrue);
       expect(_hasVisiblePixelNear(rgba, 40, 80), isTrue);
     });
+
+    test(
+      'renders hairline selection border and contrasting hollow corner handles across light and dark shadcn palettes',
+      () async {
+        Color rgbaColorAt(ByteData rgba, int x, int y, {int width = 260}) {
+          final offset = (y * width + x) * 4;
+          return Color.fromARGB(
+            rgba.getUint8(offset + 3),
+            rgba.getUint8(offset),
+            rgba.getUint8(offset + 1),
+            rgba.getUint8(offset + 2),
+          );
+        }
+
+        final frame = CanvasNode(
+          id: 'frame-hairline',
+          type: NodeType.frame,
+          x: 40,
+          y: 40,
+          width: 160,
+          height: 120,
+          payload: FramePayload(name: 'Frame'),
+        );
+
+        for (final appTokens in [
+          AppTokens.forPalette(
+            AppColorTheme.slate,
+            brightness: Brightness.light,
+          ),
+          AppTokens.forPalette(
+            AppColorTheme.slate,
+            brightness: Brightness.dark,
+          ),
+          AppTokens.forPalette(
+            AppColorTheme.blue,
+            brightness: Brightness.light,
+          ),
+        ]) {
+          final tokens = CanvasRenderTokens.fromAppTokens(appTokens);
+          expect(tokens.handle, isNot(tokens.selection));
+          expect(
+            wcagContrastRatio(tokens.selection, tokens.handle),
+            greaterThanOrEqualTo(3.0),
+          );
+
+          final painter = CanvasPainter(
+            nodes: [frame],
+            viewport: const Viewport(),
+            selectedNodeIds: {frame.id},
+            renderEdges: false,
+            renderNodes: false,
+            renderForeground: true,
+            showRotationHandle: true,
+            showObjectDimensions: false,
+            showQuickCreateHandles: false,
+            renderTokens: tokens,
+          );
+          final recorder = ui.PictureRecorder();
+          final canvas = Canvas(recorder);
+          painter.paint(canvas, const Size(260, 220));
+          final picture = recorder.endRecording();
+          final image = await picture.toImage(260, 220);
+          final rgba = (await image.toByteData(
+            format: ui.ImageByteFormat.rawRgba,
+          ))!;
+          image.dispose();
+          picture.dispose();
+
+          // Hairline border strokes on y=39..40 without bleeding 2px outward.
+          expect(_alphaAt(rgba, 90, 40), greaterThan(80));
+          expect(
+            _alphaAt(rgba, 90, 39) + _alphaAt(rgba, 90, 40),
+            greaterThan(150),
+          );
+          expect(_alphaAt(rgba, 90, 38), 0);
+          expect(_alphaAt(rgba, 90, 42), 0);
+
+          // Top-left corner handle (40, 40) center has handle fill, not solid ring ink.
+          final centerColor = rgbaColorAt(rgba, 40, 40);
+          expect(centerColor, tokens.handle);
+
+          // Compact handle radius stops before 5px outside the vertex.
+          expect(_alphaAt(rgba, 34, 40), 0);
+        }
+      },
+    );
   });
 }

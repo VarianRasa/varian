@@ -6,6 +6,7 @@ import 'grid_painter.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/utils/connector_router.dart';
+import 'package:varian/features/canvas/utils/hit_tester.dart';
 import 'package:varian/features/canvas/domain/text_on_path.dart';
 import 'arrowhead_painter.dart';
 
@@ -48,11 +49,12 @@ class EdgePainter {
       endInset: endHasDirectionalMarker ? markerInset : 0,
     );
 
+    final safeZoom = zoom.isFinite && zoom > 0 ? zoom : 1.0;
     if (isSelected) {
       final selectionGlow = Paint()
-        ..color = renderTokens.selection.withValues(alpha: 0.38)
+        ..color = renderTokens.selection.withValues(alpha: 0.25)
         ..style = PaintingStyle.stroke
-        ..strokeWidth = max(6.0, edge.strokeWidth + 6.0) / zoom
+        ..strokeWidth = (edge.strokeWidth + 2.5 / safeZoom)
         ..strokeCap = startHasDirectionalMarker || endHasDirectionalMarker
             ? StrokeCap.butt
             : StrokeCap.round
@@ -147,14 +149,17 @@ class EdgePainter {
     if (geom == null) return;
     final points = geom.logicalPoints;
 
-    final handleRadius = 5.0 / zoom;
+    final safeZoom = zoom.isFinite && zoom > 0 ? zoom : 1.0;
+    final handleRadius =
+        CanvasSelectionGeometry.selectionHandleRadius / safeZoom;
     final handleFill = Paint()
       ..color = renderTokens.handle
       ..style = PaintingStyle.fill;
     final handleStroke = Paint()
       ..color = renderTokens.selection
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5 / zoom;
+      ..strokeWidth =
+          CanvasSelectionGeometry.selectionHandleStrokeWidth / safeZoom;
 
     if (geom.sourceClipped) {
       _paintDottedStub(
@@ -185,7 +190,8 @@ class EdgePainter {
             edge.routing == ConnectorRouting.curved)) {
       final midpoint = ConnectorRouter.pointOnPath(geom.clippedPath, 0.5);
       if (midpoint != null) {
-        final midRadius = 4.5 / zoom;
+        final midRadius =
+            (CanvasSelectionGeometry.selectionHandleRadius - 0.3) / safeZoom;
         canvas.drawCircle(midpoint, midRadius, handleFill);
         canvas.drawCircle(midpoint, midRadius, handleStroke);
       }
@@ -232,25 +238,27 @@ class EdgePainter {
           labelHandle,
           Paint()
             ..color = renderTokens.info.withValues(alpha: 0.75)
-            ..strokeWidth = 1.2 / zoom,
+            ..strokeWidth =
+                CanvasSelectionGeometry.selectionOutlineStrokeWidth / safeZoom,
         );
       }
       final labelHandleFill = Paint()
         ..color = renderTokens.info
         ..style = PaintingStyle.fill;
       final labelHandleStroke = Paint()
-        ..color = Colors.white
+        ..color = renderTokens.handle
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.4 / zoom;
-      canvas.drawCircle(labelHandle, 4.0 / zoom, labelHandleFill);
-      canvas.drawCircle(labelHandle, 4.0 / zoom, labelHandleStroke);
+        ..strokeWidth = 1.0 / safeZoom;
+      canvas.drawCircle(labelHandle, handleRadius, labelHandleFill);
+      canvas.drawCircle(labelHandle, handleRadius, labelHandleStroke);
     }
 
     if (edge.routing != ConnectorRouting.orthogonal) return;
     final segmentPaint = Paint()
       ..color = renderTokens.selection.withValues(alpha: 0.9)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5 / zoom
+      ..strokeWidth =
+          CanvasSelectionGeometry.selectionOutlineStrokeWidth / safeZoom
       ..strokeCap = StrokeCap.round;
     for (var index = 0; index < points.length - 1; index++) {
       final start = points[index];

@@ -1239,7 +1239,7 @@ class _NestedMiniBoardPainter extends CustomPainter {
           Paint()
             ..color = renderTokens.primaryFill
             ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.5 / scale,
+            ..strokeWidth = 0.85 / scale,
         );
       }
     }

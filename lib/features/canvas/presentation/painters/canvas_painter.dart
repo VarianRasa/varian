@@ -457,14 +457,19 @@ class CanvasPainter extends CustomPainter {
       _paintCursorChatBubbles(canvas, palette);
       _paintEmojiReactions(canvas, palette);
 
+      final safeMarqueeZoom = viewport.zoom.isFinite && viewport.zoom > 0
+          ? viewport.zoom
+          : 1.0;
       if (selectionMarquee != null) {
         final marqueeFill = Paint()
-          ..color = palette.selection.withValues(alpha: 0.15)
+          ..color = palette.selection.withValues(alpha: 0.12)
           ..style = PaintingStyle.fill;
         final marqueeStroke = Paint()
           ..color = palette.selection
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.0 / viewport.zoom;
+          ..strokeWidth =
+              CanvasSelectionGeometry.selectionOutlineStrokeWidth /
+              safeMarqueeZoom;
 
         canvas.drawRect(selectionMarquee!, marqueeFill);
         canvas.drawRect(selectionMarquee!, marqueeStroke);
@@ -1512,26 +1517,41 @@ class CanvasPainter extends CustomPainter {
 
     final pathPoint = toCoordinateLocal(geometry.pathPoint);
     final handlePoint = toCoordinateLocal(geometry.handlePoint);
+    final safeZoom = viewport.zoom.isFinite && viewport.zoom > 0
+        ? viewport.zoom
+        : 1.0;
     canvas.drawLine(
       pathPoint,
       handlePoint,
       Paint()
         ..color = palette.info.withValues(alpha: 0.75)
-        ..strokeWidth = 1.2 / viewport.zoom,
+        ..strokeWidth =
+            CanvasSelectionGeometry.selectionOutlineStrokeWidth / safeZoom,
     );
     final handleFill = Paint()
       ..color = palette.info
       ..style = PaintingStyle.fill;
     final handleStroke = Paint()
-      ..color = Colors.white
+      ..color = palette.handle
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.4 / viewport.zoom;
-    canvas.drawCircle(handlePoint, 4.0 / viewport.zoom, handleFill);
-    canvas.drawCircle(handlePoint, 4.0 / viewport.zoom, handleStroke);
+      ..strokeWidth = 1.0 / safeZoom;
+    canvas.drawCircle(
+      handlePoint,
+      CanvasSelectionGeometry.selectionHandleRadius / safeZoom,
+      handleFill,
+    );
+    canvas.drawCircle(
+      handlePoint,
+      CanvasSelectionGeometry.selectionHandleRadius / safeZoom,
+      handleStroke,
+    );
   }
 
   void _paintSelectionHighlights(Canvas canvas) {
     final palette = renderTokens ?? CanvasRenderTokens.dark;
+    final safeZoom = viewport.zoom.isFinite && viewport.zoom > 0
+        ? viewport.zoom
+        : 1.0;
     for (final node in nodes) {
       if (!selectedNodeIds.contains(node.id) || !node.visible) continue;
       if (node.id == editingNodeId && node.type == NodeType.text) continue;
@@ -1567,16 +1587,19 @@ class CanvasPainter extends CustomPainter {
       final outlinePaint = Paint()
         ..color = palette.selection
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.5 / viewport.zoom;
+        ..strokeWidth =
+            CanvasSelectionGeometry.selectionOutlineStrokeWidth / safeZoom;
 
-      final double handleRadius = 4.0 / viewport.zoom;
+      final double handleRadius =
+          CanvasSelectionGeometry.selectionHandleRadius / safeZoom;
       final handleFill = Paint()
         ..color = palette.handle
         ..style = PaintingStyle.fill;
       final handleStroke = Paint()
         ..color = palette.selection
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.2 / viewport.zoom;
+        ..strokeWidth =
+            CanvasSelectionGeometry.selectionHandleStrokeWidth / safeZoom;
 
       if (showRotationHandle && selectedNodeIds.length == 1) {
         _paintRotationHandle(canvas, node, palette);
@@ -1589,9 +1612,9 @@ class CanvasPainter extends CustomPainter {
           final path = vp.toPath();
 
           final vectorGlow = Paint()
-            ..color = palette.selection.withValues(alpha: 0.35)
+            ..color = palette.selection.withValues(alpha: 0.25)
             ..style = PaintingStyle.stroke
-            ..strokeWidth = max(6.0, vp.strokeWidth + 6.0 / viewport.zoom)
+            ..strokeWidth = max(2.5, vp.strokeWidth + 2.5 / safeZoom)
             ..strokeCap = StrokeCap.round
             ..strokeJoin = StrokeJoin.round;
           canvas.drawPath(path, vectorGlow);
@@ -1599,27 +1622,29 @@ class CanvasPainter extends CustomPainter {
           final handleLinePaint = Paint()
             ..color = palette.textMuted
             ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.0 / viewport.zoom;
+            ..strokeWidth =
+                CanvasSelectionGeometry.selectionOutlineStrokeWidth / safeZoom;
           final handleDotFill = Paint()
             ..color = palette.warning
             ..style = PaintingStyle.fill;
           final handleDotStroke = Paint()
-            ..color = Colors.white
+            ..color = palette.handle
             ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.0 / viewport.zoom;
+            ..strokeWidth =
+                CanvasSelectionGeometry.selectionHandleStrokeWidth / safeZoom;
 
           for (final bp in vp.points) {
             if (bp.handleIn != Offset.zero) {
               final inPos = bp.point + bp.handleIn;
               canvas.drawLine(bp.point, inPos, handleLinePaint);
-              canvas.drawCircle(inPos, 3.2 / viewport.zoom, handleDotFill);
-              canvas.drawCircle(inPos, 3.2 / viewport.zoom, handleDotStroke);
+              canvas.drawCircle(inPos, 2.4 / safeZoom, handleDotFill);
+              canvas.drawCircle(inPos, 2.4 / safeZoom, handleDotStroke);
             }
             if (bp.handleOut != Offset.zero) {
               final outPos = bp.point + bp.handleOut;
               canvas.drawLine(bp.point, outPos, handleLinePaint);
-              canvas.drawCircle(outPos, 3.2 / viewport.zoom, handleDotFill);
-              canvas.drawCircle(outPos, 3.2 / viewport.zoom, handleDotStroke);
+              canvas.drawCircle(outPos, 2.4 / safeZoom, handleDotFill);
+              canvas.drawCircle(outPos, 2.4 / safeZoom, handleDotStroke);
             }
 
             // Draw vertex anchor (blue with white inner dot or square for sharp corners)
@@ -1668,9 +1693,9 @@ class CanvasPainter extends CustomPainter {
               : BrushPathSmoother.buildLinearPath(dp.points);
 
           final strokeGlow = Paint()
-            ..color = palette.selection.withValues(alpha: 0.35)
+            ..color = palette.selection.withValues(alpha: 0.25)
             ..style = PaintingStyle.stroke
-            ..strokeWidth = max(6.0, dp.strokeWidth + 6.0 / viewport.zoom)
+            ..strokeWidth = max(2.5, dp.strokeWidth + 2.5 / safeZoom)
             ..strokeCap = StrokeCap.round
             ..strokeJoin = StrokeJoin.round;
 
@@ -1691,11 +1716,13 @@ class CanvasPainter extends CustomPainter {
                 ..color = const Color(0xFFF97316)
                 ..style = PaintingStyle.fill;
               final cpStroke = Paint()
-                ..color = Colors.white
+                ..color = palette.handle
                 ..style = PaintingStyle.stroke
-                ..strokeWidth = 1.5 / viewport.zoom;
-              canvas.drawCircle(pt, handleRadius * 1.1, cpFill);
-              canvas.drawCircle(pt, handleRadius * 1.1, cpStroke);
+                ..strokeWidth =
+                    CanvasSelectionGeometry.selectionHandleStrokeWidth /
+                    safeZoom;
+              canvas.drawCircle(pt, handleRadius, cpFill);
+              canvas.drawCircle(pt, handleRadius, cpStroke);
             }
           }
         }
@@ -1754,10 +1781,9 @@ class CanvasPainter extends CustomPainter {
         }
 
         final lineSelectionGlow = Paint()
-          ..color = const Color(0xFF3B82F6).withValues(alpha: 0.35)
+          ..color = palette.selection.withValues(alpha: 0.25)
           ..style = PaintingStyle.stroke
-          ..strokeWidth =
-              max(6.0, (p?.strokeWidth ?? 2.0) + 6.0) / viewport.zoom
+          ..strokeWidth = max(2.5, (p?.strokeWidth ?? 2.0) + 2.5) / safeZoom
           ..strokeCap = StrokeCap.round
           ..strokeJoin = StrokeJoin.round;
 
@@ -1767,8 +1793,8 @@ class CanvasPainter extends CustomPainter {
         final attachedRing = Paint()
           ..color = palette.accent.withValues(alpha: 0.9)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.75 / viewport.zoom;
-        final attachedRingRadius = handleRadius + (2.5 / viewport.zoom);
+          ..strokeWidth = 1.1 / safeZoom;
+        final attachedRingRadius = handleRadius + (1.75 / safeZoom);
         if (p?.startBindingNodeId != null) {
           canvas.drawCircle(pStart, attachedRingRadius, attachedRing);
         }
@@ -1800,21 +1826,19 @@ class CanvasPainter extends CustomPainter {
             labelHandle,
             Paint()
               ..color = palette.info.withValues(alpha: 0.75)
-              ..strokeWidth = 1.2 / viewport.zoom,
+              ..strokeWidth =
+                  CanvasSelectionGeometry.selectionOutlineStrokeWidth /
+                  safeZoom,
           );
           final labelHandleFill = Paint()
             ..color = palette.info
             ..style = PaintingStyle.fill;
           final labelHandleStroke = Paint()
-            ..color = Colors.white
+            ..color = palette.handle
             ..style = PaintingStyle.stroke
-            ..strokeWidth = 1.4 / viewport.zoom;
-          canvas.drawCircle(labelHandle, 4.0 / viewport.zoom, labelHandleFill);
-          canvas.drawCircle(
-            labelHandle,
-            4.0 / viewport.zoom,
-            labelHandleStroke,
-          );
+            ..strokeWidth = 1.0 / safeZoom;
+          canvas.drawCircle(labelHandle, handleRadius, labelHandleFill);
+          canvas.drawCircle(labelHandle, handleRadius, labelHandleStroke);
         }
 
         canvas.restore();
@@ -1843,19 +1867,12 @@ class CanvasPainter extends CustomPainter {
       final rect = CanvasNodeHitGeometry.shapeSelectionLocalBounds(node);
       final shapeOutlinePath = CanvasNodeHitGeometry.shapeOutlinePath(node);
       if (shapeOutlinePath != null) {
-        final haloPaint = Paint()
-          ..color = palette.semanticInfo.withValues(alpha: 0.45)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 3.5 / viewport.zoom
-          ..strokeJoin = StrokeJoin.round
-          ..strokeCap = StrokeCap.round;
         final shapeOutlinePaint = Paint()
           ..color = outlinePaint.color
           ..style = PaintingStyle.stroke
           ..strokeWidth = outlinePaint.strokeWidth
           ..strokeJoin = StrokeJoin.round
           ..strokeCap = StrokeCap.round;
-        canvas.drawPath(shapeOutlinePath, haloPaint);
         canvas.drawPath(shapeOutlinePath, shapeOutlinePaint);
       } else {
         canvas.drawRect(rect, outlinePaint);
@@ -1891,11 +1908,11 @@ class CanvasPainter extends CustomPainter {
           ..color = const Color(0xFF3B82F6)
           ..style = PaintingStyle.fill;
         final cornerInner = Paint()
-          ..color = Colors.white
+          ..color = palette.handle
           ..style = PaintingStyle.fill;
 
-        canvas.drawCircle(cornerHandle, 3.5 / viewport.zoom, cornerFill);
-        canvas.drawCircle(cornerHandle, 1.8 / viewport.zoom, cornerInner);
+        canvas.drawCircle(cornerHandle, 2.6 / safeZoom, cornerFill);
+        canvas.drawCircle(cornerHandle, 1.1 / safeZoom, cornerInner);
       }
 
       if (node.type == NodeType.ellipse && node.payload is ShapePayload) {
@@ -1924,13 +1941,13 @@ class CanvasPainter extends CustomPainter {
         for (var i = 0; i < arcHandles.length; i++) {
           canvas.drawCircle(
             arcHandles[i],
-            4.0 / viewport.zoom,
+            handleRadius,
             Paint()..color = arcColors[i],
           );
           canvas.drawCircle(
             arcHandles[i],
-            1.8 / viewport.zoom,
-            Paint()..color = Colors.white,
+            1.2 / safeZoom,
+            Paint()..color = palette.handle,
           );
         }
       } else if (node.type == NodeType.parallelogram &&
@@ -1947,11 +1964,11 @@ class CanvasPainter extends CustomPainter {
           ..color = const Color(0xFF10B981)
           ..style = PaintingStyle.fill;
         final skewInner = Paint()
-          ..color = Colors.white
+          ..color = palette.handle
           ..style = PaintingStyle.fill;
 
-        canvas.drawCircle(skewHandlePos, 4.0 / viewport.zoom, skewFill);
-        canvas.drawCircle(skewHandlePos, 1.8 / viewport.zoom, skewInner);
+        canvas.drawCircle(skewHandlePos, handleRadius, skewFill);
+        canvas.drawCircle(skewHandlePos, 1.2 / safeZoom, skewInner);
       }
 
       canvas.restore();
@@ -1972,22 +1989,25 @@ class CanvasPainter extends CustomPainter {
         CanvasSelectionGeometry.rotationHandleDistance / safeZoom;
     final handleCenter = Offset(bounds.center.dx, bounds.top - handleDistance);
     final topCenter = bounds.topCenter;
-    final handleRadius = 7.0 / safeZoom;
+    final handleRadius =
+        CanvasSelectionGeometry.rotationHandleRadius / safeZoom;
     final stemPaint = Paint()
       ..color = palette.selection
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2 / safeZoom;
+      ..strokeWidth =
+          CanvasSelectionGeometry.selectionOutlineStrokeWidth / safeZoom;
     final fillPaint = Paint()
       ..color = palette.handle
       ..style = PaintingStyle.fill;
     final borderPaint = Paint()
       ..color = palette.selection
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2 / safeZoom;
+      ..strokeWidth =
+          CanvasSelectionGeometry.selectionHandleStrokeWidth / safeZoom;
     final iconPaint = Paint()
       ..color = palette.selection
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.4 / safeZoom
+      ..strokeWidth = 1.05 / safeZoom
       ..strokeCap = StrokeCap.round;
 
     canvas.drawLine(
@@ -1998,7 +2018,7 @@ class CanvasPainter extends CustomPainter {
     canvas.drawCircle(handleCenter, handleRadius, fillPaint);
     canvas.drawCircle(handleCenter, handleRadius, borderPaint);
 
-    final iconRadius = 3.4 / safeZoom;
+    final iconRadius = 2.25 / safeZoom;
     final iconRect = Rect.fromCircle(center: handleCenter, radius: iconRadius);
     const startAngle = -math.pi * 0.85;
     const sweepAngle = math.pi * 1.45;
@@ -2012,16 +2032,16 @@ class CanvasPainter extends CustomPainter {
     final arrowPath = Path()
       ..moveTo(arrowTip.dx, arrowTip.dy)
       ..lineTo(
-        arrowTip.dx - tangent.dx * 2.4 / safeZoom,
-        arrowTip.dy - tangent.dy * 2.4 / safeZoom,
+        arrowTip.dx - tangent.dx * 1.7 / safeZoom,
+        arrowTip.dy - tangent.dy * 1.7 / safeZoom,
       )
       ..lineTo(
         arrowTip.dx -
-            tangent.dx * 2.4 / safeZoom -
-            math.cos(arrowAngle) * 2.4 / safeZoom,
+            tangent.dx * 1.7 / safeZoom -
+            math.cos(arrowAngle) * 1.7 / safeZoom,
         arrowTip.dy -
-            tangent.dy * 2.4 / safeZoom -
-            math.sin(arrowAngle) * 2.4 / safeZoom,
+            tangent.dy * 1.7 / safeZoom -
+            math.sin(arrowAngle) * 1.7 / safeZoom,
       );
     canvas.drawPath(arrowPath, iconPaint);
   }

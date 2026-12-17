@@ -680,7 +680,7 @@ class _MathNodeOverlayState extends ConsumerState<MathNodeOverlay> {
                       borderRadius: BorderRadius.circular(14),
                       border: Border.all(
                         color: borderColor,
-                        width: (isSelected || isEvaluating) ? 2.0 : 1.0,
+                        width: isEvaluating ? 1.5 : 1.0,
                       ),
                       boxShadow: [
                         BoxShadow(

@@ -50,6 +50,10 @@ enum ResizeHandle {
 
 class CanvasSelectionGeometry {
   static const rotationHandleDistance = 24.0;
+  static const selectionOutlineStrokeWidth = 0.85;
+  static const selectionHandleRadius = 3.0;
+  static const selectionHandleStrokeWidth = 0.85;
+  static const rotationHandleRadius = 4.75;
 
   const CanvasSelectionGeometry._();
 
