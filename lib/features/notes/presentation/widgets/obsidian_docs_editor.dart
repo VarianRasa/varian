@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_quill/flutter_quill.dart' as quill;
 import 'package:markdown_quill/markdown_quill.dart' show EmbeddableTable;
@@ -54,6 +55,7 @@ class ObsidianDocsEditorState extends State<ObsidianDocsEditor> {
   bool _syncingToQuill = false;
   String _lastSyncedFullMarkdown = '';
   bool _isPointerSelecting = false;
+  int? _activeDragPointer;
   Rect? _selectionViewportRect;
   Size _viewportSize = Size.zero;
 
@@ -104,6 +106,7 @@ class ObsidianDocsEditorState extends State<ObsidianDocsEditor> {
       document: parsed.document,
       selection: const TextSelection.collapsed(offset: 0),
     );
+    _quillController.onSelectionCompleted = _onQuillSelectionCompleted;
     _quillController.addListener(_onQuillChanged);
   }
 
@@ -123,11 +126,69 @@ class ObsidianDocsEditorState extends State<ObsidianDocsEditor> {
 
   @override
   void dispose() {
+    _clearPointerTracking();
     widget.markdownController.removeListener(_onExternalMarkdownChanged);
     widget.focusNode.removeListener(_onFocusChanged);
+    _quillController.onSelectionCompleted = null;
     _quillController.removeListener(_onQuillChanged);
     _quillController.dispose();
     super.dispose();
+  }
+
+  void _onQuillSelectionCompleted() {
+    if (!mounted) return;
+    if (_activeDragPointer == null) {
+      _isPointerSelecting = false;
+    }
+    if (!_quillController.selection.isCollapsed && !widget.focusNode.hasFocus) {
+      widget.focusNode.requestFocus();
+    }
+    _scheduleSelectionOverlayUpdate();
+  }
+
+  void _startPointerTracking(PointerDownEvent event) {
+    if (_activeDragPointer != null && _activeDragPointer != event.pointer) {
+      _clearPointerTracking();
+    }
+    if (_activeDragPointer == null) {
+      GestureBinding.instance.pointerRouter.addGlobalRoute(
+        _handleGlobalPointerEvent,
+      );
+    }
+    _activeDragPointer = event.pointer;
+    _isPointerSelecting = true;
+    if (!widget.focusNode.hasFocus) {
+      widget.focusNode.requestFocus();
+    }
+    if (_selectionViewportRect != null) {
+      setState(() => _selectionViewportRect = null);
+    }
+  }
+
+  void _handleGlobalPointerEvent(PointerEvent event) {
+    if (event.pointer != _activeDragPointer) return;
+    if (event is PointerUpEvent || event is PointerCancelEvent) {
+      _finishPointerTracking();
+    }
+  }
+
+  void _finishPointerTracking() {
+    _clearPointerTracking();
+    if (!mounted) return;
+    if (!_quillController.selection.isCollapsed && !widget.focusNode.hasFocus) {
+      widget.focusNode.requestFocus();
+    }
+    _scheduleSelectionOverlayUpdate();
+  }
+
+  void _clearPointerTracking() {
+    if (_activeDragPointer != null) {
+      GestureBinding.instance.pointerRouter.removeGlobalRoute(
+        _handleGlobalPointerEvent,
+      );
+      _activeDragPointer = null;
+    }
+    _isPointerSelecting = false;
   }
 
   void _reloadFromMarkdown(String fullMarkdown) {
@@ -532,21 +593,17 @@ class ObsidianDocsEditorState extends State<ObsidianDocsEditor> {
       clipBehavior: Clip.none,
       children: [
         Listener(
-          onPointerDown: (_) {
-            if (!_isPointerSelecting) {
-              _isPointerSelecting = true;
-              if (_selectionViewportRect != null) {
-                setState(() => _selectionViewportRect = null);
-              }
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: _startPointerTracking,
+          onPointerUp: (event) {
+            if (event.pointer == _activeDragPointer || _isPointerSelecting) {
+              _finishPointerTracking();
             }
           },
-          onPointerUp: (_) {
-            _isPointerSelecting = false;
-            _scheduleSelectionOverlayUpdate();
-          },
-          onPointerCancel: (_) {
-            _isPointerSelecting = false;
-            _scheduleSelectionOverlayUpdate();
+          onPointerCancel: (event) {
+            if (event.pointer == _activeDragPointer || _isPointerSelecting) {
+              _finishPointerTracking();
+            }
           },
           child: NotificationListener<ScrollNotification>(
             onNotification: (notification) {
@@ -555,53 +612,42 @@ class ObsidianDocsEditorState extends State<ObsidianDocsEditor> {
               }
               return false;
             },
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              onTap: () {
-                if (!widget.focusNode.hasFocus) {
-                  widget.focusNode.requestFocus();
-                }
-              },
-              child: quill.QuillEditor(
-                key: const ValueKey('note-docs-quill-editor'),
-                controller: _quillController,
-                focusNode: widget.focusNode,
-                scrollController: widget.scrollController,
-                config: quill.QuillEditorConfig(
-                  editorKey: _quillEditorKey,
-                  placeholder: 'Start writing…',
-                  expands: true,
-                  scrollable: true,
-                  padding: const EdgeInsets.fromLTRB(
-                    AppSpacing.xl,
-                    AppSpacing.md,
-                    AppSpacing.xl,
-                    AppSpacing.xl * 3,
-                  ),
-                  customStyles: _buildDocsStyles(tokens),
-                  onLaunchUrl: (url) => unawaited(widget.onTapLink(url)),
-                  embedBuilders: [
-                    const _DocsDividerEmbedBuilder(),
-                    const _DocsTableEmbedBuilder(),
-                    _DocsImageEmbedBuilder(imageBuilder: widget.imageBuilder),
-                  ],
-                  contextMenuBuilder: (ctx, rawEditorState) {
-                    if (!rawEditorState
-                        .textEditingValue
-                        .selection
-                        .isCollapsed) {
-                      return const SizedBox.shrink();
-                    }
-                    return quill.QuillRawEditorConfig.defaultContextMenuBuilder(
-                      ctx,
-                      rawEditorState,
-                    );
-                  },
-                  textSelectionThemeData: TextSelectionThemeData(
-                    cursorColor: tokens.accent,
-                    selectionColor: tokens.textSelectionHighlight,
-                    selectionHandleColor: tokens.accent,
-                  ),
+            child: quill.QuillEditor(
+              key: const ValueKey('note-docs-quill-editor'),
+              controller: _quillController,
+              focusNode: widget.focusNode,
+              scrollController: widget.scrollController,
+              config: quill.QuillEditorConfig(
+                editorKey: _quillEditorKey,
+                placeholder: 'Start writing…',
+                expands: true,
+                scrollable: true,
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.xl,
+                  AppSpacing.md,
+                  AppSpacing.xl,
+                  AppSpacing.xl * 3,
+                ),
+                customStyles: _buildDocsStyles(tokens),
+                onLaunchUrl: (url) => unawaited(widget.onTapLink(url)),
+                embedBuilders: [
+                  const _DocsDividerEmbedBuilder(),
+                  const _DocsTableEmbedBuilder(),
+                  _DocsImageEmbedBuilder(imageBuilder: widget.imageBuilder),
+                ],
+                contextMenuBuilder: (ctx, rawEditorState) {
+                  if (!rawEditorState.textEditingValue.selection.isCollapsed) {
+                    return const SizedBox.shrink();
+                  }
+                  return quill.QuillRawEditorConfig.defaultContextMenuBuilder(
+                    ctx,
+                    rawEditorState,
+                  );
+                },
+                textSelectionThemeData: TextSelectionThemeData(
+                  cursorColor: tokens.accent,
+                  selectionColor: tokens.textSelectionHighlight,
+                  selectionHandleColor: tokens.accent,
                 ),
               ),
             ),

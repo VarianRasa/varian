@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_quill/flutter_quill.dart' as quill;
 import 'package:flutter_test/flutter_test.dart';
@@ -189,6 +190,128 @@ Write **bold**, *italic*, <u>underlined</u>, and ==highlighted== text with [[Pro
         await tester.pumpAndSettle();
         expect(markdownController.text, startsWith('# '));
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'shows floating toolbar after mouse drag across 1 character or multiple characters',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(1280, 800);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+
+        final markdownController = TextEditingController(
+          text: 'asdfasdfasdfasdf',
+        );
+        final focusNode = FocusNode();
+        final scrollController = ScrollController();
+        addTearDown(() {
+          markdownController.dispose();
+          focusNode.dispose();
+          scrollController.dispose();
+        });
+
+        await tester.pumpWidget(
+          testApp(
+            SizedBox.expand(
+              child: ObsidianDocsEditor(
+                markdownController: markdownController,
+                focusNode: focusNode,
+                scrollController: scrollController,
+                onTapLink: (_) async {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final editorState = tester.state<ObsidianDocsEditorState>(
+          find.byType(ObsidianDocsEditor),
+        );
+        final quillFinder = find.byKey(
+          const ValueKey('note-docs-quill-editor'),
+        );
+        final editorTopLeft = tester.getTopLeft(quillFinder);
+
+        // Drag across just one character from unfocused state: padding is 32px left, 16px top.
+        final singleCharStart = editorTopLeft + const Offset(34, 24);
+        final gesture1 = await tester.startGesture(
+          singleCharStart,
+          kind: PointerDeviceKind.mouse,
+        );
+        await gesture1.moveBy(const Offset(10, 0));
+        await tester.pump(const Duration(milliseconds: 60));
+        await gesture1.up();
+        await tester.pumpAndSettle();
+
+        final singleSel = editorState.controller.selection;
+        expect(
+          singleSel.isCollapsed,
+          isFalse,
+          reason:
+              'Mouse drag across one character should produce non-collapsed selection (got $singleSel)',
+        );
+        expect(
+          find.byKey(const ValueKey('notes-selection-floating-toolbar')),
+          findsOneWidget,
+          reason:
+              'Floating toolbar should appear after dragging across 1 character',
+        );
+
+        // Apply Bold to the 1-character selection.
+        await tester.tap(find.byKey(const ValueKey('selection-bold-action')));
+        await tester.pumpAndSettle();
+        expect(markdownController.text, contains('**'));
+
+        // Clear selection by tapping below the floating toolbar, then drag a 5px single-char slice while focused.
+        await tester.tapAt(editorTopLeft + const Offset(200, 280));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('notes-selection-floating-toolbar')),
+          findsNothing,
+        );
+
+        final tinyFocusedDrag = await tester.startGesture(
+          editorTopLeft + const Offset(62, 24),
+          kind: PointerDeviceKind.mouse,
+        );
+        await tinyFocusedDrag.moveBy(const Offset(12, 0));
+        await tester.pump(const Duration(milliseconds: 60));
+        await tinyFocusedDrag.up();
+        await tester.pumpAndSettle();
+        final tinySel = editorState.controller.selection;
+        expect(tinySel.isCollapsed, isFalse);
+        expect(tinySel.end - tinySel.start, 1);
+        expect(
+          find.byKey(const ValueKey('notes-selection-floating-toolbar')),
+          findsOneWidget,
+        );
+
+        // Clear selection again, then drag several characters and release outside editor bounds.
+        await tester.tapAt(editorTopLeft + const Offset(200, 280));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('notes-selection-floating-toolbar')),
+          findsNothing,
+        );
+
+        final multiGesture = await tester.startGesture(
+          editorTopLeft + const Offset(48, 24),
+          kind: PointerDeviceKind.mouse,
+        );
+        await multiGesture.moveBy(const Offset(55, 0));
+        await tester.pump(const Duration(milliseconds: 60));
+        // Move pointer above top edge (outside editor Listener) before releasing.
+        await multiGesture.moveTo(const Offset(120, -20));
+        await multiGesture.up();
+        await tester.pumpAndSettle();
+
+        expect(editorState.controller.selection.isCollapsed, isFalse);
+        expect(
+          find.byKey(const ValueKey('notes-selection-floating-toolbar')),
+          findsOneWidget,
+        );
       },
     );
   });
