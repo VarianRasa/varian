@@ -79,4 +79,83 @@ void main() {
     expect(canvasTapped, isTrue);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'viewport updates do not freeze cursor interpolation or clear selection',
+    (tester) async {
+      const scope = CollaborationProjectionScope(
+        projectId: 'viewport-pan-cursor-fixture',
+        accountId: 'local-account-fixture',
+      );
+      var viewport = const canvas_model.Viewport();
+      late StateSetter setHostState;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: StatefulBuilder(
+            builder: (context, setState) {
+              setHostState = setState;
+              return testApp(
+                CollaboratorOverlay(
+                  nodes: const [],
+                  viewport: viewport,
+                  projectionScope: scope,
+                ),
+              );
+            },
+          ),
+        ),
+      );
+
+      final container = ProviderScope.containerOf(
+        tester.element(find.byType(CollaboratorOverlay)),
+        listen: false,
+      );
+      final notifier = container.read(
+        collaborationRemoteCursorsProvider(scope).notifier,
+      );
+      notifier.updateCursor(
+        'remote-peer',
+        'Peer One',
+        Colors.teal,
+        40,
+        60,
+        selectedNodeId: 'node-a',
+        selectedNodeIds: const {'node-a'},
+      );
+      await tester.pump();
+      notifier.updateCursor(
+        'remote-peer',
+        'Peer One',
+        Colors.teal,
+        140,
+        160,
+        selectedNodeId: null,
+        selectedNodeIds: const {},
+      );
+      await tester.pump();
+      setHostState(() {
+        viewport = const canvas_model.Viewport(x: -50, y: -30, zoom: 1.25);
+      });
+      await tester.pump(const Duration(milliseconds: 30));
+      final controller =
+          tester
+                  .widgetList<AnimatedBuilder>(find.byType(AnimatedBuilder))
+                  .firstWhere(
+                    (builder) => builder.animation is AnimationController,
+                  )
+                  .animation
+              as AnimationController;
+      expect(controller.isAnimating, isTrue);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(
+        container
+            .read(collaborationRemoteCursorsProvider(scope))
+            .single
+            .selectedNodeId,
+        isNull,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

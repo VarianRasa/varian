@@ -682,6 +682,7 @@ class RemoteCursor {
     double? x,
     double? y,
     String? selectedNodeId,
+    bool clearSelectedNodeId = false,
     Set<String>? selectedNodeIds,
     DateTime? lastActive,
   }) {
@@ -691,7 +692,9 @@ class RemoteCursor {
       userColor: userColor ?? this.userColor,
       x: x ?? this.x,
       y: y ?? this.y,
-      selectedNodeId: selectedNodeId ?? this.selectedNodeId,
+      selectedNodeId: clearSelectedNodeId
+          ? null
+          : (selectedNodeId ?? this.selectedNodeId),
       selectedNodeIds: selectedNodeIds ?? this.selectedNodeIds,
       lastActive: lastActive ?? this.lastActive,
     );

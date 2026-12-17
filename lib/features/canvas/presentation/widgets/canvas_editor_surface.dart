@@ -1260,6 +1260,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           _facilitationNotifier?.applyRemoteState(payload);
         },
       );
+      ref.listenManual<Set<String>>(selectionProvider, (_, _) {
+        _broadcastCollaborationPresence();
+      });
+      ref.listenManual(viewportProvider, (_, _) {
+        _broadcastCollaborationPresence();
+      });
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -2796,10 +2802,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       _boardHold?.cancel();
     }
     _lastCanvasPointerLocalPosition = event.localPosition;
+    final moveWorld = ref
+        .read(viewportProvider.notifier)
+        .toWorld(event.localPosition);
+    _broadcastCollaborationPresence(worldPosition: moveWorld);
     if (_stickyStackDragNodeId != null) {
-      _stickyStackDragWorldPosition = ref
-          .read(viewportProvider.notifier)
-          .toWorld(event.localPosition);
+      _stickyStackDragWorldPosition = moveWorld;
     }
     if (_mousePanPointer != event.pointer) return;
     if ((event.buttons & _mousePanButton) == 0) {
@@ -7270,7 +7278,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
   }
 
-  void _initCollaboration() {
+  void _initCollaboration({bool? requireExistingRoomOverride}) {
     final displayName = _effectiveCollaborationDisplayName();
     final controller = ref.read(
       collaborationSessionProvider(widget.projectId).notifier,
@@ -7288,8 +7296,39 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         role: widget.collaborationRole ?? CollaborationRole.viewer,
         readOnly: widget.readOnly,
         requireExistingRoom:
-            widget.collaborationRole == null && !widget.readOnly,
+            requireExistingRoomOverride ??
+            (widget.collaborationRole == null && !widget.readOnly),
       ),
+    );
+  }
+
+  void _broadcastCollaborationPresence({Offset? worldPosition}) {
+    if (!widget.services.enableCollaboration || !mounted) return;
+    final session = _collaborationSession;
+    if (session == null ||
+        !session.isStarted ||
+        session.connectionState != CollaborationConnectionState.live ||
+        session.isApplyingFollowedViewport) {
+      return;
+    }
+    final viewport = ref.read(viewportProvider);
+    final viewportNotifier = ref.read(viewportProvider.notifier);
+    final resolvedWorld =
+        worldPosition ??
+        (_lastCanvasPointerLocalPosition != null
+            ? viewportNotifier.toWorld(_lastCanvasPointerLocalPosition!)
+            : viewportNotifier.toWorld(
+                (_canvasKey.currentContext?.size ?? const Size(800, 600))
+                    .center(Offset.zero),
+              ));
+    session.updatePresence(
+      worldPosition: resolvedWorld,
+      selectedNodeIds: ref.read(selectionProvider),
+      viewportX: viewport.x,
+      viewportY: viewport.y,
+      viewportZoom: viewport.zoom,
+      activeNodeId: _editingNodeId,
+      editing: _editingNodeId != null,
     );
   }
 
@@ -10890,7 +10929,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             if (isSignedIn)
               UiIconButton(
                 tooltip: 'Collaboration members',
-                icon: LucideIcons.option,
+                icon: LucideIcons.userCheck,
                 onPressed: () => unawaited(
                   showCollaboratorsPanel(context, projectId: widget.projectId),
                 ),
@@ -12234,6 +12273,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                   }
                                                 },
                                                 onHover: (event) {
+                                                  _lastCanvasPointerLocalPosition =
+                                                      event.localPosition;
                                                   final world = ref
                                                       .read(
                                                         viewportProvider
@@ -12242,6 +12283,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                       .toWorld(
                                                         event.localPosition,
                                                       );
+                                                  _broadcastCollaborationPresence(
+                                                    worldPosition: world,
+                                                  );
                                                   if (moodboardPeek
                                                           ?.containsPreview(
                                                             event.localPosition,
@@ -14040,6 +14084,126 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                       },
                                                     ),
                                                   ),
+                                                ),
+                                              if (widget
+                                                  .services
+                                                  .enableCollaboration)
+                                                Consumer(
+                                                  builder: (context, ref, _) {
+                                                    final collabState = ref.watch(
+                                                      collaborationSessionProvider(
+                                                        widget.projectId,
+                                                      ),
+                                                    );
+                                                    final followingId =
+                                                        collabState
+                                                            .followingUserId;
+                                                    if (followingId == null) {
+                                                      return const SizedBox.shrink();
+                                                    }
+                                                    final followedName =
+                                                        collabState
+                                                            .members[followingId]
+                                                            ?.displayName ??
+                                                        collabState
+                                                            .collaborators[followingId]
+                                                            ?.userName ??
+                                                        'Collaborator';
+                                                    return Positioned(
+                                                      top: _showFacilitationBar
+                                                          ? AppSpacing.md + 54
+                                                          : AppSpacing.md,
+                                                      left: AppSpacing.md,
+                                                      right: AppSpacing.md,
+                                                      child: Align(
+                                                        alignment:
+                                                            Alignment.topCenter,
+                                                        child: UiSurface(
+                                                          color: tokens
+                                                              .panelElevated
+                                                              .withValues(
+                                                                alpha: 0.96,
+                                                              ),
+                                                          borderColor:
+                                                              tokens.accent,
+                                                          borderWidth:
+                                                              AppBorder.thin,
+                                                          borderRadius:
+                                                              BorderRadius.circular(
+                                                                AppRadius.pill,
+                                                              ),
+                                                          padding:
+                                                              const EdgeInsets.symmetric(
+                                                                horizontal:
+                                                                    AppSpacing
+                                                                        .md,
+                                                                vertical:
+                                                                    AppSpacing
+                                                                        .xs,
+                                                              ),
+                                                          child: Row(
+                                                            mainAxisSize:
+                                                                MainAxisSize
+                                                                    .min,
+                                                            children: [
+                                                              Icon(
+                                                                LucideIcons.eye,
+                                                                size: AppIconSize
+                                                                    .compact,
+                                                                color: tokens
+                                                                    .accent,
+                                                              ),
+                                                              const SizedBox(
+                                                                width:
+                                                                    AppSpacing
+                                                                        .xs,
+                                                              ),
+                                                              Text(
+                                                                'Following $followedName',
+                                                                style:
+                                                                    AppTypography.bodySmall(
+                                                                      context,
+                                                                      color: tokens
+                                                                          .text,
+                                                                    ).copyWith(
+                                                                      fontWeight:
+                                                                          FontWeight
+                                                                              .w600,
+                                                                    ),
+                                                              ),
+                                                              const SizedBox(
+                                                                width:
+                                                                    AppSpacing
+                                                                        .sm,
+                                                              ),
+                                                              UiButton(
+                                                                size:
+                                                                    UiButtonSize
+                                                                        .xs,
+                                                                variant:
+                                                                    UiButtonVariant
+                                                                        .ghost,
+                                                                onPressed: () => unawaited(
+                                                                  ref
+                                                                      .read(
+                                                                        collaborationSessionProvider(
+                                                                          widget
+                                                                              .projectId,
+                                                                        ).notifier,
+                                                                      )
+                                                                      .stopFollowing(),
+                                                                ),
+                                                                child:
+                                                                    const Text(
+                                                                      'Stop',
+                                                                    ),
+                                                              ),
+                                                            ],
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    );
+                                                  },
                                                 ),
                                               if (focusMode)
                                                 Positioned(
@@ -21759,6 +21923,23 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     children: [
                       if (room != null)
                         UiButton(
+                          onPressed: () {
+                            final hostContext = this.context;
+                            Navigator.of(dialogContext).pop();
+                            if (!hostContext.mounted) return;
+                            unawaited(
+                              showCollaboratorsPanel(
+                                hostContext,
+                                projectId: widget.projectId,
+                              ),
+                            );
+                          },
+                          variant: UiButtonVariant.ghost,
+                          prefix: const Icon(LucideIcons.userCheck),
+                          child: const Text('Members'),
+                        ),
+                      if (room != null)
+                        UiButton(
                           onPressed: () async {
                             await Clipboard.setData(
                               ClipboardData(text: room!.roomCode),
@@ -22018,6 +22199,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                         created,
                                         expectedAccountId: startingAccountId,
                                       );
+                                  if (widget.services.enableCollaboration &&
+                                      !(_collaborationSession?.isStarted ??
+                                          false)) {
+                                    _initCollaboration(
+                                      requireExistingRoomOverride: false,
+                                    );
+                                  }
                                   if (!dialogContext.mounted) return;
                                   setDialogState(() {
                                     room = created;
@@ -23054,9 +23242,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     controller.dispose();
     if (!mounted || message == null || message.isEmpty) return;
     final screenSize = MediaQuery.sizeOf(context);
-    final worldCenter = ref
-        .read(viewportProvider.notifier)
-        .toWorld(Offset(screenSize.width / 2, screenSize.height / 2));
+    final viewportNotifier = ref.read(viewportProvider.notifier);
+    final worldCursor = viewportNotifier.toWorld(
+      _lastCanvasPointerLocalPosition ??
+          Offset(screenSize.width / 2, screenSize.height / 2),
+    );
     final currentUserId =
         ref.read(authUserProvider).asData?.value?.id ?? 'local-user';
     final displayName = _effectiveCollaborationDisplayName();
@@ -23067,7 +23257,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             userId: currentUserId,
             displayName: displayName,
             text: message,
-            worldPosition: worldCenter,
+            worldPosition: worldCursor,
             expiresAt: DateTime.now().add(const Duration(seconds: 6)),
           ),
         );

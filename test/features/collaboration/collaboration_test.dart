@@ -1,3 +1,5 @@
+import 'dart:ui' show Color;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/data/remote/supabase_service.dart';
 import 'package:varian/domain/models/collaboration.dart';
@@ -215,6 +217,27 @@ void main() {
       final legacyComment = CanvasComment.fromJson(legacyJson);
       expect(legacyComment.feedbackThreadId, isNull);
       expect(legacyComment.feedbackThreadKey, 'c1');
+    });
+
+    test('RemoteCursor.copyWith clears selectedNodeId when requested', () {
+      final initial = RemoteCursor(
+        userId: 'peer-1',
+        userName: 'Peer One',
+        userColor: const Color(0xFF009688),
+        x: 10,
+        y: 20,
+        selectedNodeId: 'node-1',
+        selectedNodeIds: const {'node-1'},
+        lastActive: DateTime.utc(2026, 9, 12),
+      );
+      final cleared = initial.copyWith(
+        clearSelectedNodeId: true,
+        selectedNodeIds: const {},
+      );
+      expect(cleared.selectedNodeId, isNull);
+      expect(cleared.selectedNodeIds, isEmpty);
+      expect(cleared.x, 10);
+      expect(cleared.y, 20);
     });
   });
 }

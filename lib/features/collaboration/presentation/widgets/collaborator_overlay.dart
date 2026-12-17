@@ -27,9 +27,11 @@ class CollaboratorOverlay extends ConsumerStatefulWidget {
 
 class _CollaboratorOverlayState extends ConsumerState<CollaboratorOverlay>
     with SingleTickerProviderStateMixin {
+  static const _cursorGlideDuration = Duration(milliseconds: 65);
+
   late final AnimationController _animationController = AnimationController(
     vsync: this,
-    duration: AppMotion.standard,
+    duration: _cursorGlideDuration,
   );
   bool _reduceMotion = false;
   List<RemoteCursor> _previous = const [];
@@ -40,23 +42,16 @@ class _CollaboratorOverlayState extends ConsumerState<CollaboratorOverlay>
     super.didChangeDependencies();
     _animationController.duration = AppMotion.durationFor(
       context,
-      AppMotion.standard,
+      _cursorGlideDuration,
     );
     _current = ref.read(
       collaborationRemoteCursorsProvider(widget.projectionScope),
     );
   }
 
-  @override
-  void didUpdateWidget(covariant CollaboratorOverlay oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.viewport != widget.viewport) {
-      _animationController.stop();
-    }
-  }
-
   void _updateCursors(List<RemoteCursor> cursors) {
-    if (_samePositions(_current, cursors)) {
+    final positionsMatch = _sameCoordinates(_current, cursors);
+    if (positionsMatch) {
       _current = cursors;
       return;
     }
@@ -75,16 +70,13 @@ class _CollaboratorOverlayState extends ConsumerState<CollaboratorOverlay>
     _animationController.forward(from: 0);
   }
 
-  bool _samePositions(List<RemoteCursor> a, List<RemoteCursor> b) {
+  bool _sameCoordinates(List<RemoteCursor> a, List<RemoteCursor> b) {
     if (a.length != b.length) return false;
     for (final cursor in a) {
       final next = b
           .where((value) => value.userId == cursor.userId)
           .firstOrNull;
-      if (next == null ||
-          next.x != cursor.x ||
-          next.y != cursor.y ||
-          next.selectedNodeIds.length != cursor.selectedNodeIds.length) {
+      if (next == null || next.x != cursor.x || next.y != cursor.y) {
         return false;
       }
     }

@@ -26,6 +26,7 @@ import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/state/document_edges_provider.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
+import 'package:varian/features/canvas/state/viewport_provider.dart';
 import 'package:varian/features/collaboration/domain/crdt_engine.dart';
 import 'package:varian/features/collaboration/state/collaboration_session_provider.dart';
 
@@ -509,6 +510,47 @@ void main() {
       ScreenTrackingStatus.stopped,
     );
   });
+
+  test(
+    'follow approval mirrors host viewport and cursor presence promptly',
+    () async {
+      final server = await _CollaborationServer.start();
+      addTearDown(server.close);
+      final host = await server.connect('actor-b-host');
+      final guest = await server.connect('actor-a-guest');
+
+      host.controller.updatePresence(
+        worldPosition: const Offset(320, 240),
+        selectedNodeIds: const {'shape'},
+        viewportX: -140,
+        viewportY: -85,
+        viewportZoom: 1.5,
+        activeNodeId: 'shape',
+        editing: true,
+      );
+      await _waitFor(
+        () => guest.controller.state.collaborators.containsKey(
+          host.controller.localUserId,
+        ),
+      );
+
+      await guest.controller.requestFollow(host.controller.localUserId!);
+      await _waitFor(() => host.controller.state.followRequest != null);
+      await host.controller.respondToFollow(
+        request: host.controller.state.followRequest!,
+        approved: true,
+      );
+      await _waitFor(
+        () =>
+            guest.controller.state.followingUserId ==
+            host.controller.localUserId,
+      );
+      await _waitFor(() {
+        final vp = guest.container.read(viewportProvider);
+        return vp.x == -140 && vp.y == -85 && vp.zoom == 1.5;
+      });
+    },
+  );
 }
 
 Future<void> _waitFor(bool Function() condition) async {

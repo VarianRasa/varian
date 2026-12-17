@@ -18,6 +18,7 @@ import '../../../domain/models/design_tokens.dart';
 import '../../../domain/models/drawing_paper_payload.dart';
 import '../../../domain/models/node.dart';
 import '../../../domain/models/node_payload.dart';
+import '../../../domain/models/viewport.dart' as canvas_model;
 import '../../canvas/state/document_edges_provider.dart';
 import '../../drawing_paper/domain/models/raster_edit_operation.dart';
 import '../../canvas/state/document_assets_provider.dart';
@@ -279,6 +280,9 @@ Future<void> discardActiveCollaborationCloudState({
 class CollaborationSessionController
     extends StateNotifier<CollaborationSessionState> {
   static const _presenceExpiry = Duration(seconds: 50);
+  static const _presenceInterval = Duration(milliseconds: 40);
+  static const _checkpointDebounce = Duration(milliseconds: 1500);
+  static const _memberRefreshDebounce = Duration(milliseconds: 250);
 
   final Ref _ref;
   final String projectId;
@@ -300,7 +304,13 @@ class CollaborationSessionController
   Timer? _presenceTimer;
   Timer? _presenceExpiryTimer;
   Timer? _memberHeartbeatTimer;
+  Timer? _checkpointTimer;
+  Timer? _memberRefreshTimer;
   bool _memberHeartbeatInFlight = false;
+  bool _memberRefreshInFlight = false;
+  bool _applyingFollowedViewport = false;
+  CrdtVersionVector? _pendingCheckpointVersion;
+  DateTime? _lastPresenceSentAt;
   Map<String, dynamic>? _pendingPresence;
   Map<String, dynamic>? _lastPresencePayload;
   final Map<String, DateTime> _remotePresenceSeenAt = {};
@@ -973,6 +983,33 @@ class CollaborationSessionController
     }
   }
 
+  void _scheduleMemberRefresh() {
+    if (_disposed ||
+        _discardCloudStateOnDispose ||
+        !_started ||
+        _leaving ||
+        _memberRefreshInFlight ||
+        _memberRefreshTimer != null) {
+      return;
+    }
+    _memberRefreshTimer = Timer(_memberRefreshDebounce, () {
+      _memberRefreshTimer = null;
+      if (_disposed ||
+          _discardCloudStateOnDispose ||
+          !_started ||
+          _leaving ||
+          _memberRefreshInFlight) {
+        return;
+      }
+      _memberRefreshInFlight = true;
+      unawaited(
+        _loadMembers().whenComplete(() {
+          _memberRefreshInFlight = false;
+        }),
+      );
+    });
+  }
+
   Future<void> refreshMembers() => _loadMembers();
 
   Future<void> updateDisplayName(String value) async {
@@ -1130,16 +1167,27 @@ class CollaborationSessionController
         request.targetUserId != _memberUserId) {
       return;
     }
+    final followIdentity = _memberUserId ?? _localUserId;
     await _broadcastControlEvent(
       type: CollaborationControlEventType.followResponse,
       targetUserId: request.actorId,
       payload: {
         'requestId': request.payload['requestId'],
         'approved': approved,
-        'followUserId': _localUserId,
+        'followUserId': followIdentity,
+        'followSessionId': _localUserId,
       },
     );
     state = state.copyWith(clearFollowRequest: true);
+    if (approved && _room.isConnected && _lastPresencePayload != null) {
+      final immediatePresence = <String, dynamic>{
+        ..._lastPresencePayload!,
+        'updatedAt': DateTime.now().toUtc().toIso8601String(),
+      };
+      _lastPresencePayload = immediatePresence;
+      _pendingPresence = immediatePresence;
+      _schedulePresenceUpdate(immediate: true);
+    }
   }
 
   Future<void> stopFollowing() async {
@@ -1149,7 +1197,7 @@ class CollaborationSessionController
     await _broadcastControlEvent(
       type: CollaborationControlEventType.followState,
       targetUserId: targetUserId,
-      payload: const {'active': false},
+      payload: {'active': false, 'followUserId': targetUserId},
     );
   }
 
@@ -1370,18 +1418,28 @@ class CollaborationSessionController
           state = state.copyWith(followRequest: event);
         }
       case CollaborationControlEventType.followResponse:
-        if (targetUserId != _localUserId) return;
+        if (targetUserId != _localUserId && targetUserId != _memberUserId) {
+          return;
+        }
         final approved = event.payload['approved'] == true;
+        final followUserId = event.payload['followUserId']?.toString().trim();
         state = state.copyWith(
           clearFollowingUser: !approved,
-          followingUserId: approved ? event.actorId : null,
+          followingUserId: approved
+              ? (followUserId != null && followUserId.isNotEmpty
+                    ? followUserId
+                    : event.actorId)
+              : null,
         );
       case CollaborationControlEventType.followState:
         if (event.type == CollaborationControlEventType.followState) {
           final active = event.payload['active'] == true;
+          final followUserId = event.payload['followUserId']?.toString();
           if (!active &&
               (targetUserId == _localUserId ||
-                  event.actorId == state.followingUserId)) {
+                  targetUserId == _memberUserId ||
+                  event.actorId == state.followingUserId ||
+                  followUserId == state.followingUserId)) {
             state = state.copyWith(clearFollowingUser: true);
           }
         }
@@ -1460,6 +1518,9 @@ class CollaborationSessionController
       final oldNode = before[entry.key];
       if (oldNode == null) {
         _tryUpsertNode(session, entry.value);
+        continue;
+      }
+      if (identical(oldNode, entry.value)) {
         continue;
       }
       if (oldNode.toPersistenceJson().toString() ==
@@ -1757,6 +1818,7 @@ class CollaborationSessionController
     }
     for (final entry in after.entries) {
       final oldEdge = before[entry.key];
+      if (oldEdge != null && identical(oldEdge, entry.value)) continue;
       if (oldEdge == null ||
           oldEdge.toJson().toString() != entry.value.toJson().toString()) {
         session.upsertEdge(entry.value);
@@ -1799,6 +1861,7 @@ class CollaborationSessionController
     }
     for (final entry in next.entries.entries) {
       final oldAsset = previous.entries[entry.key];
+      if (oldAsset != null && identical(oldAsset, entry.value)) continue;
       if (oldAsset == null ||
           oldAsset.toJson().toString() != entry.value.toJson().toString()) {
         if (_requiresCollaborativeAssetDelivery(entry.value)) {
@@ -1924,6 +1987,12 @@ class CollaborationSessionController
     }
     for (final entry in next.entries.entries) {
       final oldToken = previous.entries[entry.key];
+      if (oldToken != null &&
+          identical(oldToken, entry.value) &&
+          identical(previous.modes, next.modes) &&
+          previous.version == next.version) {
+        continue;
+      }
       if (oldToken == null ||
           oldToken.toJson().toString() != entry.value.toJson().toString() ||
           previous.modes.toString() != next.modes.toString() ||
@@ -2424,7 +2493,7 @@ class CollaborationSessionController
         );
       }
       _applyMaterializedState();
-      unawaited(_updateCheckpointSafely(session.version));
+      _scheduleCheckpointUpdate(session.version);
     } else if (result == CrdtApplyStatus.buffered &&
         _started &&
         state.isLive &&
@@ -2529,6 +2598,24 @@ class CollaborationSessionController
     return merged;
   }
 
+  void _scheduleCheckpointUpdate(CrdtVersionVector version) {
+    _pendingCheckpointVersion = version;
+    if (_checkpointTimer != null ||
+        _disposed ||
+        _discardCloudStateOnDispose ||
+        !_started ||
+        _leaving) {
+      return;
+    }
+    _checkpointTimer = Timer(_checkpointDebounce, () {
+      _checkpointTimer = null;
+      final pending = _pendingCheckpointVersion;
+      _pendingCheckpointVersion = null;
+      if (pending == null) return;
+      unawaited(_updateCheckpointSafely(pending));
+    });
+  }
+
   Future<void> _updateCheckpointSafely(CrdtVersionVector version) async {
     if (_disposed || _discardCloudStateOnDispose || !_started || _leaving) {
       return;
@@ -2619,30 +2706,44 @@ class CollaborationSessionController
     _schedulePresenceUpdate();
   }
 
-  void _schedulePresenceUpdate() {
-    if (_presenceTimer != null ||
-        _presenceSending ||
-        _pendingPresence == null) {
+  void _schedulePresenceUpdate({bool immediate = false}) {
+    if (_pendingPresence == null) return;
+    if (_presenceSending) return;
+    final now = DateTime.now();
+    final elapsed = _lastPresenceSentAt == null
+        ? _presenceInterval
+        : now.difference(_lastPresenceSentAt!);
+    if (immediate || elapsed >= _presenceInterval) {
+      _presenceTimer?.cancel();
+      _presenceTimer = null;
+      _dispatchPendingPresence();
       return;
     }
-    _presenceTimer = Timer(const Duration(milliseconds: 120), () {
+    if (_presenceTimer != null) return;
+    final wait = _presenceInterval - elapsed;
+    _presenceTimer = Timer(wait, () {
       _presenceTimer = null;
-      if (_disposed || _discardCloudStateOnDispose) return;
-      final presence = _pendingPresence;
-      _pendingPresence = null;
-      if (presence == null) return;
-      _presenceSending = true;
-      unawaited(() async {
-        try {
-          await _room.broadcastPresence(presence);
-        } catch (error) {
-          debugPrint('[CollaborationSession] Presence update failed: $error');
-        } finally {
-          _presenceSending = false;
-          _schedulePresenceUpdate();
-        }
-      }());
+      _dispatchPendingPresence();
     });
+  }
+
+  void _dispatchPendingPresence() {
+    if (_disposed || _discardCloudStateOnDispose || _presenceSending) return;
+    final presence = _pendingPresence;
+    _pendingPresence = null;
+    if (presence == null) return;
+    _presenceSending = true;
+    _lastPresenceSentAt = DateTime.now();
+    unawaited(() async {
+      try {
+        await _room.broadcastPresence(presence);
+      } catch (error) {
+        debugPrint('[CollaborationSession] Presence update failed: $error');
+      } finally {
+        _presenceSending = false;
+        _schedulePresenceUpdate();
+      }
+    }());
   }
 
   void _handleRemotePresence(Map<String, dynamic> payload) {
@@ -2698,10 +2799,23 @@ class CollaborationSessionController
                 ),
       },
     );
+    if (existingMember == null) {
+      _scheduleMemberRefresh();
+    }
     if (state.followingUserId == userId) {
       final viewport = _ref.read(viewportProvider.notifier);
-      viewport.setPosition(presence.viewportX, presence.viewportY);
-      viewport.setZoom(presence.viewportZoom);
+      _applyingFollowedViewport = true;
+      try {
+        viewport.setViewport(
+          canvas_model.Viewport(
+            x: presence.viewportX,
+            y: presence.viewportY,
+            zoom: presence.viewportZoom,
+          ),
+        );
+      } finally {
+        _applyingFollowedViewport = false;
+      }
     }
     _projectCursors.updateCursor(
       presence.userId,
@@ -2762,6 +2876,9 @@ class CollaborationSessionController
                 ),
       },
     );
+    if (member == null) {
+      _scheduleMemberRefresh();
+    }
     if (wasOnline) return;
     _emitNotice(
       userId: userId,
@@ -2968,6 +3085,7 @@ class CollaborationSessionController
   }
 
   bool get isStarted => _started;
+  bool get isApplyingFollowedViewport => _applyingFollowedViewport;
   bool get hasVerifiedMembership => _hasVerifiedMembership;
   bool get isMembershipRevoked => _membershipRevoked;
 
@@ -3294,13 +3412,24 @@ class CollaborationSessionController
     final previousSuppressStateUpdates = _suppressStateUpdates;
     if (!updateState) _suppressStateUpdates = true;
     _presenceTimer?.cancel();
+    _presenceTimer = null;
     _presenceExpiryTimer?.cancel();
     _presenceExpiryTimer = null;
     _memberHeartbeatTimer?.cancel();
     _memberHeartbeatTimer = null;
+    _checkpointTimer?.cancel();
+    _checkpointTimer = null;
+    _memberRefreshTimer?.cancel();
+    _memberRefreshTimer = null;
+    final pendingCheckpoint = _pendingCheckpointVersion;
+    _pendingCheckpointVersion = null;
+    _lastPresenceSentAt = null;
     _pendingPresence = null;
     _lastPresencePayload = null;
     _remotePresenceSeenAt.clear();
+    if (pendingCheckpoint != null && _started && _room.isConfigured) {
+      unawaited(_updateCheckpointSafely(pendingCheckpoint));
+    }
     if (updateState && !_disposed && !_discardCloudStateOnDispose) {
       _clearRemotePresence();
       _clearProjectCursors();
@@ -3367,10 +3496,17 @@ class CollaborationSessionController
     }
     _disposed = true;
     _presenceTimer?.cancel();
+    _presenceTimer = null;
     _presenceExpiryTimer?.cancel();
     _presenceExpiryTimer = null;
     _memberHeartbeatTimer?.cancel();
     _memberHeartbeatTimer = null;
+    _checkpointTimer?.cancel();
+    _checkpointTimer = null;
+    _memberRefreshTimer?.cancel();
+    _memberRefreshTimer = null;
+    _pendingCheckpointVersion = null;
+    _lastPresenceSentAt = null;
     _pendingPresence = null;
     _lastPresencePayload = null;
     _remotePresenceSeenAt.clear();

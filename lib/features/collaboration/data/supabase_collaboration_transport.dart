@@ -922,17 +922,18 @@ class SupabaseCollaborationTransport {
   }
 
   Future<void> publish(CrdtOperation operation) async {
-    // The database append is the durable source of truth. A broadcast can
-    // fail during a transient websocket reconnect even after the operation is
-    // safely stored; receivers catch it through the next delta/catch-up.
-    await append(operation);
-    try {
-      await broadcast(operation);
-    } catch (error) {
+    // Dispatch the ephemeral Realtime broadcast immediately in parallel with
+    // the durable Postgres append so peers see edits without waiting on a full
+    // database RPC round-trip. Append remains the durable source of truth: any
+    // append error still propagates to trigger retry/catch-up, and receivers
+    // deduplicate idempotently across broadcast and delta responses.
+    final broadcastFuture = broadcast(operation).catchError((Object error) {
       debugPrint(
-        '[CollaborationTransport] Realtime broadcast deferred after durable append: $error',
+        '[CollaborationTransport] Realtime broadcast deferred after append dispatch: $error',
       );
-    }
+    });
+    await append(operation);
+    await broadcastFuture;
   }
 
   Future<void> updateCheckpoint({

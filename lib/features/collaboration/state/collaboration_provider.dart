@@ -58,6 +58,7 @@ class RemoteCursorsNotifier extends StateNotifier<List<RemoteCursor>> {
         x: x,
         y: y,
         selectedNodeId: selectedNodeId,
+        clearSelectedNodeId: selectedNodeId == null,
         selectedNodeIds: selectedNodeIds,
         lastActive: DateTime.now(),
       );
