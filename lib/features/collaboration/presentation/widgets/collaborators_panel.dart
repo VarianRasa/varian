@@ -19,9 +19,13 @@ import '../../state/collaboration_session_provider.dart';
 Future<void> showCollaboratorsPanel(
   BuildContext context, {
   required String projectId,
+  BuildContext? anchorContext,
+  UiDialogDockEdge? dockEdge,
 }) async {
   await showUiDialog(
     context: context,
+    anchorContext: anchorContext,
+    dockEdge: dockEdge,
     builder: (_) => CollaboratorsPanel(projectId: projectId),
   );
 }

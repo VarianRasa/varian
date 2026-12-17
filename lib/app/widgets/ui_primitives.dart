@@ -2728,9 +2728,16 @@ Widget _buildThemeModeSegmentedBar(
   );
 }
 
-Future<void> showAppColorThemeDialog(BuildContext context, WidgetRef ref) {
+Future<void> showAppColorThemeDialog(
+  BuildContext context,
+  WidgetRef ref, {
+  BuildContext? anchorContext,
+  UiDialogDockEdge? dockEdge,
+}) {
   return showUiDialog<void>(
     context: context,
+    anchorContext: anchorContext,
+    dockEdge: dockEdge,
     builder: (dialogContext) {
       final copy = CreativeStudioLocalizations.of(dialogContext);
       return UiDialog(
@@ -3313,6 +3320,111 @@ class _UiDialogSurfaceScope extends InheritedWidget {
 
   @override
   bool updateShouldNotify(_UiDialogSurfaceScope oldWidget) => false;
+}
+
+/// Preferred edge/pocket anchor when hosting a dialog inside a perimeter
+/// bezel shell instead of centering it as an isolated modal.
+enum UiDialogDockEdge {
+  topLeft,
+  topRight,
+  right,
+  left,
+  bottomLeft,
+  bottomCenter,
+  bottomRight,
+}
+
+typedef UiDialogDockedBuilder =
+    Widget Function(
+      BuildContext dialogContext,
+      UiDialogDockEdge edge,
+      Rect? anchorRect,
+      Widget child,
+    );
+
+/// Configuration provided by [UiDialogDockScope] to dock canvas dialogs
+/// flush onto bezel pockets, rails, or trigger widgets.
+@immutable
+class UiDialogDockDelegate {
+  final UiDialogDockEdge defaultEdge;
+  final Rect? Function(UiDialogDockEdge edge)? edgeRectResolver;
+  final UiDialogDockedBuilder frameBuilder;
+
+  const UiDialogDockDelegate({
+    this.defaultEdge = UiDialogDockEdge.topRight,
+    this.edgeRectResolver,
+    required this.frameBuilder,
+  });
+}
+
+/// Optional interface for a [State] owning a [UiDialogDockDelegate] so
+/// calls using its own `this.context` (above [UiDialogDockScope]) still dock.
+abstract interface class UiDialogDockProvider {
+  UiDialogDockDelegate get uiDialogDockDelegate;
+}
+
+/// Inherited scope enabling anchored bezel-attached hosting for [showUiDialog].
+class UiDialogDockScope extends InheritedWidget {
+  final UiDialogDockDelegate delegate;
+
+  const UiDialogDockScope({
+    required this.delegate,
+    required super.child,
+    super.key,
+  });
+
+  static UiDialogDockDelegate? maybeOf(BuildContext context) {
+    final inherited = context
+        .getInheritedWidgetOfExactType<UiDialogDockScope>()
+        ?.delegate;
+    if (inherited != null) return inherited;
+    if (context is StatefulElement && context.state is UiDialogDockProvider) {
+      return (context.state as UiDialogDockProvider).uiDialogDockDelegate;
+    }
+    return null;
+  }
+
+  @override
+  bool updateShouldNotify(UiDialogDockScope oldWidget) =>
+      !identical(delegate, oldWidget.delegate);
+}
+
+/// Shared surface card + [_UiDialogSurfaceScope] container for custom dialog
+/// hosts (such as bezel-docked panels) so nested [UiDialog] instances avoid
+/// duplicate borders or outer dialog margins.
+class UiDialogSurfaceContainer extends StatelessWidget {
+  final BorderRadius borderRadius;
+  final Widget child;
+  final Color? fillColor;
+  final Color? borderColor;
+
+  const UiDialogSurfaceContainer({
+    required this.borderRadius,
+    required this.child,
+    this.fillColor,
+    this.borderColor,
+    super.key,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return _ensureShadcnTheme(
+      context,
+      shadcn.SurfaceCard(
+        filled: true,
+        fillColor: fillColor ?? tokens.panelElevated.withValues(alpha: 0.98),
+        borderColor: borderColor ?? tokens.panelBorder,
+        borderWidth: AppBorder.thin,
+        borderRadius: borderRadius,
+        padding: EdgeInsets.zero,
+        clipBehavior: Clip.antiAlias,
+        child: _UiDialogSurfaceScope(
+          child: Material(type: MaterialType.transparency, child: child),
+        ),
+      ),
+    );
+  }
 }
 
 class UiDialog extends StatelessWidget {
@@ -3969,10 +4081,57 @@ class UiRadioChoice extends StatelessWidget {
   }
 }
 
+UiDialogDockEdge _resolveDockEdgeFromRect(
+  Rect anchorRect,
+  Size viewportSize,
+  UiDialogDockEdge fallback,
+) {
+  final center = anchorRect.center;
+  if (center.dy <= 96.0) {
+    return center.dx < viewportSize.width * 0.45
+        ? UiDialogDockEdge.topLeft
+        : UiDialogDockEdge.topRight;
+  }
+  if (center.dy >= viewportSize.height - 140.0) {
+    if (center.dx < viewportSize.width * 0.28) {
+      return UiDialogDockEdge.bottomLeft;
+    }
+    if (center.dx > viewportSize.width * 0.72) {
+      return UiDialogDockEdge.bottomRight;
+    }
+    return UiDialogDockEdge.bottomCenter;
+  }
+  if (center.dx <= viewportSize.width * 0.45) {
+    return UiDialogDockEdge.left;
+  }
+  if (center.dx >= viewportSize.width * 0.55) {
+    return UiDialogDockEdge.right;
+  }
+  return fallback;
+}
+
+Rect? _resolveTriggerRenderRect(BuildContext? candidateContext) {
+  if (candidateContext == null || !candidateContext.mounted) return null;
+  final renderObject = candidateContext.findRenderObject();
+  if (renderObject is! RenderBox || !renderObject.hasSize) return null;
+  final size = renderObject.size;
+  if (size.isEmpty) return null;
+  final screenSize = MediaQuery.maybeSizeOf(candidateContext);
+  if (screenSize != null &&
+      !screenSize.isEmpty &&
+      size.width * size.height >= screenSize.width * screenSize.height * 0.68) {
+    return null;
+  }
+  final topLeft = renderObject.localToGlobal(Offset.zero);
+  return topLeft & size;
+}
+
 Future<T?> showUiDialog<T>({
   required BuildContext context,
   required Widget Function(BuildContext context) builder,
   Color? barrierColor,
+  BuildContext? anchorContext,
+  UiDialogDockEdge? dockEdge,
 }) {
   ProviderContainer? container;
   try {
@@ -3983,11 +4142,32 @@ Future<T?> showUiDialog<T>({
   final callerTheme = Theme.of(context);
   final tokens = callerTheme.appTokens;
   final duration = AppMotion.durationFor(context, AppMotion.snappy);
+  final dockDelegate = UiDialogDockScope.maybeOf(context);
+  final viewportSize = MediaQuery.maybeSizeOf(context) ?? Size.zero;
+  final triggerRect = _resolveTriggerRenderRect(anchorContext ?? context);
+  final resolvedEdge = dockDelegate == null
+      ? null
+      : (dockEdge ??
+            (triggerRect != null && !viewportSize.isEmpty
+                ? _resolveDockEdgeFromRect(
+                    triggerRect,
+                    viewportSize,
+                    dockDelegate.defaultEdge,
+                  )
+                : dockDelegate.defaultEdge));
+  final effectiveAnchorRect = dockDelegate == null || resolvedEdge == null
+      ? null
+      : (triggerRect ?? dockDelegate.edgeRectResolver?.call(resolvedEdge));
+
   return showGeneralDialog<T>(
     context: context,
     barrierDismissible: true,
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
-    barrierColor: barrierColor ?? tokens.raisedShadow.withValues(alpha: 0.28),
+    barrierColor:
+        barrierColor ??
+        (dockDelegate != null
+            ? Colors.transparent
+            : tokens.raisedShadow.withValues(alpha: 0.28)),
     transitionDuration: duration,
     pageBuilder: (dialogContext, _, _) {
       final themed = Theme(
@@ -3998,6 +4178,17 @@ Future<T?> showUiDialog<T>({
             final dialog = content is UiDialog
                 ? content
                 : UiDialog(builder: (context, _) => content);
+            if (dockDelegate != null && resolvedEdge != null) {
+              return UiDialogDockScope(
+                delegate: dockDelegate,
+                child: dockDelegate.frameBuilder(
+                  themedContext,
+                  resolvedEdge,
+                  effectiveAnchorRect,
+                  dialog,
+                ),
+              );
+            }
             return Center(child: dialog);
           },
         ),
@@ -4020,6 +4211,52 @@ Future<T?> showUiDialog<T>({
         curve: AppMotion.snappyCurve,
         reverseCurve: AppMotion.easeInCurve,
       );
+      if (dockDelegate != null && resolvedEdge != null) {
+        final (beginOffset, originAlignment) = switch (resolvedEdge) {
+          UiDialogDockEdge.topLeft => (
+            const Offset(0, -0.04),
+            Alignment.topLeft,
+          ),
+          UiDialogDockEdge.topRight => (
+            const Offset(0, -0.04),
+            Alignment.topRight,
+          ),
+          UiDialogDockEdge.right => (
+            const Offset(0.04, 0),
+            Alignment.centerRight,
+          ),
+          UiDialogDockEdge.left => (
+            const Offset(-0.04, 0),
+            Alignment.centerLeft,
+          ),
+          UiDialogDockEdge.bottomLeft => (
+            const Offset(0, 0.04),
+            Alignment.bottomLeft,
+          ),
+          UiDialogDockEdge.bottomCenter => (
+            const Offset(0, 0.04),
+            Alignment.bottomCenter,
+          ),
+          UiDialogDockEdge.bottomRight => (
+            const Offset(0, 0.04),
+            Alignment.bottomRight,
+          ),
+        };
+        return FadeTransition(
+          opacity: curved,
+          child: SlideTransition(
+            position: Tween<Offset>(
+              begin: beginOffset,
+              end: Offset.zero,
+            ).animate(curved),
+            child: ScaleTransition(
+              scale: Tween<double>(begin: 0.97, end: 1.0).animate(curved),
+              alignment: originAlignment,
+              child: child,
+            ),
+          ),
+        );
+      }
       return FadeTransition(
         opacity: curved,
         child: ScaleTransition(

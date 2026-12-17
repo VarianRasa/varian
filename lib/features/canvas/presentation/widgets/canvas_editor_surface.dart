@@ -364,7 +364,19 @@ class CanvasEditorSurface extends ConsumerStatefulWidget {
 }
 
 class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin
+    implements UiDialogDockProvider {
+  @override
+  UiDialogDockDelegate get uiDialogDockDelegate => UiDialogDockDelegate(
+    defaultEdge: UiDialogDockEdge.topRight,
+    edgeRectResolver: _resolveBezelDockEdgeRect,
+    frameBuilder: (dialogContext, edge, anchorRect, child) =>
+        CanvasBezelDockedDialogFrame(
+          edge: edge,
+          anchorRect: anchorRect,
+          child: child,
+        ),
+  );
   // Attached pins keep their existing 2px overlap; drag math uses the actual
   // center of the 44px hit target and removes this offset when saving.
   static const double _attachedCommentPinVisualOffsetX =
@@ -444,6 +456,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       CanvasToolbarEditorDockController();
   final CanvasBezelLatchController _bezelLatchController =
       CanvasBezelLatchController();
+  final GlobalKey _mergedLeftBezelKey = GlobalKey();
+  final GlobalKey _rightBezelPanelKey = GlobalKey();
   CanvasDockedEditorEntry? _activeDockedEditor;
   Completer<Object?>? _activeDockedEditorCompleter;
   int _dockedEditorSequence = 0;
@@ -10809,4216 +10823,4322 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
     return CanvasBezelLatchScope(
       controller: _bezelLatchController,
-      child: Focus(
-        focusNode: _canvasKeyboardFocusNode,
-        autofocus: true,
-        onKeyEvent: _handleFocusedCanvasKeyEvent,
-        child: DropTarget(
-          onDragDone: (detail) => _handleFileDrop(detail),
-          child: UiPageScaffold(
-            showHeader: widget.services.showProjectHeader && !focusMode,
-            useCompactActionsMenu: true,
-            compactActionsMenuAlways: true,
-            compactActionsMenuTooltip: 'More canvas actions',
-            compactActionsMenuCollapseTooltip: 'Collapse canvas actions',
-            overlayHeader: widget.services.showProjectHeader && !focusMode,
-            overlayHeaderBuilder: bezelActive
-                ? (headerContext, leadingSlot, titleSlot, actionsSlot) =>
-                      _buildBezelOverlayHeader(
-                        headerContext,
-                        leadingSlot: leadingSlot,
-                        titleSlot: titleSlot,
-                        actionsSlot: actionsSlot,
-                      )
-                : null,
-            scaffoldBackgroundColor:
-                widget.services.showProjectHeader && !focusMode
-                ? tokens.blueprintCanvas
-                : null,
-            compactActionKeys: compactActionKeys,
-            leadingPadding: EdgeInsets.zero,
-            leading: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                // Narrow-screen Stacki sheet toggle (batch 9
-                // completion): below 720px the style panel has no
-                // rail, so the header offers the sheet instead.
-                if (studioMode == WorkspaceStudioMode.atelier &&
-                    !focusMode &&
-                    MediaQuery.sizeOf(context).width < 720)
-                  _stackiPanelSheetToggle(),
-                if (showHomeButton)
-                  UiIconButton(
-                    key: const ValueKey('canvas-home-spaces-button'),
-                    icon: LucideIcons.house,
-                    tooltip: 'Home / Spaces',
-                    onPressed: () => context.go('/library'),
-                  ),
-              ],
-            ),
-            title: Builder(
-              builder: (headerContext) {
-                final overlay = UiOverlayHeaderScope.maybeOf(headerContext);
-                final headerDanger = tokens.danger;
-                final headerMuted =
-                    overlay?.foregroundMuted ?? tokens.textMuted;
-                return Row(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: bezelActive
-                      ? CrossAxisAlignment.start
-                      : CrossAxisAlignment.center,
-                  children: [
-                    Flexible(
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(
-                          maxWidth: compactHeader ? 160 : 260,
-                        ),
-                        child: _buildDocumentTitle(
+      child: UiDialogDockScope(
+        delegate: uiDialogDockDelegate,
+        child: Focus(
+          focusNode: _canvasKeyboardFocusNode,
+          autofocus: true,
+          onKeyEvent: _handleFocusedCanvasKeyEvent,
+          child: DropTarget(
+            onDragDone: (detail) => _handleFileDrop(detail),
+            child: UiPageScaffold(
+              showHeader: widget.services.showProjectHeader && !focusMode,
+              useCompactActionsMenu: true,
+              compactActionsMenuAlways: true,
+              compactActionsMenuTooltip: 'More canvas actions',
+              compactActionsMenuCollapseTooltip: 'Collapse canvas actions',
+              overlayHeader: widget.services.showProjectHeader && !focusMode,
+              overlayHeaderBuilder: bezelActive
+                  ? (headerContext, leadingSlot, titleSlot, actionsSlot) =>
+                        _buildBezelOverlayHeader(
                           headerContext,
-                          tokens,
-                          bezelCompact: bezelActive,
-                        ),
-                      ),
+                          leadingSlot: leadingSlot,
+                          titleSlot: titleSlot,
+                          actionsSlot: actionsSlot,
+                        )
+                  : null,
+              scaffoldBackgroundColor:
+                  widget.services.showProjectHeader && !focusMode
+                  ? tokens.blueprintCanvas
+                  : null,
+              compactActionKeys: compactActionKeys,
+              leadingPadding: EdgeInsets.zero,
+              leading: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  // Narrow-screen Stacki sheet toggle (batch 9
+                  // completion): below 720px the style panel has no
+                  // rail, so the header offers the sheet instead.
+                  if (studioMode == WorkspaceStudioMode.atelier &&
+                      !focusMode &&
+                      MediaQuery.sizeOf(context).width < 720)
+                    _stackiPanelSheetToggle(),
+                  if (showHomeButton)
+                    UiIconButton(
+                      key: const ValueKey('canvas-home-spaces-button'),
+                      icon: LucideIcons.house,
+                      tooltip: 'Home / Spaces',
+                      onPressed: () => context.go('/library'),
                     ),
-                    if (detailedHeader) ...[
-                      const SizedBox(width: AppSpacing.xxs),
-                      SizedBox(
-                        height: bezelActive
-                            ? CanvasBezelMetrics.topLipHeight
-                            : null,
-                        child: Center(
-                          child: Icon(
-                            LucideIcons.chevronRight,
-                            size: 13,
-                            color: headerMuted.withValues(alpha: 0.72),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: AppSpacing.xxs),
-                    ],
-                    if (MediaQuery.sizeOf(context).width >=
-                            AppBreakpoints.wide &&
-                        !condensedHeader)
-                      SizedBox(
-                        height: bezelActive
-                            ? CanvasBezelMetrics.topLipHeight
-                            : null,
-                        child: Align(
-                          alignment: Alignment.centerLeft,
-                          widthFactor: 1,
-                          child: DocumentBreadcrumbSwitcher(
-                            activeProjectId: widget.projectId,
-                            allowOtherDocuments: isSignedIn,
-                            onCreateProject:
-                                (widget.onCreateBlankCanvas ??
-                                        widget.onCreateProject) ==
-                                    null
-                                ? null
-                                : _handleCreateBlankCanvasFromSwitcher,
-                            onCreateCanvas:
-                                (widget.onCreateBlankCanvas ??
-                                        widget.onCreateProject) ==
-                                    null
-                                ? null
-                                : _handleCreateBlankCanvasFromSwitcher,
-                            onCreateNote: isSignedIn ? _createBlankNote : null,
-                            onOpenSavedCanvas: isSignedIn
-                                ? _openSavedCanvas
-                                : null,
-                            onOpenSavedNote: isSignedIn ? _openSavedNote : null,
-                            onSelectDocument: isSignedIn
-                                ? widget.onSelectDocument
-                                : null,
-                            onCloseDocument: isSignedIn
-                                ? widget.onCloseDocument
-                                : null,
-                            onSelectTypedTab: isSignedIn
-                                ? _selectTypedTab
-                                : null,
-                            onCloseTypedTab: isSignedIn ? _closeTypedTab : null,
-                          ),
-                        ),
-                      ),
-                    if (_collaborationReadOnly && expandedHeader) ...[
-                      const SizedBox(width: AppSpacing.md - AppSpacing.xxs),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppSpacing.sm + 2,
-                          vertical: 3,
-                        ),
-                        decoration: BoxDecoration(
-                          color: headerDanger.withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(AppRadius.pill),
-                          border: Border.all(
-                            color: headerDanger.withValues(alpha: 0.35),
-                          ),
-                        ),
-                        child: Text(
-                          'READ-ONLY SHARED PREVIEW',
-                          style: AppTypography.overline(
-                            headerContext,
-                            fontSize: AppTypography.metadataSize,
-                            color: headerDanger,
-                          ),
-                        ),
-                      ),
-                    ] else if (expandedHeader)
-                      _buildSyncStatusIndicator(headerContext, tokens),
-                  ],
-                );
-              },
-            ),
-            actions: [
-              if (widget.onCreateProject != null)
-                UiIconButton(
-                  key: const ValueKey('canvas-save-workspace'),
-                  icon: LucideIcons.save,
-                  tooltip: 'Save as workspace',
-                  onPressed: () => unawaited(widget.onCreateProject!(context)),
-                ),
-              if (!_collaborationReadOnly) ...[
-                UiIconButton(
-                  key: const ValueKey('canvas-undo'),
-                  tooltip: 'Undo (Ctrl/Cmd+Z)',
-                  icon: LucideIcons.undo2,
-                  onPressed: history.canUndo
-                      ? () => ref.read(documentNodesProvider.notifier).undo()
-                      : null,
-                ),
-                UiIconButton(
-                  key: const ValueKey('canvas-redo'),
-                  tooltip: 'Redo (Ctrl/Cmd+Y)',
-                  icon: LucideIcons.redo2,
-                  onPressed: history.canRedo
-                      ? () => ref.read(documentNodesProvider.notifier).redo()
-                      : null,
-                ),
-              ],
-              const SizedBox(width: AppSpacing.sm),
-              UiIconButton(
-                key: const ValueKey('canvas-search'),
-                tooltip: 'Search (Ctrl/Cmd+F or /)',
-                icon: LucideIcons.search,
-                onPressed: _openSearchDialog,
+                ],
               ),
-              if (isSignedIn)
-                CommentNotificationInboxButton(
-                  projectId: widget.projectId,
-                  userId: _commentNotificationUserId,
-                  onSelected: _focusCommentFromNotification,
-                ),
-              if (isSignedIn && allComments.isNotEmpty)
-                UiMenuButton<String>(
-                  buttonKey: const ValueKey('canvas-comment-filter'),
-                  tooltip: 'Filter komentar',
-                  icon: _showUnresolvedCommentsOnly
-                      ? LucideIcons.listFilter
-                      : LucideIcons.listFilter,
-                  items: [
-                    UiMenuAction(
-                      value: 'all',
-                      icon: LucideIcons.messagesSquare,
-                      label: 'Semua komentar',
-                      selected: !_showUnresolvedCommentsOnly,
-                    ),
-                    UiMenuAction(
-                      value: 'unresolved',
-                      icon: LucideIcons.listFilter,
-                      label: 'Belum selesai',
-                      selected: _showUnresolvedCommentsOnly,
-                    ),
-                  ],
-                  onSelected: (value) =>
-                      _setUnresolvedCommentsOnly(value == 'unresolved'),
-                ),
-              if (isSignedIn)
-                UiIconButton(
-                  tooltip: 'Collaboration members',
-                  icon: LucideIcons.userCheck,
-                  onPressed: () => unawaited(
-                    showCollaboratorsPanel(
-                      context,
-                      projectId: widget.projectId,
-                    ),
-                  ),
-                ),
-              if (isSignedIn && !_collaborationReadOnly) ...[
-                Consumer(
-                  builder: (context, ref, _) {
-                    final configuration = ref.watch(
-                      meetingConfigurationProvider,
-                    );
-                    if (!configuration.isAvailable) {
-                      return const SizedBox.shrink();
-                    }
-                    final meetingState = ref.watch(
-                      meetingControllerProvider(widget.projectId),
-                    );
-                    final active =
-                        meetingState.status == MeetingStatus.connected ||
-                        meetingState.status == MeetingStatus.reconnecting ||
-                        meetingState.status == MeetingStatus.creating ||
-                        meetingState.status == MeetingStatus.joining;
-                    return UiIconButton(
-                      tooltip: active
-                          ? 'Open video meeting'
-                          : 'Start video meeting',
-                      icon: active ? LucideIcons.video : LucideIcons.video,
-                      onPressed: () => unawaited(_openMeetingEntry()),
-                    );
-                  },
-                ),
-                UiIconButton(
-                  tooltip: 'Collaboration Room',
-                  icon: LucideIcons.users,
-                  onPressed: () => unawaited(_openRoomDialog()),
-                ),
-              ],
-              if (_navigationLoaded && _activeCanvasPage != null) ...[
-                const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 150),
-                  child: Builder(
-                    builder: (crumbContext) {
-                      final overlay = UiOverlayHeaderScope.maybeOf(
-                        crumbContext,
-                      );
-                      return Tooltip(
-                        message: _canvasPageBreadcrumb(_activeCanvasPage!),
-                        child: Text(
-                          _canvasPageBreadcrumb(_activeCanvasPage!),
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            color: overlay?.foregroundMuted ?? tokens.textMuted,
-                            fontSize: AppTypography.metadataSize,
+              title: Builder(
+                builder: (headerContext) {
+                  final overlay = UiOverlayHeaderScope.maybeOf(headerContext);
+                  final headerDanger = tokens.danger;
+                  final headerMuted =
+                      overlay?.foregroundMuted ?? tokens.textMuted;
+                  return Row(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: bezelActive
+                        ? CrossAxisAlignment.start
+                        : CrossAxisAlignment.center,
+                    children: [
+                      Flexible(
+                        child: ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: compactHeader ? 160 : 260,
+                          ),
+                          child: _buildDocumentTitle(
+                            headerContext,
+                            tokens,
+                            bezelCompact: bezelActive,
                           ),
                         ),
-                      );
-                    },
-                  ),
-                ),
-                UiMenuButton<String>(
-                  tooltip: 'Pages and sections',
-                  icon: LucideIcons.layers,
-                  items: _canvasPageMenuItems(),
-                  onSelected: _selectCanvasPage,
-                ),
-              ],
-              UiMenuButton<String>(
-                tooltip: 'Canvas navigation',
-                icon: LucideIcons.compass,
-                items: _canvasNavigationMenuItems(),
-                onSelected: (choice) {
-                  if (choice.startsWith('rename_section:')) {
-                    unawaited(_renameCanvasSection(choice.substring(15)));
-                    return;
-                  }
-                  if (choice.startsWith('move_section:')) {
-                    final sectionId = choice.substring(13);
-                    _moveActiveCanvasPageToSection(
-                      sectionId == 'none' ? null : sectionId,
-                    );
-                    return;
-                  }
-                  switch (choice) {
-                    case 'zoom_content':
-                      _zoomToCanvasContent();
-                    case 'bookmarks':
-                      unawaited(_openViewportBookmarks());
-                    case 'focus':
-                      _toggleCanvasFocusMode();
-                    case 'new_page':
-                      unawaited(_createCanvasPage());
-                    case 'rename_page':
-                      unawaited(_renameActiveCanvasPage());
-                    case 'archive_page':
-                      unawaited(_archiveActiveCanvasPage());
-                    case 'new_section':
-                      unawaited(_createCanvasSection());
-                  }
+                      ),
+                      if (detailedHeader) ...[
+                        const SizedBox(width: AppSpacing.xxs),
+                        SizedBox(
+                          height: bezelActive
+                              ? CanvasBezelMetrics.topLipHeight
+                              : null,
+                          child: Center(
+                            child: Icon(
+                              LucideIcons.chevronRight,
+                              size: 13,
+                              color: headerMuted.withValues(alpha: 0.72),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.xxs),
+                      ],
+                      if (MediaQuery.sizeOf(context).width >=
+                              AppBreakpoints.wide &&
+                          !condensedHeader)
+                        SizedBox(
+                          height: bezelActive
+                              ? CanvasBezelMetrics.topLipHeight
+                              : null,
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            widthFactor: 1,
+                            child: DocumentBreadcrumbSwitcher(
+                              activeProjectId: widget.projectId,
+                              allowOtherDocuments: isSignedIn,
+                              onCreateProject:
+                                  (widget.onCreateBlankCanvas ??
+                                          widget.onCreateProject) ==
+                                      null
+                                  ? null
+                                  : _handleCreateBlankCanvasFromSwitcher,
+                              onCreateCanvas:
+                                  (widget.onCreateBlankCanvas ??
+                                          widget.onCreateProject) ==
+                                      null
+                                  ? null
+                                  : _handleCreateBlankCanvasFromSwitcher,
+                              onCreateNote: isSignedIn
+                                  ? _createBlankNote
+                                  : null,
+                              onOpenSavedCanvas: isSignedIn
+                                  ? _openSavedCanvas
+                                  : null,
+                              onOpenSavedNote: isSignedIn
+                                  ? _openSavedNote
+                                  : null,
+                              onSelectDocument: isSignedIn
+                                  ? widget.onSelectDocument
+                                  : null,
+                              onCloseDocument: isSignedIn
+                                  ? widget.onCloseDocument
+                                  : null,
+                              onSelectTypedTab: isSignedIn
+                                  ? _selectTypedTab
+                                  : null,
+                              onCloseTypedTab: isSignedIn
+                                  ? _closeTypedTab
+                                  : null,
+                            ),
+                          ),
+                        ),
+                      if (_collaborationReadOnly && expandedHeader) ...[
+                        const SizedBox(width: AppSpacing.md - AppSpacing.xxs),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.sm + 2,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: headerDanger.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(AppRadius.pill),
+                            border: Border.all(
+                              color: headerDanger.withValues(alpha: 0.35),
+                            ),
+                          ),
+                          child: Text(
+                            'READ-ONLY SHARED PREVIEW',
+                            style: AppTypography.overline(
+                              headerContext,
+                              fontSize: AppTypography.metadataSize,
+                              color: headerDanger,
+                            ),
+                          ),
+                        ),
+                      ] else if (expandedHeader)
+                        _buildSyncStatusIndicator(headerContext, tokens),
+                    ],
+                  );
                 },
               ),
-              if (widget.services.enableExport)
-                UiMenuButton<String>(
-                  tooltip: 'Export Options',
-                  icon: LucideIcons.arrowDownToLine,
-                  items: const [
-                    UiMenuAction(
-                      value: 'export_center',
-                      icon: LucideIcons.slidersHorizontal,
-                      label: 'Open Export Center',
-                    ),
-                    UiMenuAction(
-                      value: 'export_queue',
-                      icon: LucideIcons.pencil,
-                      label: 'Open Export Queue',
-                    ),
-                    UiMenuAction(
-                      value: 'inspect_handoff',
-                      icon: LucideIcons.crosshair,
-                      label: 'Inspect & Handoff',
-                    ),
-                    UiMenuAction(
-                      value: 'svg',
-                      icon: LucideIcons.penTool,
-                      label: 'Export SVG Vector',
-                    ),
-                    UiMenuAction(
-                      value: 'png',
-                      icon: LucideIcons.image,
-                      label: 'Export PNG Image',
-                    ),
-                    UiMenuAction(
-                      value: 'jpeg',
-                      icon: LucideIcons.image,
-                      label: 'Export JPEG Image',
-                    ),
-                    UiMenuAction(
-                      value: 'webp',
-                      icon: LucideIcons.images,
-                      label: 'Export WebP Image',
-                    ),
-                    UiMenuAction(
-                      value: 'markdown',
-                      icon: LucideIcons.alignLeft,
-                      label: 'Export Markdown',
-                    ),
-                    UiMenuAction(
-                      value: 'text',
-                      icon: LucideIcons.type,
-                      label: 'Export Plain Text',
-                    ),
-                    UiMenuAction(
-                      value: 'mermaid',
-                      icon: LucideIcons.gitBranch,
-                      label: 'Export Mermaid',
-                    ),
-                    UiMenuAction(
-                      value: 'drawio',
-                      icon: LucideIcons.gitBranch,
-                      label: 'Export Draw.io XML',
-                    ),
-                    UiMenuAction(
-                      value: 'json',
-                      icon: LucideIcons.code,
-                      label: 'Export JSON',
-                    ),
-                  ],
-                  onSelected: (choice) {
-                    if (choice == 'export_center') {
-                      _openExportCenter();
-                    } else if (choice == 'export_queue') {
-                      showUiDialog(
-                        context: context,
-                        builder: (_) => ExportQueueDialog(queue: _exportQueue),
-                      );
-                    } else if (choice == 'inspect_handoff') {
-                      _openInspectHandoff();
-                    } else if (choice == 'json') {
-                      _openExportCenter(
-                        initialPreset: ExportPresetRegistry.json,
-                      );
-                    } else if (choice == 'png') {
-                      _openExportCenter(
-                        initialPreset: ExportPresetRegistry.png,
-                      );
-                    } else if (choice == 'jpeg') {
-                      _openExportCenter(
-                        initialPreset: ExportPresetRegistry.jpeg,
-                      );
-                    } else if (choice == 'webp') {
-                      _openExportCenter(
-                        initialPreset: ExportPresetRegistry.webp,
-                      );
-                    } else if (choice == 'svg') {
-                      _openExportCenter(
-                        initialPreset: ExportPresetRegistry.svg,
-                      );
-                    } else if (choice == 'markdown') {
-                      _openExportCenter(
-                        initialPreset: ExportPresetRegistry.markdown,
-                      );
-                    } else if (choice == 'text') {
-                      _openExportCenter(
-                        initialPreset: ExportPresetRegistry.plainText,
-                      );
-                    } else if (choice == 'mermaid') {
-                      _openExportCenter(
-                        initialPreset: ExportPresetRegistry.mermaid,
-                      );
-                    } else if (choice == 'drawio') {
-                      _openExportCenter(
-                        initialPreset: ExportPresetRegistry.drawio,
-                      );
-                    }
-                  },
+              actions: [
+                if (widget.onCreateProject != null)
+                  UiIconButton(
+                    key: const ValueKey('canvas-save-workspace'),
+                    icon: LucideIcons.save,
+                    tooltip: 'Save as workspace',
+                    onPressed: () =>
+                        unawaited(widget.onCreateProject!(context)),
+                  ),
+                if (!_collaborationReadOnly) ...[
+                  UiIconButton(
+                    key: const ValueKey('canvas-undo'),
+                    tooltip: 'Undo (Ctrl/Cmd+Z)',
+                    icon: LucideIcons.undo2,
+                    onPressed: history.canUndo
+                        ? () => ref.read(documentNodesProvider.notifier).undo()
+                        : null,
+                  ),
+                  UiIconButton(
+                    key: const ValueKey('canvas-redo'),
+                    tooltip: 'Redo (Ctrl/Cmd+Y)',
+                    icon: LucideIcons.redo2,
+                    onPressed: history.canRedo
+                        ? () => ref.read(documentNodesProvider.notifier).redo()
+                        : null,
+                  ),
+                ],
+                const SizedBox(width: AppSpacing.sm),
+                UiIconButton(
+                  key: const ValueKey('canvas-search'),
+                  tooltip: 'Search (Ctrl/Cmd+F or /)',
+                  icon: LucideIcons.search,
+                  onPressed: _openSearchDialog,
                 ),
-              if (isSignedIn &&
-                  widget.services.enableCollaboration &&
-                  expandedHeader)
-                _buildCollabStatusChip(
-                  context,
-                  tokens,
-                  key: const ValueKey('canvas-collab-status'),
-                ),
-              UiMenuButton<String>(
-                key: const Key('canvas-settings-menu'),
-                tooltip: 'Settings',
-                icon: LucideIcons.settings,
-                menuMaxHeight: settingsMenuMaxHeight,
-                items: _buildSettingsMenuItems(
-                  colorTheme: colorTheme,
-                  panelPreferences: panelPreferences,
-                  isSignedIn: isSignedIn,
-                ),
-                onSelected: (choice) {
-                  switch (choice) {
-                    case 'import':
-                      if (_collaborationReadOnly) break;
-                      showUiDialog(
-                        context: context,
-                        builder: (_) => ImportDialog(
-                          projectId: widget.projectId,
-                          session: ref.read(
-                            projectSessionProvider(widget.projectId),
-                          ),
-                          sessionGeneration: ref
-                              .read(projectSessionProvider(widget.projectId))
-                              .generation,
-                          readOnly: _collaborationReadOnly,
-                          onImport: _applyOwnedImport,
-                        ),
-                      );
-                    case 'board_history':
-                      if (!_collaborationReadOnly) _openBoardHistoryDialog();
-                    case 'presentation':
-                      _startPresentationMode();
-                    case 'presentation_remote_host':
-                      unawaited(_joinRemotePresenterAndStart());
-                    case 'presentation_remote_controller':
-                      unawaited(_openPresenterRemoteController());
-                    case 'publish_snapshot':
-                      unawaited(_openPublishedSnapshotDialog());
-                    case 'review_workflow':
-                      unawaited(_openReviewWorkflowDialog());
-                    case 'quick_capture':
-                      _openQuickCapturePalette();
-                    case 'capture_inbox':
-                      unawaited(_openWorkspaceCaptureInbox(context));
-                    case 'onboarding':
-                      unawaited(_resumeWorkspaceOnboarding(context));
-                    case 'asset_library':
-                      _openAssetLibrary();
-                    case 'design_tokens':
-                      _openDesignTokenManager();
-                    case 'component_library':
-                      unawaited(_openComponentLibrary());
-                    case 'flowchart':
-                      _insertFlowchartTemplate();
-                    case 'save_selection_template':
-                      unawaited(_saveSelectionAsTemplate());
-                    case 'toggle_rulers':
-                      ref
-                          .read(
-                            canvasPrecisionProvider(widget.projectId).notifier,
-                          )
-                          .toggleRulers();
-                    case 'rulers_settings':
-                      unawaited(_openCanvasPrecisionSettings());
-                    case 'theme':
-                      unawaited(showAppColorThemeDialog(context, ref));
-                    case 'app_settings':
-                      unawaited(
-                        showUiDialog<void>(
-                          context: context,
-                          builder: (dialogContext) => UiDialog(
-                            semanticsLabel: CreativeStudioLocalizations.of(
-                              dialogContext,
-                            ).settingsTitle,
-                            constraints: AppResponsive.dialogConstraints(
-                              dialogContext,
-                              maxWidth: 880,
-                              maxHeight: 620,
-                            ),
-                            builder: (ctx, _) => SizedBox(
-                              width: AppResponsive.dialogWidth(
-                                ctx,
-                                preferred: 860,
-                              ),
-                              height: AppResponsive.dialogHeight(
-                                ctx,
-                                preferred: 600,
-                              ),
-                              child: SettingsScreen(
-                                onClose: () =>
-                                    Navigator.of(dialogContext).pop(),
-                              ),
-                            ),
-                          ),
-                        ),
-                      );
-                    case 'backend':
-                      showUiDialog(
-                        context: context,
-                        builder: (_) => const BackendSettingsDialog(),
-                      );
-                    case 'collaboration_profile':
-                      showCollaborationProfileDialog(
+                if (isSignedIn)
+                  CommentNotificationInboxButton(
+                    projectId: widget.projectId,
+                    userId: _commentNotificationUserId,
+                    onSelected: _focusCommentFromNotification,
+                  ),
+                if (isSignedIn && allComments.isNotEmpty)
+                  UiMenuButton<String>(
+                    buttonKey: const ValueKey('canvas-comment-filter'),
+                    tooltip: 'Filter komentar',
+                    icon: _showUnresolvedCommentsOnly
+                        ? LucideIcons.listFilter
+                        : LucideIcons.listFilter,
+                    items: [
+                      UiMenuAction(
+                        value: 'all',
+                        icon: LucideIcons.messagesSquare,
+                        label: 'Semua komentar',
+                        selected: !_showUnresolvedCommentsOnly,
+                      ),
+                      UiMenuAction(
+                        value: 'unresolved',
+                        icon: LucideIcons.listFilter,
+                        label: 'Belum selesai',
+                        selected: _showUnresolvedCommentsOnly,
+                      ),
+                    ],
+                    onSelected: (value) =>
+                        _setUnresolvedCommentsOnly(value == 'unresolved'),
+                  ),
+                if (isSignedIn)
+                  UiIconButton(
+                    tooltip: 'Collaboration members',
+                    icon: LucideIcons.userCheck,
+                    onPressed: () => unawaited(
+                      showCollaboratorsPanel(
                         context,
                         projectId: widget.projectId,
-                      );
-                    case 'governance':
-                      unawaited(_openWorkspaceGovernanceDialog());
-                  }
-                },
-              ),
-            ],
-            child: LayoutBuilder(
-              builder: (context, editorConstraints) {
-                final showDevRightRail =
-                    studioMode == WorkspaceStudioMode.dev &&
-                    !focusMode &&
-                    editorConstraints.maxWidth >= 720;
-                final showStackiRightRail =
-                    studioMode == WorkspaceStudioMode.atelier &&
-                    !focusMode &&
-                    editorConstraints.maxWidth >= 720;
-                // Narrow-screen Stacki sheet (batch 9 completion):
-                // below 720px the style panel leaves the rail and is
-                // offered in the compact bottom-sheet surface instead
-                // (toggle affordance in the header area; see
-                // `_stackiPanelSheetToggle`). Unmounted entirely in
-                // focus mode / other studio modes.
-                final stackiSheetMode =
-                    studioMode == WorkspaceStudioMode.atelier &&
-                    !focusMode &&
-                    editorConstraints.maxWidth < 720;
-                final stackiSheetOpen =
-                    stackiSheetMode && ref.watch(stackiPanelSheetOpenProvider);
-                final stackiNavigatorVisible =
-                    studioMode == WorkspaceStudioMode.atelier &&
-                    editorConstraints.maxWidth >= AppBreakpoints.compact &&
-                    ref.watch(stackiNavigatorVisibleProvider);
-                // Same single-selection read as InspectorPanel: the first id of
-                // selectionProvider resolved against the document nodes.
-                final stackiSelectedNode = selectedIds.isEmpty
-                    ? null
-                    : nodes
-                          .where((node) => node.id == selectedIds.first)
-                          .firstOrNull;
-                final canUseAiComposer =
-                    widget.services.enableAiStudio &&
-                    !_collaborationReadOnly &&
-                    // Security review (Batch 5 round 2): an already-open
-                    // composer is hidden + auto-closed under inspect
-                    // (the post-frame clear below), never actionable.
-                    !_stackiInspectBlocksMutation;
-                if (!canUseAiComposer && _showAiComposer) {
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (mounted && _showAiComposer) _collapseStudioPanel();
-                  });
-                }
-                final tabs = [
-                  if (panelPreferences.showLayersButton) StudioPanelTab.layers,
-                  if (widget.services.showProjectHeader &&
-                      panelPreferences.showWorkspaceButton)
-                    StudioPanelTab.workspace,
-                  if (canUseAiComposer) StudioPanelTab.ai,
-                ];
-                final selectedTab =
-                    !focusMode && tabs.contains(_panelController.leftTab)
-                    ? _panelController.leftTab
-                    : null;
-                final studioVisible = selectedTab != null && !stackiSheetOpen;
-                final studioWidth = widget.services.showProjectHeader
-                    ? 340.0
-                    : 250.0;
-                const navigatorWidth = 260.0;
-                const devRailWidth = 280.0;
-                const stackiRailWidth = 322.0;
-                final otherRailWidth =
-                    (stackiNavigatorVisible ? navigatorWidth : 0.0) +
-                    (showDevRightRail ? devRailWidth : 0.0) +
-                    (showStackiRightRail ? stackiRailWidth : 0.0);
-                final useStudioSheet =
-                    editorConstraints.maxWidth <
-                    studioWidth + otherRailWidth + 420;
-                final compactPanels =
-                    stackiSheetOpen || (studioVisible && useStudioSheet);
-                final aiInCompactPanel =
-                    compactPanels &&
-                    studioVisible &&
-                    selectedTab == StudioPanelTab.ai;
-                final panelInset =
-                    editorConstraints.maxWidth < AppBreakpoints.compact
-                    ? AppSpacing.sm
-                    : AppSpacing.md;
-                final safePadding = MediaQuery.paddingOf(context);
-                final safeBottomInset = safePadding.bottom;
-                final panelHeaderInset =
-                    widget.services.showProjectHeader && !focusMode
-                    ? safePadding.top +
-                          AppControlSize.minimumHitTarget +
-                          (bezelActive
-                              ? 0.0
-                              : AppSpacing.sm +
-                                    ((MediaQuery.textScalerOf(
-                                                  context,
-                                                ).scale(1) -
-                                                1.0)
-                                            .clamp(0.0, 2.0) *
-                                        4.0))
-                    : 0.0;
-                final compactBootstrapNoticeReserve =
-                    RuntimeBootstrapNoticeScope.maybeOf(context) != null &&
-                        editorConstraints.maxWidth < AppBreakpoints.expanded
-                    ? AppControlSize.minimumHitTarget *
-                              2 *
-                              MediaQuery.textScalerOf(context).scale(1) +
-                          AppSpacing.sm
-                    : 0.0;
-                final compactPanelBottomInset =
-                    panelInset +
-                    safeBottomInset +
-                    (aiInCompactPanel
-                        ? AppControlSize.minimumHitTarget +
-                              AppSpacing.md +
-                              AppSpacing.md +
-                              AppSpacing.sm
-                        : 0.0);
-                final leftPanelContentTopInset = panelHeaderInset;
-                final studioToggle = UiIconButton(
-                  key: const ValueKey('canvas-panel-toggle-layers'),
-                  icon: LucideIcons.layers,
-                  iconWidget: SidebarPanelToggleIcon(
-                    side: SidebarPanelSide.left,
-                    expanded: studioVisible,
+                        dockEdge: UiDialogDockEdge.topRight,
+                      ),
+                    ),
                   ),
-                  tooltip: studioVisible
-                      ? 'Hide studio panel'
-                      : 'Show studio panel',
-                  selected: studioVisible,
-                  onPressed: studioVisible
-                      ? _collapseStudioPanel
-                      : () {
-                          if (stackiSheetOpen) {
-                            ref
-                                    .read(stackiPanelSheetOpenProvider.notifier)
-                                    .state =
-                                false;
-                          }
-                          _selectStudioTab(
-                            tabs.contains(_lastStudioTab)
-                                ? _lastStudioTab
-                                : tabs.first,
-                          );
-                        },
-                );
-                final compactPanelWidth = math.min(
-                  420.0,
-                  math.max(0.0, editorConstraints.maxWidth - panelInset * 2),
-                );
-                final availablePanelHeight = math.max(
-                  0.0,
-                  editorConstraints.maxHeight -
-                      panelHeaderInset -
-                      compactPanelBottomInset -
-                      panelInset,
-                );
-                final preferredPanelHeight = stackiSheetOpen
-                    ? editorConstraints.maxHeight * 0.62
-                    : editorConstraints.maxWidth < AppBreakpoints.compact
-                    ? editorConstraints.maxHeight * 0.52
-                    : editorConstraints.maxHeight * 0.46;
-                final compactPanelHeight = math.min(
-                  availablePanelHeight,
-                  math.min(420.0, math.max(220.0, preferredPanelHeight)),
-                );
-                final compactAiShortViewportLift = aiInCompactPanel
-                    ? math.min(
-                        AppSpacing.xl * 3,
-                        math.min(
-                          math.max(
-                            0.0,
-                            (AppBreakpoints.compactViewportHeight -
-                                    editorConstraints.maxHeight) *
-                                0.75,
-                          ),
-                          math.max(
-                            0.0,
-                            editorConstraints.maxHeight -
-                                panelHeaderInset -
-                                compactPanelHeight -
-                                compactPanelBottomInset -
-                                panelInset,
-                          ),
-                        ),
-                      )
-                    : 0.0;
-                final blueprintChromeTheme = Theme.of(context);
-                final canvasToolbar = Theme(
-                  data: blueprintChromeTheme,
-                  child: CanvasToolbar(
-                    aiActive: canUseAiComposer && _showAiComposer,
-                    showCollaborationTools: isSignedIn,
-                    coveredByCompactPanel:
-                        compactPanels || _activeDockedEditor != null,
-                    panelTopInset:
-                        leftPanelContentTopInset +
-                        AppSpacing.md +
-                        compactBootstrapNoticeReserve,
-                    bezelBottomInset: bezelActive
-                        ? CanvasBezelMetrics.thickness
-                        : null,
-                    onModel3dPressed: _importModel3DFromToolbar,
-                    onBulkStickyPressed: _collaborationReadOnly
-                        ? null
-                        : _openBulkStickyDialog,
-                    onDrawingPaperPresetChanged: (preset) {
-                      _selectedDrawingPaperPreset = preset;
-                    },
-                    onOpenDrawingStudioPressed: _collaborationReadOnly
-                        ? null
-                        : _openOrCreateDrawingPaperStudio,
-                    // Atelier Variables: same dialog as the existing
-                    // entry point (readOnly fix itself lands in batch 4).
-                    onAtelierVariablesPressed: () {
-                      // Batch 5: the dialog itself gates reads and
-                      // writes on inspect||collab (see
-                      // _openDesignTokenManager); opening browse is
-                      // always allowed.
-                      _openDesignTokenManager();
-                    },
-                    // Atelier Insert tile: publish a mediated request; the
-                    // surface listener above consumes it with vetoes.
-                    onAtelierInsertRequested: (actionName) {
-                      final current = ref.read(atelierInsertRequestProvider);
-                      ref
-                          .read(atelierInsertRequestProvider.notifier)
-                          .state = AtelierInsertRequest(
-                        actionName,
-                        (current?.seq ?? 0) + 1,
+                if (isSignedIn && !_collaborationReadOnly) ...[
+                  Consumer(
+                    builder: (context, ref, _) {
+                      final configuration = ref.watch(
+                        meetingConfigurationProvider,
+                      );
+                      if (!configuration.isAvailable) {
+                        return const SizedBox.shrink();
+                      }
+                      final meetingState = ref.watch(
+                        meetingControllerProvider(widget.projectId),
+                      );
+                      final active =
+                          meetingState.status == MeetingStatus.connected ||
+                          meetingState.status == MeetingStatus.reconnecting ||
+                          meetingState.status == MeetingStatus.creating ||
+                          meetingState.status == MeetingStatus.joining;
+                      return UiIconButton(
+                        tooltip: active
+                            ? 'Open video meeting'
+                            : 'Start video meeting',
+                        icon: active ? LucideIcons.video : LucideIcons.video,
+                        onPressed: () => unawaited(_openMeetingEntry()),
                       );
                     },
-                    // Atelier Pages panel (merge plan, batch 4):
-                    // documents switch via the tab controller; pages
-                    // switch via the existing navigation commit; frames
-                    // focus/pan. View actions only — never writes the
-                    // context width.
-                    onAtelierOpenDocument: (tab) {
-                      unawaited(
-                        ref
-                            .read(activeDocumentTabControllerProvider)
-                            .select(tab),
+                  ),
+                  UiIconButton(
+                    tooltip: 'Collaboration Room',
+                    icon: LucideIcons.users,
+                    onPressed: () => unawaited(_openRoomDialog()),
+                  ),
+                ],
+                if (_navigationLoaded && _activeCanvasPage != null) ...[
+                  const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 150),
+                    child: Builder(
+                      builder: (crumbContext) {
+                        final overlay = UiOverlayHeaderScope.maybeOf(
+                          crumbContext,
+                        );
+                        return Tooltip(
+                          message: _canvasPageBreadcrumb(_activeCanvasPage!),
+                          child: Text(
+                            _canvasPageBreadcrumb(_activeCanvasPage!),
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color:
+                                  overlay?.foregroundMuted ?? tokens.textMuted,
+                              fontSize: AppTypography.metadataSize,
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  UiMenuButton<String>(
+                    tooltip: 'Pages and sections',
+                    icon: LucideIcons.layers,
+                    items: _canvasPageMenuItems(),
+                    onSelected: _selectCanvasPage,
+                  ),
+                ],
+                UiMenuButton<String>(
+                  tooltip: 'Canvas navigation',
+                  icon: LucideIcons.compass,
+                  items: _canvasNavigationMenuItems(),
+                  onSelected: (choice) {
+                    if (choice.startsWith('rename_section:')) {
+                      unawaited(_renameCanvasSection(choice.substring(15)));
+                      return;
+                    }
+                    if (choice.startsWith('move_section:')) {
+                      final sectionId = choice.substring(13);
+                      _moveActiveCanvasPageToSection(
+                        sectionId == 'none' ? null : sectionId,
                       );
-                    },
-                    onAtelierSelectPage: _selectCanvasPage,
-                    // Atelier Pages panel New page (merge plan,
-                    // batch 8): the surface owns the prompt, order,
-                    // and veto (inspect || collab) at consume time.
-                    onAtelierCreatePage: () {
-                      if (_stackiInspectBlocksMutation ||
-                          _collaborationReadOnly) {
-                        return;
+                      return;
+                    }
+                    switch (choice) {
+                      case 'zoom_content':
+                        _zoomToCanvasContent();
+                      case 'bookmarks':
+                        unawaited(_openViewportBookmarks());
+                      case 'focus':
+                        _toggleCanvasFocusMode();
+                      case 'new_page':
+                        unawaited(_createCanvasPage());
+                      case 'rename_page':
+                        unawaited(_renameActiveCanvasPage());
+                      case 'archive_page':
+                        unawaited(_archiveActiveCanvasPage());
+                      case 'new_section':
+                        unawaited(_createCanvasSection());
+                    }
+                  },
+                ),
+                if (widget.services.enableExport)
+                  UiMenuButton<String>(
+                    tooltip: 'Export Options',
+                    icon: LucideIcons.arrowDownToLine,
+                    items: const [
+                      UiMenuAction(
+                        value: 'export_center',
+                        icon: LucideIcons.slidersHorizontal,
+                        label: 'Open Export Center',
+                      ),
+                      UiMenuAction(
+                        value: 'export_queue',
+                        icon: LucideIcons.pencil,
+                        label: 'Open Export Queue',
+                      ),
+                      UiMenuAction(
+                        value: 'inspect_handoff',
+                        icon: LucideIcons.crosshair,
+                        label: 'Inspect & Handoff',
+                      ),
+                      UiMenuAction(
+                        value: 'svg',
+                        icon: LucideIcons.penTool,
+                        label: 'Export SVG Vector',
+                      ),
+                      UiMenuAction(
+                        value: 'png',
+                        icon: LucideIcons.image,
+                        label: 'Export PNG Image',
+                      ),
+                      UiMenuAction(
+                        value: 'jpeg',
+                        icon: LucideIcons.image,
+                        label: 'Export JPEG Image',
+                      ),
+                      UiMenuAction(
+                        value: 'webp',
+                        icon: LucideIcons.images,
+                        label: 'Export WebP Image',
+                      ),
+                      UiMenuAction(
+                        value: 'markdown',
+                        icon: LucideIcons.alignLeft,
+                        label: 'Export Markdown',
+                      ),
+                      UiMenuAction(
+                        value: 'text',
+                        icon: LucideIcons.type,
+                        label: 'Export Plain Text',
+                      ),
+                      UiMenuAction(
+                        value: 'mermaid',
+                        icon: LucideIcons.gitBranch,
+                        label: 'Export Mermaid',
+                      ),
+                      UiMenuAction(
+                        value: 'drawio',
+                        icon: LucideIcons.gitBranch,
+                        label: 'Export Draw.io XML',
+                      ),
+                      UiMenuAction(
+                        value: 'json',
+                        icon: LucideIcons.code,
+                        label: 'Export JSON',
+                      ),
+                    ],
+                    onSelected: (choice) {
+                      if (choice == 'export_center') {
+                        _openExportCenter();
+                      } else if (choice == 'export_queue') {
+                        showUiDialog(
+                          context: context,
+                          builder: (_) =>
+                              ExportQueueDialog(queue: _exportQueue),
+                        );
+                      } else if (choice == 'inspect_handoff') {
+                        _openInspectHandoff();
+                      } else if (choice == 'json') {
+                        _openExportCenter(
+                          initialPreset: ExportPresetRegistry.json,
+                        );
+                      } else if (choice == 'png') {
+                        _openExportCenter(
+                          initialPreset: ExportPresetRegistry.png,
+                        );
+                      } else if (choice == 'jpeg') {
+                        _openExportCenter(
+                          initialPreset: ExportPresetRegistry.jpeg,
+                        );
+                      } else if (choice == 'webp') {
+                        _openExportCenter(
+                          initialPreset: ExportPresetRegistry.webp,
+                        );
+                      } else if (choice == 'svg') {
+                        _openExportCenter(
+                          initialPreset: ExportPresetRegistry.svg,
+                        );
+                      } else if (choice == 'markdown') {
+                        _openExportCenter(
+                          initialPreset: ExportPresetRegistry.markdown,
+                        );
+                      } else if (choice == 'text') {
+                        _openExportCenter(
+                          initialPreset: ExportPresetRegistry.plainText,
+                        );
+                      } else if (choice == 'mermaid') {
+                        _openExportCenter(
+                          initialPreset: ExportPresetRegistry.mermaid,
+                        );
+                      } else if (choice == 'drawio') {
+                        _openExportCenter(
+                          initialPreset: ExportPresetRegistry.drawio,
+                        );
                       }
-                      unawaited(_createCanvasPage());
                     },
-                    onAtelierRenamePage: (pageId) {
-                      if (_stackiInspectBlocksMutation || !_canMutateCanvas) {
-                        return;
-                      }
-                      unawaited(_renameCanvasPage(pageId));
-                    },
-                    onAtelierDuplicatePage: (pageId) {
-                      if (_stackiInspectBlocksMutation || !_canMutateCanvas) {
-                        return;
-                      }
-                      _duplicateCanvasPage(pageId);
-                    },
-                    onAtelierOpenPageSettings: (pageId) {
-                      if (_stackiInspectBlocksMutation || !_canMutateCanvas) {
-                        return;
-                      }
-                      unawaited(_openPageSettingsDialog(pageId));
-                    },
-                    onAtelierArchivePage: (pageId) {
-                      if (_stackiInspectBlocksMutation || !_canMutateCanvas) {
-                        return;
-                      }
-                      unawaited(_archiveCanvasPageById(pageId));
-                    },
-                    onAtelierFocusFrame: (nodeId) {
-                      final nodes = ref.read(documentNodesProvider);
-                      CanvasNode? target;
-                      for (final node in nodes) {
-                        if (node.id == nodeId) {
-                          target = node;
-                          break;
-                        }
-                      }
-                      if (target == null) return;
-                      ref.read(selectionProvider.notifier).select(nodeId);
-                      final canvasSize = _canvasKey.currentContext?.size;
-                      if (canvasSize != null && !canvasSize.isEmpty) {
+                  ),
+                if (isSignedIn &&
+                    widget.services.enableCollaboration &&
+                    expandedHeader)
+                  _buildCollabStatusChip(
+                    context,
+                    tokens,
+                    key: const ValueKey('canvas-collab-status'),
+                  ),
+                UiMenuButton<String>(
+                  key: const Key('canvas-settings-menu'),
+                  tooltip: 'Settings',
+                  icon: LucideIcons.settings,
+                  menuMaxHeight: settingsMenuMaxHeight,
+                  items: _buildSettingsMenuItems(
+                    colorTheme: colorTheme,
+                    panelPreferences: panelPreferences,
+                    isSignedIn: isSignedIn,
+                  ),
+                  onSelected: (choice) {
+                    switch (choice) {
+                      case 'import':
+                        if (_collaborationReadOnly) break;
+                        showUiDialog(
+                          context: context,
+                          builder: (_) => ImportDialog(
+                            projectId: widget.projectId,
+                            session: ref.read(
+                              projectSessionProvider(widget.projectId),
+                            ),
+                            sessionGeneration: ref
+                                .read(projectSessionProvider(widget.projectId))
+                                .generation,
+                            readOnly: _collaborationReadOnly,
+                            onImport: _applyOwnedImport,
+                          ),
+                        );
+                      case 'board_history':
+                        if (!_collaborationReadOnly) _openBoardHistoryDialog();
+                      case 'presentation':
+                        _startPresentationMode();
+                      case 'presentation_remote_host':
+                        unawaited(_joinRemotePresenterAndStart());
+                      case 'presentation_remote_controller':
+                        unawaited(_openPresenterRemoteController());
+                      case 'publish_snapshot':
+                        unawaited(_openPublishedSnapshotDialog());
+                      case 'review_workflow':
+                        unawaited(_openReviewWorkflowDialog());
+                      case 'quick_capture':
+                        _openQuickCapturePalette();
+                      case 'capture_inbox':
+                        unawaited(_openWorkspaceCaptureInbox(context));
+                      case 'onboarding':
+                        unawaited(_resumeWorkspaceOnboarding(context));
+                      case 'asset_library':
+                        _openAssetLibrary();
+                      case 'design_tokens':
+                        _openDesignTokenManager();
+                      case 'component_library':
+                        unawaited(_openComponentLibrary());
+                      case 'flowchart':
+                        _insertFlowchartTemplate();
+                      case 'save_selection_template':
+                        unawaited(_saveSelectionAsTemplate());
+                      case 'toggle_rulers':
                         ref
-                            .read(viewportProvider.notifier)
-                            .zoomToNode(target.bounds, canvasSize);
-                      }
-                    },
-                    // Atelier Components panel (merge plan, batch 4).
-                    onAtelierCreateComponent: () {
-                      final ids = ref.read(selectionProvider).toList();
-                      if (ids.isNotEmpty) _createComponentFromSelection(ids);
-                    },
-                    onAtelierEditComponent: (masterId) {
-                      // Security review: gate at open AND inside the
-                      // write callback (inspect/collab can flip while
-                      // the editor is open); require a real master,
-                      // mirroring the mediated spawn listener.
-                      if (_stackiInspectBlocksMutation ||
-                          _collaborationReadOnly) {
-                        return;
-                      }
-                      final nodes = ref.read(documentNodesProvider);
-                      CanvasNode? master;
-                      for (final node in nodes) {
-                        if (node.id == masterId &&
-                            node.type == NodeType.component &&
-                            node.payload is ComponentPayload &&
-                            (node.payload as ComponentPayload).isMaster) {
-                          master = node;
-                          break;
-                        }
-                      }
-                      if (master == null) return;
-                      unawaited(
-                        ComponentEditorModal.show(
+                            .read(
+                              canvasPrecisionProvider(
+                                widget.projectId,
+                              ).notifier,
+                            )
+                            .toggleRulers();
+                      case 'rulers_settings':
+                        unawaited(_openCanvasPrecisionSettings());
+                      case 'theme':
+                        unawaited(
+                          showAppColorThemeDialog(
+                            context,
+                            ref,
+                            dockEdge: UiDialogDockEdge.topRight,
+                          ),
+                        );
+                      case 'app_settings':
+                        unawaited(
+                          showUiDialog<void>(
+                            context: context,
+                            builder: (dialogContext) => UiDialog(
+                              semanticsLabel: CreativeStudioLocalizations.of(
+                                dialogContext,
+                              ).settingsTitle,
+                              constraints: AppResponsive.dialogConstraints(
+                                dialogContext,
+                                maxWidth: 880,
+                                maxHeight: 620,
+                              ),
+                              builder: (ctx, _) => SizedBox(
+                                width: AppResponsive.dialogWidth(
+                                  ctx,
+                                  preferred: 860,
+                                ),
+                                height: AppResponsive.dialogHeight(
+                                  ctx,
+                                  preferred: 600,
+                                ),
+                                child: SettingsScreen(
+                                  onClose: () =>
+                                      Navigator.of(dialogContext).pop(),
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      case 'backend':
+                        showUiDialog(
+                          context: context,
+                          builder: (_) => const BackendSettingsDialog(),
+                        );
+                      case 'collaboration_profile':
+                        showCollaborationProfileDialog(
                           context,
-                          node: master,
-                          availableComponents: nodes,
-                          onUpdate: (updated) {
-                            if (_stackiInspectBlocksMutation ||
-                                _collaborationReadOnly) {
-                              return;
-                            }
-                            ref
-                                .read(documentNodesProvider.notifier)
-                                .updateNode(updated);
-                          },
-                        ),
-                      );
-                    },
-                    onAtelierOpenComponentLibrary: () =>
-                        unawaited(_openComponentLibrary()),
-                    onAtelierEditSelectedComponent: (nodeId) =>
-                        _editSelectedComponentProps(nodeId),
-                    onAtelierResetSelectedComponentProps: (nodeId) =>
-                        _resetSelectedComponentProps(nodeId),
-                    onAtelierInsertComponent: (masterId) {
-                      final current = ref.read(
-                        atelierComponentSpawnRequestProvider,
-                      );
-                      ref
-                          .read(atelierComponentSpawnRequestProvider.notifier)
-                          .state = AtelierComponentSpawnRequest(
-                        masterId,
-                        (current?.seq ?? 0) + 1,
-                      );
-                    },
-                    // Atelier Selectors panel (merge plan, batch 4):
-                    // click selects every carrier node.
-                    onAtelierSelectSelector: (selector) {
-                      final ids = <String>[
-                        for (final node in ref.read(documentNodesProvider))
-                          if (_nodeCarriesSelector(node, selector)) node.id,
-                      ];
-                      if (ids.isNotEmpty) {
-                        ref.read(selectionProvider.notifier).selectAll(ids);
-                      }
-                    },
-                    onAtelierRenameSelector: (selector) {
-                      if (_stackiInspectBlocksMutation || !_canMutateCanvas) {
-                        return;
-                      }
-                      unawaited(_renameAtelierSelector(selector));
-                    },
-                    onAtelierApplySelector: (selector) {
-                      _applyAtelierSelector(selector);
-                    },
-                    atelierPanelReadOnly:
-                        _collaborationReadOnly ||
-                        !_declaredRoleCanEditCanvas ||
-                        _stackiInspectBlocksMutation,
-                    atelierNavigation: _navigationState,
-                    // Atelier secondary panels (merge plan, batch 5).
-                    // All callbacks are surface-mediated; the toolbar
-                    // only forwards intents and closes the follower
-                    // before any dialog opens.
-                    onAtelierInsertAsset: (itemId, fromDocument) {
-                      final current = ref.read(
-                        atelierAssetInsertRequestProvider,
-                      );
-                      ref
-                          .read(atelierAssetInsertRequestProvider.notifier)
-                          .state = AtelierAssetInsertRequest(
-                        itemId,
-                        fromDocument,
-                        (current?.seq ?? 0) + 1,
-                      );
-                    },
-                    atelierProjectId: widget.projectId,
-                    atelierAiEnabled: widget.services.enableAiStudio,
-                    onAtelierOpenAiPanel: () {
-                      _focusAiComposer();
-                    },
-                    onAtelierEditInteractions: (nodeId) {
-                      final current = ref.read(
-                        atelierInteractionEditRequestProvider,
-                      );
-                      ref
-                          .read(atelierInteractionEditRequestProvider.notifier)
-                          .state = AtelierInteractionEditRequest(
-                        nodeId,
-                        (current?.seq ?? 0) + 1,
-                      );
-                    },
-                    onAtelierEditInteractionTrigger: (nodeId, trigger) {
-                      final current = ref.read(
-                        atelierInteractionEditRequestProvider,
-                      );
-                      ref
-                          .read(atelierInteractionEditRequestProvider.notifier)
-                          .state = AtelierInteractionEditRequest(
-                        nodeId,
-                        (current?.seq ?? 0) + 1,
-                        initialTrigger: trigger,
-                      );
-                    },
-                    onAtelierQuickAddInteraction: _quickAddNodeInteraction,
-                    onAtelierToggleInteractionEnabled:
-                        _toggleNodeInteractionEnabled,
-                    onAtelierRemoveInteraction: _removeNodeInteraction,
-                    onAtelierOpenShortcutHelp: _openShortcutHelp,
-                    onAtelierFocusIssueNode: (nodeId) {
-                      ref.read(selectionProvider.notifier).select(nodeId);
-                      final nodes = ref.read(documentNodesProvider);
-                      for (final node in nodes) {
-                        if (node.id == nodeId) {
-                          final canvasSize = _canvasKey.currentContext?.size;
-                          if (canvasSize != null && !canvasSize.isEmpty) {
-                            ref
-                                .read(viewportProvider.notifier)
-                                .zoomToNode(node.bounds, canvasSize);
-                          }
-                          break;
-                        }
-                      }
-                    },
-                    onAtelierOpenStyleSettings: () {
-                      ref.read(stackiPanelTabProvider.notifier).state = 1;
-                    },
-                    onAtelierImportHtmlCss: _openImportHtmlCssDialog,
-                    onAtelierOpenFullLibrary: _openAssetLibrary,
-                  ),
-                );
-                Widget buildStudioPanel({required bool compact}) {
-                  final width = compact ? compactPanelWidth : studioWidth;
-                  final child = switch (selectedTab) {
-                    StudioPanelTab.ai => AIPanel(
-                      compact: compact,
-                      projectId: widget.projectId,
-                      onNodeCreated: _focusCreatedAiNode,
-                      // Recheck authorization and inspect at submit time.
-                      canEditCanvas: () =>
-                          mounted &&
-                          _canMutateCanvas &&
-                          !_stackiInspectBlocksMutation,
-                      borderOnRight: !compact,
-                      promptFocusNode: _aiPromptFocusNode,
-                    ),
-                    StudioPanelTab.workspace => Builder(
-                      builder: (panelContext) =>
-                          _buildWorkspacePanel(panelContext, width: width),
-                    ),
-                    StudioPanelTab.layers => LayersPanel(
-                      readOnly: _collaborationReadOnly,
-                      projectId: widget.projectId,
-                      width: width,
-                    ),
-                    null => const SizedBox.shrink(),
-                  };
-                  if (!widget.services.showProjectHeader ||
-                      selectedTab == null) {
-                    return child;
+                          projectId: widget.projectId,
+                          dockEdge: UiDialogDockEdge.topRight,
+                        );
+                      case 'governance':
+                        unawaited(_openWorkspaceGovernanceDialog());
+                    }
+                  },
+                ),
+              ],
+              child: LayoutBuilder(
+                builder: (context, editorConstraints) {
+                  final showDevRightRail =
+                      studioMode == WorkspaceStudioMode.dev &&
+                      !focusMode &&
+                      editorConstraints.maxWidth >= 720;
+                  final showStackiRightRail =
+                      studioMode == WorkspaceStudioMode.atelier &&
+                      !focusMode &&
+                      editorConstraints.maxWidth >= 720;
+                  // Narrow-screen Stacki sheet (batch 9 completion):
+                  // below 720px the style panel leaves the rail and is
+                  // offered in the compact bottom-sheet surface instead
+                  // (toggle affordance in the header area; see
+                  // `_stackiPanelSheetToggle`). Unmounted entirely in
+                  // focus mode / other studio modes.
+                  final stackiSheetMode =
+                      studioMode == WorkspaceStudioMode.atelier &&
+                      !focusMode &&
+                      editorConstraints.maxWidth < 720;
+                  final stackiSheetOpen =
+                      stackiSheetMode &&
+                      ref.watch(stackiPanelSheetOpenProvider);
+                  final stackiNavigatorVisible =
+                      studioMode == WorkspaceStudioMode.atelier &&
+                      editorConstraints.maxWidth >= AppBreakpoints.compact &&
+                      ref.watch(stackiNavigatorVisibleProvider);
+                  // Same single-selection read as InspectorPanel: the first id of
+                  // selectionProvider resolved against the document nodes.
+                  final stackiSelectedNode = selectedIds.isEmpty
+                      ? null
+                      : nodes
+                            .where((node) => node.id == selectedIds.first)
+                            .firstOrNull;
+                  final canUseAiComposer =
+                      widget.services.enableAiStudio &&
+                      !_collaborationReadOnly &&
+                      // Security review (Batch 5 round 2): an already-open
+                      // composer is hidden + auto-closed under inspect
+                      // (the post-frame clear below), never actionable.
+                      !_stackiInspectBlocksMutation;
+                  if (!canUseAiComposer && _showAiComposer) {
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (mounted && _showAiComposer) _collapseStudioPanel();
+                    });
                   }
-                  return UnifiedLeftStudioPanel(
-                    tabs: tabs,
-                    selected: selectedTab,
-                    onSelected: _selectStudioTab,
-                    toggle: studioToggle,
-                    child: child,
+                  final tabs = [
+                    if (panelPreferences.showLayersButton)
+                      StudioPanelTab.layers,
+                    if (widget.services.showProjectHeader &&
+                        panelPreferences.showWorkspaceButton)
+                      StudioPanelTab.workspace,
+                    if (canUseAiComposer) StudioPanelTab.ai,
+                  ];
+                  final selectedTab =
+                      !focusMode && tabs.contains(_panelController.leftTab)
+                      ? _panelController.leftTab
+                      : null;
+                  final studioVisible = selectedTab != null && !stackiSheetOpen;
+                  final studioWidth = widget.services.showProjectHeader
+                      ? 340.0
+                      : 250.0;
+                  const navigatorWidth = 260.0;
+                  const devRailWidth = 280.0;
+                  const stackiRailWidth = 322.0;
+                  final otherRailWidth =
+                      (stackiNavigatorVisible ? navigatorWidth : 0.0) +
+                      (showDevRightRail ? devRailWidth : 0.0) +
+                      (showStackiRightRail ? stackiRailWidth : 0.0);
+                  final useStudioSheet =
+                      editorConstraints.maxWidth <
+                      studioWidth + otherRailWidth + 420;
+                  final compactPanels =
+                      stackiSheetOpen || (studioVisible && useStudioSheet);
+                  final aiInCompactPanel =
+                      compactPanels &&
+                      studioVisible &&
+                      selectedTab == StudioPanelTab.ai;
+                  final panelInset =
+                      editorConstraints.maxWidth < AppBreakpoints.compact
+                      ? AppSpacing.sm
+                      : AppSpacing.md;
+                  final safePadding = MediaQuery.paddingOf(context);
+                  final safeBottomInset = safePadding.bottom;
+                  final panelHeaderInset =
+                      widget.services.showProjectHeader && !focusMode
+                      ? safePadding.top +
+                            AppControlSize.minimumHitTarget +
+                            (bezelActive
+                                ? 0.0
+                                : AppSpacing.sm +
+                                      ((MediaQuery.textScalerOf(
+                                                    context,
+                                                  ).scale(1) -
+                                                  1.0)
+                                              .clamp(0.0, 2.0) *
+                                          4.0))
+                      : 0.0;
+                  final compactBootstrapNoticeReserve =
+                      RuntimeBootstrapNoticeScope.maybeOf(context) != null &&
+                          editorConstraints.maxWidth < AppBreakpoints.expanded
+                      ? AppControlSize.minimumHitTarget *
+                                2 *
+                                MediaQuery.textScalerOf(context).scale(1) +
+                            AppSpacing.sm
+                      : 0.0;
+                  final compactPanelBottomInset =
+                      panelInset +
+                      safeBottomInset +
+                      (aiInCompactPanel
+                          ? AppControlSize.minimumHitTarget +
+                                AppSpacing.md +
+                                AppSpacing.md +
+                                AppSpacing.sm
+                          : 0.0);
+                  final leftPanelContentTopInset = panelHeaderInset;
+                  final studioToggle = UiIconButton(
+                    key: const ValueKey('canvas-panel-toggle-layers'),
+                    icon: LucideIcons.layers,
+                    iconWidget: SidebarPanelToggleIcon(
+                      side: SidebarPanelSide.left,
+                      expanded: studioVisible,
+                    ),
+                    tooltip: studioVisible
+                        ? 'Hide studio panel'
+                        : 'Show studio panel',
+                    selected: studioVisible,
+                    onPressed: studioVisible
+                        ? _collapseStudioPanel
+                        : () {
+                            if (stackiSheetOpen) {
+                              ref
+                                      .read(
+                                        stackiPanelSheetOpenProvider.notifier,
+                                      )
+                                      .state =
+                                  false;
+                            }
+                            _selectStudioTab(
+                              tabs.contains(_lastStudioTab)
+                                  ? _lastStudioTab
+                                  : tabs.first,
+                            );
+                          },
                   );
-                }
+                  final compactPanelWidth = math.min(
+                    420.0,
+                    math.max(0.0, editorConstraints.maxWidth - panelInset * 2),
+                  );
+                  final availablePanelHeight = math.max(
+                    0.0,
+                    editorConstraints.maxHeight -
+                        panelHeaderInset -
+                        compactPanelBottomInset -
+                        panelInset,
+                  );
+                  final preferredPanelHeight = stackiSheetOpen
+                      ? editorConstraints.maxHeight * 0.62
+                      : editorConstraints.maxWidth < AppBreakpoints.compact
+                      ? editorConstraints.maxHeight * 0.52
+                      : editorConstraints.maxHeight * 0.46;
+                  final compactPanelHeight = math.min(
+                    availablePanelHeight,
+                    math.min(420.0, math.max(220.0, preferredPanelHeight)),
+                  );
+                  final compactAiShortViewportLift = aiInCompactPanel
+                      ? math.min(
+                          AppSpacing.xl * 3,
+                          math.min(
+                            math.max(
+                              0.0,
+                              (AppBreakpoints.compactViewportHeight -
+                                      editorConstraints.maxHeight) *
+                                  0.75,
+                            ),
+                            math.max(
+                              0.0,
+                              editorConstraints.maxHeight -
+                                  panelHeaderInset -
+                                  compactPanelHeight -
+                                  compactPanelBottomInset -
+                                  panelInset,
+                            ),
+                          ),
+                        )
+                      : 0.0;
+                  final blueprintChromeTheme = Theme.of(context);
+                  final canvasToolbar = Theme(
+                    data: blueprintChromeTheme,
+                    child: CanvasToolbar(
+                      aiActive: canUseAiComposer && _showAiComposer,
+                      showCollaborationTools: isSignedIn,
+                      coveredByCompactPanel:
+                          compactPanels || _activeDockedEditor != null,
+                      panelTopInset:
+                          leftPanelContentTopInset +
+                          AppSpacing.md +
+                          compactBootstrapNoticeReserve,
+                      bezelBottomInset: bezelActive
+                          ? CanvasBezelMetrics.thickness
+                          : null,
+                      onModel3dPressed: _importModel3DFromToolbar,
+                      onBulkStickyPressed: _collaborationReadOnly
+                          ? null
+                          : _openBulkStickyDialog,
+                      onDrawingPaperPresetChanged: (preset) {
+                        _selectedDrawingPaperPreset = preset;
+                      },
+                      onOpenDrawingStudioPressed: _collaborationReadOnly
+                          ? null
+                          : _openOrCreateDrawingPaperStudio,
+                      // Atelier Variables: same dialog as the existing
+                      // entry point (readOnly fix itself lands in batch 4).
+                      onAtelierVariablesPressed: () {
+                        // Batch 5: the dialog itself gates reads and
+                        // writes on inspect||collab (see
+                        // _openDesignTokenManager); opening browse is
+                        // always allowed.
+                        _openDesignTokenManager(
+                          dockEdge: UiDialogDockEdge.bottomCenter,
+                        );
+                      },
+                      // Atelier Insert tile: publish a mediated request; the
+                      // surface listener above consumes it with vetoes.
+                      onAtelierInsertRequested: (actionName) {
+                        final current = ref.read(atelierInsertRequestProvider);
+                        ref
+                            .read(atelierInsertRequestProvider.notifier)
+                            .state = AtelierInsertRequest(
+                          actionName,
+                          (current?.seq ?? 0) + 1,
+                        );
+                      },
+                      // Atelier Pages panel (merge plan, batch 4):
+                      // documents switch via the tab controller; pages
+                      // switch via the existing navigation commit; frames
+                      // focus/pan. View actions only — never writes the
+                      // context width.
+                      onAtelierOpenDocument: (tab) {
+                        unawaited(
+                          ref
+                              .read(activeDocumentTabControllerProvider)
+                              .select(tab),
+                        );
+                      },
+                      onAtelierSelectPage: _selectCanvasPage,
+                      // Atelier Pages panel New page (merge plan,
+                      // batch 8): the surface owns the prompt, order,
+                      // and veto (inspect || collab) at consume time.
+                      onAtelierCreatePage: () {
+                        if (_stackiInspectBlocksMutation ||
+                            _collaborationReadOnly) {
+                          return;
+                        }
+                        unawaited(_createCanvasPage());
+                      },
+                      onAtelierRenamePage: (pageId) {
+                        if (_stackiInspectBlocksMutation || !_canMutateCanvas) {
+                          return;
+                        }
+                        unawaited(_renameCanvasPage(pageId));
+                      },
+                      onAtelierDuplicatePage: (pageId) {
+                        if (_stackiInspectBlocksMutation || !_canMutateCanvas) {
+                          return;
+                        }
+                        _duplicateCanvasPage(pageId);
+                      },
+                      onAtelierOpenPageSettings: (pageId) {
+                        if (_stackiInspectBlocksMutation || !_canMutateCanvas) {
+                          return;
+                        }
+                        unawaited(_openPageSettingsDialog(pageId));
+                      },
+                      onAtelierArchivePage: (pageId) {
+                        if (_stackiInspectBlocksMutation || !_canMutateCanvas) {
+                          return;
+                        }
+                        unawaited(_archiveCanvasPageById(pageId));
+                      },
+                      onAtelierFocusFrame: (nodeId) {
+                        final nodes = ref.read(documentNodesProvider);
+                        CanvasNode? target;
+                        for (final node in nodes) {
+                          if (node.id == nodeId) {
+                            target = node;
+                            break;
+                          }
+                        }
+                        if (target == null) return;
+                        ref.read(selectionProvider.notifier).select(nodeId);
+                        final canvasSize = _canvasKey.currentContext?.size;
+                        if (canvasSize != null && !canvasSize.isEmpty) {
+                          ref
+                              .read(viewportProvider.notifier)
+                              .zoomToNode(target.bounds, canvasSize);
+                        }
+                      },
+                      // Atelier Components panel (merge plan, batch 4).
+                      onAtelierCreateComponent: () {
+                        final ids = ref.read(selectionProvider).toList();
+                        if (ids.isNotEmpty) _createComponentFromSelection(ids);
+                      },
+                      onAtelierEditComponent: (masterId) {
+                        // Security review: gate at open AND inside the
+                        // write callback (inspect/collab can flip while
+                        // the editor is open); require a real master,
+                        // mirroring the mediated spawn listener.
+                        if (_stackiInspectBlocksMutation ||
+                            _collaborationReadOnly) {
+                          return;
+                        }
+                        final nodes = ref.read(documentNodesProvider);
+                        CanvasNode? master;
+                        for (final node in nodes) {
+                          if (node.id == masterId &&
+                              node.type == NodeType.component &&
+                              node.payload is ComponentPayload &&
+                              (node.payload as ComponentPayload).isMaster) {
+                            master = node;
+                            break;
+                          }
+                        }
+                        if (master == null) return;
+                        unawaited(
+                          ComponentEditorModal.show(
+                            context,
+                            node: master,
+                            availableComponents: nodes,
+                            onUpdate: (updated) {
+                              if (_stackiInspectBlocksMutation ||
+                                  _collaborationReadOnly) {
+                                return;
+                              }
+                              ref
+                                  .read(documentNodesProvider.notifier)
+                                  .updateNode(updated);
+                            },
+                          ),
+                        );
+                      },
+                      onAtelierOpenComponentLibrary: () =>
+                          unawaited(_openComponentLibrary()),
+                      onAtelierEditSelectedComponent: (nodeId) =>
+                          _editSelectedComponentProps(nodeId),
+                      onAtelierResetSelectedComponentProps: (nodeId) =>
+                          _resetSelectedComponentProps(nodeId),
+                      onAtelierInsertComponent: (masterId) {
+                        final current = ref.read(
+                          atelierComponentSpawnRequestProvider,
+                        );
+                        ref
+                            .read(atelierComponentSpawnRequestProvider.notifier)
+                            .state = AtelierComponentSpawnRequest(
+                          masterId,
+                          (current?.seq ?? 0) + 1,
+                        );
+                      },
+                      // Atelier Selectors panel (merge plan, batch 4):
+                      // click selects every carrier node.
+                      onAtelierSelectSelector: (selector) {
+                        final ids = <String>[
+                          for (final node in ref.read(documentNodesProvider))
+                            if (_nodeCarriesSelector(node, selector)) node.id,
+                        ];
+                        if (ids.isNotEmpty) {
+                          ref.read(selectionProvider.notifier).selectAll(ids);
+                        }
+                      },
+                      onAtelierRenameSelector: (selector) {
+                        if (_stackiInspectBlocksMutation || !_canMutateCanvas) {
+                          return;
+                        }
+                        unawaited(_renameAtelierSelector(selector));
+                      },
+                      onAtelierApplySelector: (selector) {
+                        _applyAtelierSelector(selector);
+                      },
+                      atelierPanelReadOnly:
+                          _collaborationReadOnly ||
+                          !_declaredRoleCanEditCanvas ||
+                          _stackiInspectBlocksMutation,
+                      atelierNavigation: _navigationState,
+                      // Atelier secondary panels (merge plan, batch 5).
+                      // All callbacks are surface-mediated; the toolbar
+                      // only forwards intents and closes the follower
+                      // before any dialog opens.
+                      onAtelierInsertAsset: (itemId, fromDocument) {
+                        final current = ref.read(
+                          atelierAssetInsertRequestProvider,
+                        );
+                        ref
+                            .read(atelierAssetInsertRequestProvider.notifier)
+                            .state = AtelierAssetInsertRequest(
+                          itemId,
+                          fromDocument,
+                          (current?.seq ?? 0) + 1,
+                        );
+                      },
+                      atelierProjectId: widget.projectId,
+                      atelierAiEnabled: widget.services.enableAiStudio,
+                      onAtelierOpenAiPanel: () {
+                        _focusAiComposer();
+                      },
+                      onAtelierEditInteractions: (nodeId) {
+                        final current = ref.read(
+                          atelierInteractionEditRequestProvider,
+                        );
+                        ref
+                            .read(
+                              atelierInteractionEditRequestProvider.notifier,
+                            )
+                            .state = AtelierInteractionEditRequest(
+                          nodeId,
+                          (current?.seq ?? 0) + 1,
+                        );
+                      },
+                      onAtelierEditInteractionTrigger: (nodeId, trigger) {
+                        final current = ref.read(
+                          atelierInteractionEditRequestProvider,
+                        );
+                        ref
+                            .read(
+                              atelierInteractionEditRequestProvider.notifier,
+                            )
+                            .state = AtelierInteractionEditRequest(
+                          nodeId,
+                          (current?.seq ?? 0) + 1,
+                          initialTrigger: trigger,
+                        );
+                      },
+                      onAtelierQuickAddInteraction: _quickAddNodeInteraction,
+                      onAtelierToggleInteractionEnabled:
+                          _toggleNodeInteractionEnabled,
+                      onAtelierRemoveInteraction: _removeNodeInteraction,
+                      onAtelierOpenShortcutHelp: _openShortcutHelp,
+                      onAtelierFocusIssueNode: (nodeId) {
+                        ref.read(selectionProvider.notifier).select(nodeId);
+                        final nodes = ref.read(documentNodesProvider);
+                        for (final node in nodes) {
+                          if (node.id == nodeId) {
+                            final canvasSize = _canvasKey.currentContext?.size;
+                            if (canvasSize != null && !canvasSize.isEmpty) {
+                              ref
+                                  .read(viewportProvider.notifier)
+                                  .zoomToNode(node.bounds, canvasSize);
+                            }
+                            break;
+                          }
+                        }
+                      },
+                      onAtelierOpenStyleSettings: () {
+                        ref.read(stackiPanelTabProvider.notifier).state = 1;
+                      },
+                      onAtelierImportHtmlCss: _openImportHtmlCssDialog,
+                      onAtelierOpenFullLibrary: _openAssetLibrary,
+                    ),
+                  );
+                  Widget buildStudioPanel({required bool compact}) {
+                    final width = compact ? compactPanelWidth : studioWidth;
+                    final child = switch (selectedTab) {
+                      StudioPanelTab.ai => AIPanel(
+                        compact: compact,
+                        projectId: widget.projectId,
+                        onNodeCreated: _focusCreatedAiNode,
+                        // Recheck authorization and inspect at submit time.
+                        canEditCanvas: () =>
+                            mounted &&
+                            _canMutateCanvas &&
+                            !_stackiInspectBlocksMutation,
+                        borderOnRight: !compact,
+                        promptFocusNode: _aiPromptFocusNode,
+                      ),
+                      StudioPanelTab.workspace => Builder(
+                        builder: (panelContext) =>
+                            _buildWorkspacePanel(panelContext, width: width),
+                      ),
+                      StudioPanelTab.layers => LayersPanel(
+                        readOnly: _collaborationReadOnly,
+                        projectId: widget.projectId,
+                        width: width,
+                      ),
+                      null => const SizedBox.shrink(),
+                    };
+                    if (!widget.services.showProjectHeader ||
+                        selectedTab == null) {
+                      return child;
+                    }
+                    return UnifiedLeftStudioPanel(
+                      tabs: tabs,
+                      selected: selectedTab,
+                      onSelected: _selectStudioTab,
+                      toggle: studioToggle,
+                      child: child,
+                    );
+                  }
 
-                final Widget? compactPanelContent = stackiSheetOpen
-                    ? _buildStackiPanelSheetHost(
-                        open: stackiSheetOpen,
-                        child: _buildStackiStylePanel(stackiSelectedNode),
-                      )
-                    : compactPanels && studioVisible
-                    ? buildStudioPanel(compact: true)
-                    : null;
-                final Widget? compactPanel = compactPanelContent == null
-                    ? null
-                    : Theme(
-                        data: blueprintChromeTheme,
-                        child: compactPanelContent,
-                      );
-                final compactPanelIsVisible =
-                    compactPanel != null && _activeDockedEditor == null;
-                final compactPanelTransitionKey = ValueKey<Type?>(
-                  compactPanelContent?.runtimeType,
-                );
-                final leftPanelRailWidth = studioVisible && !compactPanels
-                    ? studioWidth +
-                          (bezelActive
-                              ? CanvasBezelMetrics.sidePocketWidth
-                              : 0.0)
-                    : 0.0;
-                final navigatorLeftRailWidth =
-                    stackiNavigatorVisible && !compactPanels
-                    ? navigatorWidth
-                    : 0.0;
-                final showFloatingToggle =
-                    !studioVisible &&
-                    tabs.isNotEmpty &&
-                    widget.services.showProjectHeader &&
-                    !focusMode;
-                final floatingToggleLeftInset = bezelActive
-                    ? navigatorLeftRailWidth
-                    : navigatorLeftRailWidth + panelInset;
-                final canvasNoticeLeftInset = showFloatingToggle
-                    ? floatingToggleLeftInset +
-                          AppControlSize.minimumHitTarget +
-                          AppSpacing.sm
-                    : leftPanelRailWidth + navigatorLeftRailWidth + panelInset;
-                final canvasNoticeRightInset = panelInset.toDouble();
-                final hasBottomModeStrip =
-                    !focusMode &&
-                    (studioMode == WorkspaceStudioMode.motion ||
-                        studioMode == WorkspaceStudioMode.decks ||
-                        studioMode == WorkspaceStudioMode.atelier);
-                final bezelPalette = bezelActive
-                    ? CanvasBezelPalette.of(context)
-                    : null;
+                  final Widget? compactPanelContent = stackiSheetOpen
+                      ? _buildStackiPanelSheetHost(
+                          open: stackiSheetOpen,
+                          child: _buildStackiStylePanel(stackiSelectedNode),
+                        )
+                      : compactPanels && studioVisible
+                      ? buildStudioPanel(compact: true)
+                      : null;
+                  final Widget? compactPanel = compactPanelContent == null
+                      ? null
+                      : Theme(
+                          data: blueprintChromeTheme,
+                          child: compactPanelContent,
+                        );
+                  final compactPanelIsVisible =
+                      compactPanel != null && _activeDockedEditor == null;
+                  final compactPanelTransitionKey = ValueKey<Type?>(
+                    compactPanelContent?.runtimeType,
+                  );
+                  final leftPanelRailWidth = studioVisible && !compactPanels
+                      ? studioWidth +
+                            (bezelActive
+                                ? CanvasBezelMetrics.sidePocketWidth
+                                : 0.0)
+                      : 0.0;
+                  final navigatorLeftRailWidth =
+                      stackiNavigatorVisible && !compactPanels
+                      ? navigatorWidth
+                      : 0.0;
+                  final showFloatingToggle =
+                      !studioVisible &&
+                      tabs.isNotEmpty &&
+                      widget.services.showProjectHeader &&
+                      !focusMode;
+                  final floatingToggleLeftInset = bezelActive
+                      ? navigatorLeftRailWidth
+                      : navigatorLeftRailWidth + panelInset;
+                  final canvasNoticeLeftInset = showFloatingToggle
+                      ? floatingToggleLeftInset +
+                            AppControlSize.minimumHitTarget +
+                            AppSpacing.sm
+                      : leftPanelRailWidth +
+                            navigatorLeftRailWidth +
+                            panelInset;
+                  final canvasNoticeRightInset = panelInset.toDouble();
+                  final hasBottomModeStrip =
+                      !focusMode &&
+                      (studioMode == WorkspaceStudioMode.motion ||
+                          studioMode == WorkspaceStudioMode.decks ||
+                          studioMode == WorkspaceStudioMode.atelier);
+                  final bezelPalette = bezelActive
+                      ? CanvasBezelPalette.of(context)
+                      : null;
 
-                return Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    Positioned.fill(
-                      child: Column(
-                        children: [
-                          Expanded(
-                            child: Row(
-                              children: [
-                                _AnimatedEditorPanelRail(
-                                  visible: studioVisible && !compactPanels,
-                                  collapseImmediately: compactPanels,
-                                  width: leftPanelRailWidth,
-                                  alignment: AlignmentDirectional.centerStart,
-                                  child: Container(
-                                    decoration: bezelPalette == null
-                                        ? null
-                                        : BoxDecoration(
-                                            color: bezelPalette.bezelFill,
-                                            border: Border(
-                                              left: BorderSide(
-                                                color: bezelPalette.bezelFill,
-                                                width: CanvasBezelMetrics
-                                                    .thickness,
-                                              ),
-                                              bottom: hasBottomModeStrip
-                                                  ? BorderSide.none
-                                                  : BorderSide(
-                                                      color: bezelPalette
-                                                          .bezelFill,
-                                                      width: CanvasBezelMetrics
-                                                          .thickness,
-                                                    ),
-                                            ),
-                                          ),
-                                    padding: EdgeInsets.only(
-                                      top: leftPanelContentTopInset,
-                                    ),
-                                    child: bezelPalette == null
-                                        ? Theme(
-                                            data: blueprintChromeTheme,
-                                            child: buildStudioPanel(
-                                              compact: false,
-                                            ),
-                                          )
-                                        : Row(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.stretch,
-                                            children: [
-                                              _buildMergedLeftBezelRail(
-                                                context,
-                                                selectedTab: selectedTab,
-                                                tabs: tabs,
-                                                precision: precision,
-                                                palette: bezelPalette,
-                                                stackiSheetOpen:
-                                                    stackiSheetOpen,
-                                              ),
-                                              Expanded(
-                                                child: ClipRRect(
-                                                  borderRadius:
-                                                      const BorderRadius.horizontal(
-                                                        right: Radius.circular(
-                                                          AppRadius.panel - 2,
-                                                        ),
+                  return Stack(
+                    fit: StackFit.expand,
+                    children: [
+                      Positioned.fill(
+                        child: Column(
+                          children: [
+                            Expanded(
+                              child: Row(
+                                children: [
+                                  _AnimatedEditorPanelRail(
+                                    visible: studioVisible && !compactPanels,
+                                    collapseImmediately: compactPanels,
+                                    width: leftPanelRailWidth,
+                                    alignment: AlignmentDirectional.centerStart,
+                                    child: Container(
+                                      decoration: bezelPalette == null
+                                          ? null
+                                          : BoxDecoration(
+                                              color: bezelPalette.bezelFill,
+                                              border: Border(
+                                                left: BorderSide(
+                                                  color: bezelPalette.bezelFill,
+                                                  width: CanvasBezelMetrics
+                                                      .thickness,
+                                                ),
+                                                bottom: hasBottomModeStrip
+                                                    ? BorderSide.none
+                                                    : BorderSide(
+                                                        color: bezelPalette
+                                                            .bezelFill,
+                                                        width:
+                                                            CanvasBezelMetrics
+                                                                .thickness,
                                                       ),
-                                                  child: Theme(
-                                                    data: blueprintChromeTheme,
-                                                    child: buildStudioPanel(
-                                                      compact: false,
+                                              ),
+                                            ),
+                                      padding: EdgeInsets.only(
+                                        top: leftPanelContentTopInset,
+                                      ),
+                                      child: bezelPalette == null
+                                          ? Theme(
+                                              data: blueprintChromeTheme,
+                                              child: buildStudioPanel(
+                                                compact: false,
+                                              ),
+                                            )
+                                          : Row(
+                                              key: _mergedLeftBezelKey,
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.stretch,
+                                              children: [
+                                                _buildMergedLeftBezelRail(
+                                                  context,
+                                                  selectedTab: selectedTab,
+                                                  tabs: tabs,
+                                                  precision: precision,
+                                                  palette: bezelPalette,
+                                                  stackiSheetOpen:
+                                                      stackiSheetOpen,
+                                                ),
+                                                Expanded(
+                                                  child: ClipRRect(
+                                                    borderRadius:
+                                                        const BorderRadius.horizontal(
+                                                          right:
+                                                              Radius.circular(
+                                                                AppRadius
+                                                                        .panel -
+                                                                    2,
+                                                              ),
+                                                        ),
+                                                    child: Theme(
+                                                      data:
+                                                          blueprintChromeTheme,
+                                                      child: buildStudioPanel(
+                                                        compact: false,
+                                                      ),
                                                     ),
                                                   ),
                                                 ),
-                                              ),
-                                            ],
-                                          ),
-                                  ),
-                                ),
-                                _AnimatedEditorPanelRail(
-                                  visible:
-                                      stackiNavigatorVisible && !compactPanels,
-                                  collapseImmediately: compactPanels,
-                                  width: navigatorWidth,
-                                  alignment: AlignmentDirectional.centerStart,
-                                  child: Padding(
-                                    padding: EdgeInsets.only(
-                                      top: leftPanelContentTopInset,
+                                              ],
+                                            ),
                                     ),
-                                    child: Theme(
-                                      data: blueprintChromeTheme,
-                                      child: StackiNavigatorPanel(
-                                        activePageId:
-                                            _navigationState.activePageId,
-                                        canEdit:
-                                            _canMutateCanvas &&
-                                            !_stackiInspectBlocksMutation,
-                                        onClose: () {
-                                          ref
-                                                  .read(
-                                                    stackiNavigatorVisibleProvider
-                                                        .notifier,
-                                                  )
-                                                  .state =
-                                              false;
-                                        },
-                                        onToggleNodeVisible: (nodeId, visible) {
-                                          if (!_canMutateCanvas ||
-                                              _stackiInspectBlocksMutation) {
-                                            return;
-                                          }
-                                          ref
-                                              .read(
-                                                documentNodesProvider.notifier,
-                                              )
-                                              .setVisible([nodeId], visible);
-                                        },
-                                        onToggleNodeLocked: (nodeId, locked) {
-                                          if (!_canMutateCanvas ||
-                                              _stackiInspectBlocksMutation) {
-                                            return;
-                                          }
-                                          ref
-                                              .read(
-                                                documentNodesProvider.notifier,
-                                              )
-                                              .setLocked([nodeId], locked);
-                                        },
-                                        onRenameNode: (nodeId, name) {
-                                          if (!_canMutateCanvas ||
-                                              _stackiInspectBlocksMutation) {
-                                            return;
-                                          }
-                                          final trimmed = name.trim();
-                                          if (trimmed.isEmpty) return;
-                                          final latest = ref
-                                              .read(documentNodesProvider)
-                                              .where(
-                                                (n) =>
-                                                    n.id == nodeId && !n.locked,
-                                              )
-                                              .firstOrNull;
-                                          if (latest == null) return;
-                                          ref
-                                              .read(
-                                                documentNodesProvider.notifier,
-                                              )
-                                              .updateNode(
-                                                latest.copyWith(name: trimmed),
-                                              );
-                                        },
-                                        onLocate: () {
-                                          final frame = _stackiFrameNode(
-                                            nodes,
-                                            selectedIds,
-                                          );
-                                          final canvasSize =
-                                              _canvasKey.currentContext?.size;
-                                          if (frame != null &&
-                                              canvasSize != null &&
-                                              !canvasSize.isEmpty) {
+                                  ),
+                                  _AnimatedEditorPanelRail(
+                                    visible:
+                                        stackiNavigatorVisible &&
+                                        !compactPanels,
+                                    collapseImmediately: compactPanels,
+                                    width: navigatorWidth,
+                                    alignment: AlignmentDirectional.centerStart,
+                                    child: Padding(
+                                      padding: EdgeInsets.only(
+                                        top: leftPanelContentTopInset,
+                                      ),
+                                      child: Theme(
+                                        data: blueprintChromeTheme,
+                                        child: StackiNavigatorPanel(
+                                          activePageId:
+                                              _navigationState.activePageId,
+                                          canEdit:
+                                              _canMutateCanvas &&
+                                              !_stackiInspectBlocksMutation,
+                                          onClose: () {
                                             ref
-                                                .read(viewportProvider.notifier)
-                                                .zoomToNode(
-                                                  frame.bounds,
-                                                  canvasSize,
+                                                    .read(
+                                                      stackiNavigatorVisibleProvider
+                                                          .notifier,
+                                                    )
+                                                    .state =
+                                                false;
+                                          },
+                                          onToggleNodeVisible: (nodeId, visible) {
+                                            if (!_canMutateCanvas ||
+                                                _stackiInspectBlocksMutation) {
+                                              return;
+                                            }
+                                            ref
+                                                .read(
+                                                  documentNodesProvider
+                                                      .notifier,
+                                                )
+                                                .setVisible([nodeId], visible);
+                                          },
+                                          onToggleNodeLocked: (nodeId, locked) {
+                                            if (!_canMutateCanvas ||
+                                                _stackiInspectBlocksMutation) {
+                                              return;
+                                            }
+                                            ref
+                                                .read(
+                                                  documentNodesProvider
+                                                      .notifier,
+                                                )
+                                                .setLocked([nodeId], locked);
+                                          },
+                                          onRenameNode: (nodeId, name) {
+                                            if (!_canMutateCanvas ||
+                                                _stackiInspectBlocksMutation) {
+                                              return;
+                                            }
+                                            final trimmed = name.trim();
+                                            if (trimmed.isEmpty) return;
+                                            final latest = ref
+                                                .read(documentNodesProvider)
+                                                .where(
+                                                  (n) =>
+                                                      n.id == nodeId &&
+                                                      !n.locked,
+                                                )
+                                                .firstOrNull;
+                                            if (latest == null) return;
+                                            ref
+                                                .read(
+                                                  documentNodesProvider
+                                                      .notifier,
+                                                )
+                                                .updateNode(
+                                                  latest.copyWith(
+                                                    name: trimmed,
+                                                  ),
                                                 );
-                                          }
-                                        },
+                                          },
+                                          onLocate: () {
+                                            final frame = _stackiFrameNode(
+                                              nodes,
+                                              selectedIds,
+                                            );
+                                            final canvasSize =
+                                                _canvasKey.currentContext?.size;
+                                            if (frame != null &&
+                                                canvasSize != null &&
+                                                !canvasSize.isEmpty) {
+                                              ref
+                                                  .read(
+                                                    viewportProvider.notifier,
+                                                  )
+                                                  .zoomToNode(
+                                                    frame.bounds,
+                                                    canvasSize,
+                                                  );
+                                            }
+                                          },
+                                        ),
                                       ),
                                     ),
                                   ),
-                                ),
-                                Expanded(
-                                  child: DragTarget<Object>(
-                                    key: const ValueKey(
-                                      'diagram-shape-drop-target',
-                                    ),
-                                    onWillAcceptWithDetails: (details) =>
-                                        !_collaborationReadOnly &&
-                                        (details.data
-                                                is DiagramShapeDefinition ||
-                                            details.data is ChartType ||
-                                            details.data is CanvasTool ||
-                                            // Atelier palette/component
-                                            // drags (merge plan, batch 8);
-                                            // vetoed explicitly in the
-                                            // handler while inspecting.
-                                            details.data is AtelierDragPayload),
-                                    onAcceptWithDetails:
-                                        _handleCanvasObjectDrop,
-                                    builder: (context, candidates, _) => Stack(
-                                      fit: StackFit.expand,
-                                      children: [
-                                        LayoutBuilder(
-                                          builder: (context, canvasConstraints) {
-                                            final canvasSize = Size(
-                                              canvasConstraints.maxWidth,
-                                              canvasConstraints.maxHeight,
-                                            );
-                                            final commentDropTargetNode =
-                                                _commentDropTargetNodeId == null
-                                                ? null
-                                                : nodes
-                                                      .where(
-                                                        (node) =>
-                                                            node.id ==
-                                                            _commentDropTargetNodeId,
-                                                      )
-                                                      .firstOrNull;
-                                            final commentDropTargetRect =
-                                                commentDropTargetNode == null
-                                                ? null
-                                                : ref
-                                                      .read(
-                                                        viewportProvider
-                                                            .notifier,
-                                                      )
-                                                      .toScreenRect(
-                                                        CanvasNodeHitGeometry.visualWorldBounds(
-                                                          commentDropTargetNode,
-                                                        ),
-                                                      )
-                                                      .intersect(
-                                                        Offset.zero &
-                                                            canvasSize,
-                                                      );
-                                            final canvasEdgeInsets =
-                                                AppResponsive.pagePadding(
-                                                  context,
-                                                );
-                                            final compactCanvas =
-                                                canvasSize.width < 760;
-                                            final badgeBottom = bezelActive
-                                                ? safeBottomInset +
-                                                      (_badgeLiftedAboveDock(
-                                                            canvasSize.width,
-                                                          )
-                                                          ? CanvasBezelMetrics
-                                                                    .thickness +
-                                                                AppControlSize
-                                                                    .minimumHitTarget +
-                                                                AppSpacing.xs
-                                                          : 0.0)
-                                                : _badgeBottomInset(
-                                                    canvasSize.width,
-                                                    canvasEdgeInsets,
-                                                    safeBottomInset,
-                                                  );
-                                            final facilitationState = ref.watch(
-                                              facilitationProvider(
-                                                widget.projectId,
-                                              ),
-                                            );
-                                            final effectiveBrushConfig =
-                                                activeTool ==
-                                                    CanvasTool.highlight
-                                                ? _effectiveHighlightConfig(
-                                                    brushConfig,
-                                                  )
-                                                : brushConfig;
-                                            // CSS flow positions are written to
-                                            // stored x/y by the provider reflow
-                                            // (StackiLayoutEngine via
-                                            // AutoLayoutEngine). The surface only
-                                            // re-derives them ephemerally here —
-                                            // never persisted — so a frame whose
-                                            // store changed but whose reflow has
-                                            // not landed still paints at the flow
-                                            // position, and both render paths read
-                                            // the same raw x/y. A pending stacki
-                                            // preview substitutes its style here
-                                            // so reflow previews pre-Apply.
-                                            final isAtelierMode =
-                                                studioMode ==
-                                                WorkspaceStudioMode.atelier;
-                                            final previewStyle = ref.watch(
-                                              stackiPreviewStyleProvider,
-                                            );
-                                            final atelierShowEdges =
-                                                isAtelierMode &&
-                                                ref.watch(
-                                                  atelierShowEdgesProvider,
-                                                );
-                                            final atelierShowEmptyElements =
-                                                isAtelierMode &&
-                                                ref.watch(
-                                                  atelierShowEmptyElementsProvider,
-                                                );
-                                            final atelierXrayMode =
-                                                isAtelierMode &&
-                                                ref.watch(
-                                                  atelierXrayModeProvider,
-                                                );
-                                            final atelierShowSpacingOverlay =
-                                                isAtelierMode &&
-                                                ref.watch(
-                                                  atelierShowSpacingOverlayProvider,
-                                                );
-                                            final atelierTextZoomScale =
-                                                isAtelierMode
-                                                ? ref.watch(
-                                                    atelierTextZoomScaleProvider,
-                                                  )
-                                                : 1.0;
-                                            if (isAtelierMode) {
-                                              ref.watch(
-                                                stackiMultiFrameProvider,
+                                  Expanded(
+                                    child: DragTarget<Object>(
+                                      key: const ValueKey(
+                                        'diagram-shape-drop-target',
+                                      ),
+                                      onWillAcceptWithDetails: (details) =>
+                                          !_collaborationReadOnly &&
+                                          (details.data
+                                                  is DiagramShapeDefinition ||
+                                              details.data is ChartType ||
+                                              details.data is CanvasTool ||
+                                              // Atelier palette/component
+                                              // drags (merge plan, batch 8);
+                                              // vetoed explicitly in the
+                                              // handler while inspecting.
+                                              details.data
+                                                  is AtelierDragPayload),
+                                      onAcceptWithDetails:
+                                          _handleCanvasObjectDrop,
+                                      builder: (context, candidates, _) => Stack(
+                                        fit: StackFit.expand,
+                                        children: [
+                                          LayoutBuilder(
+                                            builder: (context, canvasConstraints) {
+                                              final canvasSize = Size(
+                                                canvasConstraints.maxWidth,
+                                                canvasConstraints.maxHeight,
                                               );
-                                              ref.watch(
-                                                stackiContextWidthProvider,
-                                              );
-                                              ref.watch(
-                                                stackiPseudoStateProvider,
-                                              );
-                                              ref.watch(
-                                                atelierHoveredNodeIdProvider,
-                                              );
-                                              ref.watch(
-                                                atelierPressedNodeIdProvider,
-                                              );
-                                            }
-                                            final laidOutNodes =
-                                                _layoutStyledFrames(
-                                                  nodes,
-                                                  preview: previewStyle,
-                                                );
-                                            final displayNodes =
-                                                studioMode ==
-                                                        WorkspaceStudioMode
-                                                            .motion &&
-                                                    motionTimelineState
-                                                        .tracks
-                                                        .isNotEmpty &&
-                                                    !(motionTimelineState
-                                                            .isRecording &&
-                                                        _isDraggingNodes)
-                                                ? MotionTimelineEngine.evaluateNodes(
-                                                    laidOutNodes,
-                                                    motionTimelineState,
-                                                  )
-                                                : laidOutNodes;
-                                            final previewBoards = displayNodes
-                                                .where(
-                                                  (node) =>
-                                                      node.visible &&
-                                                      switch (node.payload) {
-                                                        NestedBoardPayload(
-                                                          isMoodboard: true,
-                                                          showGridPreview: true,
-                                                        ) =>
-                                                          true,
-                                                        _ => false,
-                                                      },
-                                                )
-                                                .toList(growable: false);
-                                            final moodboardPeek =
-                                                activeTool ==
-                                                        CanvasTool.select &&
-                                                    _dragStart == null &&
-                                                    _presentingBoardId ==
-                                                        null &&
-                                                    previewBoards.isNotEmpty
-                                                ? MoodboardPeek(
-                                                    boards: previewBoards,
-                                                    canEdit: _boardEditable,
-                                                    onAdd: _addToMoodboard,
-                                                    onItem: _openMoodboardItem,
-                                                    hover: _previewBoard,
-                                                    peekState:
-                                                        _moodboardPeekState,
-                                                    cache: _imageCache,
-                                                    toScreen: ref
+                                              final commentDropTargetNode =
+                                                  _commentDropTargetNodeId ==
+                                                      null
+                                                  ? null
+                                                  : nodes
+                                                        .where(
+                                                          (node) =>
+                                                              node.id ==
+                                                              _commentDropTargetNodeId,
+                                                        )
+                                                        .firstOrNull;
+                                              final commentDropTargetRect =
+                                                  commentDropTargetNode == null
+                                                  ? null
+                                                  : ref
                                                         .read(
                                                           viewportProvider
                                                               .notifier,
                                                         )
-                                                        .toScreen,
-                                                  )
-                                                : null;
-                                            final atelierStyleOverrides =
-                                                isAtelierMode
-                                                ? <String, StackiStyle>{
-                                                    for (final n
-                                                        in displayNodes)
-                                                      n.id:
-                                                          _effectivePaintStyle(
-                                                            n,
-                                                            preview:
-                                                                previewStyle,
-                                                            tokenSet:
-                                                                designTokens,
+                                                        .toScreenRect(
+                                                          CanvasNodeHitGeometry.visualWorldBounds(
+                                                            commentDropTargetNode,
                                                           ),
-                                                  }
-                                                : null;
-                                            CanvasPainter buildCanvasPainter({
-                                              required bool renderEdges,
-                                              required bool renderNodes,
-                                              required bool renderForeground,
-                                            }) => CanvasPainter(
-                                              nodes: displayNodes,
-                                              edges: edges,
-                                              cursors: const [],
-                                              viewport: viewport,
-                                              selectedNodeIds: selectedIds,
-                                              designTokens: designTokens,
-                                              selectionMarquee:
-                                                  _selectionMarquee,
-                                              snapGuides: _activeSnapGuides,
-                                              measurements: _activeMeasurements,
-                                              activeBrushStroke:
-                                                  List<Offset>.from(
-                                                    _activeBrushStroke,
-                                                  ),
-                                              activeBrushType:
-                                                  activeTool ==
-                                                      CanvasTool.eraser
-                                                  ? BrushType.eraser
-                                                  : effectiveBrushConfig
-                                                        .brushType,
-                                              activeBrushColor:
-                                                  effectiveBrushConfig.color,
-                                              activeBrushWidth:
-                                                  activeTool ==
-                                                      CanvasTool.eraser
-                                                  ? 18.0
-                                                  : effectiveBrushConfig
-                                                        .strokeWidth,
-                                              activeBrushOpacity:
-                                                  effectiveBrushConfig.opacity,
-                                              activeBrushSmooth:
-                                                  effectiveBrushConfig
-                                                      .smoothCurves,
-                                              activeCreationTool: activeTool,
-                                              activeDiagramShapeId:
-                                                  activeTool ==
-                                                      CanvasTool.diagramShape
-                                                  ? activeDiagramShape.id
-                                                  : null,
-                                              creationPreviewRect:
-                                                  _creationPreviewRect,
-                                              creationPreviewLine:
-                                                  _creationPreviewLine,
-                                              connectorPreview:
-                                                  liveConnectorPreview,
-                                              connectorEditPreview:
-                                                  _connectorEditPreview,
-                                              connectorSnapNodeId:
-                                                  _connectorSnapNodeId,
-                                              connectorSnapPoint:
-                                                  _connectorSnapPoint,
-                                              arrowDraftPoints:
-                                                  List<Offset>.from(
-                                                    _arrowDraftPoints,
-                                                  ),
-                                              arrowHoverPosition:
-                                                  _arrowDraftPoints.isNotEmpty
-                                                  ? (_connectorSnapPoint ??
-                                                        _mouseWorldPos)
-                                                  : null,
-                                              activePenPoints:
-                                                  List<BezierPoint>.from(
-                                                    _activePenPoints,
-                                                  ),
-                                              penHoverPosition:
-                                                  _activePenPoints.isNotEmpty
-                                                  ? _mouseWorldPos
-                                                  : null,
-                                              brushCursorPosition:
-                                                  (activeTool ==
-                                                          CanvasTool.brush ||
-                                                      activeTool ==
-                                                          CanvasTool
-                                                              .highlight ||
-                                                      activeTool ==
-                                                          CanvasTool.eraser)
-                                                  ? _mouseWorldPos
-                                                  : null,
-                                              spinnerAngleOverrides:
-                                                  _spinnerAnimatedAngles,
-                                              editingNodeId: _editingNodeId,
-                                              renderTokens:
-                                                  CanvasRenderTokens.fromAppTokens(
-                                                    tokens,
-                                                  ),
-                                              renderEdges: renderEdges,
-                                              renderNodes: renderNodes,
-                                              renderForeground:
-                                                  renderForeground,
-                                              showRotationHandle: true,
-                                              showObjectDimensions: precision
-                                                  .showObjectDimensions,
-                                              activeDropZone: _activeDropZone,
-                                              showQuickCreateHandles:
-                                                  !_collaborationReadOnly &&
-                                                  activeTool ==
-                                                      CanvasTool.select,
-                                              imageCache: _imageCache,
-                                              cursorChats:
-                                                  facilitationState.cursorChats,
-                                              emojiReactions:
-                                                  facilitationState.reactions,
-                                              privateModeMaskStickies:
-                                                  facilitationState
-                                                      .privateMode
-                                                      .enabled &&
-                                                  !facilitationState
-                                                      .privateMode
-                                                      .revealed,
-                                              // Stacki column guides paint
-                                              // on every frame (batch 6).
-                                              showAllFrameGuides:
-                                                  studioMode ==
-                                                      WorkspaceStudioMode
-                                                          .atelier &&
-                                                  ref.watch(
-                                                    stackiGuidesVisibleProvider,
-                                                  ),
-                                              // Stacki framed outlines +
-                                              // grip (batch 9 completion):
-                                              // the framed node (or every
-                                              // frame in multi-frame mode)
-                                              // plus a hovered spacing node.
-                                              stackiFramedNodeIds:
-                                                  studioMode ==
-                                                      WorkspaceStudioMode
-                                                          .atelier
-                                                  ? _stackiFramedNodeIds(
-                                                      displayNodes,
-                                                      selectedIds,
-                                                    )
-                                                  : const {},
-                                              hoveredNodeId:
-                                                  studioMode ==
-                                                      WorkspaceStudioMode
-                                                          .atelier
-                                                  ? _hoveredNodeId
-                                                  : null,
-                                              atelierHoveredContainerId:
-                                                  studioMode ==
-                                                      WorkspaceStudioMode
-                                                          .atelier
-                                                  ? _hoveredContainerId
-                                                  : null,
-                                              atelierShowEdges:
-                                                  atelierShowEdges,
-                                              atelierShowEmptyElements:
-                                                  atelierShowEmptyElements,
-                                              atelierXrayMode: atelierXrayMode,
-                                              atelierShowSpacingOverlay:
-                                                  atelierShowSpacingOverlay,
-                                              atelierTextZoomScale:
-                                                  atelierTextZoomScale,
-                                              styleOverrides:
-                                                  atelierStyleOverrides,
-                                              moodboardPeekState:
-                                                  moodboardPeek != null
-                                                  ? _moodboardPeekState
-                                                  : null,
-                                            );
-                                            final canvasStack = Stack(
-                                              clipBehavior: Clip.none,
-                                              children: [
-                                                MouseRegion(
-                                                  key: const ValueKey(
-                                                    'canvas-mouse-region',
-                                                  ),
-                                                  cursor:
-                                                      _resolveCanvasMouseCursor(
-                                                        activeTool,
-                                                        nodes,
-                                                      ),
-                                                  onExit: (_) {
-                                                    if (ref.read(
-                                                          atelierHoveredNodeIdProvider,
-                                                        ) !=
-                                                        null) {
-                                                      ref
-                                                              .read(
-                                                                atelierHoveredNodeIdProvider
-                                                                    .notifier,
-                                                              )
-                                                              .state =
-                                                          null;
-                                                    }
-                                                    if (_hoverHandleCursor !=
-                                                            null ||
-                                                        _hoveredNodeId !=
-                                                            null ||
-                                                        _hoveredContainerId !=
-                                                            null) {
-                                                      setState(() {
-                                                        _hoverHandleCursor =
-                                                            null;
-                                                        _hoveredNodeId = null;
-                                                        _hoveredContainerId =
-                                                            null;
-                                                      });
-                                                    }
-                                                  },
-                                                  onHover: (event) {
-                                                    _lastCanvasPointerLocalPosition =
-                                                        event.localPosition;
-                                                    final world = ref
-                                                        .read(
-                                                          viewportProvider
-                                                              .notifier,
                                                         )
-                                                        .toWorld(
-                                                          event.localPosition,
-                                                        );
-                                                    _broadcastCollaborationPresence(
-                                                      worldPosition: world,
-                                                    );
-                                                    if (moodboardPeek
-                                                            ?.containsPreview(
-                                                              event
-                                                                  .localPosition,
+                                                        .intersect(
+                                                          Offset.zero &
                                                               canvasSize,
-                                                            ) !=
-                                                        true) {
-                                                      _previewBoard.value =
-                                                          moodboardPeek !=
-                                                                  null &&
-                                                              previewBoards.any(
-                                                                (n) => n.bounds
-                                                                    .contains(
-                                                                      world,
-                                                                    ),
-                                                              )
-                                                          ? CanvasHitTester.hitTest(
-                                                              displayNodes,
-                                                              world,
-                                                              zoom:
-                                                                  viewport.zoom,
-                                                            )
-                                                          : null;
-                                                    }
-                                                    final nextHoverCursor =
-                                                        _computeHoverHandleCursor(
-                                                          world,
-                                                          activeTool,
                                                         );
-                                                    final needsArrowHoverSnap =
-                                                        activeTool ==
-                                                            CanvasTool.arrow &&
-                                                        _shapeDragStart == null;
-                                                    final hoverSnap =
-                                                        needsArrowHoverSnap
-                                                        ? ConnectorRouter.findSnapTarget(
-                                                            ref.read(
-                                                              documentNodesProvider,
-                                                            ),
-                                                            world,
-                                                            excludeNodeId:
-                                                                _arrowDraftPoints
-                                                                        .length ==
-                                                                    1
-                                                                ? _arrowDraftStartSnap
-                                                                      ?.nodeId
-                                                                : null,
-                                                            zoom: ref
-                                                                .read(
-                                                                  viewportProvider,
-                                                                )
-                                                                .zoom,
-                                                          )
-                                                        : null;
-                                                    final nextSnapNodeId =
-                                                        hoverSnap?.nodeId;
-                                                    final nextSnapPoint =
-                                                        hoverSnap?.snapPoint;
-                                                    final snapChanged =
-                                                        needsArrowHoverSnap &&
-                                                        (nextSnapNodeId !=
-                                                                _connectorSnapNodeId ||
-                                                            nextSnapPoint !=
-                                                                _connectorSnapPoint);
-                                                    final draggingArrowEndpoint =
-                                                        _resizingNodeId !=
-                                                            null &&
-                                                        (_activeResizeHandle ==
-                                                                ResizeHandle
-                                                                    .startPoint ||
-                                                            _activeResizeHandle ==
-                                                                ResizeHandle
-                                                                    .endPoint);
-                                                    final clearStaleArrowSnap =
-                                                        !needsArrowHoverSnap &&
-                                                        !draggingArrowEndpoint &&
-                                                        _connectorEditEdgeId ==
-                                                            null &&
-                                                        _shapeDragStart ==
-                                                            null &&
-                                                        (_connectorSnapNodeId !=
-                                                                null ||
-                                                            _connectorSnapPoint !=
-                                                                null);
-                                                    // Stacki hover spacing
-                                                    // (batch 9 completion):
-                                                    // hit-test the node under
-                                                    // the pointer in Stacki
-                                                    // select mode. Cheap
-                                                    // enough on hover; a
-                                                    // null id hides the
-                                                    // diagram. Dragging
-                                                    // skips the recompute so
-                                                    // hover rebuilds never
-                                                    // fight an active pan.
-                                                    final hoverNodes = ref.read(
-                                                      documentNodesProvider,
+                                              final canvasEdgeInsets =
+                                                  AppResponsive.pagePadding(
+                                                    context,
+                                                  );
+                                              final compactCanvas =
+                                                  canvasSize.width < 760;
+                                              final badgeBottom = bezelActive
+                                                  ? safeBottomInset +
+                                                        (_badgeLiftedAboveDock(
+                                                              canvasSize.width,
+                                                            )
+                                                            ? CanvasBezelMetrics
+                                                                      .thickness +
+                                                                  AppControlSize
+                                                                      .minimumHitTarget +
+                                                                  AppSpacing.xs
+                                                            : 0.0)
+                                                  : _badgeBottomInset(
+                                                      canvasSize.width,
+                                                      canvasEdgeInsets,
+                                                      safeBottomInset,
                                                     );
-                                                    final nextStackiHover =
-                                                        studioMode ==
-                                                                WorkspaceStudioMode
-                                                                    .atelier &&
-                                                            _stackiGatedTool(
-                                                                  activeTool,
-                                                                ) ==
-                                                                CanvasTool
-                                                                    .select &&
-                                                            _resizingNodeId ==
-                                                                null &&
-                                                            _activeClipVertexIndex ==
-                                                                null &&
-                                                            _dragStart == null
-                                                        ? CanvasHitTester.hitTest(
-                                                            hoverNodes,
-                                                            world,
-                                                            zoom: ref
-                                                                .read(
-                                                                  viewportProvider,
-                                                                )
-                                                                .zoom,
-                                                          )?.id
-                                                        : null;
-                                                    // Atelier hovered
-                                                    // container (batch 6):
-                                                    // nearest frame
-                                                    // ancestor of the
-                                                    // hovered node, or the
-                                                    // hovered frame itself.
-                                                    String? nextContainer;
-                                                    if (nextStackiHover !=
-                                                        null) {
-                                                      final byId = {
-                                                        for (final n
-                                                            in hoverNodes)
-                                                          n.id: n,
-                                                      };
-                                                      final hovered =
-                                                          byId[nextStackiHover];
-                                                      if (hovered != null) {
-                                                        if (hovered.type ==
-                                                            NodeType.frame) {
-                                                          nextContainer =
-                                                              hovered.id;
-                                                        } else {
-                                                          final ancestors =
-                                                              FrameProjection.ancestorsFor(
-                                                                hovered,
-                                                                byId,
-                                                              );
-                                                          if (ancestors
-                                                              .isNotEmpty) {
-                                                            nextContainer =
-                                                                ancestors
-                                                                    .last
-                                                                    .id;
-                                                          }
-                                                        }
-                                                      }
+                                              final facilitationState = ref
+                                                  .watch(
+                                                    facilitationProvider(
+                                                      widget.projectId,
+                                                    ),
+                                                  );
+                                              final effectiveBrushConfig =
+                                                  activeTool ==
+                                                      CanvasTool.highlight
+                                                  ? _effectiveHighlightConfig(
+                                                      brushConfig,
+                                                    )
+                                                  : brushConfig;
+                                              // CSS flow positions are written to
+                                              // stored x/y by the provider reflow
+                                              // (StackiLayoutEngine via
+                                              // AutoLayoutEngine). The surface only
+                                              // re-derives them ephemerally here —
+                                              // never persisted — so a frame whose
+                                              // store changed but whose reflow has
+                                              // not landed still paints at the flow
+                                              // position, and both render paths read
+                                              // the same raw x/y. A pending stacki
+                                              // preview substitutes its style here
+                                              // so reflow previews pre-Apply.
+                                              final isAtelierMode =
+                                                  studioMode ==
+                                                  WorkspaceStudioMode.atelier;
+                                              final previewStyle = ref.watch(
+                                                stackiPreviewStyleProvider,
+                                              );
+                                              final atelierShowEdges =
+                                                  isAtelierMode &&
+                                                  ref.watch(
+                                                    atelierShowEdgesProvider,
+                                                  );
+                                              final atelierShowEmptyElements =
+                                                  isAtelierMode &&
+                                                  ref.watch(
+                                                    atelierShowEmptyElementsProvider,
+                                                  );
+                                              final atelierXrayMode =
+                                                  isAtelierMode &&
+                                                  ref.watch(
+                                                    atelierXrayModeProvider,
+                                                  );
+                                              final atelierShowSpacingOverlay =
+                                                  isAtelierMode &&
+                                                  ref.watch(
+                                                    atelierShowSpacingOverlayProvider,
+                                                  );
+                                              final atelierTextZoomScale =
+                                                  isAtelierMode
+                                                  ? ref.watch(
+                                                      atelierTextZoomScaleProvider,
+                                                    )
+                                                  : 1.0;
+                                              if (isAtelierMode) {
+                                                ref.watch(
+                                                  stackiMultiFrameProvider,
+                                                );
+                                                ref.watch(
+                                                  stackiContextWidthProvider,
+                                                );
+                                                ref.watch(
+                                                  stackiPseudoStateProvider,
+                                                );
+                                                ref.watch(
+                                                  atelierHoveredNodeIdProvider,
+                                                );
+                                                ref.watch(
+                                                  atelierPressedNodeIdProvider,
+                                                );
+                                              }
+                                              final laidOutNodes =
+                                                  _layoutStyledFrames(
+                                                    nodes,
+                                                    preview: previewStyle,
+                                                  );
+                                              final displayNodes =
+                                                  studioMode ==
+                                                          WorkspaceStudioMode
+                                                              .motion &&
+                                                      motionTimelineState
+                                                          .tracks
+                                                          .isNotEmpty &&
+                                                      !(motionTimelineState
+                                                              .isRecording &&
+                                                          _isDraggingNodes)
+                                                  ? MotionTimelineEngine.evaluateNodes(
+                                                      laidOutNodes,
+                                                      motionTimelineState,
+                                                    )
+                                                  : laidOutNodes;
+                                              final previewBoards = displayNodes
+                                                  .where(
+                                                    (node) =>
+                                                        node.visible &&
+                                                        switch (node.payload) {
+                                                          NestedBoardPayload(
+                                                            isMoodboard: true,
+                                                            showGridPreview: true,
+                                                          ) =>
+                                                            true,
+                                                          _ => false,
+                                                        },
+                                                  )
+                                                  .toList(growable: false);
+                                              final moodboardPeek =
+                                                  activeTool ==
+                                                          CanvasTool.select &&
+                                                      _dragStart == null &&
+                                                      _presentingBoardId ==
+                                                          null &&
+                                                      previewBoards.isNotEmpty
+                                                  ? MoodboardPeek(
+                                                      boards: previewBoards,
+                                                      canEdit: _boardEditable,
+                                                      onAdd: _addToMoodboard,
+                                                      onItem:
+                                                          _openMoodboardItem,
+                                                      hover: _previewBoard,
+                                                      peekState:
+                                                          _moodboardPeekState,
+                                                      cache: _imageCache,
+                                                      toScreen: ref
+                                                          .read(
+                                                            viewportProvider
+                                                                .notifier,
+                                                          )
+                                                          .toScreen,
+                                                    )
+                                                  : null;
+                                              final atelierStyleOverrides =
+                                                  isAtelierMode
+                                                  ? <String, StackiStyle>{
+                                                      for (final n
+                                                          in displayNodes)
+                                                        n.id:
+                                                            _effectivePaintStyle(
+                                                              n,
+                                                              preview:
+                                                                  previewStyle,
+                                                              tokenSet:
+                                                                  designTokens,
+                                                            ),
                                                     }
-                                                    final needsMouseWorldPos =
-                                                        _connectorSourceNodeId !=
-                                                            null ||
-                                                        _arrowDraftPoints
-                                                            .isNotEmpty ||
-                                                        _activePenPoints
-                                                            .isNotEmpty ||
-                                                        activeTool ==
+                                                  : null;
+                                              CanvasPainter buildCanvasPainter({
+                                                required bool renderEdges,
+                                                required bool renderNodes,
+                                                required bool renderForeground,
+                                              }) => CanvasPainter(
+                                                nodes: displayNodes,
+                                                edges: edges,
+                                                cursors: const [],
+                                                viewport: viewport,
+                                                selectedNodeIds: selectedIds,
+                                                designTokens: designTokens,
+                                                selectionMarquee:
+                                                    _selectionMarquee,
+                                                snapGuides: _activeSnapGuides,
+                                                measurements:
+                                                    _activeMeasurements,
+                                                activeBrushStroke:
+                                                    List<Offset>.from(
+                                                      _activeBrushStroke,
+                                                    ),
+                                                activeBrushType:
+                                                    activeTool ==
+                                                        CanvasTool.eraser
+                                                    ? BrushType.eraser
+                                                    : effectiveBrushConfig
+                                                          .brushType,
+                                                activeBrushColor:
+                                                    effectiveBrushConfig.color,
+                                                activeBrushWidth:
+                                                    activeTool ==
+                                                        CanvasTool.eraser
+                                                    ? 18.0
+                                                    : effectiveBrushConfig
+                                                          .strokeWidth,
+                                                activeBrushOpacity:
+                                                    effectiveBrushConfig
+                                                        .opacity,
+                                                activeBrushSmooth:
+                                                    effectiveBrushConfig
+                                                        .smoothCurves,
+                                                activeCreationTool: activeTool,
+                                                activeDiagramShapeId:
+                                                    activeTool ==
+                                                        CanvasTool.diagramShape
+                                                    ? activeDiagramShape.id
+                                                    : null,
+                                                creationPreviewRect:
+                                                    _creationPreviewRect,
+                                                creationPreviewLine:
+                                                    _creationPreviewLine,
+                                                connectorPreview:
+                                                    liveConnectorPreview,
+                                                connectorEditPreview:
+                                                    _connectorEditPreview,
+                                                connectorSnapNodeId:
+                                                    _connectorSnapNodeId,
+                                                connectorSnapPoint:
+                                                    _connectorSnapPoint,
+                                                arrowDraftPoints:
+                                                    List<Offset>.from(
+                                                      _arrowDraftPoints,
+                                                    ),
+                                                arrowHoverPosition:
+                                                    _arrowDraftPoints.isNotEmpty
+                                                    ? (_connectorSnapPoint ??
+                                                          _mouseWorldPos)
+                                                    : null,
+                                                activePenPoints:
+                                                    List<BezierPoint>.from(
+                                                      _activePenPoints,
+                                                    ),
+                                                penHoverPosition:
+                                                    _activePenPoints.isNotEmpty
+                                                    ? _mouseWorldPos
+                                                    : null,
+                                                brushCursorPosition:
+                                                    (activeTool ==
                                                             CanvasTool.brush ||
                                                         activeTool ==
                                                             CanvasTool
                                                                 .highlight ||
                                                         activeTool ==
-                                                            CanvasTool.eraser;
-                                                    if (needsMouseWorldPos ||
-                                                        snapChanged ||
-                                                        clearStaleArrowSnap ||
-                                                        nextStackiHover !=
-                                                            _hoveredNodeId ||
-                                                        nextContainer !=
-                                                            _hoveredContainerId ||
-                                                        nextHoverCursor !=
-                                                            _hoverHandleCursor) {
+                                                            CanvasTool.eraser)
+                                                    ? _mouseWorldPos
+                                                    : null,
+                                                spinnerAngleOverrides:
+                                                    _spinnerAnimatedAngles,
+                                                editingNodeId: _editingNodeId,
+                                                renderTokens:
+                                                    CanvasRenderTokens.fromAppTokens(
+                                                      tokens,
+                                                    ),
+                                                renderEdges: renderEdges,
+                                                renderNodes: renderNodes,
+                                                renderForeground:
+                                                    renderForeground,
+                                                showRotationHandle: true,
+                                                showObjectDimensions: precision
+                                                    .showObjectDimensions,
+                                                activeDropZone: _activeDropZone,
+                                                showQuickCreateHandles:
+                                                    !_collaborationReadOnly &&
+                                                    activeTool ==
+                                                        CanvasTool.select,
+                                                imageCache: _imageCache,
+                                                cursorChats: facilitationState
+                                                    .cursorChats,
+                                                emojiReactions:
+                                                    facilitationState.reactions,
+                                                privateModeMaskStickies:
+                                                    facilitationState
+                                                        .privateMode
+                                                        .enabled &&
+                                                    !facilitationState
+                                                        .privateMode
+                                                        .revealed,
+                                                // Stacki column guides paint
+                                                // on every frame (batch 6).
+                                                showAllFrameGuides:
+                                                    studioMode ==
+                                                        WorkspaceStudioMode
+                                                            .atelier &&
+                                                    ref.watch(
+                                                      stackiGuidesVisibleProvider,
+                                                    ),
+                                                // Stacki framed outlines +
+                                                // grip (batch 9 completion):
+                                                // the framed node (or every
+                                                // frame in multi-frame mode)
+                                                // plus a hovered spacing node.
+                                                stackiFramedNodeIds:
+                                                    studioMode ==
+                                                        WorkspaceStudioMode
+                                                            .atelier
+                                                    ? _stackiFramedNodeIds(
+                                                        displayNodes,
+                                                        selectedIds,
+                                                      )
+                                                    : const {},
+                                                hoveredNodeId:
+                                                    studioMode ==
+                                                        WorkspaceStudioMode
+                                                            .atelier
+                                                    ? _hoveredNodeId
+                                                    : null,
+                                                atelierHoveredContainerId:
+                                                    studioMode ==
+                                                        WorkspaceStudioMode
+                                                            .atelier
+                                                    ? _hoveredContainerId
+                                                    : null,
+                                                atelierShowEdges:
+                                                    atelierShowEdges,
+                                                atelierShowEmptyElements:
+                                                    atelierShowEmptyElements,
+                                                atelierXrayMode:
+                                                    atelierXrayMode,
+                                                atelierShowSpacingOverlay:
+                                                    atelierShowSpacingOverlay,
+                                                atelierTextZoomScale:
+                                                    atelierTextZoomScale,
+                                                styleOverrides:
+                                                    atelierStyleOverrides,
+                                                moodboardPeekState:
+                                                    moodboardPeek != null
+                                                    ? _moodboardPeekState
+                                                    : null,
+                                              );
+                                              final canvasStack = Stack(
+                                                clipBehavior: Clip.none,
+                                                children: [
+                                                  MouseRegion(
+                                                    key: const ValueKey(
+                                                      'canvas-mouse-region',
+                                                    ),
+                                                    cursor:
+                                                        _resolveCanvasMouseCursor(
+                                                          activeTool,
+                                                          nodes,
+                                                        ),
+                                                    onExit: (_) {
                                                       if (ref.read(
                                                             atelierHoveredNodeIdProvider,
                                                           ) !=
-                                                          nextStackiHover) {
+                                                          null) {
                                                         ref
                                                                 .read(
                                                                   atelierHoveredNodeIdProvider
                                                                       .notifier,
                                                                 )
                                                                 .state =
-                                                            nextStackiHover;
-                                                      }
-                                                      setState(() {
-                                                        if (needsMouseWorldPos) {
-                                                          _mouseWorldPos =
-                                                              world;
-                                                        }
-                                                        if (needsArrowHoverSnap) {
-                                                          _connectorSnapNodeId =
-                                                              nextSnapNodeId;
-                                                          _connectorSnapPoint =
-                                                              nextSnapPoint;
-                                                        } else if (clearStaleArrowSnap) {
-                                                          _connectorSnapNodeId =
-                                                              null;
-                                                          _connectorSnapPoint =
-                                                              null;
-                                                        }
-                                                        _hoverHandleCursor =
-                                                            nextHoverCursor;
-                                                        _hoveredNodeId =
-                                                            nextStackiHover;
-                                                        _hoveredContainerId =
-                                                            nextContainer;
-                                                      });
-                                                    }
-                                                  },
-                                                  child: Listener(
-                                                    key: const ValueKey(
-                                                      'canvas-pointer-surface',
-                                                    ),
-                                                    onPointerDown:
-                                                        _handleCanvasPointerDown,
-                                                    onPointerMove:
-                                                        _handleCanvasPointerMove,
-                                                    onPointerUp:
-                                                        _handleCanvasPointerUp,
-                                                    onPointerCancel: (_) {
-                                                      _boardHold?.cancel();
-                                                      if (ref.read(
-                                                            atelierPressedNodeIdProvider,
-                                                          ) !=
-                                                          null) {
-                                                        ref
-                                                                .read(
-                                                                  atelierPressedNodeIdProvider
-                                                                      .notifier,
-                                                                )
-                                                                .state =
                                                             null;
                                                       }
-                                                      _pointerDownLocalPosition =
-                                                          null;
-                                                      _lastCanvasPointerLocalPosition =
-                                                          null;
-                                                      _endMousePan();
-                                                    },
-                                                    onPointerPanZoomStart: (_) {
-                                                      _trackpadZoomScale = 1.0;
-                                                    },
-                                                    onPointerPanZoomUpdate:
-                                                        _handleCanvasPointerPanZoomUpdate,
-                                                    onPointerPanZoomEnd: (_) {
-                                                      _trackpadZoomScale = 1.0;
-                                                    },
-                                                    onPointerSignal:
-                                                        _handleCanvasPointerSignal,
-                                                    child: Semantics(
-                                                      container: true,
-                                                      explicitChildNodes: true,
-                                                      button: true,
-                                                      label: 'Canvas workspace',
-                                                      hint:
-                                                          'Use the Layers panel to browse and select individual canvas elements. Pointer and touch gestures can select, move, draw, and pan.',
-                                                      onTap: () {
-                                                        final renderObject =
-                                                            _canvasKey
-                                                                .currentContext
-                                                                ?.findRenderObject();
-                                                        if (renderObject
-                                                                is! RenderBox ||
-                                                            !renderObject
-                                                                .hasSize) {
-                                                          return;
-                                                        }
-                                                        final localPosition =
-                                                            renderObject.size
-                                                                .center(
-                                                                  Offset.zero,
-                                                                );
-                                                        _handleTapUp(
-                                                          TapUpDetails(
-                                                            globalPosition:
-                                                                renderObject
-                                                                    .localToGlobal(
-                                                                      localPosition,
-                                                                    ),
-                                                            localPosition:
-                                                                localPosition,
-                                                            kind:
-                                                                PointerDeviceKind
-                                                                    .touch,
-                                                          ),
-                                                          _stackiGatedTool(
-                                                            activeTool,
-                                                          ),
-                                                        );
-                                                      },
-                                                      child: GestureDetector(
-                                                        excludeFromSemantics:
-                                                            true,
-                                                        key: _canvasKey,
-                                                        behavior:
-                                                            HitTestBehavior
-                                                                .opaque,
-                                                        onSecondaryTapUp:
-                                                            (
-                                                              details,
-                                                            ) => _handleSecondaryTapUp(
-                                                              details,
-                                                              _stackiGatedTool(
-                                                                activeTool,
-                                                              ),
-                                                            ),
-                                                        onPanStart: (details) =>
-                                                            _handlePanStart(
-                                                              details,
-                                                              _stackiGatedTool(
-                                                                activeTool,
-                                                              ),
-                                                            ),
-                                                        onPanUpdate: (details) =>
-                                                            _handlePanUpdate(
-                                                              details,
-                                                              _stackiGatedTool(
-                                                                activeTool,
-                                                              ),
-                                                            ),
-                                                        onPanEnd: (details) {
-                                                          _handlePanEnd(
-                                                            details,
-                                                            _stackiGatedTool(
-                                                              activeTool,
-                                                            ),
-                                                          );
-                                                          _pointerDownLocalPosition =
-                                                              null;
-                                                          _lastCanvasPointerLocalPosition =
-                                                              null;
-                                                        },
-                                                        onPanCancel: () {
-                                                          _pointerDownLocalPosition =
-                                                              null;
-                                                          _lastCanvasPointerLocalPosition =
-                                                              null;
-                                                          _lastEraserWorldPos =
-                                                              null;
-                                                          if (_activeBrushStroke
-                                                              .isNotEmpty) {
-                                                            setState(() {
-                                                              _activeBrushStroke =
-                                                                  [];
-                                                            });
-                                                          }
-                                                          _clearStickyStackDrag();
-                                                          ref
-                                                              .read(
-                                                                documentNodesProvider
-                                                                    .notifier,
-                                                              )
-                                                              .cancelTransaction();
-                                                          if (_connectorEditEdgeId !=
+                                                      if (_hoverHandleCursor !=
+                                                              null ||
+                                                          _hoveredNodeId !=
+                                                              null ||
+                                                          _hoveredContainerId !=
                                                               null) {
-                                                            _cancelConnectorEdit();
-                                                          }
-                                                        },
-                                                        onTapUp: (details) {
-                                                          _handleTapUp(
-                                                            details,
-                                                            _stackiGatedTool(
-                                                              activeTool,
-                                                            ),
-                                                          );
-                                                          _pointerDownLocalPosition =
+                                                        setState(() {
+                                                          _hoverHandleCursor =
                                                               null;
-                                                        },
-                                                        onDoubleTapDown: (details) {
-                                                          _lastTapLocalPosition =
-                                                              details
-                                                                  .localPosition;
-                                                        },
-                                                        onDoubleTap: () =>
-                                                            _handleDoubleTap(
-                                                              _stackiGatedTool(
-                                                                activeTool,
-                                                              ),
-                                                            ),
-                                                        child: RepaintBoundary(
-                                                          key:
-                                                              _repaintBoundaryKey,
-                                                          child: Stack(
-                                                            key: const ValueKey(
-                                                              'canvas-render-stack',
-                                                            ),
-                                                            clipBehavior:
-                                                                Clip.hardEdge,
-                                                            children: [
-                                                              CustomPaint(
-                                                                painter: GridPainter(
-                                                                  panX: viewport
-                                                                      .x,
-                                                                  panY: viewport
-                                                                      .y,
-                                                                  zoom: viewport
-                                                                      .zoom,
-                                                                  gridVisible:
-                                                                      precision
-                                                                          .gridVisible,
-                                                                  gridPreset:
-                                                                      precision
-                                                                          .gridPreset,
-                                                                  gridSpacing:
-                                                                      precision
-                                                                          .gridSpacing,
-                                                                  gridSubdivisions:
-                                                                      precision
-                                                                          .gridSubdivisions,
-                                                                  tokens:
-                                                                      CanvasRenderTokens.fromAppTokens(
-                                                                        tokens,
-                                                                      ),
-                                                                ),
-                                                                size: Size
-                                                                    .infinite,
-                                                              ),
-                                                              CustomPaint(
-                                                                painter: buildCanvasPainter(
-                                                                  renderEdges:
-                                                                      true,
-                                                                  renderNodes:
-                                                                      false,
-                                                                  renderForeground:
-                                                                      false,
-                                                                ),
-                                                                size: Size
-                                                                    .infinite,
-                                                              ),
-                                                              ..._buildCanvasNodeLayers(
-                                                                nodes:
-                                                                    displayNodes,
-                                                                selectedIds:
-                                                                    selectedIds,
-                                                                viewport:
-                                                                    viewport,
-                                                                viewportSize:
-                                                                    MediaQuery.sizeOf(
-                                                                      context,
-                                                                    ),
-                                                                renderTokens:
-                                                                    CanvasRenderTokens.fromAppTokens(
-                                                                      tokens,
-                                                                    ),
-                                                                designTokens:
-                                                                    designTokens,
-                                                                moodboardPeekState:
-                                                                    moodboardPeek !=
-                                                                        null
-                                                                    ? _moodboardPeekState
-                                                                    : null,
-                                                              ),
-                                                              IgnorePointer(
-                                                                child: CustomPaint(
-                                                                  painter: buildCanvasPainter(
-                                                                    renderEdges:
-                                                                        false,
-                                                                    renderNodes:
-                                                                        false,
-                                                                    renderForeground:
-                                                                        true,
-                                                                  ),
-                                                                  size: Size
-                                                                      .infinite,
-                                                                ),
-                                                              ),
-                                                              RepaintBoundary(
-                                                                child: IgnorePointer(
-                                                                  child: CustomPaint(
-                                                                    key: const ValueKey(
-                                                                      'canvas-laser-overlay',
-                                                                    ),
-                                                                    painter: _LaserTrailPainter(
-                                                                      controller:
-                                                                          _laserController,
-                                                                      viewport:
-                                                                          viewport,
-                                                                      dangerColor:
-                                                                          const Color(
-                                                                            0xFFEF4444,
-                                                                          ),
-                                                                    ),
-                                                                    size: Size
-                                                                        .infinite,
-                                                                  ),
-                                                                ),
-                                                              ),
-                                                              if (_zoomMarqueeRect !=
-                                                                      null ||
-                                                                  _eraserTrail
-                                                                      .isNotEmpty ||
-                                                                  _eraserMarkedNodeIds
-                                                                      .isNotEmpty)
-                                                                IgnorePointer(
-                                                                  child: CustomPaint(
-                                                                    painter: _TldrawInteractiveOverlayPainter(
-                                                                      viewport:
-                                                                          viewport,
-                                                                      accentColor:
-                                                                          tokens
-                                                                              .accent,
-                                                                      dangerColor:
-                                                                          const Color(
-                                                                            0xFFEF4444,
-                                                                          ),
-                                                                      zoomMarquee:
-                                                                          _zoomMarqueeRect,
-                                                                      eraserTrail:
-                                                                          List.unmodifiable(
-                                                                            _eraserTrail,
-                                                                          ),
-                                                                      eraserMarkedRects: [
-                                                                        for (final n
-                                                                            in nodes)
-                                                                          if (_eraserMarkedNodeIds.contains(
-                                                                            n.id,
-                                                                          ))
-                                                                            n.bounds,
-                                                                      ],
-                                                                    ),
-                                                                    size: Size
-                                                                        .infinite,
-                                                                  ),
-                                                                ),
-                                                            ],
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                                Positioned.fill(
-                                                  child: MathNodeOverlay(
-                                                    viewport: viewport,
-                                                    readOnly:
-                                                        _collaborationReadOnly,
-                                                  ),
-                                                ),
-                                                if (moodboardPeek != null)
-                                                  Positioned.fill(
-                                                    child: moodboardPeek,
-                                                  ),
-                                                // Atelier selection tag
-                                                // (merge plan, batch 6):
-                                                // a screen-space widget
-                                                // overlaid on the primary
-                                                // selection (node name/kind
-                                                // + selector), positioned
-                                                // from the live viewport —
-                                                // deliberately NOT painted
-                                                // per frame (painter has
-                                                // no screen-space layer).
-                                                if (studioMode ==
-                                                        WorkspaceStudioMode
-                                                            .atelier &&
-                                                    selectedIds.length == 1)
-                                                  Builder(
-                                                    builder: (tagContext) {
-                                                      CanvasNode? tagNode;
-                                                      for (final candidate
-                                                          in displayNodes) {
-                                                        if (candidate.id ==
-                                                            selectedIds.first) {
-                                                          tagNode = candidate;
-                                                          break;
-                                                        }
+                                                          _hoveredNodeId = null;
+                                                          _hoveredContainerId =
+                                                              null;
+                                                        });
                                                       }
-                                                      if (tagNode == null ||
-                                                          !tagNode.visible) {
-                                                        return const SizedBox.shrink();
-                                                      }
-                                                      final heading = tagNode;
-                                                      final tag = heading
-                                                          .payload
-                                                          .effectiveStackiStyle
-                                                          .settingsAttributes
-                                                          .tag;
-                                                      if (heading.payload
-                                                              is TextPayload &&
-                                                          RegExp(
-                                                            r'^h[1-6]$',
-                                                          ).hasMatch(tag) &&
-                                                          _canMutateCanvas &&
-                                                          !_stackiInspectBlocksMutation &&
-                                                          _editableAtelierPath(
-                                                            heading,
-                                                            {
-                                                              for (final item
-                                                                  in displayNodes)
-                                                                item.id: item,
-                                                            },
-                                                          )) {
-                                                        return Positioned.fill(
-                                                          child: AtelierHeadingSettings(
-                                                            key: ValueKey(
-                                                              'heading-controls-${heading.id}',
-                                                            ),
-                                                            bounds: ref
-                                                                .read(
-                                                                  viewportProvider
-                                                                      .notifier,
-                                                                )
-                                                                .toScreenRect(
-                                                                  heading
-                                                                      .bounds,
-                                                                ),
-                                                            level: int.parse(
-                                                              tag[1],
-                                                            ),
-                                                            text:
-                                                                (heading.payload
-                                                                        as TextPayload)
-                                                                    .text,
-                                                            open:
-                                                                _openHeadingId ==
-                                                                heading.id,
-                                                            onToggle: () => setState(
-                                                              () => _openHeadingId =
-                                                                  _openHeadingId ==
-                                                                      heading.id
-                                                                  ? null
-                                                                  : heading.id,
-                                                            ),
-                                                            onLevel: (level) =>
-                                                                _editHeading(
-                                                                  heading.id,
-                                                                  level: level,
-                                                                ),
-                                                            onText: (text) =>
-                                                                _editHeading(
-                                                                  heading.id,
-                                                                  text: text,
-                                                                ),
-                                                            onShowAll: () {
-                                                              setState(
-                                                                () =>
-                                                                    _openHeadingId =
-                                                                        null,
-                                                              );
-                                                              ref
-                                                                      .read(
-                                                                        stackiPanelTabProvider
-                                                                            .notifier,
-                                                                      )
-                                                                      .state =
-                                                                  1;
-                                                              if (stackiSheetMode) {
-                                                                ref
-                                                                        .read(
-                                                                          stackiPanelSheetOpenProvider
-                                                                              .notifier,
-                                                                        )
-                                                                        .state =
-                                                                    true;
-                                                              }
-                                                            },
-                                                          ),
-                                                        );
-                                                      }
-                                                      final screenPos = ref
+                                                    },
+                                                    onHover: (event) {
+                                                      _lastCanvasPointerLocalPosition =
+                                                          event.localPosition;
+                                                      final world = ref
                                                           .read(
                                                             viewportProvider
                                                                 .notifier,
                                                           )
-                                                          .toScreen(
-                                                            Offset(
-                                                              tagNode.x,
-                                                              tagNode.y,
-                                                            ),
+                                                          .toWorld(
+                                                            event.localPosition,
                                                           );
-                                                      return Positioned(
-                                                        left: screenPos.dx,
-                                                        top:
-                                                            screenPos.dy -
-                                                            AppControlSize
-                                                                .minimumHitTarget -
-                                                            AppSpacing.xxs,
-                                                        child: _AtelierSelectionTag(
-                                                          node: tagNode,
-                                                          onLinkSettings:
-                                                              _isAtelierLink(
-                                                                    tagNode,
-                                                                  ) &&
-                                                                  _canMutateCanvas &&
-                                                                  !_stackiInspectBlocksMutation &&
-                                                                  !tagNode
-                                                                      .locked
-                                                              ? () => unawaited(
-                                                                  _editAtelierLink(
-                                                                    heading.id,
-                                                                  ),
+                                                      _broadcastCollaborationPresence(
+                                                        worldPosition: world,
+                                                      );
+                                                      if (moodboardPeek
+                                                              ?.containsPreview(
+                                                                event
+                                                                    .localPosition,
+                                                                canvasSize,
+                                                              ) !=
+                                                          true) {
+                                                        _previewBoard.value =
+                                                            moodboardPeek !=
+                                                                    null &&
+                                                                previewBoards.any(
+                                                                  (n) => n
+                                                                      .bounds
+                                                                      .contains(
+                                                                        world,
+                                                                      ),
                                                                 )
-                                                              : null,
-                                                        ),
-                                                      );
-                                                    },
-                                                  ),
-                                                // Atelier empty-page
-                                                // affordance (merge plan,
-                                                // batch 8): a fresh
-                                                // page shows WHY it is
-                                                // empty and offers New
-                                                // page + the Insert drag
-                                                // path — the panel `+`
-                                                // and drag are owned by
-                                                // the surface (vetoes at
-                                                // consume time).
-                                                if (studioMode ==
-                                                        WorkspaceStudioMode
-                                                            .atelier &&
-                                                    _navigationLoaded &&
-                                                    CanvasNavigationMath.nodesForPage(
-                                                      displayNodes,
-                                                      _navigationState
-                                                          .activePageId,
-                                                    ).isEmpty)
-                                                  Center(
-                                                    child: _AtelierEmptyPageHint(
-                                                      pageName:
-                                                          _activeCanvasPage
-                                                              ?.name,
-                                                      readOnly:
-                                                          _collaborationReadOnly ||
-                                                          !_declaredRoleCanEditCanvas ||
-                                                          _stackiInspectBlocksMutation,
-                                                      onCreatePage: () {
-                                                        if (_stackiInspectBlocksMutation ||
-                                                            _collaborationReadOnly) {
-                                                          return;
-                                                        }
-                                                        unawaited(
-                                                          _createCanvasPage(),
-                                                        );
-                                                      },
-                                                      // Batch 12: the
-                                                      // same insert
-                                                      // dispatch the
-                                                      // palette tiles use
-                                                      // (inspect veto set
-                                                      // + collab check
-                                                      // inside), centered
-                                                      // on the viewport.
-                                                      onAddPageStructure: () {
-                                                        if (_stackiInspectBlocksMutation ||
-                                                            _collaborationReadOnly) {
-                                                          return;
-                                                        }
-                                                        final viewportSize =
-                                                            MediaQuery.sizeOf(
-                                                              context,
-                                                            );
-                                                        final centerWorld = ref
-                                                            .read(
-                                                              viewportProvider
-                                                                  .notifier,
+                                                            ? CanvasHitTester.hitTest(
+                                                                displayNodes,
+                                                                world,
+                                                                zoom: viewport
+                                                                    .zoom,
+                                                              )
+                                                            : null;
+                                                      }
+                                                      final nextHoverCursor =
+                                                          _computeHoverHandleCursor(
+                                                            world,
+                                                            activeTool,
+                                                          );
+                                                      final needsArrowHoverSnap =
+                                                          activeTool ==
+                                                              CanvasTool
+                                                                  .arrow &&
+                                                          _shapeDragStart ==
+                                                              null;
+                                                      final hoverSnap =
+                                                          needsArrowHoverSnap
+                                                          ? ConnectorRouter.findSnapTarget(
+                                                              ref.read(
+                                                                documentNodesProvider,
+                                                              ),
+                                                              world,
+                                                              excludeNodeId:
+                                                                  _arrowDraftPoints
+                                                                          .length ==
+                                                                      1
+                                                                  ? _arrowDraftStartSnap
+                                                                        ?.nodeId
+                                                                  : null,
+                                                              zoom: ref
+                                                                  .read(
+                                                                    viewportProvider,
+                                                                  )
+                                                                  .zoom,
                                                             )
-                                                            .toWorld(
-                                                              Offset(
-                                                                viewportSize
-                                                                        .width /
-                                                                    2,
-                                                                viewportSize
-                                                                        .height /
-                                                                    2,
-                                                              ),
-                                                            );
-                                                        _dispatchEmptyContextAction(
-                                                          CanvasEmptyContextAction
-                                                              .insertPageStructure,
-                                                          centerWorld,
-                                                        );
-                                                      },
-                                                    ),
-                                                  ),
-                                                Positioned.fill(
-                                                  child: CanvasRulersAndGuidesOverlay(
-                                                    projectId: widget.projectId,
-                                                    viewport: viewport,
-                                                    canvasSize: canvasSize,
-                                                    readOnly:
-                                                        _collaborationReadOnly,
-                                                    onOpenPrecisionSettings:
-                                                        () => unawaited(
-                                                          _openCanvasPrecisionSettings(),
-                                                        ),
-                                                  ),
-                                                ),
-                                                if (widget
-                                                    .services
-                                                    .enableCollaboration)
-                                                  Positioned.fill(
-                                                    child: CollaboratorOverlay(
-                                                      nodes: nodes,
-                                                      viewport: viewport,
-                                                      projectionScope:
-                                                          _projectionScope,
-                                                    ),
-                                                  ),
-                                                if (commentDropTargetRect !=
-                                                        null &&
-                                                    !commentDropTargetRect
-                                                        .isEmpty)
-                                                  Positioned.fromRect(
-                                                    rect: commentDropTargetRect,
-                                                    child: IgnorePointer(
-                                                      child: DecoratedBox(
-                                                        decoration: BoxDecoration(
-                                                          color: Colors.black
-                                                              .withValues(
-                                                                alpha: 0.2,
-                                                              ),
-                                                          border: Border.all(
-                                                            color:
-                                                                tokens.accent,
-                                                            width: 2,
-                                                          ),
-                                                          borderRadius:
-                                                              BorderRadius.circular(
-                                                                AppRadius.panel,
-                                                              ),
-                                                        ),
+                                                          : null;
+                                                      final nextSnapNodeId =
+                                                          hoverSnap?.nodeId;
+                                                      final nextSnapPoint =
+                                                          hoverSnap?.snapPoint;
+                                                      final snapChanged =
+                                                          needsArrowHoverSnap &&
+                                                          (nextSnapNodeId !=
+                                                                  _connectorSnapNodeId ||
+                                                              nextSnapPoint !=
+                                                                  _connectorSnapPoint);
+                                                      final draggingArrowEndpoint =
+                                                          _resizingNodeId !=
+                                                              null &&
+                                                          (_activeResizeHandle ==
+                                                                  ResizeHandle
+                                                                      .startPoint ||
+                                                              _activeResizeHandle ==
+                                                                  ResizeHandle
+                                                                      .endPoint);
+                                                      final clearStaleArrowSnap =
+                                                          !needsArrowHoverSnap &&
+                                                          !draggingArrowEndpoint &&
+                                                          _connectorEditEdgeId ==
+                                                              null &&
+                                                          _shapeDragStart ==
+                                                              null &&
+                                                          (_connectorSnapNodeId !=
+                                                                  null ||
+                                                              _connectorSnapPoint !=
+                                                                  null);
+                                                      // Stacki hover spacing
+                                                      // (batch 9 completion):
+                                                      // hit-test the node under
+                                                      // the pointer in Stacki
+                                                      // select mode. Cheap
+                                                      // enough on hover; a
+                                                      // null id hides the
+                                                      // diagram. Dragging
+                                                      // skips the recompute so
+                                                      // hover rebuilds never
+                                                      // fight an active pan.
+                                                      final hoverNodes = ref.read(
+                                                        documentNodesProvider,
+                                                      );
+                                                      final nextStackiHover =
+                                                          studioMode ==
+                                                                  WorkspaceStudioMode
+                                                                      .atelier &&
+                                                              _stackiGatedTool(
+                                                                    activeTool,
+                                                                  ) ==
+                                                                  CanvasTool
+                                                                      .select &&
+                                                              _resizingNodeId ==
+                                                                  null &&
+                                                              _activeClipVertexIndex ==
+                                                                  null &&
+                                                              _dragStart == null
+                                                          ? CanvasHitTester.hitTest(
+                                                              hoverNodes,
+                                                              world,
+                                                              zoom: ref
+                                                                  .read(
+                                                                    viewportProvider,
+                                                                  )
+                                                                  .zoom,
+                                                            )?.id
+                                                          : null;
+                                                      // Atelier hovered
+                                                      // container (batch 6):
+                                                      // nearest frame
+                                                      // ancestor of the
+                                                      // hovered node, or the
+                                                      // hovered frame itself.
+                                                      String? nextContainer;
+                                                      if (nextStackiHover !=
+                                                          null) {
+                                                        final byId = {
+                                                          for (final n
+                                                              in hoverNodes)
+                                                            n.id: n,
+                                                        };
+                                                        final hovered =
+                                                            byId[nextStackiHover];
+                                                        if (hovered != null) {
+                                                          if (hovered.type ==
+                                                              NodeType.frame) {
+                                                            nextContainer =
+                                                                hovered.id;
+                                                          } else {
+                                                            final ancestors =
+                                                                FrameProjection.ancestorsFor(
+                                                                  hovered,
+                                                                  byId,
+                                                                );
+                                                            if (ancestors
+                                                                .isNotEmpty) {
+                                                              nextContainer =
+                                                                  ancestors
+                                                                      .last
+                                                                      .id;
+                                                            }
+                                                          }
+                                                        }
+                                                      }
+                                                      final needsMouseWorldPos =
+                                                          _connectorSourceNodeId !=
+                                                              null ||
+                                                          _arrowDraftPoints
+                                                              .isNotEmpty ||
+                                                          _activePenPoints
+                                                              .isNotEmpty ||
+                                                          activeTool ==
+                                                              CanvasTool
+                                                                  .brush ||
+                                                          activeTool ==
+                                                              CanvasTool
+                                                                  .highlight ||
+                                                          activeTool ==
+                                                              CanvasTool.eraser;
+                                                      if (needsMouseWorldPos ||
+                                                          snapChanged ||
+                                                          clearStaleArrowSnap ||
+                                                          nextStackiHover !=
+                                                              _hoveredNodeId ||
+                                                          nextContainer !=
+                                                              _hoveredContainerId ||
+                                                          nextHoverCursor !=
+                                                              _hoverHandleCursor) {
+                                                        if (ref.read(
+                                                              atelierHoveredNodeIdProvider,
+                                                            ) !=
+                                                            nextStackiHover) {
+                                                          ref
+                                                                  .read(
+                                                                    atelierHoveredNodeIdProvider
+                                                                        .notifier,
+                                                                  )
+                                                                  .state =
+                                                              nextStackiHover;
+                                                        }
+                                                        setState(() {
+                                                          if (needsMouseWorldPos) {
+                                                            _mouseWorldPos =
+                                                                world;
+                                                          }
+                                                          if (needsArrowHoverSnap) {
+                                                            _connectorSnapNodeId =
+                                                                nextSnapNodeId;
+                                                            _connectorSnapPoint =
+                                                                nextSnapPoint;
+                                                          } else if (clearStaleArrowSnap) {
+                                                            _connectorSnapNodeId =
+                                                                null;
+                                                            _connectorSnapPoint =
+                                                                null;
+                                                          }
+                                                          _hoverHandleCursor =
+                                                              nextHoverCursor;
+                                                          _hoveredNodeId =
+                                                              nextStackiHover;
+                                                          _hoveredContainerId =
+                                                              nextContainer;
+                                                        });
+                                                      }
+                                                    },
+                                                    child: Listener(
+                                                      key: const ValueKey(
+                                                        'canvas-pointer-surface',
                                                       ),
-                                                    ),
-                                                  ),
-                                                ...orderedCommentThreads.map((
-                                                  thread,
-                                                ) {
-                                                  final anchorComment =
-                                                      thread.first;
-                                                  final anchorNode =
-                                                      anchorComment.nodeId ==
-                                                          null
-                                                      ? null
-                                                      : nodes
-                                                            .cast<CanvasNode?>()
-                                                            .firstWhere(
-                                                              (node) =>
-                                                                  node?.id ==
-                                                                  anchorComment
-                                                                      .nodeId,
-                                                              orElse: () =>
-                                                                  null,
-                                                            );
-                                                  final anchorWorld =
-                                                      anchorNode == null
-                                                      ? Offset(
-                                                          anchorComment.x,
-                                                          anchorComment.y,
-                                                        )
-                                                      : _commentAnchorWorld(
-                                                          anchorComment,
-                                                          nodes,
-                                                        );
-                                                  final draggingThisComment =
-                                                      _draggingCommentId ==
-                                                      anchorComment.id;
-                                                  final dragWorldDelta = Offset(
-                                                    _commentDragPreviewDelta
-                                                            .dx /
-                                                        viewport.zoom,
-                                                    _commentDragPreviewDelta
-                                                            .dy /
-                                                        viewport.zoom,
-                                                  );
-                                                  final displayAnchorWorld =
-                                                      anchorWorld +
-                                                      (draggingThisComment
-                                                          ? dragWorldDelta
-                                                          : Offset.zero);
-                                                  final screenPos = ref
-                                                      .read(
-                                                        viewportProvider
-                                                            .notifier,
-                                                      )
-                                                      .toScreen(
-                                                        displayAnchorWorld,
-                                                      );
-                                                  final cardOffset = Offset(
-                                                    anchorComment.cardOffsetX ??
-                                                        0,
-                                                    anchorComment.cardOffsetY ??
-                                                        0,
-                                                  );
-                                                  final cardOffsetScreen =
-                                                      Offset(
-                                                        cardOffset.dx *
-                                                            viewport.zoom,
-                                                        cardOffset.dy *
-                                                            viewport.zoom,
-                                                      );
-                                                  final editing =
-                                                      _feedbackNodeId ==
-                                                      anchorComment.id;
-                                                  final focused = thread.any(
-                                                    (comment) =>
-                                                        comment.id ==
-                                                        _focusedCommentId,
-                                                  );
-                                                  final pinnedPanelVisible =
-                                                      anchorComment.isPinned;
-                                                  final expanded =
-                                                      editing ||
-                                                      focused ||
-                                                      pinnedPanelVisible;
-                                                  final previewing =
-                                                      !expanded &&
-                                                      (_hoveredCommentId ==
-                                                              anchorComment
-                                                                  .id ||
-                                                          draggingThisComment);
-                                                  final overlayLeft =
-                                                      (anchorNode == null
-                                                              ? screenPos.dx -
-                                                                    22
-                                                              : screenPos.dx -
-                                                                    (AppControlSize.minimumHitTarget /
-                                                                            2 -
-                                                                        _attachedCommentPinVisualOffsetX))
-                                                          .clamp(
-                                                            0.0,
-                                                            math.max(
-                                                              0.0,
-                                                              canvasSize.width -
-                                                                  AppControlSize
-                                                                      .minimumHitTarget,
-                                                            ),
-                                                          )
-                                                          .toDouble();
-                                                  final canMoveComment =
-                                                      !widget.readOnly &&
-                                                      _collaborationCanComment;
-                                                  final commentColor = Color(
-                                                    anchorComment.colorValue ??
-                                                        tokens.warning
-                                                            .toARGB32(),
-                                                  );
-                                                  final anchor = TapRegion(
-                                                    groupId: anchorComment
-                                                        .feedbackThreadKey,
-                                                    onTapOutside: (_) =>
-                                                        _dismissCommentThread(
-                                                          anchorComment,
-                                                        ),
-                                                    child: MouseRegion(
-                                                      onEnter: (_) =>
-                                                          _showCommentPreview(
-                                                            anchorComment.id,
-                                                          ),
-                                                      onExit: (_) =>
-                                                          _scheduleCommentPreviewDismiss(
-                                                            anchorComment.id,
-                                                          ),
+                                                      onPointerDown:
+                                                          _handleCanvasPointerDown,
+                                                      onPointerMove:
+                                                          _handleCanvasPointerMove,
+                                                      onPointerUp:
+                                                          _handleCanvasPointerUp,
+                                                      onPointerCancel: (_) {
+                                                        _boardHold?.cancel();
+                                                        if (ref.read(
+                                                              atelierPressedNodeIdProvider,
+                                                            ) !=
+                                                            null) {
+                                                          ref
+                                                                  .read(
+                                                                    atelierPressedNodeIdProvider
+                                                                        .notifier,
+                                                                  )
+                                                                  .state =
+                                                              null;
+                                                        }
+                                                        _pointerDownLocalPosition =
+                                                            null;
+                                                        _lastCanvasPointerLocalPosition =
+                                                            null;
+                                                        _endMousePan();
+                                                      },
+                                                      onPointerPanZoomStart:
+                                                          (_) {
+                                                            _trackpadZoomScale =
+                                                                1.0;
+                                                          },
+                                                      onPointerPanZoomUpdate:
+                                                          _handleCanvasPointerPanZoomUpdate,
+                                                      onPointerPanZoomEnd: (_) {
+                                                        _trackpadZoomScale =
+                                                            1.0;
+                                                      },
+                                                      onPointerSignal:
+                                                          _handleCanvasPointerSignal,
                                                       child: Semantics(
-                                                        key: ValueKey(
-                                                          'canvas-comment-anchor-${anchorComment.id}',
-                                                        ),
+                                                        container: true,
+                                                        explicitChildNodes:
+                                                            true,
                                                         button: true,
                                                         label:
-                                                            'Comment by ${anchorComment.authorName}',
+                                                            'Canvas workspace',
                                                         hint:
-                                                            anchorComment
-                                                                .text
-                                                                .isEmpty
-                                                            ? 'Open comment editor'
-                                                            : 'Show comment thread',
-                                                        child: Tooltip(
-                                                          message:
-                                                              anchorComment
-                                                                  .text
-                                                                  .isEmpty
-                                                              ? 'Add comment'
-                                                              : 'Show comment',
-                                                          child: GestureDetector(
-                                                            behavior:
-                                                                HitTestBehavior
-                                                                    .opaque,
-                                                            dragStartBehavior:
-                                                                DragStartBehavior
-                                                                    .down,
-                                                            onTap: () {
-                                                              if (anchorComment
-                                                                  .text
-                                                                  .isEmpty) {
-                                                                setState(() {
-                                                                  _feedbackNodeId =
-                                                                      anchorComment
-                                                                          .id;
-                                                                });
-                                                              } else {
-                                                                _openCommentThread(
-                                                                  anchorComment,
-                                                                );
-                                                              }
-                                                            },
-                                                            onPanStart:
-                                                                canMoveComment
-                                                                ? (
-                                                                    _,
-                                                                  ) => _beginCommentDrag(
-                                                                    anchorComment,
-                                                                  )
-                                                                : null,
-                                                            onPanUpdate:
-                                                                canMoveComment
-                                                                ? (
-                                                                    details,
-                                                                  ) => _updateCommentDrag(
-                                                                    details
-                                                                        .delta,
-                                                                  )
-                                                                : null,
-                                                            onPanEnd:
-                                                                canMoveComment
-                                                                ? (_) =>
-                                                                      _finishCommentDrag()
-                                                                : null,
-                                                            onPanCancel:
-                                                                canMoveComment
-                                                                ? _cancelCommentDrag
-                                                                : null,
-                                                            child: ConstrainedBox(
-                                                              constraints: BoxConstraints.tightFor(
-                                                                width: AppControlSize
-                                                                    .minimumHitTarget,
-                                                                height: AppControlSize
-                                                                    .minimumHitTarget,
-                                                              ),
-                                                              child: Center(
-                                                                child: Container(
-                                                                  key: ValueKey(
-                                                                    'canvas-comment-pin-visual-${anchorComment.id}',
-                                                                  ),
-                                                                  width: 24,
-                                                                  height: 24,
-                                                                  decoration: BoxDecoration(
-                                                                    color:
-                                                                        commentColor,
-                                                                    shape: BoxShape
-                                                                        .circle,
-                                                                  ),
-                                                                  child: Icon(
-                                                                    LucideIcons
-                                                                        .messageCircle,
-                                                                    size: 14,
-                                                                    color:
-                                                                        commentColor
-                                                                                .computeLuminance() >
-                                                                            0.52
-                                                                        ? const Color(
-                                                                            0xFF1B2430,
-                                                                          )
-                                                                        : Colors
-                                                                              .white,
-                                                                  ),
+                                                            'Use the Layers panel to browse and select individual canvas elements. Pointer and touch gestures can select, move, draw, and pan.',
+                                                        onTap: () {
+                                                          final renderObject =
+                                                              _canvasKey
+                                                                  .currentContext
+                                                                  ?.findRenderObject();
+                                                          if (renderObject
+                                                                  is! RenderBox ||
+                                                              !renderObject
+                                                                  .hasSize) {
+                                                            return;
+                                                          }
+                                                          final localPosition =
+                                                              renderObject.size
+                                                                  .center(
+                                                                    Offset.zero,
+                                                                  );
+                                                          _handleTapUp(
+                                                            TapUpDetails(
+                                                              globalPosition:
+                                                                  renderObject
+                                                                      .localToGlobal(
+                                                                        localPosition,
+                                                                      ),
+                                                              localPosition:
+                                                                  localPosition,
+                                                              kind:
+                                                                  PointerDeviceKind
+                                                                      .touch,
+                                                            ),
+                                                            _stackiGatedTool(
+                                                              activeTool,
+                                                            ),
+                                                          );
+                                                        },
+                                                        child: GestureDetector(
+                                                          excludeFromSemantics:
+                                                              true,
+                                                          key: _canvasKey,
+                                                          behavior:
+                                                              HitTestBehavior
+                                                                  .opaque,
+                                                          onSecondaryTapUp:
+                                                              (
+                                                                details,
+                                                              ) => _handleSecondaryTapUp(
+                                                                details,
+                                                                _stackiGatedTool(
+                                                                  activeTool,
                                                                 ),
                                                               ),
+                                                          onPanStart: (details) =>
+                                                              _handlePanStart(
+                                                                details,
+                                                                _stackiGatedTool(
+                                                                  activeTool,
+                                                                ),
+                                                              ),
+                                                          onPanUpdate: (details) =>
+                                                              _handlePanUpdate(
+                                                                details,
+                                                                _stackiGatedTool(
+                                                                  activeTool,
+                                                                ),
+                                                              ),
+                                                          onPanEnd: (details) {
+                                                            _handlePanEnd(
+                                                              details,
+                                                              _stackiGatedTool(
+                                                                activeTool,
+                                                              ),
+                                                            );
+                                                            _pointerDownLocalPosition =
+                                                                null;
+                                                            _lastCanvasPointerLocalPosition =
+                                                                null;
+                                                          },
+                                                          onPanCancel: () {
+                                                            _pointerDownLocalPosition =
+                                                                null;
+                                                            _lastCanvasPointerLocalPosition =
+                                                                null;
+                                                            _lastEraserWorldPos =
+                                                                null;
+                                                            if (_activeBrushStroke
+                                                                .isNotEmpty) {
+                                                              setState(() {
+                                                                _activeBrushStroke =
+                                                                    [];
+                                                              });
+                                                            }
+                                                            _clearStickyStackDrag();
+                                                            ref
+                                                                .read(
+                                                                  documentNodesProvider
+                                                                      .notifier,
+                                                                )
+                                                                .cancelTransaction();
+                                                            if (_connectorEditEdgeId !=
+                                                                null) {
+                                                              _cancelConnectorEdit();
+                                                            }
+                                                          },
+                                                          onTapUp: (details) {
+                                                            _handleTapUp(
+                                                              details,
+                                                              _stackiGatedTool(
+                                                                activeTool,
+                                                              ),
+                                                            );
+                                                            _pointerDownLocalPosition =
+                                                                null;
+                                                          },
+                                                          onDoubleTapDown: (details) {
+                                                            _lastTapLocalPosition =
+                                                                details
+                                                                    .localPosition;
+                                                          },
+                                                          onDoubleTap: () =>
+                                                              _handleDoubleTap(
+                                                                _stackiGatedTool(
+                                                                  activeTool,
+                                                                ),
+                                                              ),
+                                                          child: RepaintBoundary(
+                                                            key:
+                                                                _repaintBoundaryKey,
+                                                            child: Stack(
+                                                              key: const ValueKey(
+                                                                'canvas-render-stack',
+                                                              ),
+                                                              clipBehavior:
+                                                                  Clip.hardEdge,
+                                                              children: [
+                                                                CustomPaint(
+                                                                  painter: GridPainter(
+                                                                    panX:
+                                                                        viewport
+                                                                            .x,
+                                                                    panY:
+                                                                        viewport
+                                                                            .y,
+                                                                    zoom: viewport
+                                                                        .zoom,
+                                                                    gridVisible:
+                                                                        precision
+                                                                            .gridVisible,
+                                                                    gridPreset:
+                                                                        precision
+                                                                            .gridPreset,
+                                                                    gridSpacing:
+                                                                        precision
+                                                                            .gridSpacing,
+                                                                    gridSubdivisions:
+                                                                        precision
+                                                                            .gridSubdivisions,
+                                                                    tokens:
+                                                                        CanvasRenderTokens.fromAppTokens(
+                                                                          tokens,
+                                                                        ),
+                                                                  ),
+                                                                  size: Size
+                                                                      .infinite,
+                                                                ),
+                                                                CustomPaint(
+                                                                  painter: buildCanvasPainter(
+                                                                    renderEdges:
+                                                                        true,
+                                                                    renderNodes:
+                                                                        false,
+                                                                    renderForeground:
+                                                                        false,
+                                                                  ),
+                                                                  size: Size
+                                                                      .infinite,
+                                                                ),
+                                                                ..._buildCanvasNodeLayers(
+                                                                  nodes:
+                                                                      displayNodes,
+                                                                  selectedIds:
+                                                                      selectedIds,
+                                                                  viewport:
+                                                                      viewport,
+                                                                  viewportSize:
+                                                                      MediaQuery.sizeOf(
+                                                                        context,
+                                                                      ),
+                                                                  renderTokens:
+                                                                      CanvasRenderTokens.fromAppTokens(
+                                                                        tokens,
+                                                                      ),
+                                                                  designTokens:
+                                                                      designTokens,
+                                                                  moodboardPeekState:
+                                                                      moodboardPeek !=
+                                                                          null
+                                                                      ? _moodboardPeekState
+                                                                      : null,
+                                                                ),
+                                                                IgnorePointer(
+                                                                  child: CustomPaint(
+                                                                    painter: buildCanvasPainter(
+                                                                      renderEdges:
+                                                                          false,
+                                                                      renderNodes:
+                                                                          false,
+                                                                      renderForeground:
+                                                                          true,
+                                                                    ),
+                                                                    size: Size
+                                                                        .infinite,
+                                                                  ),
+                                                                ),
+                                                                RepaintBoundary(
+                                                                  child: IgnorePointer(
+                                                                    child: CustomPaint(
+                                                                      key: const ValueKey(
+                                                                        'canvas-laser-overlay',
+                                                                      ),
+                                                                      painter: _LaserTrailPainter(
+                                                                        controller:
+                                                                            _laserController,
+                                                                        viewport:
+                                                                            viewport,
+                                                                        dangerColor:
+                                                                            const Color(
+                                                                              0xFFEF4444,
+                                                                            ),
+                                                                      ),
+                                                                      size: Size
+                                                                          .infinite,
+                                                                    ),
+                                                                  ),
+                                                                ),
+                                                                if (_zoomMarqueeRect !=
+                                                                        null ||
+                                                                    _eraserTrail
+                                                                        .isNotEmpty ||
+                                                                    _eraserMarkedNodeIds
+                                                                        .isNotEmpty)
+                                                                  IgnorePointer(
+                                                                    child: CustomPaint(
+                                                                      painter: _TldrawInteractiveOverlayPainter(
+                                                                        viewport:
+                                                                            viewport,
+                                                                        accentColor:
+                                                                            tokens.accent,
+                                                                        dangerColor:
+                                                                            const Color(
+                                                                              0xFFEF4444,
+                                                                            ),
+                                                                        zoomMarquee:
+                                                                            _zoomMarqueeRect,
+                                                                        eraserTrail:
+                                                                            List.unmodifiable(
+                                                                              _eraserTrail,
+                                                                            ),
+                                                                        eraserMarkedRects: [
+                                                                          for (final n
+                                                                              in nodes)
+                                                                            if (_eraserMarkedNodeIds.contains(
+                                                                              n.id,
+                                                                            ))
+                                                                              n.bounds,
+                                                                        ],
+                                                                      ),
+                                                                      size: Size
+                                                                          .infinite,
+                                                                    ),
+                                                                  ),
+                                                              ],
                                                             ),
                                                           ),
                                                         ),
                                                       ),
                                                     ),
-                                                  );
-                                                  final Widget? threadOverlay;
-                                                  if (editing &&
-                                                      thread.length == 1 &&
-                                                      anchorComment
-                                                          .text
-                                                          .isEmpty) {
-                                                    threadOverlay =
-                                                        CommentDraftEditor(
-                                                          comment:
-                                                              anchorComment,
-                                                          readOnly:
-                                                              widget.readOnly ||
-                                                              !_collaborationCanComment,
-                                                          onCancel: () =>
-                                                              _cancelCommentDraft(
-                                                                anchorComment,
-                                                              ),
-                                                          onSave: (text) =>
-                                                              _saveCommentText(
-                                                                anchorComment,
-                                                                text,
-                                                              ),
-                                                        );
-                                                  } else if (expanded) {
-                                                    threadOverlay = CanvasCommentThreadCard(
-                                                      comments: thread,
+                                                  ),
+                                                  Positioned.fill(
+                                                    child: MathNodeOverlay(
+                                                      viewport: viewport,
                                                       readOnly:
-                                                          widget.readOnly ||
-                                                          !_collaborationCanComment,
-                                                      onReply:
-                                                          (comment, text) =>
-                                                              _addFeedbackReply(
-                                                                comment,
-                                                                text,
+                                                          _collaborationReadOnly,
+                                                    ),
+                                                  ),
+                                                  if (moodboardPeek != null)
+                                                    Positioned.fill(
+                                                      child: moodboardPeek,
+                                                    ),
+                                                  // Atelier selection tag
+                                                  // (merge plan, batch 6):
+                                                  // a screen-space widget
+                                                  // overlaid on the primary
+                                                  // selection (node name/kind
+                                                  // + selector), positioned
+                                                  // from the live viewport —
+                                                  // deliberately NOT painted
+                                                  // per frame (painter has
+                                                  // no screen-space layer).
+                                                  if (studioMode ==
+                                                          WorkspaceStudioMode
+                                                              .atelier &&
+                                                      selectedIds.length == 1)
+                                                    Builder(
+                                                      builder: (tagContext) {
+                                                        CanvasNode? tagNode;
+                                                        for (final candidate
+                                                            in displayNodes) {
+                                                          if (candidate.id ==
+                                                              selectedIds
+                                                                  .first) {
+                                                            tagNode = candidate;
+                                                            break;
+                                                          }
+                                                        }
+                                                        if (tagNode == null ||
+                                                            !tagNode.visible) {
+                                                          return const SizedBox.shrink();
+                                                        }
+                                                        final heading = tagNode;
+                                                        final tag = heading
+                                                            .payload
+                                                            .effectiveStackiStyle
+                                                            .settingsAttributes
+                                                            .tag;
+                                                        if (heading.payload
+                                                                is TextPayload &&
+                                                            RegExp(
+                                                              r'^h[1-6]$',
+                                                            ).hasMatch(tag) &&
+                                                            _canMutateCanvas &&
+                                                            !_stackiInspectBlocksMutation &&
+                                                            _editableAtelierPath(
+                                                              heading,
+                                                              {
+                                                                for (final item
+                                                                    in displayNodes)
+                                                                  item.id: item,
+                                                              },
+                                                            )) {
+                                                          return Positioned.fill(
+                                                            child: AtelierHeadingSettings(
+                                                              key: ValueKey(
+                                                                'heading-controls-${heading.id}',
                                                               ),
-                                                      onEdit: (comment, text) =>
-                                                          _saveCommentText(
-                                                            comment,
-                                                            text,
-                                                          ),
-                                                      onReaction:
-                                                          (comment, emoji) =>
-                                                              _toggleCommentReaction(
-                                                                comment,
-                                                                emoji,
+                                                              bounds: ref
+                                                                  .read(
+                                                                    viewportProvider
+                                                                        .notifier,
+                                                                  )
+                                                                  .toScreenRect(
+                                                                    heading
+                                                                        .bounds,
+                                                                  ),
+                                                              level: int.parse(
+                                                                tag[1],
                                                               ),
-                                                      onResolve:
-                                                          (comment, resolved) =>
-                                                              _setCommentResolved(
-                                                                comment,
-                                                                resolved,
+                                                              text:
+                                                                  (heading.payload
+                                                                          as TextPayload)
+                                                                      .text,
+                                                              open:
+                                                                  _openHeadingId ==
+                                                                  heading.id,
+                                                              onToggle: () => setState(
+                                                                () => _openHeadingId =
+                                                                    _openHeadingId ==
+                                                                        heading
+                                                                            .id
+                                                                    ? null
+                                                                    : heading
+                                                                          .id,
                                                               ),
-                                                      onDelete: (comment) =>
-                                                          _confirmDeleteComment(
-                                                            comment,
-                                                          ),
-                                                      onMetadataChanged:
-                                                          (comment, updated) =>
-                                                              _updateCommentMetadata(
-                                                                comment,
-                                                                updated,
-                                                              ),
-                                                      onPickAttachment:
-                                                          _pickCommentAttachment,
-                                                      onEditReply:
-                                                          (
-                                                            comment,
-                                                            reply,
-                                                            text,
-                                                          ) =>
-                                                              _editCommentReply(
-                                                                comment,
-                                                                reply,
-                                                                text,
-                                                              ),
-                                                      onDeleteReply:
-                                                          (comment, reply) =>
-                                                              _confirmDeleteCommentReply(
-                                                                comment,
-                                                                reply,
-                                                              ),
-                                                      onCreateNewComment: (text) =>
-                                                          _addNewCommentToThread(
-                                                            anchorComment,
-                                                            text,
-                                                          ),
-                                                      onDragStart:
-                                                          canMoveComment
-                                                          ? () =>
-                                                                _beginCommentDrag(
-                                                                  anchorComment,
-                                                                )
-                                                          : null,
-                                                      onDragUpdate:
-                                                          canMoveComment
-                                                          ? _updateCommentDrag
-                                                          : null,
-                                                      onDragEnd: canMoveComment
-                                                          ? _finishCommentDrag
-                                                          : null,
-                                                      onDragCancel:
-                                                          canMoveComment
-                                                          ? _cancelCommentDrag
-                                                          : null,
-                                                    );
-                                                  } else if (previewing) {
-                                                    threadOverlay = CanvasCommentPreviewCard(
-                                                      comment: anchorComment,
-                                                      onDragStart:
-                                                          canMoveComment
-                                                          ? () =>
-                                                                _beginCommentDrag(
-                                                                  anchorComment,
-                                                                )
-                                                          : null,
-                                                      onDragUpdate:
-                                                          canMoveComment
-                                                          ? _updateCommentDrag
-                                                          : null,
-                                                      onDragEnd: canMoveComment
-                                                          ? _finishCommentDrag
-                                                          : null,
-                                                      onDragCancel:
-                                                          canMoveComment
-                                                          ? _cancelCommentDrag
-                                                          : null,
-                                                      onTap: () {
-                                                        if (anchorComment.text
-                                                            .trim()
-                                                            .isEmpty) {
-                                                          setState(() {
-                                                            _feedbackNodeId =
-                                                                anchorComment
-                                                                    .id;
-                                                          });
-                                                        } else {
-                                                          _openCommentThread(
-                                                            anchorComment,
+                                                              onLevel: (level) =>
+                                                                  _editHeading(
+                                                                    heading.id,
+                                                                    level:
+                                                                        level,
+                                                                  ),
+                                                              onText: (text) =>
+                                                                  _editHeading(
+                                                                    heading.id,
+                                                                    text: text,
+                                                                  ),
+                                                              onShowAll: () {
+                                                                setState(
+                                                                  () =>
+                                                                      _openHeadingId =
+                                                                          null,
+                                                                );
+                                                                ref
+                                                                        .read(
+                                                                          stackiPanelTabProvider
+                                                                              .notifier,
+                                                                        )
+                                                                        .state =
+                                                                    1;
+                                                                if (stackiSheetMode) {
+                                                                  ref
+                                                                          .read(
+                                                                            stackiPanelSheetOpenProvider.notifier,
+                                                                          )
+                                                                          .state =
+                                                                      true;
+                                                                }
+                                                              },
+                                                            ),
                                                           );
                                                         }
-                                                      },
-                                                    );
-                                                  } else {
-                                                    threadOverlay = null;
-                                                  }
-                                                  final panelWidth = math.max(
-                                                    1.0,
-                                                    math.min(
-                                                      previewing
-                                                          ? 250.0
-                                                          : 320.0,
-                                                      canvasSize.width - 16,
-                                                    ),
-                                                  );
-                                                  final pinCenterWorld =
-                                                      displayAnchorWorld +
-                                                      (anchorNode == null
-                                                          ? Offset.zero
-                                                          : Offset(
-                                                              _attachedCommentPinVisualOffsetX /
-                                                                  viewport.zoom,
-                                                              0,
-                                                            ));
-                                                  final panelAnchorWorld =
-                                                      pinnedPanelVisible
-                                                      ? _pinnedCommentPanelAnchors
-                                                            .putIfAbsent(
-                                                              anchorComment.id,
-                                                              () =>
-                                                                  pinCenterWorld,
-                                                            )
-                                                      : pinCenterWorld;
-                                                  if (!pinnedPanelVisible) {
-                                                    _pinnedCommentPanelAnchors
-                                                        .remove(
-                                                          anchorComment.id,
-                                                        );
-                                                  }
-                                                  final panelAnchorScreen = ref
-                                                      .read(
-                                                        viewportProvider
-                                                            .notifier,
-                                                      )
-                                                      .toScreen(
-                                                        panelAnchorWorld,
-                                                      );
-                                                  final panelOverlayLeft =
-                                                      (panelAnchorScreen.dx -
-                                                              22)
-                                                          .clamp(
-                                                            0.0,
-                                                            math.max(
-                                                              0.0,
-                                                              canvasSize.width -
-                                                                  AppControlSize
-                                                                      .minimumHitTarget,
-                                                            ),
-                                                          )
-                                                          .toDouble();
-                                                  final requestedCardLeft =
-                                                      panelOverlayLeft +
-                                                      AppControlSize
-                                                          .minimumHitTarget;
-                                                  final maxCardLeft = math.max(
-                                                    8.0,
-                                                    canvasSize.width -
-                                                        panelWidth -
-                                                        8,
-                                                  );
-                                                  final baseCardLeft =
-                                                      requestedCardLeft <=
-                                                          maxCardLeft
-                                                      ? requestedCardLeft
-                                                      : math.max(
-                                                          8.0,
-                                                          panelOverlayLeft -
-                                                              panelWidth -
-                                                              AppSpacing.sm,
-                                                        );
-                                                  final pinTop =
-                                                      screenPos.dy - 22;
-                                                  final baseCardTop =
-                                                      panelAnchorScreen.dy - 22;
-                                                  final pinCenter = Offset(
-                                                    overlayLeft +
-                                                        AppControlSize
-                                                                .minimumHitTarget /
-                                                            2,
-                                                    pinTop +
-                                                        AppControlSize
-                                                                .minimumHitTarget /
-                                                            2,
-                                                  );
-                                                  final headerRect =
-                                                      Rect.fromLTWH(
-                                                        baseCardLeft +
-                                                            AppSpacing.sm +
-                                                            cardOffsetScreen.dx,
-                                                        baseCardTop +
-                                                            cardOffsetScreen.dy,
-                                                        math.max(
-                                                          1.0,
-                                                          panelWidth -
-                                                              AppSpacing.sm,
-                                                        ),
-                                                        AppControlSize
-                                                            .minimumHitTarget,
-                                                      );
-                                                  final lineEnd =
-                                                      pinCenter.dx <
-                                                          headerRect.left
-                                                      ? Offset(
-                                                          headerRect.left,
-                                                          headerRect.center.dy,
-                                                        )
-                                                      : pinCenter.dx >
-                                                            headerRect.right
-                                                      ? Offset(
-                                                          headerRect.right,
-                                                          headerRect.center.dy,
-                                                        )
-                                                      : pinCenter.dy <
-                                                            headerRect.top
-                                                      ? Offset(
-                                                          pinCenter.dx,
-                                                          headerRect.top,
-                                                        )
-                                                      : Offset(
-                                                          pinCenter.dx,
-                                                          headerRect.bottom,
-                                                        );
-                                                  final lineBounds =
-                                                      Rect.fromPoints(
-                                                        pinCenter,
-                                                        lineEnd,
-                                                      ).inflate(3);
-                                                  final lineScene =
-                                                      CanvasCommentLeaderLineScene(
-                                                        start:
-                                                            pinCenter -
-                                                            lineBounds.topLeft,
-                                                        end:
-                                                            lineEnd -
-                                                            lineBounds.topLeft,
-                                                        color: commentColor
-                                                            .withValues(
-                                                              alpha: 0.78,
-                                                            ),
-                                                      );
-                                                  return Positioned.fill(
-                                                    key: ValueKey(
-                                                      'canvas-comment-thread-${anchorComment.id}',
-                                                    ),
-                                                    child: Stack(
-                                                      clipBehavior: Clip.none,
-                                                      children: [
-                                                        if (pinnedPanelVisible &&
-                                                            expanded &&
-                                                            threadOverlay !=
-                                                                null)
-                                                          Positioned(
-                                                            left:
-                                                                lineBounds.left,
-                                                            top: lineBounds.top,
-                                                            width: lineBounds
-                                                                .width,
-                                                            height: lineBounds
-                                                                .height,
-                                                            child: IgnorePointer(
-                                                              child: RepaintBoundary(
-                                                                child: CustomPaint(
-                                                                  painter:
-                                                                      CanvasCommentLeaderLinePainter(
-                                                                        scene:
-                                                                            lineScene,
-                                                                      ),
-                                                                ),
-                                                              ),
-                                                            ),
-                                                          ),
-                                                        if (threadOverlay !=
-                                                            null)
-                                                          Positioned(
-                                                            left:
-                                                                baseCardLeft +
-                                                                cardOffsetScreen
-                                                                    .dx,
-                                                            top:
-                                                                baseCardTop +
-                                                                cardOffsetScreen
-                                                                    .dy,
-                                                            width: panelWidth,
-                                                            child: SizedBox(
-                                                              width: panelWidth,
-                                                              child: TapRegion(
-                                                                groupId:
-                                                                    anchorComment
-                                                                        .feedbackThreadKey,
-                                                                child: MouseRegion(
-                                                                  onEnter: (_) =>
-                                                                      _showCommentPreview(
-                                                                        anchorComment
-                                                                            .id,
-                                                                      ),
-                                                                  onExit: (_) =>
-                                                                      _scheduleCommentPreviewDismiss(
-                                                                        anchorComment
-                                                                            .id,
-                                                                      ),
-                                                                  child:
-                                                                      threadOverlay,
-                                                                ),
-                                                              ),
-                                                            ),
-                                                          ),
-                                                        Positioned(
-                                                          key: ValueKey(
-                                                            'canvas-comment-pin-position-${anchorComment.id}',
-                                                          ),
-                                                          left: overlayLeft,
-                                                          top: pinTop,
-                                                          child: anchor,
-                                                        ),
-                                                      ],
-                                                    ),
-                                                  );
-                                                }),
-                                                // Floating Focus Studio Button on Selected Drawing Paper Node
-                                                if (!_collaborationReadOnly)
-                                                  ...nodes
-                                                      .where(
-                                                        (n) =>
-                                                            n.type ==
-                                                                NodeType
-                                                                    .drawingPaper &&
-                                                            !n.locked &&
-                                                            selectedIds
-                                                                .contains(n.id),
-                                                      )
-                                                      .map((paperNode) {
-                                                        final screenTopRight = ref
+                                                        final screenPos = ref
                                                             .read(
                                                               viewportProvider
                                                                   .notifier,
                                                             )
                                                             .toScreen(
                                                               Offset(
-                                                                paperNode.x +
-                                                                    paperNode
-                                                                        .width,
-                                                                paperNode.y,
+                                                                tagNode.x,
+                                                                tagNode.y,
                                                               ),
                                                             );
                                                         return Positioned(
-                                                          left:
-                                                              screenTopRight
-                                                                  .dx -
-                                                              130,
+                                                          left: screenPos.dx,
                                                           top:
-                                                              screenTopRight
-                                                                  .dy -
-                                                              36,
-                                                          child: UiButton(
-                                                            onPressed: () {
-                                                              _openDrawingPaperStudio(
-                                                                paperNode,
+                                                              screenPos.dy -
+                                                              AppControlSize
+                                                                  .minimumHitTarget -
+                                                              AppSpacing.xxs,
+                                                          child: _AtelierSelectionTag(
+                                                            node: tagNode,
+                                                            onLinkSettings:
+                                                                _isAtelierLink(
+                                                                      tagNode,
+                                                                    ) &&
+                                                                    _canMutateCanvas &&
+                                                                    !_stackiInspectBlocksMutation &&
+                                                                    !tagNode
+                                                                        .locked
+                                                                ? () => unawaited(
+                                                                    _editAtelierLink(
+                                                                      heading
+                                                                          .id,
+                                                                    ),
+                                                                  )
+                                                                : null,
+                                                          ),
+                                                        );
+                                                      },
+                                                    ),
+                                                  // Atelier empty-page
+                                                  // affordance (merge plan,
+                                                  // batch 8): a fresh
+                                                  // page shows WHY it is
+                                                  // empty and offers New
+                                                  // page + the Insert drag
+                                                  // path — the panel `+`
+                                                  // and drag are owned by
+                                                  // the surface (vetoes at
+                                                  // consume time).
+                                                  if (studioMode ==
+                                                          WorkspaceStudioMode
+                                                              .atelier &&
+                                                      _navigationLoaded &&
+                                                      CanvasNavigationMath.nodesForPage(
+                                                        displayNodes,
+                                                        _navigationState
+                                                            .activePageId,
+                                                      ).isEmpty)
+                                                    Center(
+                                                      child: _AtelierEmptyPageHint(
+                                                        pageName:
+                                                            _activeCanvasPage
+                                                                ?.name,
+                                                        readOnly:
+                                                            _collaborationReadOnly ||
+                                                            !_declaredRoleCanEditCanvas ||
+                                                            _stackiInspectBlocksMutation,
+                                                        onCreatePage: () {
+                                                          if (_stackiInspectBlocksMutation ||
+                                                              _collaborationReadOnly) {
+                                                            return;
+                                                          }
+                                                          unawaited(
+                                                            _createCanvasPage(),
+                                                          );
+                                                        },
+                                                        // Batch 12: the
+                                                        // same insert
+                                                        // dispatch the
+                                                        // palette tiles use
+                                                        // (inspect veto set
+                                                        // + collab check
+                                                        // inside), centered
+                                                        // on the viewport.
+                                                        onAddPageStructure: () {
+                                                          if (_stackiInspectBlocksMutation ||
+                                                              _collaborationReadOnly) {
+                                                            return;
+                                                          }
+                                                          final viewportSize =
+                                                              MediaQuery.sizeOf(
+                                                                context,
                                                               );
-                                                            },
-                                                            prefix: const Icon(
-                                                              LucideIcons
-                                                                  .crosshair,
+                                                          final centerWorld = ref
+                                                              .read(
+                                                                viewportProvider
+                                                                    .notifier,
+                                                              )
+                                                              .toWorld(
+                                                                Offset(
+                                                                  viewportSize
+                                                                          .width /
+                                                                      2,
+                                                                  viewportSize
+                                                                          .height /
+                                                                      2,
+                                                                ),
+                                                              );
+                                                          _dispatchEmptyContextAction(
+                                                            CanvasEmptyContextAction
+                                                                .insertPageStructure,
+                                                            centerWorld,
+                                                          );
+                                                        },
+                                                      ),
+                                                    ),
+                                                  Positioned.fill(
+                                                    child: CanvasRulersAndGuidesOverlay(
+                                                      projectId:
+                                                          widget.projectId,
+                                                      viewport: viewport,
+                                                      canvasSize: canvasSize,
+                                                      readOnly:
+                                                          _collaborationReadOnly,
+                                                      onOpenPrecisionSettings:
+                                                          () => unawaited(
+                                                            _openCanvasPrecisionSettings(),
+                                                          ),
+                                                    ),
+                                                  ),
+                                                  if (widget
+                                                      .services
+                                                      .enableCollaboration)
+                                                    Positioned.fill(
+                                                      child: CollaboratorOverlay(
+                                                        nodes: nodes,
+                                                        viewport: viewport,
+                                                        projectionScope:
+                                                            _projectionScope,
+                                                      ),
+                                                    ),
+                                                  if (commentDropTargetRect !=
+                                                          null &&
+                                                      !commentDropTargetRect
+                                                          .isEmpty)
+                                                    Positioned.fromRect(
+                                                      rect:
+                                                          commentDropTargetRect,
+                                                      child: IgnorePointer(
+                                                        child: DecoratedBox(
+                                                          decoration: BoxDecoration(
+                                                            color: Colors.black
+                                                                .withValues(
+                                                                  alpha: 0.2,
+                                                                ),
+                                                            border: Border.all(
+                                                              color:
+                                                                  tokens.accent,
+                                                              width: 2,
                                                             ),
-                                                            child: const Text(
-                                                              'Focus Studio',
+                                                            borderRadius:
+                                                                BorderRadius.circular(
+                                                                  AppRadius
+                                                                      .panel,
+                                                                ),
+                                                          ),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ...orderedCommentThreads.map((
+                                                    thread,
+                                                  ) {
+                                                    final anchorComment =
+                                                        thread.first;
+                                                    final anchorNode =
+                                                        anchorComment.nodeId ==
+                                                            null
+                                                        ? null
+                                                        : nodes
+                                                              .cast<
+                                                                CanvasNode?
+                                                              >()
+                                                              .firstWhere(
+                                                                (node) =>
+                                                                    node?.id ==
+                                                                    anchorComment
+                                                                        .nodeId,
+                                                                orElse: () =>
+                                                                    null,
+                                                              );
+                                                    final anchorWorld =
+                                                        anchorNode == null
+                                                        ? Offset(
+                                                            anchorComment.x,
+                                                            anchorComment.y,
+                                                          )
+                                                        : _commentAnchorWorld(
+                                                            anchorComment,
+                                                            nodes,
+                                                          );
+                                                    final draggingThisComment =
+                                                        _draggingCommentId ==
+                                                        anchorComment.id;
+                                                    final dragWorldDelta = Offset(
+                                                      _commentDragPreviewDelta
+                                                              .dx /
+                                                          viewport.zoom,
+                                                      _commentDragPreviewDelta
+                                                              .dy /
+                                                          viewport.zoom,
+                                                    );
+                                                    final displayAnchorWorld =
+                                                        anchorWorld +
+                                                        (draggingThisComment
+                                                            ? dragWorldDelta
+                                                            : Offset.zero);
+                                                    final screenPos = ref
+                                                        .read(
+                                                          viewportProvider
+                                                              .notifier,
+                                                        )
+                                                        .toScreen(
+                                                          displayAnchorWorld,
+                                                        );
+                                                    final cardOffset = Offset(
+                                                      anchorComment
+                                                              .cardOffsetX ??
+                                                          0,
+                                                      anchorComment
+                                                              .cardOffsetY ??
+                                                          0,
+                                                    );
+                                                    final cardOffsetScreen =
+                                                        Offset(
+                                                          cardOffset.dx *
+                                                              viewport.zoom,
+                                                          cardOffset.dy *
+                                                              viewport.zoom,
+                                                        );
+                                                    final editing =
+                                                        _feedbackNodeId ==
+                                                        anchorComment.id;
+                                                    final focused = thread.any(
+                                                      (comment) =>
+                                                          comment.id ==
+                                                          _focusedCommentId,
+                                                    );
+                                                    final pinnedPanelVisible =
+                                                        anchorComment.isPinned;
+                                                    final expanded =
+                                                        editing ||
+                                                        focused ||
+                                                        pinnedPanelVisible;
+                                                    final previewing =
+                                                        !expanded &&
+                                                        (_hoveredCommentId ==
+                                                                anchorComment
+                                                                    .id ||
+                                                            draggingThisComment);
+                                                    final overlayLeft =
+                                                        (anchorNode == null
+                                                                ? screenPos.dx -
+                                                                      22
+                                                                : screenPos.dx -
+                                                                      (AppControlSize.minimumHitTarget /
+                                                                              2 -
+                                                                          _attachedCommentPinVisualOffsetX))
+                                                            .clamp(
+                                                              0.0,
+                                                              math.max(
+                                                                0.0,
+                                                                canvasSize
+                                                                        .width -
+                                                                    AppControlSize
+                                                                        .minimumHitTarget,
+                                                              ),
+                                                            )
+                                                            .toDouble();
+                                                    final canMoveComment =
+                                                        !widget.readOnly &&
+                                                        _collaborationCanComment;
+                                                    final commentColor = Color(
+                                                      anchorComment
+                                                              .colorValue ??
+                                                          tokens.warning
+                                                              .toARGB32(),
+                                                    );
+                                                    final anchor = TapRegion(
+                                                      groupId: anchorComment
+                                                          .feedbackThreadKey,
+                                                      onTapOutside: (_) =>
+                                                          _dismissCommentThread(
+                                                            anchorComment,
+                                                          ),
+                                                      child: MouseRegion(
+                                                        onEnter: (_) =>
+                                                            _showCommentPreview(
+                                                              anchorComment.id,
+                                                            ),
+                                                        onExit: (_) =>
+                                                            _scheduleCommentPreviewDismiss(
+                                                              anchorComment.id,
+                                                            ),
+                                                        child: Semantics(
+                                                          key: ValueKey(
+                                                            'canvas-comment-anchor-${anchorComment.id}',
+                                                          ),
+                                                          button: true,
+                                                          label:
+                                                              'Comment by ${anchorComment.authorName}',
+                                                          hint:
+                                                              anchorComment
+                                                                  .text
+                                                                  .isEmpty
+                                                              ? 'Open comment editor'
+                                                              : 'Show comment thread',
+                                                          child: Tooltip(
+                                                            message:
+                                                                anchorComment
+                                                                    .text
+                                                                    .isEmpty
+                                                                ? 'Add comment'
+                                                                : 'Show comment',
+                                                            child: GestureDetector(
+                                                              behavior:
+                                                                  HitTestBehavior
+                                                                      .opaque,
+                                                              dragStartBehavior:
+                                                                  DragStartBehavior
+                                                                      .down,
+                                                              onTap: () {
+                                                                if (anchorComment
+                                                                    .text
+                                                                    .isEmpty) {
+                                                                  setState(() {
+                                                                    _feedbackNodeId =
+                                                                        anchorComment
+                                                                            .id;
+                                                                  });
+                                                                } else {
+                                                                  _openCommentThread(
+                                                                    anchorComment,
+                                                                  );
+                                                                }
+                                                              },
+                                                              onPanStart:
+                                                                  canMoveComment
+                                                                  ? (
+                                                                      _,
+                                                                    ) => _beginCommentDrag(
+                                                                      anchorComment,
+                                                                    )
+                                                                  : null,
+                                                              onPanUpdate:
+                                                                  canMoveComment
+                                                                  ? (
+                                                                      details,
+                                                                    ) => _updateCommentDrag(
+                                                                      details
+                                                                          .delta,
+                                                                    )
+                                                                  : null,
+                                                              onPanEnd:
+                                                                  canMoveComment
+                                                                  ? (_) =>
+                                                                        _finishCommentDrag()
+                                                                  : null,
+                                                              onPanCancel:
+                                                                  canMoveComment
+                                                                  ? _cancelCommentDrag
+                                                                  : null,
+                                                              child: ConstrainedBox(
+                                                                constraints: BoxConstraints.tightFor(
+                                                                  width: AppControlSize
+                                                                      .minimumHitTarget,
+                                                                  height: AppControlSize
+                                                                      .minimumHitTarget,
+                                                                ),
+                                                                child: Center(
+                                                                  child: Container(
+                                                                    key: ValueKey(
+                                                                      'canvas-comment-pin-visual-${anchorComment.id}',
+                                                                    ),
+                                                                    width: 24,
+                                                                    height: 24,
+                                                                    decoration: BoxDecoration(
+                                                                      color:
+                                                                          commentColor,
+                                                                      shape: BoxShape
+                                                                          .circle,
+                                                                    ),
+                                                                    child: Icon(
+                                                                      LucideIcons
+                                                                          .messageCircle,
+                                                                      size: 14,
+                                                                      color:
+                                                                          commentColor.computeLuminance() >
+                                                                              0.52
+                                                                          ? const Color(
+                                                                              0xFF1B2430,
+                                                                            )
+                                                                          : Colors.white,
+                                                                    ),
+                                                                  ),
+                                                                ),
+                                                              ),
                                                             ),
                                                           ),
-                                                        );
-                                                      }),
-                                                ...nodes
-                                                    .where(
-                                                      (node) =>
-                                                          node.type ==
-                                                              NodeType
-                                                                  .drawingPaper &&
-                                                          selectedIds.contains(
-                                                            node.id,
-                                                          ),
-                                                    )
-                                                    .expand((paperNode) {
-                                                      const directions =
-                                                          <Offset>[
-                                                            Offset(1, 0),
-                                                            Offset(-1, 0),
-                                                            Offset(0, -1),
-                                                            Offset(0, 1),
-                                                          ];
-                                                      return directions.map((
-                                                        direction,
-                                                      ) {
-                                                        final anchor = Offset(
-                                                          direction.dx > 0
-                                                              ? paperNode.x +
-                                                                    paperNode
-                                                                        .width +
-                                                                    16
-                                                              : direction.dx < 0
-                                                              ? paperNode.x - 16
-                                                              : paperNode.x +
-                                                                    paperNode
-                                                                            .width /
-                                                                        2,
-                                                          direction.dy > 0
-                                                              ? paperNode.y +
-                                                                    paperNode
-                                                                        .height +
-                                                                    16
-                                                              : direction.dy < 0
-                                                              ? paperNode.y - 16
-                                                              : paperNode.y +
-                                                                    paperNode
-                                                                            .height /
-                                                                        2,
-                                                        );
-                                                        final screenAnchor = ref
+                                                        ),
+                                                      ),
+                                                    );
+                                                    final Widget? threadOverlay;
+                                                    if (editing &&
+                                                        thread.length == 1 &&
+                                                        anchorComment
+                                                            .text
+                                                            .isEmpty) {
+                                                      threadOverlay = CommentDraftEditor(
+                                                        comment: anchorComment,
+                                                        readOnly:
+                                                            widget.readOnly ||
+                                                            !_collaborationCanComment,
+                                                        onCancel: () =>
+                                                            _cancelCommentDraft(
+                                                              anchorComment,
+                                                            ),
+                                                        onSave: (text) =>
+                                                            _saveCommentText(
+                                                              anchorComment,
+                                                              text,
+                                                            ),
+                                                      );
+                                                    } else if (expanded) {
+                                                      threadOverlay = CanvasCommentThreadCard(
+                                                        comments: thread,
+                                                        readOnly:
+                                                            widget.readOnly ||
+                                                            !_collaborationCanComment,
+                                                        onReply:
+                                                            (comment, text) =>
+                                                                _addFeedbackReply(
+                                                                  comment,
+                                                                  text,
+                                                                ),
+                                                        onEdit:
+                                                            (comment, text) =>
+                                                                _saveCommentText(
+                                                                  comment,
+                                                                  text,
+                                                                ),
+                                                        onReaction:
+                                                            (comment, emoji) =>
+                                                                _toggleCommentReaction(
+                                                                  comment,
+                                                                  emoji,
+                                                                ),
+                                                        onResolve:
+                                                            (
+                                                              comment,
+                                                              resolved,
+                                                            ) =>
+                                                                _setCommentResolved(
+                                                                  comment,
+                                                                  resolved,
+                                                                ),
+                                                        onDelete: (comment) =>
+                                                            _confirmDeleteComment(
+                                                              comment,
+                                                            ),
+                                                        onMetadataChanged:
+                                                            (
+                                                              comment,
+                                                              updated,
+                                                            ) =>
+                                                                _updateCommentMetadata(
+                                                                  comment,
+                                                                  updated,
+                                                                ),
+                                                        onPickAttachment:
+                                                            _pickCommentAttachment,
+                                                        onEditReply:
+                                                            (
+                                                              comment,
+                                                              reply,
+                                                              text,
+                                                            ) =>
+                                                                _editCommentReply(
+                                                                  comment,
+                                                                  reply,
+                                                                  text,
+                                                                ),
+                                                        onDeleteReply:
+                                                            (comment, reply) =>
+                                                                _confirmDeleteCommentReply(
+                                                                  comment,
+                                                                  reply,
+                                                                ),
+                                                        onCreateNewComment:
+                                                            (text) =>
+                                                                _addNewCommentToThread(
+                                                                  anchorComment,
+                                                                  text,
+                                                                ),
+                                                        onDragStart:
+                                                            canMoveComment
+                                                            ? () => _beginCommentDrag(
+                                                                anchorComment,
+                                                              )
+                                                            : null,
+                                                        onDragUpdate:
+                                                            canMoveComment
+                                                            ? _updateCommentDrag
+                                                            : null,
+                                                        onDragEnd:
+                                                            canMoveComment
+                                                            ? _finishCommentDrag
+                                                            : null,
+                                                        onDragCancel:
+                                                            canMoveComment
+                                                            ? _cancelCommentDrag
+                                                            : null,
+                                                      );
+                                                    } else if (previewing) {
+                                                      threadOverlay = CanvasCommentPreviewCard(
+                                                        comment: anchorComment,
+                                                        onDragStart:
+                                                            canMoveComment
+                                                            ? () => _beginCommentDrag(
+                                                                anchorComment,
+                                                              )
+                                                            : null,
+                                                        onDragUpdate:
+                                                            canMoveComment
+                                                            ? _updateCommentDrag
+                                                            : null,
+                                                        onDragEnd:
+                                                            canMoveComment
+                                                            ? _finishCommentDrag
+                                                            : null,
+                                                        onDragCancel:
+                                                            canMoveComment
+                                                            ? _cancelCommentDrag
+                                                            : null,
+                                                        onTap: () {
+                                                          if (anchorComment.text
+                                                              .trim()
+                                                              .isEmpty) {
+                                                            setState(() {
+                                                              _feedbackNodeId =
+                                                                  anchorComment
+                                                                      .id;
+                                                            });
+                                                          } else {
+                                                            _openCommentThread(
+                                                              anchorComment,
+                                                            );
+                                                          }
+                                                        },
+                                                      );
+                                                    } else {
+                                                      threadOverlay = null;
+                                                    }
+                                                    final panelWidth = math.max(
+                                                      1.0,
+                                                      math.min(
+                                                        previewing
+                                                            ? 250.0
+                                                            : 320.0,
+                                                        canvasSize.width - 16,
+                                                      ),
+                                                    );
+                                                    final pinCenterWorld =
+                                                        displayAnchorWorld +
+                                                        (anchorNode == null
+                                                            ? Offset.zero
+                                                            : Offset(
+                                                                _attachedCommentPinVisualOffsetX /
+                                                                    viewport
+                                                                        .zoom,
+                                                                0,
+                                                              ));
+                                                    final panelAnchorWorld =
+                                                        pinnedPanelVisible
+                                                        ? _pinnedCommentPanelAnchors
+                                                              .putIfAbsent(
+                                                                anchorComment
+                                                                    .id,
+                                                                () =>
+                                                                    pinCenterWorld,
+                                                              )
+                                                        : pinCenterWorld;
+                                                    if (!pinnedPanelVisible) {
+                                                      _pinnedCommentPanelAnchors
+                                                          .remove(
+                                                            anchorComment.id,
+                                                          );
+                                                    }
+                                                    final panelAnchorScreen =
+                                                        ref
                                                             .read(
                                                               viewportProvider
                                                                   .notifier,
                                                             )
-                                                            .toScreen(anchor);
-                                                        return Positioned(
-                                                          left:
-                                                              screenAnchor.dx -
-                                                              16,
-                                                          top:
-                                                              screenAnchor.dy -
-                                                              16,
-                                                          child: UiIconButton(
-                                                            icon: LucideIcons
-                                                                .plus,
-                                                            tooltip:
-                                                                'Add same-size paper',
-                                                            size:
-                                                                UiButtonSize.sm,
-                                                            onPressed: () =>
-                                                                _addAdjacentDrawingPaper(
-                                                                  paperNode,
-                                                                  direction,
+                                                            .toScreen(
+                                                              panelAnchorWorld,
+                                                            );
+                                                    final panelOverlayLeft =
+                                                        (panelAnchorScreen.dx -
+                                                                22)
+                                                            .clamp(
+                                                              0.0,
+                                                              math.max(
+                                                                0.0,
+                                                                canvasSize
+                                                                        .width -
+                                                                    AppControlSize
+                                                                        .minimumHitTarget,
+                                                              ),
+                                                            )
+                                                            .toDouble();
+                                                    final requestedCardLeft =
+                                                        panelOverlayLeft +
+                                                        AppControlSize
+                                                            .minimumHitTarget;
+                                                    final maxCardLeft = math
+                                                        .max(
+                                                          8.0,
+                                                          canvasSize.width -
+                                                              panelWidth -
+                                                              8,
+                                                        );
+                                                    final baseCardLeft =
+                                                        requestedCardLeft <=
+                                                            maxCardLeft
+                                                        ? requestedCardLeft
+                                                        : math.max(
+                                                            8.0,
+                                                            panelOverlayLeft -
+                                                                panelWidth -
+                                                                AppSpacing.sm,
+                                                          );
+                                                    final pinTop =
+                                                        screenPos.dy - 22;
+                                                    final baseCardTop =
+                                                        panelAnchorScreen.dy -
+                                                        22;
+                                                    final pinCenter = Offset(
+                                                      overlayLeft +
+                                                          AppControlSize
+                                                                  .minimumHitTarget /
+                                                              2,
+                                                      pinTop +
+                                                          AppControlSize
+                                                                  .minimumHitTarget /
+                                                              2,
+                                                    );
+                                                    final headerRect =
+                                                        Rect.fromLTWH(
+                                                          baseCardLeft +
+                                                              AppSpacing.sm +
+                                                              cardOffsetScreen
+                                                                  .dx,
+                                                          baseCardTop +
+                                                              cardOffsetScreen
+                                                                  .dy,
+                                                          math.max(
+                                                            1.0,
+                                                            panelWidth -
+                                                                AppSpacing.sm,
+                                                          ),
+                                                          AppControlSize
+                                                              .minimumHitTarget,
+                                                        );
+                                                    final lineEnd =
+                                                        pinCenter.dx <
+                                                            headerRect.left
+                                                        ? Offset(
+                                                            headerRect.left,
+                                                            headerRect
+                                                                .center
+                                                                .dy,
+                                                          )
+                                                        : pinCenter.dx >
+                                                              headerRect.right
+                                                        ? Offset(
+                                                            headerRect.right,
+                                                            headerRect
+                                                                .center
+                                                                .dy,
+                                                          )
+                                                        : pinCenter.dy <
+                                                              headerRect.top
+                                                        ? Offset(
+                                                            pinCenter.dx,
+                                                            headerRect.top,
+                                                          )
+                                                        : Offset(
+                                                            pinCenter.dx,
+                                                            headerRect.bottom,
+                                                          );
+                                                    final lineBounds =
+                                                        Rect.fromPoints(
+                                                          pinCenter,
+                                                          lineEnd,
+                                                        ).inflate(3);
+                                                    final lineScene =
+                                                        CanvasCommentLeaderLineScene(
+                                                          start:
+                                                              pinCenter -
+                                                              lineBounds
+                                                                  .topLeft,
+                                                          end:
+                                                              lineEnd -
+                                                              lineBounds
+                                                                  .topLeft,
+                                                          color: commentColor
+                                                              .withValues(
+                                                                alpha: 0.78,
+                                                              ),
+                                                        );
+                                                    return Positioned.fill(
+                                                      key: ValueKey(
+                                                        'canvas-comment-thread-${anchorComment.id}',
+                                                      ),
+                                                      child: Stack(
+                                                        clipBehavior: Clip.none,
+                                                        children: [
+                                                          if (pinnedPanelVisible &&
+                                                              expanded &&
+                                                              threadOverlay !=
+                                                                  null)
+                                                            Positioned(
+                                                              left: lineBounds
+                                                                  .left,
+                                                              top: lineBounds
+                                                                  .top,
+                                                              width: lineBounds
+                                                                  .width,
+                                                              height: lineBounds
+                                                                  .height,
+                                                              child: IgnorePointer(
+                                                                child: RepaintBoundary(
+                                                                  child: CustomPaint(
+                                                                    painter:
+                                                                        CanvasCommentLeaderLinePainter(
+                                                                          scene:
+                                                                              lineScene,
+                                                                        ),
+                                                                  ),
                                                                 ),
+                                                              ),
+                                                            ),
+                                                          if (threadOverlay !=
+                                                              null)
+                                                            Positioned(
+                                                              left:
+                                                                  baseCardLeft +
+                                                                  cardOffsetScreen
+                                                                      .dx,
+                                                              top:
+                                                                  baseCardTop +
+                                                                  cardOffsetScreen
+                                                                      .dy,
+                                                              width: panelWidth,
+                                                              child: SizedBox(
+                                                                width:
+                                                                    panelWidth,
+                                                                child: TapRegion(
+                                                                  groupId:
+                                                                      anchorComment
+                                                                          .feedbackThreadKey,
+                                                                  child: MouseRegion(
+                                                                    onEnter: (_) =>
+                                                                        _showCommentPreview(
+                                                                          anchorComment
+                                                                              .id,
+                                                                        ),
+                                                                    onExit: (_) =>
+                                                                        _scheduleCommentPreviewDismiss(
+                                                                          anchorComment
+                                                                              .id,
+                                                                        ),
+                                                                    child:
+                                                                        threadOverlay,
+                                                                  ),
+                                                                ),
+                                                              ),
+                                                            ),
+                                                          Positioned(
+                                                            key: ValueKey(
+                                                              'canvas-comment-pin-position-${anchorComment.id}',
+                                                            ),
+                                                            left: overlayLeft,
+                                                            top: pinTop,
+                                                            child: anchor,
+                                                          ),
+                                                        ],
+                                                      ),
+                                                    );
+                                                  }),
+                                                  // Floating Focus Studio Button on Selected Drawing Paper Node
+                                                  if (!_collaborationReadOnly)
+                                                    ...nodes
+                                                        .where(
+                                                          (n) =>
+                                                              n.type ==
+                                                                  NodeType
+                                                                      .drawingPaper &&
+                                                              !n.locked &&
+                                                              selectedIds
+                                                                  .contains(
+                                                                    n.id,
+                                                                  ),
+                                                        )
+                                                        .map((paperNode) {
+                                                          final screenTopRight = ref
+                                                              .read(
+                                                                viewportProvider
+                                                                    .notifier,
+                                                              )
+                                                              .toScreen(
+                                                                Offset(
+                                                                  paperNode.x +
+                                                                      paperNode
+                                                                          .width,
+                                                                  paperNode.y,
+                                                                ),
+                                                              );
+                                                          return Positioned(
+                                                            left:
+                                                                screenTopRight
+                                                                    .dx -
+                                                                130,
+                                                            top:
+                                                                screenTopRight
+                                                                    .dy -
+                                                                36,
+                                                            child: UiButton(
+                                                              onPressed: () {
+                                                                _openDrawingPaperStudio(
+                                                                  paperNode,
+                                                                );
+                                                              },
+                                                              prefix: const Icon(
+                                                                LucideIcons
+                                                                    .crosshair,
+                                                              ),
+                                                              child: const Text(
+                                                                'Focus Studio',
+                                                              ),
+                                                            ),
+                                                          );
+                                                        }),
+                                                  ...nodes
+                                                      .where(
+                                                        (node) =>
+                                                            node.type ==
+                                                                NodeType
+                                                                    .drawingPaper &&
+                                                            selectedIds
+                                                                .contains(
+                                                                  node.id,
+                                                                ),
+                                                      )
+                                                      .expand((paperNode) {
+                                                        const directions =
+                                                            <Offset>[
+                                                              Offset(1, 0),
+                                                              Offset(-1, 0),
+                                                              Offset(0, -1),
+                                                              Offset(0, 1),
+                                                            ];
+                                                        return directions.map((
+                                                          direction,
+                                                        ) {
+                                                          final anchor = Offset(
+                                                            direction.dx > 0
+                                                                ? paperNode.x +
+                                                                      paperNode
+                                                                          .width +
+                                                                      16
+                                                                : direction.dx <
+                                                                      0
+                                                                ? paperNode.x -
+                                                                      16
+                                                                : paperNode.x +
+                                                                      paperNode
+                                                                              .width /
+                                                                          2,
+                                                            direction.dy > 0
+                                                                ? paperNode.y +
+                                                                      paperNode
+                                                                          .height +
+                                                                      16
+                                                                : direction.dy <
+                                                                      0
+                                                                ? paperNode.y -
+                                                                      16
+                                                                : paperNode.y +
+                                                                      paperNode
+                                                                              .height /
+                                                                          2,
+                                                          );
+                                                          final screenAnchor = ref
+                                                              .read(
+                                                                viewportProvider
+                                                                    .notifier,
+                                                              )
+                                                              .toScreen(anchor);
+                                                          return Positioned(
+                                                            left:
+                                                                screenAnchor
+                                                                    .dx -
+                                                                16,
+                                                            top:
+                                                                screenAnchor
+                                                                    .dy -
+                                                                16,
+                                                            child: UiIconButton(
+                                                              icon: LucideIcons
+                                                                  .plus,
+                                                              tooltip:
+                                                                  'Add same-size paper',
+                                                              size: UiButtonSize
+                                                                  .sm,
+                                                              onPressed: () =>
+                                                                  _addAdjacentDrawingPaper(
+                                                                    paperNode,
+                                                                    direction,
+                                                                  ),
+                                                            ),
+                                                          );
+                                                        });
+                                                      }),
+                                                  if (bezelActive)
+                                                    Positioned.fill(
+                                                      child: CanvasBezelPerimeterOverlay(
+                                                        paintLeft:
+                                                            leftPanelRailWidth +
+                                                                navigatorLeftRailWidth ==
+                                                            0,
+                                                        paintRight:
+                                                            !showDevRightRail &&
+                                                            !showStackiRightRail,
+                                                        paintBottom:
+                                                            !hasBottomModeStrip,
+                                                      ),
+                                                    ),
+                                                  if (canvasSize.width >= 128 &&
+                                                      canvasSize.height >=
+                                                          AppControlSize
+                                                                  .minimumHitTarget +
+                                                              canvasEdgeInsets
+                                                                  .vertical +
+                                                              safeBottomInset)
+                                                    Builder(
+                                                      builder: (context) {
+                                                        final minimapWidth =
+                                                            math.min(
+                                                              compactCanvas
+                                                                  ? 170.0
+                                                                  : 280.0,
+                                                              canvasSize.width -
+                                                                  canvasEdgeInsets
+                                                                      .horizontal,
+                                                            );
+                                                        final minimapHeight = math.min(
+                                                          compactCanvas
+                                                              ? 128.0
+                                                              : 170.0,
+                                                          math.max(
+                                                            0.0,
+                                                            canvasSize.height -
+                                                                canvasEdgeInsets
+                                                                    .vertical -
+                                                                safeBottomInset,
                                                           ),
                                                         );
-                                                      });
-                                                    }),
-                                                if (bezelActive)
-                                                  Positioned.fill(
-                                                    child: CanvasBezelPerimeterOverlay(
-                                                      paintLeft:
-                                                          leftPanelRailWidth +
-                                                              navigatorLeftRailWidth ==
-                                                          0,
-                                                      paintRight:
-                                                          !showDevRightRail &&
-                                                          !showStackiRightRail,
-                                                      paintBottom:
-                                                          !hasBottomModeStrip,
-                                                    ),
-                                                  ),
-                                                if (canvasSize.width >= 128 &&
-                                                    canvasSize.height >=
-                                                        AppControlSize
-                                                                .minimumHitTarget +
-                                                            canvasEdgeInsets
-                                                                .vertical +
-                                                            safeBottomInset)
-                                                  Builder(
-                                                    builder: (context) {
-                                                      final minimapWidth = math
-                                                          .min(
-                                                            compactCanvas
-                                                                ? 170.0
-                                                                : 280.0,
-                                                            canvasSize.width -
-                                                                canvasEdgeInsets
-                                                                    .horizontal,
-                                                          );
-                                                      final minimapHeight = math.min(
-                                                        compactCanvas
-                                                            ? 128.0
-                                                            : 170.0,
-                                                        math.max(
-                                                          0.0,
-                                                          canvasSize.height -
-                                                              canvasEdgeInsets
-                                                                  .vertical -
-                                                              safeBottomInset,
-                                                        ),
-                                                      );
-                                                      final liftMinimapAboveDock =
-                                                          compactCanvas ||
-                                                          (canvasSize.width -
-                                                                      680.0) /
-                                                                  2 <
-                                                              (bezelActive
-                                                                      ? 0.0
-                                                                      : canvasEdgeInsets
-                                                                            .left) +
-                                                                  minimapWidth +
-                                                                  AppSpacing.md;
-                                                      return Positioned(
-                                                        left: bezelActive
-                                                            ? 0.0
-                                                            : canvasEdgeInsets
-                                                                  .left,
-                                                        bottom: bezelActive
-                                                            ? safeBottomInset +
-                                                                  (liftMinimapAboveDock
-                                                                      ? CanvasBezelMetrics.thickness +
-                                                                            AppControlSize.minimumHitTarget +
-                                                                            AppSpacing.xs
-                                                                      : 0.0)
-                                                            : canvasEdgeInsets
-                                                                      .bottom +
-                                                                  safeBottomInset +
-                                                                  (liftMinimapAboveDock
-                                                                      ? AppControlSize.minimumHitTarget +
-                                                                            AppSpacing.md
-                                                                      : 0),
-                                                        width: minimapWidth,
-                                                        height: minimapHeight,
-                                                        child: CanvasMinimap(
-                                                          bezelMode:
-                                                              bezelActive,
-                                                          bezelLiftedAboveDock:
-                                                              liftMinimapAboveDock,
-                                                          bezelLeftInset:
-                                                              leftPanelRailWidth +
-                                                                      navigatorLeftRailWidth ==
-                                                                  0
-                                                              ? CanvasBezelMetrics
-                                                                    .thickness
-                                                              : 0.0,
-                                                          nodes: nodes,
-                                                          edges: edges,
-                                                          viewport: viewport,
-                                                          selectedNodeIds:
-                                                              selectedIds,
-                                                          canvasSize:
-                                                              canvasSize,
-                                                          collapsedAlignment:
-                                                              Alignment
-                                                                  .bottomLeft,
-                                                          initiallyCollapsed:
-                                                              context
-                                                                  .isCompactLayout,
-                                                          autoCollapseWhenEmpty:
-                                                              true,
-                                                          isPinned:
-                                                              _minimapPinned,
-                                                          onPinnedChanged:
-                                                              (
-                                                                pinned,
-                                                              ) => setState(
-                                                                () =>
-                                                                    _minimapPinned =
-                                                                        pinned,
-                                                              ),
-                                                          onJumpToStartView:
-                                                              _navigationLoaded &&
-                                                                  _navigationState
-                                                                          .startViewBookmark !=
-                                                                      null
-                                                              ? _jumpToStartView
-                                                              : null,
-                                                          onSetStartView:
-                                                              _navigationLoaded &&
-                                                                  !_collaborationReadOnly &&
-                                                                  !_stackiInspectBlocksMutation &&
-                                                                  _navigationState
-                                                                          .startViewBookmark ==
-                                                                      null
-                                                              ? _setCurrentViewportAsStartView
-                                                              : null,
-                                                          onViewportCenterChanged: (center) {
-                                                            final zoom =
-                                                                viewport
+                                                        final liftMinimapAboveDock =
+                                                            compactCanvas ||
+                                                            (canvasSize.width -
+                                                                        680.0) /
+                                                                    2 <
+                                                                (bezelActive
+                                                                        ? 0.0
+                                                                        : canvasEdgeInsets
+                                                                              .left) +
+                                                                    minimapWidth +
+                                                                    AppSpacing
+                                                                        .md;
+                                                        return Positioned(
+                                                          left: bezelActive
+                                                              ? 0.0
+                                                              : canvasEdgeInsets
+                                                                    .left,
+                                                          bottom: bezelActive
+                                                              ? safeBottomInset +
+                                                                    (liftMinimapAboveDock
+                                                                        ? CanvasBezelMetrics.thickness +
+                                                                              AppControlSize.minimumHitTarget +
+                                                                              AppSpacing.xs
+                                                                        : 0.0)
+                                                              : canvasEdgeInsets
+                                                                        .bottom +
+                                                                    safeBottomInset +
+                                                                    (liftMinimapAboveDock
+                                                                        ? AppControlSize.minimumHitTarget +
+                                                                              AppSpacing.md
+                                                                        : 0),
+                                                          width: minimapWidth,
+                                                          height: minimapHeight,
+                                                          child: CanvasMinimap(
+                                                            bezelMode:
+                                                                bezelActive,
+                                                            bezelLiftedAboveDock:
+                                                                liftMinimapAboveDock,
+                                                            bezelLeftInset:
+                                                                leftPanelRailWidth +
+                                                                        navigatorLeftRailWidth ==
+                                                                    0
+                                                                ? CanvasBezelMetrics
+                                                                      .thickness
+                                                                : 0.0,
+                                                            nodes: nodes,
+                                                            edges: edges,
+                                                            viewport: viewport,
+                                                            selectedNodeIds:
+                                                                selectedIds,
+                                                            canvasSize:
+                                                                canvasSize,
+                                                            collapsedAlignment:
+                                                                Alignment
+                                                                    .bottomLeft,
+                                                            initiallyCollapsed:
+                                                                context
+                                                                    .isCompactLayout,
+                                                            autoCollapseWhenEmpty:
+                                                                true,
+                                                            isPinned:
+                                                                _minimapPinned,
+                                                            onPinnedChanged:
+                                                                (
+                                                                  pinned,
+                                                                ) => setState(
+                                                                  () =>
+                                                                      _minimapPinned =
+                                                                          pinned,
+                                                                ),
+                                                            onJumpToStartView:
+                                                                _navigationLoaded &&
+                                                                    _navigationState
+                                                                            .startViewBookmark !=
+                                                                        null
+                                                                ? _jumpToStartView
+                                                                : null,
+                                                            onSetStartView:
+                                                                _navigationLoaded &&
+                                                                    !_collaborationReadOnly &&
+                                                                    !_stackiInspectBlocksMutation &&
+                                                                    _navigationState
+                                                                            .startViewBookmark ==
+                                                                        null
+                                                                ? _setCurrentViewportAsStartView
+                                                                : null,
+                                                            onViewportCenterChanged: (center) {
+                                                              final zoom =
+                                                                  viewport
+                                                                          .zoom
+                                                                          .isFinite &&
+                                                                      viewport.zoom >
+                                                                          0
+                                                                  ? viewport
                                                                         .zoom
-                                                                        .isFinite &&
-                                                                    viewport.zoom >
-                                                                        0
-                                                                ? viewport.zoom
-                                                                : 1.0;
-                                                            final width =
-                                                                canvasSize
+                                                                  : 1.0;
+                                                              final width =
+                                                                  canvasSize
+                                                                          .width
+                                                                          .isFinite &&
+                                                                      canvasSize
+                                                                              .width >
+                                                                          0
+                                                                  ? canvasSize
                                                                         .width
-                                                                        .isFinite &&
-                                                                    canvasSize
-                                                                            .width >
-                                                                        0
-                                                                ? canvasSize
-                                                                      .width
-                                                                : 1.0;
-                                                            final height =
-                                                                canvasSize
+                                                                  : 1.0;
+                                                              final height =
+                                                                  canvasSize
+                                                                          .height
+                                                                          .isFinite &&
+                                                                      canvasSize
+                                                                              .height >
+                                                                          0
+                                                                  ? canvasSize
                                                                         .height
-                                                                        .isFinite &&
-                                                                    canvasSize
-                                                                            .height >
-                                                                        0
-                                                                ? canvasSize
-                                                                      .height
-                                                                : 1.0;
-                                                            ref
-                                                                .read(
-                                                                  viewportProvider
-                                                                      .notifier,
-                                                                )
-                                                                .setPosition(
-                                                                  width / 2 -
-                                                                      center.dx *
-                                                                          zoom,
-                                                                  height / 2 -
-                                                                      center.dy *
-                                                                          zoom,
-                                                                );
-                                                          },
-                                                          onFit: () {
-                                                            final visibleNodes =
-                                                                nodes
-                                                                    .where(
-                                                                      (
-                                                                        node,
-                                                                      ) => node
-                                                                          .visible,
-                                                                    )
-                                                                    .toList();
-                                                            if (visibleNodes
-                                                                .isEmpty) {
+                                                                  : 1.0;
                                                               ref
                                                                   .read(
                                                                     viewportProvider
                                                                         .notifier,
                                                                   )
-                                                                  .reset();
-                                                              return;
-                                                            }
-                                                            final bounds =
-                                                                MinimapTransform.worldBoundsFor(
-                                                                  nodeBounds:
-                                                                      visibleNodes.map(
+                                                                  .setPosition(
+                                                                    width / 2 -
+                                                                        center.dx *
+                                                                            zoom,
+                                                                    height / 2 -
+                                                                        center.dy *
+                                                                            zoom,
+                                                                  );
+                                                            },
+                                                            onFit: () {
+                                                              final visibleNodes =
+                                                                  nodes
+                                                                      .where(
                                                                         (
                                                                           node,
                                                                         ) => node
-                                                                            .bounds,
-                                                                      ),
-                                                                );
-                                                            ref
+                                                                            .visible,
+                                                                      )
+                                                                      .toList();
+                                                              if (visibleNodes
+                                                                  .isEmpty) {
+                                                                ref
+                                                                    .read(
+                                                                      viewportProvider
+                                                                          .notifier,
+                                                                    )
+                                                                    .reset();
+                                                                return;
+                                                              }
+                                                              final bounds = MinimapTransform.worldBoundsFor(
+                                                                nodeBounds:
+                                                                    visibleNodes.map(
+                                                                      (
+                                                                        node,
+                                                                      ) => node
+                                                                          .bounds,
+                                                                    ),
+                                                              );
+                                                              ref
+                                                                  .read(
+                                                                    viewportProvider
+                                                                        .notifier,
+                                                                  )
+                                                                  .zoomToNode(
+                                                                    bounds,
+                                                                    canvasSize,
+                                                                  );
+                                                            },
+                                                            onZoomIn: () => ref
                                                                 .read(
                                                                   viewportProvider
                                                                       .notifier,
                                                                 )
-                                                                .zoomToNode(
-                                                                  bounds,
-                                                                  canvasSize,
+                                                                .zoomBy(
+                                                                  1.1,
+                                                                  canvasSize
+                                                                      .center(
+                                                                        Offset
+                                                                            .zero,
+                                                                      ),
+                                                                ),
+                                                            onZoomOut: () => ref
+                                                                .read(
+                                                                  viewportProvider
+                                                                      .notifier,
+                                                                )
+                                                                .zoomBy(
+                                                                  0.9,
+                                                                  canvasSize
+                                                                      .center(
+                                                                        Offset
+                                                                            .zero,
+                                                                      ),
+                                                                ),
+                                                            onZoomLevelReset:
+                                                                _resetCanvasZoom,
+                                                            onReset: () => ref
+                                                                .read(
+                                                                  viewportProvider
+                                                                      .notifier,
+                                                                )
+                                                                .reset(),
+                                                          ),
+                                                        );
+                                                      },
+                                                    ),
+                                                  if (!_collaborationReadOnly)
+                                                    Positioned.fill(
+                                                      child: canvasToolbar,
+                                                    ),
+                                                  Positioned.fill(
+                                                    child: Theme(
+                                                      data:
+                                                          blueprintChromeTheme,
+                                                      child: CanvasToolbarEditorDock(
+                                                        controller:
+                                                            _dockController,
+                                                        entry:
+                                                            _activeDockedEditor,
+                                                        bottomOffset:
+                                                            (bezelActive
+                                                                ? CanvasBezelMetrics
+                                                                      .thickness
+                                                                : AppResponsive.pagePadding(
+                                                                    context,
+                                                                  ).bottom) +
+                                                            MediaQuery.paddingOf(
+                                                              context,
+                                                            ).bottom +
+                                                            (_collaborationReadOnly
+                                                                ? 0.0
+                                                                : AppControlSize
+                                                                          .minimumHitTarget +
+                                                                      AppSpacing
+                                                                          .xs),
+                                                        topInset:
+                                                            leftPanelContentTopInset +
+                                                            AppSpacing.md +
+                                                            compactBootstrapNoticeReserve,
+                                                        onClose:
+                                                            _closeDockedEditorPanel,
+                                                        onExpand:
+                                                            _expandDockedEditorPanel,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  if (_showFacilitationBar)
+                                                    Positioned(
+                                                      top: AppSpacing.md,
+                                                      left: AppSpacing.md,
+                                                      right: AppSpacing.md,
+                                                      child: Align(
+                                                        alignment:
+                                                            Alignment.topCenter,
+                                                        child: FacilitationBar(
+                                                          projectId:
+                                                              widget.projectId,
+                                                          currentUserId:
+                                                              ref
+                                                                  .read(
+                                                                    authUserProvider,
+                                                                  )
+                                                                  .asData
+                                                                  ?.value
+                                                                  ?.id ??
+                                                              'local-user',
+                                                          reactionOriginResolver: () {
+                                                            final center =
+                                                                canvasSize
+                                                                    .center(
+                                                                      Offset
+                                                                          .zero,
+                                                                    );
+                                                            return ref
+                                                                .read(
+                                                                  viewportProvider
+                                                                      .notifier,
+                                                                )
+                                                                .toWorld(
+                                                                  center,
                                                                 );
                                                           },
-                                                          onZoomIn: () => ref
-                                                              .read(
-                                                                viewportProvider
-                                                                    .notifier,
-                                                              )
-                                                              .zoomBy(
-                                                                1.1,
-                                                                canvasSize
-                                                                    .center(
-                                                                      Offset
-                                                                          .zero,
-                                                                    ),
-                                                              ),
-                                                          onZoomOut: () => ref
-                                                              .read(
-                                                                viewportProvider
-                                                                    .notifier,
-                                                              )
-                                                              .zoomBy(
-                                                                0.9,
-                                                                canvasSize
-                                                                    .center(
-                                                                      Offset
-                                                                          .zero,
-                                                                    ),
-                                                              ),
-                                                          onZoomLevelReset:
-                                                              _resetCanvasZoom,
-                                                          onReset: () => ref
-                                                              .read(
-                                                                viewportProvider
-                                                                    .notifier,
-                                                              )
-                                                              .reset(),
                                                         ),
-                                                      );
-                                                    },
-                                                  ),
-                                                if (!_collaborationReadOnly)
-                                                  Positioned.fill(
-                                                    child: canvasToolbar,
-                                                  ),
-                                                Positioned.fill(
-                                                  child: Theme(
-                                                    data: blueprintChromeTheme,
-                                                    child: CanvasToolbarEditorDock(
-                                                      controller:
-                                                          _dockController,
-                                                      entry:
-                                                          _activeDockedEditor,
-                                                      bottomOffset:
-                                                          (bezelActive
-                                                              ? CanvasBezelMetrics
-                                                                    .thickness
-                                                              : AppResponsive.pagePadding(
-                                                                  context,
-                                                                ).bottom) +
-                                                          MediaQuery.paddingOf(
-                                                            context,
-                                                          ).bottom +
-                                                          (_collaborationReadOnly
-                                                              ? 0.0
-                                                              : AppControlSize
-                                                                        .minimumHitTarget +
-                                                                    AppSpacing
-                                                                        .xs),
-                                                      topInset:
-                                                          leftPanelContentTopInset +
-                                                          AppSpacing.md +
-                                                          compactBootstrapNoticeReserve,
-                                                      onClose:
-                                                          _closeDockedEditorPanel,
-                                                      onExpand:
-                                                          _expandDockedEditorPanel,
-                                                    ),
-                                                  ),
-                                                ),
-                                                if (_showFacilitationBar)
-                                                  Positioned(
-                                                    top: AppSpacing.md,
-                                                    left: AppSpacing.md,
-                                                    right: AppSpacing.md,
-                                                    child: Align(
-                                                      alignment:
-                                                          Alignment.topCenter,
-                                                      child: FacilitationBar(
-                                                        projectId:
-                                                            widget.projectId,
-                                                        currentUserId:
-                                                            ref
-                                                                .read(
-                                                                  authUserProvider,
-                                                                )
-                                                                .asData
-                                                                ?.value
-                                                                ?.id ??
-                                                            'local-user',
-                                                        reactionOriginResolver: () {
-                                                          final center =
-                                                              canvasSize.center(
-                                                                Offset.zero,
-                                                              );
-                                                          return ref
-                                                              .read(
-                                                                viewportProvider
-                                                                    .notifier,
-                                                              )
-                                                              .toWorld(center);
-                                                        },
                                                       ),
                                                     ),
-                                                  ),
-                                                if (widget
-                                                    .services
-                                                    .enableCollaboration)
-                                                  Consumer(
-                                                    builder: (context, ref, _) {
-                                                      final collabState = ref.watch(
-                                                        collaborationSessionProvider(
-                                                          widget.projectId,
-                                                        ),
-                                                      );
-                                                      final followingId =
-                                                          collabState
-                                                              .followingUserId;
-                                                      if (followingId == null) {
-                                                        return const SizedBox.shrink();
-                                                      }
-                                                      final followedName =
-                                                          collabState
-                                                              .members[followingId]
-                                                              ?.displayName ??
-                                                          collabState
-                                                              .collaborators[followingId]
-                                                              ?.userName ??
-                                                          'Collaborator';
-                                                      return Positioned(
-                                                        top:
-                                                            _showFacilitationBar
-                                                            ? AppSpacing.md + 54
-                                                            : AppSpacing.md,
-                                                        left: AppSpacing.md,
-                                                        right: AppSpacing.md,
-                                                        child: Align(
-                                                          alignment: Alignment
-                                                              .topCenter,
-                                                          child: UiSurface(
-                                                            color: tokens
-                                                                .panelElevated
-                                                                .withValues(
-                                                                  alpha: 0.96,
-                                                                ),
-                                                            borderColor:
-                                                                tokens.accent,
-                                                            borderWidth:
-                                                                AppBorder.thin,
-                                                            borderRadius:
-                                                                BorderRadius.circular(
-                                                                  AppRadius
-                                                                      .pill,
-                                                                ),
-                                                            padding:
-                                                                const EdgeInsets.symmetric(
-                                                                  horizontal:
-                                                                      AppSpacing
-                                                                          .md,
-                                                                  vertical:
-                                                                      AppSpacing
-                                                                          .xs,
-                                                                ),
-                                                            child: Row(
-                                                              mainAxisSize:
-                                                                  MainAxisSize
-                                                                      .min,
-                                                              children: [
-                                                                Icon(
-                                                                  LucideIcons
-                                                                      .eye,
-                                                                  size: AppIconSize
-                                                                      .compact,
-                                                                  color: tokens
-                                                                      .accent,
-                                                                ),
-                                                                const SizedBox(
-                                                                  width:
-                                                                      AppSpacing
-                                                                          .xs,
-                                                                ),
-                                                                Text(
-                                                                  'Following $followedName',
-                                                                  style:
-                                                                      AppTypography.bodySmall(
-                                                                        context,
-                                                                        color: tokens
-                                                                            .text,
-                                                                      ).copyWith(
-                                                                        fontWeight:
-                                                                            FontWeight.w600,
-                                                                      ),
-                                                                ),
-                                                                const SizedBox(
-                                                                  width:
-                                                                      AppSpacing
-                                                                          .sm,
-                                                                ),
-                                                                UiButton(
-                                                                  size:
-                                                                      UiButtonSize
-                                                                          .xs,
-                                                                  variant:
-                                                                      UiButtonVariant
-                                                                          .ghost,
-                                                                  onPressed: () => unawaited(
-                                                                    ref
-                                                                        .read(
-                                                                          collaborationSessionProvider(
-                                                                            widget.projectId,
-                                                                          ).notifier,
-                                                                        )
-                                                                        .stopFollowing(),
+                                                  if (widget
+                                                      .services
+                                                      .enableCollaboration)
+                                                    Consumer(
+                                                      builder: (context, ref, _) {
+                                                        final collabState = ref
+                                                            .watch(
+                                                              collaborationSessionProvider(
+                                                                widget
+                                                                    .projectId,
+                                                              ),
+                                                            );
+                                                        final followingId =
+                                                            collabState
+                                                                .followingUserId;
+                                                        if (followingId ==
+                                                            null) {
+                                                          return const SizedBox.shrink();
+                                                        }
+                                                        final followedName =
+                                                            collabState
+                                                                .members[followingId]
+                                                                ?.displayName ??
+                                                            collabState
+                                                                .collaborators[followingId]
+                                                                ?.userName ??
+                                                            'Collaborator';
+                                                        return Positioned(
+                                                          top:
+                                                              _showFacilitationBar
+                                                              ? AppSpacing.md +
+                                                                    54
+                                                              : AppSpacing.md,
+                                                          left: AppSpacing.md,
+                                                          right: AppSpacing.md,
+                                                          child: Align(
+                                                            alignment: Alignment
+                                                                .topCenter,
+                                                            child: UiSurface(
+                                                              color: tokens
+                                                                  .panelElevated
+                                                                  .withValues(
+                                                                    alpha: 0.96,
                                                                   ),
-                                                                  child:
-                                                                      const Text(
-                                                                        'Stop',
-                                                                      ),
-                                                                ),
-                                                              ],
+                                                              borderColor:
+                                                                  tokens.accent,
+                                                              borderWidth:
+                                                                  AppBorder
+                                                                      .thin,
+                                                              borderRadius:
+                                                                  BorderRadius.circular(
+                                                                    AppRadius
+                                                                        .pill,
+                                                                  ),
+                                                              padding:
+                                                                  const EdgeInsets.symmetric(
+                                                                    horizontal:
+                                                                        AppSpacing
+                                                                            .md,
+                                                                    vertical:
+                                                                        AppSpacing
+                                                                            .xs,
+                                                                  ),
+                                                              child: Row(
+                                                                mainAxisSize:
+                                                                    MainAxisSize
+                                                                        .min,
+                                                                children: [
+                                                                  Icon(
+                                                                    LucideIcons
+                                                                        .eye,
+                                                                    size: AppIconSize
+                                                                        .compact,
+                                                                    color: tokens
+                                                                        .accent,
+                                                                  ),
+                                                                  const SizedBox(
+                                                                    width:
+                                                                        AppSpacing
+                                                                            .xs,
+                                                                  ),
+                                                                  Text(
+                                                                    'Following $followedName',
+                                                                    style:
+                                                                        AppTypography.bodySmall(
+                                                                          context,
+                                                                          color:
+                                                                              tokens.text,
+                                                                        ).copyWith(
+                                                                          fontWeight:
+                                                                              FontWeight.w600,
+                                                                        ),
+                                                                  ),
+                                                                  const SizedBox(
+                                                                    width:
+                                                                        AppSpacing
+                                                                            .sm,
+                                                                  ),
+                                                                  UiButton(
+                                                                    size:
+                                                                        UiButtonSize
+                                                                            .xs,
+                                                                    variant:
+                                                                        UiButtonVariant
+                                                                            .ghost,
+                                                                    onPressed: () => unawaited(
+                                                                      ref
+                                                                          .read(
+                                                                            collaborationSessionProvider(
+                                                                              widget.projectId,
+                                                                            ).notifier,
+                                                                          )
+                                                                          .stopFollowing(),
+                                                                    ),
+                                                                    child:
+                                                                        const Text(
+                                                                          'Stop',
+                                                                        ),
+                                                                  ),
+                                                                ],
+                                                              ),
                                                             ),
                                                           ),
+                                                        );
+                                                      },
+                                                    ),
+                                                  if (focusMode)
+                                                    Positioned(
+                                                      top: AppSpacing.md,
+                                                      right: AppSpacing.md,
+                                                      child: UiSurface(
+                                                        padding:
+                                                            const EdgeInsets.all(
+                                                              AppSpacing.xxs,
+                                                            ),
+                                                        color: tokens
+                                                            .panelElevated
+                                                            .withValues(
+                                                              alpha: 0.96,
+                                                            ),
+                                                        borderRadius:
+                                                            BorderRadius.circular(
+                                                              AppRadius.control,
+                                                            ),
+                                                        child: UiIconButton(
+                                                          icon: Icons
+                                                              .fullscreen_exit_outlined,
+                                                          tooltip:
+                                                              'Exit focus mode',
+                                                          onPressed:
+                                                              _toggleCanvasFocusMode,
                                                         ),
-                                                      );
-                                                    },
-                                                  ),
-                                                if (focusMode)
-                                                  Positioned(
-                                                    top: AppSpacing.md,
-                                                    right: AppSpacing.md,
-                                                    child: UiSurface(
-                                                      padding:
-                                                          const EdgeInsets.all(
-                                                            AppSpacing.xxs,
-                                                          ),
-                                                      color: tokens
-                                                          .panelElevated
-                                                          .withValues(
-                                                            alpha: 0.96,
-                                                          ),
-                                                      borderRadius:
-                                                          BorderRadius.circular(
-                                                            AppRadius.control,
-                                                          ),
-                                                      child: UiIconButton(
-                                                        icon: Icons
-                                                            .fullscreen_exit_outlined,
-                                                        tooltip:
-                                                            'Exit focus mode',
-                                                        onPressed:
-                                                            _toggleCanvasFocusMode,
                                                       ),
                                                     ),
-                                                  ),
-                                                if (_activeDockedEditor ==
-                                                        null &&
-                                                    !focusMode &&
-                                                    canvasSize.width >=
-                                                        (bezelActive
-                                                            ? MadeWithVarianBadge
-                                                                  .bezelWidth
-                                                            : MadeWithVarianBadge
-                                                                      .width +
-                                                                  canvasEdgeInsets
-                                                                      .horizontal) &&
-                                                    canvasSize.height >=
-                                                        badgeBottom +
-                                                            (bezelActive
-                                                                ? MadeWithVarianBadge
-                                                                      .bezelHeight
-                                                                : MadeWithVarianBadge
-                                                                      .height))
-                                                  Positioned(
-                                                    right: bezelActive
-                                                        ? 0.0
-                                                        : canvasEdgeInsets
-                                                              .right,
-                                                    bottom: badgeBottom,
-                                                    child: MadeWithVarianBadge(
-                                                      bezelMode: bezelActive,
+                                                  if (_activeDockedEditor ==
+                                                          null &&
+                                                      !focusMode &&
+                                                      canvasSize.width >=
+                                                          (bezelActive
+                                                              ? MadeWithVarianBadge
+                                                                    .bezelWidth
+                                                              : MadeWithVarianBadge
+                                                                        .width +
+                                                                    canvasEdgeInsets
+                                                                        .horizontal) &&
+                                                      canvasSize.height >=
+                                                          badgeBottom +
+                                                              (bezelActive
+                                                                  ? MadeWithVarianBadge
+                                                                        .bezelHeight
+                                                                  : MadeWithVarianBadge
+                                                                        .height))
+                                                    Positioned(
+                                                      right: bezelActive
+                                                          ? 0.0
+                                                          : canvasEdgeInsets
+                                                                .right,
+                                                      bottom: badgeBottom,
+                                                      child:
+                                                          MadeWithVarianBadge(
+                                                            bezelMode:
+                                                                bezelActive,
+                                                          ),
                                                     ),
-                                                  ),
-                                                if (!_collaborationReadOnly &&
-                                                    !(isAtelierMode &&
-                                                        (atelierPanelOpen ||
-                                                            _openHeadingId !=
-                                                                null)))
-                                                  ..._buildRightStylePanelOverlay(
-                                                    canvasSize,
-                                                    bezelMode: bezelActive,
-                                                    topInset:
-                                                        leftPanelContentTopInset +
-                                                        (bezelActive
-                                                            ? 0.0
-                                                            : AppSpacing.md) +
-                                                        compactBootstrapNoticeReserve +
-                                                        (focusMode
+                                                  if (!_collaborationReadOnly &&
+                                                      !(isAtelierMode &&
+                                                          (atelierPanelOpen ||
+                                                              _openHeadingId !=
+                                                                  null)))
+                                                    ..._buildRightStylePanelOverlay(
+                                                      canvasSize,
+                                                      bezelMode: bezelActive,
+                                                      topInset:
+                                                          leftPanelContentTopInset +
+                                                          (bezelActive
+                                                              ? 0.0
+                                                              : AppSpacing.md) +
+                                                          compactBootstrapNoticeReserve +
+                                                          (focusMode
+                                                              ? AppControlSize
+                                                                        .minimumHitTarget +
+                                                                    AppSpacing
+                                                                        .sm
+                                                              : 0.0),
+                                                      bottomReserve: () {
+                                                        final rightColumnWidth =
+                                                            (canvasSize.width <
+                                                                    720
+                                                                ? 224.0
+                                                                : 244.0) +
+                                                            (bezelActive
+                                                                ? CanvasBezelMetrics
+                                                                      .sidePocketWidth
+                                                                : 0.0);
+                                                        final baseBottom =
+                                                            canvasEdgeInsets
+                                                                .bottom +
+                                                            safeBottomInset;
+                                                        final dockClearance =
+                                                            (canvasSize.width -
+                                                                        680.0) /
+                                                                    2 <
+                                                                rightColumnWidth +
+                                                                    AppSpacing
+                                                                            .md *
+                                                                        2
                                                             ? AppControlSize
                                                                       .minimumHitTarget +
+                                                                  AppSpacing.md
+                                                            : 0.0;
+                                                        final compactMinimapWidth =
+                                                            compactCanvas
+                                                            ? 170.0
+                                                            : 280.0;
+                                                        final compactMinimapHeight =
+                                                            compactCanvas
+                                                            ? 128.0
+                                                            : 170.0;
+                                                        final narrowCrossClearance =
+                                                            canvasEdgeInsets
+                                                                        .left +
+                                                                    compactMinimapWidth +
+                                                                    AppSpacing
+                                                                        .sm >
+                                                                canvasSize
+                                                                        .width -
+                                                                    AppSpacing
+                                                                        .md -
+                                                                    rightColumnWidth
+                                                            ? compactMinimapHeight +
                                                                   AppSpacing.sm
-                                                            : 0.0),
-                                                    bottomReserve: () {
-                                                      final rightColumnWidth =
-                                                          (canvasSize.width <
-                                                                  720
-                                                              ? 224.0
-                                                              : 244.0) +
-                                                          (bezelActive
-                                                              ? CanvasBezelMetrics
-                                                                    .sidePocketWidth
-                                                              : 0.0);
-                                                      final baseBottom =
-                                                          canvasEdgeInsets
-                                                              .bottom +
-                                                          safeBottomInset;
-                                                      final dockClearance =
-                                                          (canvasSize.width -
-                                                                      680.0) /
-                                                                  2 <
-                                                              rightColumnWidth +
-                                                                  AppSpacing
-                                                                          .md *
-                                                                      2
-                                                          ? AppControlSize
-                                                                    .minimumHitTarget +
-                                                                AppSpacing.md
-                                                          : 0.0;
-                                                      final compactMinimapWidth =
-                                                          compactCanvas
-                                                          ? 170.0
-                                                          : 280.0;
-                                                      final compactMinimapHeight =
-                                                          compactCanvas
-                                                          ? 128.0
-                                                          : 170.0;
-                                                      final narrowCrossClearance =
-                                                          canvasEdgeInsets
-                                                                      .left +
-                                                                  compactMinimapWidth +
-                                                                  AppSpacing
-                                                                      .sm >
-                                                              canvasSize.width -
-                                                                  AppSpacing
-                                                                      .md -
-                                                                  rightColumnWidth
-                                                          ? compactMinimapHeight +
-                                                                AppSpacing.sm
-                                                          : 0.0;
-                                                      return math.max(
-                                                        baseBottom +
-                                                            dockClearance +
-                                                            narrowCrossClearance,
-                                                        focusMode
-                                                            ? 0.0
-                                                            : badgeBottom +
-                                                                  MadeWithVarianBadge
-                                                                      .height +
-                                                                  AppSpacing.md,
-                                                      );
-                                                    }(),
-                                                    hiddenByRightRail:
-                                                        showDevRightRail ||
-                                                        showStackiRightRail ||
-                                                        studioMode ==
-                                                            WorkspaceStudioMode
-                                                                .dev ||
-                                                        studioMode ==
-                                                            WorkspaceStudioMode
-                                                                .atelier,
-                                                  ),
-                                                ..._buildInlineEditor(),
-                                              ],
-                                            );
-                                            return MouseRegion(
-                                              onExit: (_) =>
-                                                  _previewBoard.value = null,
-                                              child: canvasStack,
-                                            );
-                                          },
-                                        ),
-                                        if (candidates.isNotEmpty)
-                                          Positioned.fill(
-                                            child: IgnorePointer(
-                                              child: DecoratedBox(
-                                                decoration: BoxDecoration(
-                                                  color: tokens.accent
-                                                      .withValues(alpha: 0.08),
-                                                  border: Border.all(
-                                                    color: tokens.accent,
-                                                    width: 3,
-                                                  ),
-                                                ),
-                                                child: Center(
-                                                  child: Text(
-                                                    'Drop shape here',
-                                                    style: TextStyle(
+                                                            : 0.0;
+                                                        return math.max(
+                                                          baseBottom +
+                                                              dockClearance +
+                                                              narrowCrossClearance,
+                                                          focusMode
+                                                              ? 0.0
+                                                              : badgeBottom +
+                                                                    MadeWithVarianBadge
+                                                                        .height +
+                                                                    AppSpacing
+                                                                        .md,
+                                                        );
+                                                      }(),
+                                                      hiddenByRightRail:
+                                                          showDevRightRail ||
+                                                          showStackiRightRail ||
+                                                          studioMode ==
+                                                              WorkspaceStudioMode
+                                                                  .dev ||
+                                                          studioMode ==
+                                                              WorkspaceStudioMode
+                                                                  .atelier,
+                                                    ),
+                                                  ..._buildInlineEditor(),
+                                                ],
+                                              );
+                                              return MouseRegion(
+                                                onExit: (_) =>
+                                                    _previewBoard.value = null,
+                                                child: canvasStack,
+                                              );
+                                            },
+                                          ),
+                                          if (candidates.isNotEmpty)
+                                            Positioned.fill(
+                                              child: IgnorePointer(
+                                                child: DecoratedBox(
+                                                  decoration: BoxDecoration(
+                                                    color: tokens.accent
+                                                        .withValues(
+                                                          alpha: 0.08,
+                                                        ),
+                                                    border: Border.all(
                                                       color: tokens.accent,
-                                                      fontWeight:
-                                                          FontWeight.bold,
+                                                      width: 3,
+                                                    ),
+                                                  ),
+                                                  child: Center(
+                                                    child: Text(
+                                                      'Drop shape here',
+                                                      style: TextStyle(
+                                                        color: tokens.accent,
+                                                        fontWeight:
+                                                            FontWeight.bold,
+                                                      ),
                                                     ),
                                                   ),
                                                 ),
                                               ),
                                             ),
-                                          ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                _AnimatedEditorPanelRail(
-                                  visible: showDevRightRail,
-                                  collapseImmediately: compactPanels,
-                                  width: devRailWidth,
-                                  alignment: AlignmentDirectional.centerEnd,
-                                  child: Padding(
-                                    padding: EdgeInsets.only(
-                                      top: leftPanelContentTopInset,
-                                    ),
-                                    child: Theme(
-                                      data: blueprintChromeTheme,
-                                      child: DevInspectorRailPanel(
-                                        nodes: nodes,
-                                        selectedNodeIds: selectedIds,
-                                        onInsertBlueprint:
-                                            _collaborationReadOnly
-                                            ? null
-                                            : _insertDevBlueprintToCanvas,
-                                        onRenderCodeToCanvas:
-                                            _collaborationReadOnly
-                                            ? null
-                                            : _renderDevCodeToCanvas,
-                                        onExportCode: (fw, code) => unawaited(
-                                          _exportDevCodeFile(fw, code),
-                                        ),
+                                        ],
                                       ),
                                     ),
                                   ),
-                                ),
-                                _AnimatedEditorPanelRail(
-                                  visible: showStackiRightRail,
-                                  collapseImmediately: compactPanels,
-                                  width: stackiRailWidth,
-                                  alignment: AlignmentDirectional.centerEnd,
-                                  child: Padding(
-                                    padding: EdgeInsets.only(
-                                      top: leftPanelContentTopInset,
-                                    ),
-                                    child: Theme(
-                                      data: blueprintChromeTheme,
-                                      child: _buildStackiStylePanel(
-                                        stackiSelectedNode,
+                                  _AnimatedEditorPanelRail(
+                                    visible: showDevRightRail,
+                                    collapseImmediately: compactPanels,
+                                    width: devRailWidth,
+                                    alignment: AlignmentDirectional.centerEnd,
+                                    child: Padding(
+                                      padding: EdgeInsets.only(
+                                        top: leftPanelContentTopInset,
                                       ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          ClipRect(
-                            child: Builder(
-                              builder: (context) {
-                                final Widget dock =
-                                    !focusMode &&
-                                        studioMode == WorkspaceStudioMode.motion
-                                    ? Theme(
+                                      child: Theme(
                                         data: blueprintChromeTheme,
-                                        child: MotionTimelineDockStrip(
+                                        child: DevInspectorRailPanel(
                                           nodes: nodes,
                                           selectedNodeIds: selectedIds,
-                                          onSelectNode: (nodeId) => ref
-                                              .read(selectionProvider.notifier)
-                                              .select(nodeId),
-                                          isExporting: _isMotionExporting,
-                                          onExportGif: _collaborationReadOnly
+                                          onInsertBlueprint:
+                                              _collaborationReadOnly
                                               ? null
-                                              : () => unawaited(
-                                                  _exportMotionGifClip(
-                                                    nodes,
-                                                    edges,
-                                                    CanvasRenderTokens.fromAppTokens(
-                                                      tokens,
-                                                    ),
-                                                    designTokens,
-                                                  ),
-                                                ),
+                                              : _insertDevBlueprintToCanvas,
+                                          onRenderCodeToCanvas:
+                                              _collaborationReadOnly
+                                              ? null
+                                              : _renderDevCodeToCanvas,
+                                          onExportCode: (fw, code) => unawaited(
+                                            _exportDevCodeFile(fw, code),
+                                          ),
                                         ),
-                                      )
-                                    : !focusMode &&
-                                          studioMode ==
-                                              WorkspaceStudioMode.decks
-                                    ? Theme(
+                                      ),
+                                    ),
+                                  ),
+                                  _AnimatedEditorPanelRail(
+                                    visible: showStackiRightRail,
+                                    collapseImmediately: compactPanels,
+                                    width: stackiRailWidth,
+                                    alignment: AlignmentDirectional.centerEnd,
+                                    child: Padding(
+                                      padding: EdgeInsets.only(
+                                        top: leftPanelContentTopInset,
+                                      ),
+                                      child: Theme(
                                         data: blueprintChromeTheme,
-                                        child: DecksFormatToolbarStrip(
-                                          nodes: nodes,
-                                          selectedNodeIds: selectedIds,
-                                          onInsertDeckFrame:
-                                              _addDeckPresetFrame,
-                                          onFocusFrame: (frameNode) {
-                                            ref
+                                        child: _buildStackiStylePanel(
+                                          stackiSelectedNode,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            ClipRect(
+                              child: Builder(
+                                builder: (context) {
+                                  final Widget dock =
+                                      !focusMode &&
+                                          studioMode ==
+                                              WorkspaceStudioMode.motion
+                                      ? Theme(
+                                          data: blueprintChromeTheme,
+                                          child: MotionTimelineDockStrip(
+                                            nodes: nodes,
+                                            selectedNodeIds: selectedIds,
+                                            onSelectNode: (nodeId) => ref
                                                 .read(
                                                   selectionProvider.notifier,
                                                 )
-                                                .select(frameNode.id);
-                                            _focusCreatedAiNode(frameNode);
-                                          },
-                                          onDuplicateSelectedFrame:
-                                              _collaborationReadOnly
-                                              ? null
-                                              : () =>
-                                                    _duplicateSelectedDeckSlide(
+                                                .select(nodeId),
+                                            isExporting: _isMotionExporting,
+                                            onExportGif: _collaborationReadOnly
+                                                ? null
+                                                : () => unawaited(
+                                                    _exportMotionGifClip(
                                                       nodes,
+                                                      edges,
+                                                      CanvasRenderTokens.fromAppTokens(
+                                                        tokens,
+                                                      ),
+                                                      designTokens,
                                                     ),
-                                          onTidyDeckFrames:
-                                              _collaborationReadOnly
-                                              ? null
-                                              : () => _tidyDeckFrames(nodes),
-                                          onStartPresentation: () =>
-                                              _startDeckPresentation(nodes),
-                                        ),
-                                      )
-                                    : studioMode ==
-                                              WorkspaceStudioMode.atelier &&
-                                          !focusMode
-                                    ? Theme(
-                                        data: blueprintChromeTheme,
-                                        child: StackiCanvasToolbar(
-                                          frameNode: _stackiFrameNode(
-                                            nodes,
-                                            selectedIds,
+                                                  ),
                                           ),
-                                          canEdit: !_collaborationReadOnly,
-                                          onFit: () => _fitStackiFrame(
-                                            nodes,
-                                            selectedIds,
+                                        )
+                                      : !focusMode &&
+                                            studioMode ==
+                                                WorkspaceStudioMode.decks
+                                      ? Theme(
+                                          data: blueprintChromeTheme,
+                                          child: DecksFormatToolbarStrip(
+                                            nodes: nodes,
+                                            selectedNodeIds: selectedIds,
+                                            onInsertDeckFrame:
+                                                _addDeckPresetFrame,
+                                            onFocusFrame: (frameNode) {
+                                              ref
+                                                  .read(
+                                                    selectionProvider.notifier,
+                                                  )
+                                                  .select(frameNode.id);
+                                              _focusCreatedAiNode(frameNode);
+                                            },
+                                            onDuplicateSelectedFrame:
+                                                _collaborationReadOnly
+                                                ? null
+                                                : () =>
+                                                      _duplicateSelectedDeckSlide(
+                                                        nodes,
+                                                      ),
+                                            onTidyDeckFrames:
+                                                _collaborationReadOnly
+                                                ? null
+                                                : () => _tidyDeckFrames(nodes),
+                                            onStartPresentation: () =>
+                                                _startDeckPresentation(nodes),
                                           ),
-                                        ),
-                                      )
-                                    : const SizedBox(
-                                        width: double.infinity,
-                                        height: 0,
-                                      );
-                                if (MediaQuery.disableAnimationsOf(context)) {
-                                  return dock;
-                                }
-                                return AnimatedSize(
-                                  duration: AppMotion.durationFor(
-                                    context,
-                                    AppMotion.settle,
-                                  ),
-                                  curve: AppMotion.settleCurve,
-                                  alignment: Alignment.topCenter,
-                                  child: dock,
-                                );
-                              },
+                                        )
+                                      : studioMode ==
+                                                WorkspaceStudioMode.atelier &&
+                                            !focusMode
+                                      ? Theme(
+                                          data: blueprintChromeTheme,
+                                          child: StackiCanvasToolbar(
+                                            frameNode: _stackiFrameNode(
+                                              nodes,
+                                              selectedIds,
+                                            ),
+                                            canEdit: !_collaborationReadOnly,
+                                            onFit: () => _fitStackiFrame(
+                                              nodes,
+                                              selectedIds,
+                                            ),
+                                          ),
+                                        )
+                                      : const SizedBox(
+                                          width: double.infinity,
+                                          height: 0,
+                                        );
+                                  if (MediaQuery.disableAnimationsOf(context)) {
+                                    return dock;
+                                  }
+                                  return AnimatedSize(
+                                    duration: AppMotion.durationFor(
+                                      context,
+                                      AppMotion.settle,
+                                    ),
+                                    curve: AppMotion.settleCurve,
+                                    alignment: Alignment.topCenter,
+                                    child: dock,
+                                  );
+                                },
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          ignoring: !compactPanelIsVisible,
+                          child: AnimatedOpacity(
+                            opacity: compactPanelIsVisible ? 1 : 0,
+                            duration: AppMotion.durationFor(
+                              context,
+                              AppMotion.settle,
+                            ),
+                            curve: AppMotion.settleCurve,
+                            child: GestureDetector(
+                              behavior: HitTestBehavior.translucent,
+                              onTap: _closeCompactPanels,
+                              child: ColoredBox(
+                                color: Theme.of(context).colorScheme.scrim
+                                    .withValues(
+                                      alpha: AppOpacity.subtleBackdrop,
+                                    ),
+                              ),
                             ),
                           ),
-                        ],
+                        ),
                       ),
-                    ),
-                    Positioned.fill(
-                      child: IgnorePointer(
-                        ignoring: !compactPanelIsVisible,
-                        child: AnimatedOpacity(
-                          opacity: compactPanelIsVisible ? 1 : 0,
+                      Positioned(
+                        left: panelInset,
+                        right: panelInset,
+                        bottom: compactPanelBottomInset,
+                        height: compactPanelHeight,
+                        child: Transform.translate(
+                          offset: Offset(0, -compactAiShortViewportLift),
+                          child: IgnorePointer(
+                            ignoring: !compactPanelIsVisible,
+                            child: AnimatedSwitcher(
+                              // Drop the outgoing sheet immediately when moving
+                              // its focus nodes and controls back into the rail.
+                              key: ValueKey(useStudioSheet),
+                              duration: AppMotion.durationFor(
+                                context,
+                                AppMotion.settle,
+                              ),
+                              reverseDuration: AppMotion.durationFor(
+                                context,
+                                AppMotion.settle,
+                              ),
+                              switchInCurve: AppMotion.settleCurve,
+                              switchOutCurve: AppMotion.settleCurve,
+                              transitionBuilder: (child, animation) =>
+                                  FadeTransition(
+                                    opacity: animation,
+                                    child: SizeTransition(
+                                      sizeFactor: animation,
+                                      axis: Axis.vertical,
+                                      alignment: Alignment.bottomCenter,
+                                      child: child,
+                                    ),
+                                  ),
+                              child: compactPanelIsVisible
+                                  ? Material(
+                                      key: compactPanelTransitionKey,
+                                      type: MaterialType.transparency,
+                                      child: ClipRRect(
+                                        borderRadius: BorderRadius.circular(
+                                          tokens.panelRadius,
+                                        ),
+                                        child: compactPanel,
+                                      ),
+                                    )
+                                  : const SizedBox.expand(
+                                      key: ValueKey(
+                                        'canvas-compact-panel-hidden',
+                                      ),
+                                    ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      if (showFloatingToggle)
+                        AnimatedPositioned(
                           duration: AppMotion.durationFor(
                             context,
                             AppMotion.settle,
                           ),
                           curve: AppMotion.settleCurve,
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.translucent,
-                            onTap: _closeCompactPanels,
-                            child: ColoredBox(
-                              color: Theme.of(context).colorScheme.scrim
-                                  .withValues(alpha: AppOpacity.subtleBackdrop),
+                          left: Directionality.of(context) == TextDirection.rtl
+                              ? null
+                              : floatingToggleLeftInset,
+                          right: Directionality.of(context) == TextDirection.rtl
+                              ? floatingToggleLeftInset
+                              : null,
+                          top: leftPanelContentTopInset,
+                          child: Row(
+                            key: const ValueKey(
+                              'canvas-floating-panel-controls-left',
                             ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    Positioned(
-                      left: panelInset,
-                      right: panelInset,
-                      bottom: compactPanelBottomInset,
-                      height: compactPanelHeight,
-                      child: Transform.translate(
-                        offset: Offset(0, -compactAiShortViewportLift),
-                        child: IgnorePointer(
-                          ignoring: !compactPanelIsVisible,
-                          child: AnimatedSwitcher(
-                            // Drop the outgoing sheet immediately when moving
-                            // its focus nodes and controls back into the rail.
-                            key: ValueKey(useStudioSheet),
-                            duration: AppMotion.durationFor(
-                              context,
-                              AppMotion.settle,
-                            ),
-                            reverseDuration: AppMotion.durationFor(
-                              context,
-                              AppMotion.settle,
-                            ),
-                            switchInCurve: AppMotion.settleCurve,
-                            switchOutCurve: AppMotion.settleCurve,
-                            transitionBuilder: (child, animation) =>
-                                FadeTransition(
-                                  opacity: animation,
-                                  child: SizeTransition(
-                                    sizeFactor: animation,
-                                    axis: Axis.vertical,
-                                    alignment: Alignment.bottomCenter,
-                                    child: child,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (bezelActive)
+                                CanvasBezelLiquidReveal(
+                                  key: const ValueKey(
+                                    'canvas-bezel-reveal-left',
                                   ),
-                                ),
-                            child: compactPanelIsVisible
-                                ? Material(
-                                    key: compactPanelTransitionKey,
-                                    type: MaterialType.transparency,
-                                    child: ClipRRect(
-                                      borderRadius: BorderRadius.circular(
-                                        tokens.panelRadius,
-                                      ),
-                                      child: compactPanel,
-                                    ),
-                                  )
-                                : const SizedBox.expand(
-                                    key: ValueKey(
-                                      'canvas-compact-panel-hidden',
-                                    ),
-                                  ),
-                          ),
-                        ),
-                      ),
-                    ),
-                    if (showFloatingToggle)
-                      AnimatedPositioned(
-                        duration: AppMotion.durationFor(
-                          context,
-                          AppMotion.settle,
-                        ),
-                        curve: AppMotion.settleCurve,
-                        left: Directionality.of(context) == TextDirection.rtl
-                            ? null
-                            : floatingToggleLeftInset,
-                        right: Directionality.of(context) == TextDirection.rtl
-                            ? floatingToggleLeftInset
-                            : null,
-                        top: leftPanelContentTopInset,
-                        child: Row(
-                          key: const ValueKey(
-                            'canvas-floating-panel-controls-left',
-                          ),
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            if (bezelActive)
-                              CanvasBezelLiquidReveal(
-                                key: const ValueKey('canvas-bezel-reveal-left'),
-                                anchor: CanvasBezelEdgeAnchor.left,
-                                cornerAlignment: Alignment.topLeft,
-                                silhouetteLabel: 'STUDIO',
-                                featureTickCount:
-                                    editorConstraints.maxHeight >= 360 ? 5 : 3,
-                                hasActiveIndicator:
-                                    precision.rulersVisible ||
-                                    precision.gridVisible,
-                                child: CanvasBezelConcaveSidePocket(
-                                  side: SidebarPanelSide.left,
-                                  children: () {
-                                    final itemHeight =
-                                        editorConstraints.maxHeight >= 480
-                                        ? 38.0
-                                        : 32.0;
-                                    return [
-                                      CanvasBezelPocketButton(
-                                        key: const ValueKey(
-                                          'canvas-panel-toggle-layers',
-                                        ),
-                                        side: SidebarPanelSide.left,
-                                        tooltip: 'Show studio panel',
-                                        semanticsLabel: 'Show studio panel',
-                                        icon: const SidebarPanelToggleIcon(
-                                          side: SidebarPanelSide.left,
-                                          expanded: false,
-                                        ),
-                                        visualHeight: itemHeight,
-                                        onPressed: () {
-                                          if (stackiSheetOpen) {
-                                            ref
-                                                    .read(
-                                                      stackiPanelSheetOpenProvider
-                                                          .notifier,
-                                                    )
-                                                    .state =
-                                                false;
-                                          }
-                                          _selectStudioTab(
-                                            tabs.contains(_lastStudioTab)
-                                                ? _lastStudioTab
-                                                : tabs.first,
-                                          );
-                                        },
-                                      ),
-                                      if (editorConstraints.maxHeight >= 300 &&
-                                          tabs.contains(StudioPanelTab.layers))
+                                  anchor: CanvasBezelEdgeAnchor.left,
+                                  cornerAlignment: Alignment.topLeft,
+                                  silhouetteLabel: 'STUDIO',
+                                  featureTickCount:
+                                      editorConstraints.maxHeight >= 360
+                                      ? 5
+                                      : 3,
+                                  hasActiveIndicator:
+                                      precision.rulersVisible ||
+                                      precision.gridVisible,
+                                  child: CanvasBezelConcaveSidePocket(
+                                    side: SidebarPanelSide.left,
+                                    children: () {
+                                      final itemHeight =
+                                          editorConstraints.maxHeight >= 480
+                                          ? 38.0
+                                          : 32.0;
+                                      return [
                                         CanvasBezelPocketButton(
                                           key: const ValueKey(
-                                            'canvas-bezel-tab-layers',
+                                            'canvas-panel-toggle-layers',
                                           ),
                                           side: SidebarPanelSide.left,
-                                          tooltip: 'Pull out Layers',
-                                          semanticsLabel: 'Open Layers panel',
-                                          icon: const Icon(LucideIcons.layers),
+                                          tooltip: 'Show studio panel',
+                                          semanticsLabel: 'Show studio panel',
+                                          icon: const SidebarPanelToggleIcon(
+                                            side: SidebarPanelSide.left,
+                                            expanded: false,
+                                          ),
                                           visualHeight: itemHeight,
                                           onPressed: () {
                                             if (stackiSheetOpen) {
@@ -15031,193 +15151,270 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                   false;
                                             }
                                             _selectStudioTab(
+                                              tabs.contains(_lastStudioTab)
+                                                  ? _lastStudioTab
+                                                  : tabs.first,
+                                            );
+                                          },
+                                        ),
+                                        if (editorConstraints.maxHeight >=
+                                                300 &&
+                                            tabs.contains(
                                               StudioPanelTab.layers,
-                                            );
-                                          },
-                                        ),
-                                      if (editorConstraints.maxHeight >= 300 &&
-                                          tabs.contains(
-                                            StudioPanelTab.workspace,
-                                          ))
-                                        CanvasBezelPocketButton(
-                                          key: const ValueKey(
-                                            'canvas-bezel-tab-workspace',
+                                            ))
+                                          CanvasBezelPocketButton(
+                                            key: const ValueKey(
+                                              'canvas-bezel-tab-layers',
+                                            ),
+                                            side: SidebarPanelSide.left,
+                                            tooltip: 'Pull out Layers',
+                                            semanticsLabel: 'Open Layers panel',
+                                            icon: const Icon(
+                                              LucideIcons.layers,
+                                            ),
+                                            visualHeight: itemHeight,
+                                            onPressed: () {
+                                              if (stackiSheetOpen) {
+                                                ref
+                                                        .read(
+                                                          stackiPanelSheetOpenProvider
+                                                              .notifier,
+                                                        )
+                                                        .state =
+                                                    false;
+                                              }
+                                              _selectStudioTab(
+                                                StudioPanelTab.layers,
+                                              );
+                                            },
                                           ),
-                                          side: SidebarPanelSide.left,
-                                          tooltip: 'Pull out Workspace',
-                                          semanticsLabel:
-                                              'Open Workspace panel',
-                                          icon: const Icon(
-                                            LucideIcons.layoutGrid,
-                                          ),
-                                          visualHeight: itemHeight,
-                                          onPressed: () {
-                                            if (stackiSheetOpen) {
-                                              ref
-                                                      .read(
-                                                        stackiPanelSheetOpenProvider
-                                                            .notifier,
-                                                      )
-                                                      .state =
-                                                  false;
-                                            }
-                                            _selectStudioTab(
+                                        if (editorConstraints.maxHeight >=
+                                                300 &&
+                                            tabs.contains(
                                               StudioPanelTab.workspace,
-                                            );
-                                          },
-                                        ),
-                                      if (editorConstraints.maxHeight >= 300 &&
-                                          tabs.contains(StudioPanelTab.ai))
-                                        CanvasBezelPocketButton(
-                                          key: const ValueKey(
-                                            'canvas-bezel-tab-ai',
+                                            ))
+                                          CanvasBezelPocketButton(
+                                            key: const ValueKey(
+                                              'canvas-bezel-tab-workspace',
+                                            ),
+                                            side: SidebarPanelSide.left,
+                                            tooltip: 'Pull out Workspace',
+                                            semanticsLabel:
+                                                'Open Workspace panel',
+                                            icon: const Icon(
+                                              LucideIcons.layoutGrid,
+                                            ),
+                                            visualHeight: itemHeight,
+                                            onPressed: () {
+                                              if (stackiSheetOpen) {
+                                                ref
+                                                        .read(
+                                                          stackiPanelSheetOpenProvider
+                                                              .notifier,
+                                                        )
+                                                        .state =
+                                                    false;
+                                              }
+                                              _selectStudioTab(
+                                                StudioPanelTab.workspace,
+                                              );
+                                            },
                                           ),
-                                          side: SidebarPanelSide.left,
-                                          tooltip: 'Pull out AI Studio',
-                                          semanticsLabel:
-                                              'Open AI Studio panel',
-                                          icon: const Icon(LucideIcons.bot),
-                                          visualHeight: itemHeight,
-                                          onPressed: () {
-                                            if (stackiSheetOpen) {
-                                              ref
-                                                      .read(
-                                                        stackiPanelSheetOpenProvider
-                                                            .notifier,
-                                                      )
-                                                      .state =
-                                                  false;
-                                            }
-                                            _selectStudioTab(StudioPanelTab.ai);
-                                          },
-                                        ),
-                                      if (editorConstraints.maxHeight >= 360 &&
-                                          bezelPalette != null) ...[
-                                        Container(
-                                          width: 14,
-                                          height: 2,
-                                          margin: const EdgeInsets.only(
-                                            left: 12,
-                                            top: 3,
-                                            bottom: 3,
+                                        if (editorConstraints.maxHeight >=
+                                                300 &&
+                                            tabs.contains(StudioPanelTab.ai))
+                                          CanvasBezelPocketButton(
+                                            key: const ValueKey(
+                                              'canvas-bezel-tab-ai',
+                                            ),
+                                            side: SidebarPanelSide.left,
+                                            tooltip: 'Pull out AI Studio',
+                                            semanticsLabel:
+                                                'Open AI Studio panel',
+                                            icon: const Icon(LucideIcons.bot),
+                                            visualHeight: itemHeight,
+                                            onPressed: () {
+                                              if (stackiSheetOpen) {
+                                                ref
+                                                        .read(
+                                                          stackiPanelSheetOpenProvider
+                                                              .notifier,
+                                                        )
+                                                        .state =
+                                                    false;
+                                              }
+                                              _selectStudioTab(
+                                                StudioPanelTab.ai,
+                                              );
+                                            },
                                           ),
-                                          decoration: BoxDecoration(
-                                            color: bezelPalette.innerBorder,
-                                            borderRadius: BorderRadius.circular(
-                                              AppRadius.pill,
+                                        if (editorConstraints.maxHeight >=
+                                                360 &&
+                                            bezelPalette != null) ...[
+                                          Container(
+                                            width: 14,
+                                            height: 2,
+                                            margin: const EdgeInsets.only(
+                                              left: 12,
+                                              top: 3,
+                                              bottom: 3,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: bezelPalette.innerBorder,
+                                              borderRadius:
+                                                  BorderRadius.circular(
+                                                    AppRadius.pill,
+                                                  ),
                                             ),
                                           ),
-                                        ),
-                                        CanvasBezelPocketButton(
-                                          key: const ValueKey(
-                                            'canvas-bezel-toggle-rulers',
+                                          CanvasBezelPocketButton(
+                                            key: const ValueKey(
+                                              'canvas-bezel-toggle-rulers',
+                                            ),
+                                            side: SidebarPanelSide.left,
+                                            tooltip: precision.rulersVisible
+                                                ? 'Hide rulers'
+                                                : 'Show rulers',
+                                            semanticsLabel:
+                                                'Toggle canvas rulers',
+                                            selected: precision.rulersVisible,
+                                            icon: const Icon(LucideIcons.ruler),
+                                            visualHeight: itemHeight,
+                                            onPressed: () => ref
+                                                .read(
+                                                  canvasPrecisionProvider(
+                                                    widget.projectId,
+                                                  ).notifier,
+                                                )
+                                                .toggleRulers(),
                                           ),
-                                          side: SidebarPanelSide.left,
-                                          tooltip: precision.rulersVisible
-                                              ? 'Hide rulers'
-                                              : 'Show rulers',
-                                          semanticsLabel:
-                                              'Toggle canvas rulers',
-                                          selected: precision.rulersVisible,
-                                          icon: const Icon(LucideIcons.ruler),
-                                          visualHeight: itemHeight,
-                                          onPressed: () => ref
-                                              .read(
-                                                canvasPrecisionProvider(
-                                                  widget.projectId,
-                                                ).notifier,
-                                              )
-                                              .toggleRulers(),
-                                        ),
-                                        CanvasBezelPocketButton(
-                                          key: const ValueKey(
-                                            'canvas-bezel-toggle-grid',
+                                          CanvasBezelPocketButton(
+                                            key: const ValueKey(
+                                              'canvas-bezel-toggle-grid',
+                                            ),
+                                            side: SidebarPanelSide.left,
+                                            tooltip: precision.gridVisible
+                                                ? 'Hide grid'
+                                                : 'Show grid',
+                                            semanticsLabel:
+                                                'Toggle canvas grid',
+                                            selected: precision.gridVisible,
+                                            icon: const Icon(
+                                              LucideIcons.grid3x3,
+                                            ),
+                                            visualHeight: itemHeight,
+                                            onPressed: () => ref
+                                                .read(
+                                                  canvasPrecisionProvider(
+                                                    widget.projectId,
+                                                  ).notifier,
+                                                )
+                                                .setGridVisible(
+                                                  !precision.gridVisible,
+                                                ),
                                           ),
-                                          side: SidebarPanelSide.left,
-                                          tooltip: precision.gridVisible
-                                              ? 'Hide grid'
-                                              : 'Show grid',
-                                          semanticsLabel: 'Toggle canvas grid',
-                                          selected: precision.gridVisible,
-                                          icon: const Icon(LucideIcons.grid3x3),
-                                          visualHeight: itemHeight,
-                                          onPressed: () => ref
-                                              .read(
-                                                canvasPrecisionProvider(
-                                                  widget.projectId,
-                                                ).notifier,
-                                              )
-                                              .setGridVisible(
-                                                !precision.gridVisible,
-                                              ),
-                                        ),
-                                      ],
-                                    ];
-                                  }(),
-                                ),
-                              )
-                            else
-                              studioToggle,
-                          ],
+                                        ],
+                                      ];
+                                    }(),
+                                  ),
+                                )
+                              else
+                                studioToggle,
+                            ],
+                          ),
                         ),
+                      RuntimeBootstrapNoticeOverlay(
+                        leftInset: canvasNoticeLeftInset,
+                        rightInset: canvasNoticeRightInset,
+                        topInset: panelHeaderInset + AppSpacing.xs,
                       ),
-                    RuntimeBootstrapNoticeOverlay(
-                      leftInset: canvasNoticeLeftInset,
-                      rightInset: canvasNoticeRightInset,
-                      topInset: panelHeaderInset + AppSpacing.xs,
-                    ),
-                    if (presentSlideIndex != null)
-                      Builder(
-                        builder: (_) {
-                          final sortedSlides = _sortedDeckFrames(nodes);
-                          if (sortedSlides.isEmpty) {
-                            return const SizedBox.shrink();
-                          }
-                          return Positioned.fill(
-                            child: DeckPresentOverlay(
-                              allPageNodes: nodes,
-                              edges: edges,
-                              slides: sortedSlides,
-                              initialIndex: presentSlideIndex.clamp(
-                                0,
-                                sortedSlides.length - 1,
+                      if (presentSlideIndex != null)
+                        Builder(
+                          builder: (_) {
+                            final sortedSlides = _sortedDeckFrames(nodes);
+                            if (sortedSlides.isEmpty) {
+                              return const SizedBox.shrink();
+                            }
+                            return Positioned.fill(
+                              child: DeckPresentOverlay(
+                                allPageNodes: nodes,
+                                edges: edges,
+                                slides: sortedSlides,
+                                initialIndex: presentSlideIndex.clamp(
+                                  0,
+                                  sortedSlides.length - 1,
+                                ),
+                                designTokens: designTokens,
+                                imageCache: _imageCache,
+                                onIndexChanged: (nextIndex) =>
+                                    ref
+                                            .read(
+                                              activeDeckPresentationIndexProvider
+                                                  .notifier,
+                                            )
+                                            .state =
+                                        nextIndex,
+                                onFocusOnCanvas: (slide) {
+                                  ref
+                                      .read(selectionProvider.notifier)
+                                      .select(slide.id);
+                                  _focusCreatedAiNode(slide);
+                                },
+                                onClose: () =>
+                                    ref
+                                            .read(
+                                              activeDeckPresentationIndexProvider
+                                                  .notifier,
+                                            )
+                                            .state =
+                                        null,
                               ),
-                              designTokens: designTokens,
-                              imageCache: _imageCache,
-                              onIndexChanged: (nextIndex) =>
-                                  ref
-                                          .read(
-                                            activeDeckPresentationIndexProvider
-                                                .notifier,
-                                          )
-                                          .state =
-                                      nextIndex,
-                              onFocusOnCanvas: (slide) {
-                                ref
-                                    .read(selectionProvider.notifier)
-                                    .select(slide.id);
-                                _focusCreatedAiNode(slide);
-                              },
-                              onClose: () =>
-                                  ref
-                                          .read(
-                                            activeDeckPresentationIndexProvider
-                                                .notifier,
-                                          )
-                                          .state =
-                                      null,
-                            ),
-                          );
-                        },
-                      ),
-                  ],
-                );
-              },
+                            );
+                          },
+                        ),
+                    ],
+                  );
+                },
+              ),
             ),
           ),
         ),
       ),
     );
+  }
+
+  Rect? _resolveBezelDockEdgeRect(UiDialogDockEdge edge) {
+    Rect? rectForKey(GlobalKey key) {
+      final obj = key.currentContext?.findRenderObject();
+      if (obj is! RenderBox || !obj.hasSize) return null;
+      return obj.localToGlobal(Offset.zero) & obj.size;
+    }
+
+    return switch (edge) {
+      UiDialogDockEdge.topLeft => _bezelLatchController.expandedRectForEdge(
+        UiDialogDockEdge.topLeft,
+      ),
+      UiDialogDockEdge.topRight => _bezelLatchController.expandedRectForEdge(
+        UiDialogDockEdge.topRight,
+      ),
+      UiDialogDockEdge.left =>
+        rectForKey(_mergedLeftBezelKey) ??
+            _bezelLatchController.expandedRectForEdge(UiDialogDockEdge.left),
+      UiDialogDockEdge.right =>
+        _bezelLatchController.hasReveal(UiDialogDockEdge.right)
+            ? _bezelLatchController.expandedRectForEdge(UiDialogDockEdge.right)
+            : rectForKey(_rightBezelPanelKey),
+      UiDialogDockEdge.bottomLeft => _bezelLatchController.expandedRectForEdge(
+        UiDialogDockEdge.bottomLeft,
+      ),
+      UiDialogDockEdge.bottomCenter =>
+        _bezelLatchController.expandedRectForEdge(
+          UiDialogDockEdge.bottomCenter,
+        ),
+      UiDialogDockEdge.bottomRight => _bezelLatchController.expandedRectForEdge(
+        UiDialogDockEdge.bottomRight,
+      ),
+    };
   }
 
   String _formatModelSize(int byteLength) {
@@ -17107,6 +17304,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           child: Align(
             alignment: Alignment.topRight,
             child: CanvasRightStylePanel(
+              key: _rightBezelPanelKey,
               activeTool: activeTool,
               selectedNodes: selectedNodes,
               selectedEdge: selectedEdge,
@@ -17259,10 +17457,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               onOpenDrawingStudio: _collaborationReadOnly
                   ? null
                   : _openOrCreateDrawingPaperStudio,
-              onOpenThemePicker: () =>
-                  unawaited(showAppColorThemeDialog(context, ref)),
+              onOpenThemePicker: () => unawaited(
+                showAppColorThemeDialog(
+                  context,
+                  ref,
+                  dockEdge: UiDialogDockEdge.right,
+                ),
+              ),
               onOpenExportCenter: widget.services.enableExport
-                  ? () => _openExportCenter()
+                  ? () => _openExportCenter(dockEdge: UiDialogDockEdge.right)
                   : null,
               onToggleFocusMode:
                   _canMutateCanvas && !_stackiInspectBlocksMutation
@@ -24570,6 +24773,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (!mounted || _collaborationReadOnly) return;
     final result = await showUiDialog<BulkStickyResult>(
       context: context,
+      dockEdge: UiDialogDockEdge.bottomCenter,
       builder: (_) => const BulkStickyDialog(),
     );
     if (!mounted ||
@@ -24823,6 +25027,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final toolHistory = ref.read(canvasToolHistoryProvider);
     showUiDialog(
       context: context,
+      dockEdge: UiDialogDockEdge.topRight,
       builder: (ctx) => SearchDialog(
         initialMode: initialMode,
         commands: _canvasCommandDescriptors(
@@ -25557,7 +25762,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     return Offset.zero;
   }
 
-  void _openDesignTokenManager() {
+  void _openDesignTokenManager({
+    UiDialogDockEdge dockEdge = UiDialogDockEdge.topRight,
+  }) {
     // Merge plan, batch 4: the dialog edits global project config
     // (tokens + stackiProject stylesheet variables/keep-list/
     // breakpoints). While inspecting, style edits are plan-gated, so
@@ -25566,6 +25773,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     // rewrite global variables ungated.
     showUiDialog(
       context: context,
+      dockEdge: dockEdge,
       builder: (_) => DesignTokenManagerDialog(
         readOnly: !_canMutateCanvas || _stackiInspectBlocksMutation,
       ),
@@ -25919,7 +26127,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     );
   }
 
-  void _openExportCenter({ExportPreset? initialPreset}) {
+  void _openExportCenter({
+    ExportPreset? initialPreset,
+    UiDialogDockEdge dockEdge = UiDialogDockEdge.topRight,
+  }) {
     if (!widget.services.enableExport) return;
     final nodes = ref.read(documentNodesProvider);
     final selectedIds = ref
@@ -25931,6 +26142,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
     showUiDialog(
       context: context,
+      dockEdge: dockEdge,
       builder: (_) => ExportCenterDialog(
         initialPreset: initialPreset ?? ExportPresetRegistry.png,
         initialTarget: selectedIds.isNotEmpty
@@ -28063,6 +28275,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (activeTool == CanvasTool.drawingPaper) {
       showUiDialog(
         context: context,
+        dockEdge: UiDialogDockEdge.bottomCenter,
         builder: (ctx) => PaperTemplateDialog(
           onSelected: (paperPayload) {
             final double paperAspect =

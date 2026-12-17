@@ -5,11 +5,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:varian/app/theme.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/canvas/presentation/canvas_screen.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_bezel_chrome.dart';
 import 'package:varian/features/canvas/presentation/widgets/layers_panel.dart';
 import 'package:varian/features/canvas/presentation/widgets/made_with_varian_badge.dart';
 import 'package:varian/features/canvas/state/canvas_precision_provider.dart';
+import 'package:varian/features/export/presentation/export_center_dialog.dart';
+import 'package:varian/features/search/presentation/search_dialog.dart';
 
 import '../../test_app.dart';
 
@@ -419,6 +422,58 @@ void main() {
       expect(leftState.progress, equals(0.0));
 
       await mouse.removePointer();
+    },
+  );
+
+  testWidgets(
+    'canvas search, export center, and theme popups dock flush to bezel pockets instead of screen center',
+    (tester) async {
+      await pumpBezelCanvas(
+        tester,
+        size: const Size(1440, 900),
+        theme: AppColorTheme.slate,
+      );
+
+      // Search opened from top-right bezel docks flush under top-right bezel.
+      await tester.tap(find.byKey(const ValueKey('canvas-search')));
+      await tester.pumpAndSettle();
+      final searchFinder = find.byType(SearchDialog);
+      expect(searchFinder, findsOneWidget);
+      expect(find.byType(CanvasBezelDockedDialogFrame), findsOneWidget);
+      final searchRect = tester.getRect(searchFinder);
+      expect(searchRect.top, lessThanOrEqualTo(60.0));
+      expect(searchRect.right, greaterThanOrEqualTo(1400.0));
+      await tester.tapAt(const Offset(200, 400));
+      await tester.pumpAndSettle();
+      expect(searchFinder, findsNothing);
+
+      // Export Center opened from right bezel pocket docks beside right bezel rail.
+      await tester.tap(
+        find.byKey(const ValueKey('canvas-bezel-export-button')),
+      );
+      await tester.pumpAndSettle();
+      final exportFinder = find.byType(ExportCenterDialog);
+      expect(exportFinder, findsOneWidget);
+      final exportRect = tester.getRect(exportFinder);
+      expect(
+        exportRect.right,
+        greaterThanOrEqualTo(1440 - CanvasBezelMetrics.sidePocketWidth - 16.0),
+      );
+      expect(exportRect.left, greaterThan(720.0));
+      await tester.tapAt(const Offset(200, 400));
+      await tester.pumpAndSettle();
+      expect(exportFinder, findsNothing);
+
+      // Theme dialog opened from right bezel docks alongside right bezel pocket.
+      await tester.tap(find.byKey(const ValueKey('canvas-bezel-theme-button')));
+      await tester.pumpAndSettle();
+      final dockedTheme = find.byType(UiDialogSurfaceContainer);
+      expect(dockedTheme, findsOneWidget);
+      expect(tester.getRect(dockedTheme).left, greaterThan(720.0));
+      expect(
+        tester.getRect(dockedTheme).right,
+        greaterThanOrEqualTo(1440 - CanvasBezelMetrics.sidePocketWidth - 16.0),
+      );
     },
   );
 }

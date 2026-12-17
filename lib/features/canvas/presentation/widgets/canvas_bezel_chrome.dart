@@ -644,9 +644,39 @@ enum CanvasBezelEdgeAnchor { top, left, right, bottom }
 /// them when the user taps on empty canvas.
 class CanvasBezelLatchController extends ChangeNotifier {
   int _collapseGeneration = 0;
+  final Map<UiDialogDockEdge, CanvasBezelLiquidRevealState> _reveals = {};
 
   /// Incremented every time empty-canvas tap requests all bezel bars to hide.
   int get collapseGeneration => _collapseGeneration;
+
+  void _registerReveal(
+    UiDialogDockEdge edge,
+    CanvasBezelLiquidRevealState state,
+  ) {
+    _reveals[edge] = state;
+  }
+
+  void _unregisterReveal(
+    UiDialogDockEdge edge,
+    CanvasBezelLiquidRevealState state,
+  ) {
+    if (identical(_reveals[edge], state)) {
+      _reveals.remove(edge);
+    }
+  }
+
+  /// Whether an active [CanvasBezelLiquidReveal] is registered for [edge].
+  bool hasReveal(UiDialogDockEdge edge) => _reveals[edge]?.mounted == true;
+
+  /// Global bounds of an active expanded bezel bar at [edge], if visible.
+  Rect? expandedRectForEdge(UiDialogDockEdge edge) {
+    final state = _reveals[edge];
+    if (state == null || !state.mounted) return null;
+    if (state.progress < 0.2 && !state.isTargetExpanded) return null;
+    final obj = state.context.findRenderObject();
+    if (obj is! RenderBox || !obj.hasSize) return null;
+    return obj.localToGlobal(Offset.zero) & obj.size;
+  }
 
   /// Unpins all latched bezel bars so they retract smoothly when not hovered.
   void collapseAll() {
@@ -738,6 +768,21 @@ class CanvasBezelLiquidRevealState extends State<CanvasBezelLiquidReveal>
     );
   }
 
+  UiDialogDockEdge get _resolvedDockEdge => switch (widget.anchor) {
+    CanvasBezelEdgeAnchor.top =>
+      widget.cornerAlignment.x <= 0
+          ? UiDialogDockEdge.topLeft
+          : UiDialogDockEdge.topRight,
+    CanvasBezelEdgeAnchor.left => UiDialogDockEdge.left,
+    CanvasBezelEdgeAnchor.right => UiDialogDockEdge.right,
+    CanvasBezelEdgeAnchor.bottom =>
+      widget.cornerAlignment.x.abs() < 0.01
+          ? UiDialogDockEdge.bottomCenter
+          : widget.cornerAlignment.x <= 0
+          ? UiDialogDockEdge.bottomLeft
+          : UiDialogDockEdge.bottomRight,
+  };
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -745,12 +790,14 @@ class CanvasBezelLiquidRevealState extends State<CanvasBezelLiquidReveal>
     final nextLatch = CanvasBezelLatchScope.maybeOf(context, listen: false);
     if (!identical(nextLatch, _latchController)) {
       _latchController?.removeListener(_handleLatchChange);
+      _latchController?._unregisterReveal(_resolvedDockEdge, this);
       _latchController = nextLatch;
       if (nextLatch != null) {
         _lastCollapseGeneration = nextLatch.collapseGeneration;
         nextLatch.addListener(_handleLatchChange);
       }
     }
+    nextLatch?._registerReveal(_resolvedDockEdge, this);
     _syncTarget();
   }
 
@@ -797,6 +844,7 @@ class CanvasBezelLiquidRevealState extends State<CanvasBezelLiquidReveal>
   @override
   void dispose() {
     _latchController?.removeListener(_handleLatchChange);
+    _latchController?._unregisterReveal(_resolvedDockEdge, this);
     _controller.dispose();
     super.dispose();
   }
@@ -2212,6 +2260,323 @@ class _CanvasBezelIconButtonState extends State<CanvasBezelIconButton> {
           ),
         ),
       ),
+    );
+  }
+}
+
+/// Bezel-attached dialog host that cradles modals and popovers flush against a
+/// perimeter bezel edge, open pocket rail, or trigger button instead of
+/// floating centered over a dimmed canvas.
+class CanvasBezelDockedDialogFrame extends StatelessWidget {
+  final UiDialogDockEdge edge;
+  final Rect? anchorRect;
+  final Widget child;
+
+  const CanvasBezelDockedDialogFrame({
+    required this.edge,
+    required this.anchorRect,
+    required this.child,
+    super.key,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CanvasBezelPalette.of(context);
+    final tokens = context.appTokens;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    const rim = CanvasBezelMetrics.thickness;
+    const sleeve = 4.0;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxW = constraints.maxWidth;
+        final maxH = constraints.maxHeight;
+        final rect = anchorRect;
+
+        final Alignment alignment;
+        double topPad = 0;
+        double bottomPad = 0;
+        double leftPad = 0;
+        double rightPad = 0;
+        final EdgeInsets sleevePadding;
+        final BorderRadius outerRadius;
+        final BorderRadius innerRadius;
+        final Border outerBorder;
+
+        switch (edge) {
+          case UiDialogDockEdge.topRight:
+            alignment = Alignment.topRight;
+            topPad = rect != null && rect.bottom <= maxH * 0.42
+                ? math.max(rim, rect.bottom)
+                : rim;
+            rightPad = rim;
+            if (rect != null && rect.right < maxW * 0.92 && maxW >= 720) {
+              rightPad = math.max(
+                rim,
+                math.min(maxW - 360.0, maxW - rect.right),
+              );
+            }
+            sleevePadding = const EdgeInsets.only(
+              left: sleeve,
+              right: sleeve,
+              bottom: sleeve,
+              top: 2.0,
+            );
+            outerRadius = const BorderRadius.vertical(
+              bottom: Radius.circular(AppRadius.panel + 3),
+            );
+            innerRadius = const BorderRadius.vertical(
+              bottom: Radius.circular(AppRadius.panel),
+            );
+            outerBorder = Border(
+              left: BorderSide(
+                color: palette.innerBorder,
+                width: AppBorder.thin,
+              ),
+              right: BorderSide(
+                color: palette.innerBorder,
+                width: AppBorder.thin,
+              ),
+              bottom: BorderSide(
+                color: palette.innerBorder,
+                width: AppBorder.thin,
+              ),
+            );
+          case UiDialogDockEdge.topLeft:
+            alignment = Alignment.topLeft;
+            topPad = rect != null && rect.bottom <= maxH * 0.42
+                ? math.max(rim, rect.bottom)
+                : rim;
+            leftPad = rim;
+            sleevePadding = const EdgeInsets.only(
+              left: sleeve,
+              right: sleeve,
+              bottom: sleeve,
+              top: 2.0,
+            );
+            outerRadius = const BorderRadius.vertical(
+              bottom: Radius.circular(AppRadius.panel + 3),
+            );
+            innerRadius = const BorderRadius.vertical(
+              bottom: Radius.circular(AppRadius.panel),
+            );
+            outerBorder = Border(
+              left: BorderSide(
+                color: palette.innerBorder,
+                width: AppBorder.thin,
+              ),
+              right: BorderSide(
+                color: palette.innerBorder,
+                width: AppBorder.thin,
+              ),
+              bottom: BorderSide(
+                color: palette.innerBorder,
+                width: AppBorder.thin,
+              ),
+            );
+          case UiDialogDockEdge.right:
+            alignment = Alignment.topRight;
+            final desiredRight =
+                rect != null && (maxW - rect.left) <= maxW * 0.42
+                ? math.max(rim, maxW - rect.left)
+                : rim;
+            rightPad = desiredRight;
+            final rawTop =
+                rect?.top ?? (CanvasBezelMetrics.topLipHeight + 12.0);
+            topPad = rawTop.clamp(rim, math.max(rim, maxH - 220.0));
+            sleevePadding = const EdgeInsets.only(
+              left: sleeve,
+              top: sleeve,
+              bottom: sleeve,
+              right: 2.0,
+            );
+            outerRadius = const BorderRadius.horizontal(
+              left: Radius.circular(AppRadius.panel + 3),
+            );
+            innerRadius = const BorderRadius.horizontal(
+              left: Radius.circular(AppRadius.panel),
+            );
+            outerBorder = Border(
+              left: BorderSide(
+                color: palette.innerBorder,
+                width: AppBorder.thin,
+              ),
+              top: BorderSide(
+                color: palette.innerBorder,
+                width: AppBorder.thin,
+              ),
+              bottom: BorderSide(
+                color: palette.innerBorder,
+                width: AppBorder.thin,
+              ),
+            );
+          case UiDialogDockEdge.left:
+            alignment = Alignment.topLeft;
+            final desiredLeft = rect != null && rect.right <= maxW * 0.45
+                ? math.max(rim, rect.right)
+                : rim;
+            leftPad = desiredLeft;
+            final rawTop =
+                rect?.top ?? (CanvasBezelMetrics.topLipHeight + 12.0);
+            topPad = rawTop.clamp(rim, math.max(rim, maxH - 220.0));
+            sleevePadding = const EdgeInsets.only(
+              right: sleeve,
+              top: sleeve,
+              bottom: sleeve,
+              left: 2.0,
+            );
+            outerRadius = const BorderRadius.horizontal(
+              right: Radius.circular(AppRadius.panel + 3),
+            );
+            innerRadius = const BorderRadius.horizontal(
+              right: Radius.circular(AppRadius.panel),
+            );
+            outerBorder = Border(
+              right: BorderSide(
+                color: palette.innerBorder,
+                width: AppBorder.thin,
+              ),
+              top: BorderSide(
+                color: palette.innerBorder,
+                width: AppBorder.thin,
+              ),
+              bottom: BorderSide(
+                color: palette.innerBorder,
+                width: AppBorder.thin,
+              ),
+            );
+          case UiDialogDockEdge.bottomLeft:
+            alignment = Alignment.bottomLeft;
+            leftPad = rim;
+            bottomPad = rect != null && (maxH - rect.top) <= maxH * 0.4
+                ? math.max(rim, maxH - rect.top)
+                : CanvasBezelMetrics.bottomLipHeight;
+            sleevePadding = const EdgeInsets.only(
+              top: sleeve,
+              right: sleeve,
+              left: sleeve,
+              bottom: 2.0,
+            );
+            outerRadius = const BorderRadius.vertical(
+              top: Radius.circular(AppRadius.panel + 3),
+            );
+            innerRadius = const BorderRadius.vertical(
+              top: Radius.circular(AppRadius.panel),
+            );
+            outerBorder = Border(
+              left: BorderSide(
+                color: palette.innerBorder,
+                width: AppBorder.thin,
+              ),
+              right: BorderSide(
+                color: palette.innerBorder,
+                width: AppBorder.thin,
+              ),
+              top: BorderSide(
+                color: palette.innerBorder,
+                width: AppBorder.thin,
+              ),
+            );
+          case UiDialogDockEdge.bottomRight:
+            alignment = Alignment.bottomRight;
+            rightPad = rim;
+            bottomPad = rect != null && (maxH - rect.top) <= maxH * 0.4
+                ? math.max(rim, maxH - rect.top)
+                : CanvasBezelMetrics.bottomLipHeight;
+            sleevePadding = const EdgeInsets.only(
+              top: sleeve,
+              left: sleeve,
+              right: sleeve,
+              bottom: 2.0,
+            );
+            outerRadius = const BorderRadius.vertical(
+              top: Radius.circular(AppRadius.panel + 3),
+            );
+            innerRadius = const BorderRadius.vertical(
+              top: Radius.circular(AppRadius.panel),
+            );
+            outerBorder = Border(
+              left: BorderSide(
+                color: palette.innerBorder,
+                width: AppBorder.thin,
+              ),
+              right: BorderSide(
+                color: palette.innerBorder,
+                width: AppBorder.thin,
+              ),
+              top: BorderSide(
+                color: palette.innerBorder,
+                width: AppBorder.thin,
+              ),
+            );
+          case UiDialogDockEdge.bottomCenter:
+            alignment = Alignment.bottomCenter;
+            bottomPad = rect != null && (maxH - rect.top) <= maxH * 0.35
+                ? math.max(rim, maxH - rect.top)
+                : (rim + AppControlSize.minimumHitTarget);
+            leftPad = rim;
+            rightPad = rim;
+            sleevePadding = const EdgeInsets.only(
+              top: sleeve,
+              left: sleeve,
+              right: sleeve,
+              bottom: 2.0,
+            );
+            outerRadius = const BorderRadius.vertical(
+              top: Radius.circular(AppRadius.panel + 3),
+            );
+            innerRadius = const BorderRadius.vertical(
+              top: Radius.circular(AppRadius.panel),
+            );
+            outerBorder = Border(
+              left: BorderSide(
+                color: palette.innerBorder,
+                width: AppBorder.thin,
+              ),
+              right: BorderSide(
+                color: palette.innerBorder,
+                width: AppBorder.thin,
+              ),
+              top: BorderSide(
+                color: palette.innerBorder,
+                width: AppBorder.thin,
+              ),
+            );
+        }
+
+        final availW = math.max(120.0, maxW - leftPad - rightPad - sleeve * 2);
+        final availH = math.max(120.0, maxH - topPad - bottomPad - sleeve * 2);
+
+        return Align(
+          alignment: alignment,
+          child: Padding(
+            padding: EdgeInsets.only(
+              top: topPad,
+              bottom: bottomPad,
+              left: leftPad,
+              right: rightPad,
+            ),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(maxWidth: availW, maxHeight: availH),
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: palette.bezelFill,
+                  borderRadius: outerRadius,
+                  border: outerBorder,
+                  boxShadow: AppShadows.popover(tokens, dark: isDark),
+                ),
+                child: Padding(
+                  padding: sleevePadding,
+                  child: UiDialogSurfaceContainer(
+                    borderRadius: innerRadius,
+                    child: child,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }
