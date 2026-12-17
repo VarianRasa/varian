@@ -3,6 +3,7 @@ import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
@@ -245,9 +246,9 @@ void main() {
   });
 
   testWidgets(
-    'bezel palette adapts to active theme with >= 3.0 boundary contrast and >= 4.5 text contrast',
+    'bezel palette follows canvas color cleanly with no borders and >= 4.5 text contrast',
     (tester) async {
-      final recordedColors = <Color>[];
+      final recordedAccents = <Color>[];
       const themes = [
         AppColorTheme.slate,
         AppColorTheme.blue,
@@ -282,17 +283,22 @@ void main() {
             reason: '$colorTheme $brightness foreground contrast',
           );
           expect(
-            wcagContrastRatio(palette.bezelFill, tokens.blueprintCanvas),
-            greaterThanOrEqualTo(3.0),
-            reason: '$colorTheme $brightness canvas separation',
+            palette.bezelFill,
+            equals(tokens.blueprintCanvas.withValues(alpha: 1.0)),
+            reason: '$colorTheme $brightness bezel matches canvas color',
+          );
+          expect(
+            palette.innerBorder,
+            equals(Colors.transparent),
+            reason: '$colorTheme $brightness bezel uses zero border lines',
           );
           if (brightness == Brightness.light) {
-            recordedColors.add(palette.bezelFill);
+            recordedAccents.add(palette.activeFill);
           }
         }
       }
-      // Different chromatic palettes yield distinct bezel colors.
-      expect(recordedColors.toSet().length, equals(themes.length));
+      // Different chromatic palettes yield distinct active accent colors.
+      expect(recordedAccents.toSet().length, equals(themes.length));
     },
   );
 
@@ -478,13 +484,28 @@ void main() {
   );
 
   testWidgets(
-    'bottom-left zoom and minimap stay anchored on bezel when left studio opens',
+    'breadcrumb arrows appear in top-left corner and expanded minimap lifts above toolbar when left studio opens',
     (tester) async {
       await pumpBezelCanvas(
         tester,
-        size: const Size(1360, 900),
+        size: const Size(1440, 900),
         theme: AppColorTheme.slate,
       );
+
+      final topLeftLip = find.byKey(
+        const ValueKey('canvas-bezel-reveal-top-left'),
+      );
+      expect(
+        find.descendant(
+          of: topLeftLip,
+          matching: find.byIcon(LucideIcons.chevronRight),
+        ),
+        findsNWidgets(2),
+      );
+
+      // Resize to narrower desktop width where Left Studio + expanded minimap would collide with toolbar.
+      tester.view.physicalSize = const Size(1360, 900);
+      await tester.pumpAndSettle();
 
       await tester.tap(find.byKey(const ValueKey('canvas-bezel-tab-layers')));
       await tester.pumpAndSettle();
@@ -498,15 +519,20 @@ void main() {
       );
       expect(tester.getRect(bottomLeftReveal).bottom, closeTo(900.0, 1.0));
 
+      // Expanding minimap while Left Studio and Toolbar are open lifts cleanly with zero collision.
       await tester.tap(
         find.byKey(const ValueKey('canvas-minimap-collapsed-frame')),
       );
       await tester.pumpAndSettle();
       final minimapFrame = find.byKey(const ValueKey('canvas-minimap-frame'));
+      final dockRect = tester.getRect(
+        find.byKey(const ValueKey('canvas-toolbar-sidebar-scroll')),
+      );
       expect(minimapFrame, findsOneWidget);
+      expect(tester.getRect(minimapFrame).overlaps(dockRect), isFalse);
       expect(
         tester.getRect(minimapFrame).bottom,
-        closeTo(900.0 - CanvasBezelMetrics.thickness, 1.0),
+        lessThanOrEqualTo(dockRect.top),
       );
       expect(tester.takeException(), isNull);
     },

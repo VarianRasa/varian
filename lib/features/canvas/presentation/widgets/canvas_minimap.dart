@@ -39,6 +39,7 @@ class CanvasMinimap extends StatefulWidget {
   final bool bezelMode;
   final bool bezelLiftedAboveDock;
   final double bezelLeftInset;
+  final ValueChanged<bool>? onExpandedChanged;
 
   const CanvasMinimap({
     super.key,
@@ -64,6 +65,7 @@ class CanvasMinimap extends StatefulWidget {
     this.bezelMode = false,
     this.bezelLiftedAboveDock = false,
     this.bezelLeftInset = CanvasBezelMetrics.thickness,
+    this.onExpandedChanged,
   });
 
   @override
@@ -90,6 +92,19 @@ class _CanvasMinimapState extends State<CanvasMinimap> {
   bool get _shouldAutoCollapse =>
       widget.autoCollapseWhenEmpty && !widget.isPinned && widget.nodes.isEmpty;
 
+  bool? _lastNotifiedExpanded;
+
+  void _scheduleExpandedNotification() {
+    final expanded = !_collapsed;
+    if (_lastNotifiedExpanded == expanded) return;
+    _lastNotifiedExpanded = expanded;
+    final callback = widget.onExpandedChanged;
+    if (callback == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) callback(expanded);
+    });
+  }
+
   @override
   void initState() {
     super.initState();
@@ -102,6 +117,7 @@ class _CanvasMinimapState extends State<CanvasMinimap> {
     } else {
       _collapsed = false;
     }
+    _scheduleExpandedNotification();
   }
 
   @override
@@ -180,6 +196,7 @@ class _CanvasMinimapState extends State<CanvasMinimap> {
       _collapsed = true;
       _autoCollapsed = true;
     }
+    _scheduleExpandedNotification();
   }
 
   @override
@@ -203,13 +220,16 @@ class _CanvasMinimapState extends State<CanvasMinimap> {
             onReset: widget.onZoomLevelReset ?? widget.onReset,
             onZoomIn: widget.onZoomIn,
           );
-          void expandMinimap() => setState(() {
-            _collapsed = false;
-            _autoCollapsed = false;
-            _userExpandedWhileEmpty = widget.nodes.isEmpty;
-          });
+          void expandMinimap() {
+            setState(() {
+              _collapsed = false;
+              _autoCollapsed = false;
+              _userExpandedWhileEmpty = widget.nodes.isEmpty;
+            });
+            _scheduleExpandedNotification();
+          }
+
           if (widget.bezelMode) {
-            final palette = CanvasBezelPalette.of(context);
             final innerCluster = Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -228,14 +248,7 @@ class _CanvasMinimapState extends State<CanvasMinimap> {
                     ),
                   ),
                 ),
-                Container(
-                  width: AppBorder.thin,
-                  height: 14,
-                  margin: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.xxs + 1,
-                  ),
-                  color: palette.innerBorder,
-                ),
+                const SizedBox(width: AppSpacing.xxs),
                 zoomControls,
               ],
             );
@@ -263,20 +276,7 @@ class _CanvasMinimapState extends State<CanvasMinimap> {
             const cornerRadius = BorderRadius.horizontal(
               right: Radius.circular(AppRadius.panel),
             );
-            final border = Border(
-              top: BorderSide(
-                color: palette.innerBorder,
-                width: AppBorder.thin,
-              ),
-              right: BorderSide(
-                color: palette.innerBorder,
-                width: AppBorder.thin,
-              ),
-              bottom: BorderSide(
-                color: palette.innerBorder,
-                width: AppBorder.thin,
-              ),
-            );
+            const border = Border.fromBorderSide(BorderSide.none);
             return Align(
               alignment: widget.collapsedAlignment,
               child: CanvasBezelLiquidReveal(
@@ -372,13 +372,17 @@ class _CanvasMinimapState extends State<CanvasMinimap> {
                   final minimapFrame = DecoratedBox(
                     key: const ValueKey('canvas-minimap-frame'),
                     decoration: BoxDecoration(
-                      color: tokens.panelElevated.withValues(alpha: 0.97),
+                      color: widget.bezelMode
+                          ? tokens.panel
+                          : tokens.panelElevated.withValues(alpha: 0.97),
                       borderRadius: frameBorderRadius,
-                      border: Border.all(
-                        color: tokens.panelBorder,
-                        width: AppBorder.thin,
-                      ),
-                      boxShadow: tokens.isBlueprintChrome
+                      border: widget.bezelMode
+                          ? null
+                          : Border.all(
+                              color: tokens.panelBorder,
+                              width: AppBorder.thin,
+                            ),
+                      boxShadow: widget.bezelMode || tokens.isBlueprintChrome
                           ? const []
                           : [
                               BoxShadow(
@@ -650,13 +654,16 @@ class _CanvasMinimapState extends State<CanvasMinimap> {
                                           ),
                                           icon: LucideIcons.minimize2,
                                           tooltip: 'Collapse minimap',
-                                          onPressed: () => setState(() {
-                                            _collapsed = true;
-                                            _autoCollapsed = false;
-                                            _userExpandedWhileEmpty = false;
-                                            _isHovered = false;
-                                            _hasKeyboardFocus = false;
-                                          }),
+                                          onPressed: () {
+                                            setState(() {
+                                              _collapsed = true;
+                                              _autoCollapsed = false;
+                                              _userExpandedWhileEmpty = false;
+                                              _isHovered = false;
+                                              _hasKeyboardFocus = false;
+                                            });
+                                            _scheduleExpandedNotification();
+                                          },
                                         ),
                                       ],
                                     ),

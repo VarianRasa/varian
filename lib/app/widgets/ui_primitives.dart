@@ -4665,6 +4665,8 @@ class AppFloatingBar extends StatelessWidget {
   final bool clipContent;
   final BorderRadius? borderRadius;
   final Border? border;
+  final Color? color;
+  final List<BoxShadow>? boxShadow;
 
   const AppFloatingBar({
     required this.child,
@@ -4673,6 +4675,8 @@ class AppFloatingBar extends StatelessWidget {
     this.clipContent = true,
     this.borderRadius,
     this.border,
+    this.color,
+    this.boxShadow,
     super.key,
   });
 
@@ -4685,12 +4689,16 @@ class AppFloatingBar extends StatelessWidget {
     final paddedChild = Padding(padding: padding, child: child);
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: isPalette && !elevated ? tokens.panel : tokens.panelElevated,
+        color:
+            color ??
+            (isPalette && !elevated ? tokens.panel : tokens.panelElevated),
         borderRadius: radius,
         border:
             border ??
             Border.all(color: tokens.panelBorder, width: AppBorder.thin),
-        boxShadow: isPalette ? const [] : AppShadows.dock(tokens, dark: isDark),
+        boxShadow:
+            boxShadow ??
+            (isPalette ? const [] : AppShadows.dock(tokens, dark: isDark)),
       ),
       child: clipContent
           ? ClipRRect(borderRadius: radius, child: paddedChild)

@@ -523,6 +523,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   final FocusNode _aiPromptFocusNode = FocusNode();
   bool get _showAiComposer => _panelController.leftTab == StudioPanelTab.ai;
   StudioPanelTab _lastStudioTab = StudioPanelTab.layers;
+  bool _minimapExpanded = false;
   bool _showFacilitationBar = false;
   StreamSubscription<Map<String, dynamic>>? _facilitationEventsSub;
   FacilitationNotifier? _facilitationNotifier;
@@ -10774,8 +10775,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final compactHeader = AppResponsive.isNarrow(context);
     final expandedHeader =
         MediaQuery.sizeOf(context).width >= AppBreakpoints.expanded;
-    final detailedHeader =
-        MediaQuery.sizeOf(context).width >= AppBreakpoints.ultraWide;
     final condensedHeader = MediaQuery.sizeOf(context).height < 480;
     final headerWidth = MediaQuery.sizeOf(context).width;
     final viewportHeight = MediaQuery.sizeOf(context).height;
@@ -10896,7 +10895,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                           ),
                         ),
                       ),
-                      if (detailedHeader) ...[
+                      if (MediaQuery.sizeOf(context).width >=
+                              AppBreakpoints.wide &&
+                          !condensedHeader) ...[
                         const SizedBox(width: AppSpacing.xxs),
                         SizedBox(
                           height: bezelActive
@@ -10911,10 +10912,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                           ),
                         ),
                         const SizedBox(width: AppSpacing.xxs),
-                      ],
-                      if (MediaQuery.sizeOf(context).width >=
-                              AppBreakpoints.wide &&
-                          !condensedHeader)
                         SizedBox(
                           height: bezelActive
                               ? CanvasBezelMetrics.topLipHeight
@@ -10961,6 +10958,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                             ),
                           ),
                         ),
+                      ],
                       if (_collaborationReadOnly && expandedHeader) ...[
                         const SizedBox(width: AppSpacing.md - AppSpacing.xxs),
                         Container(
@@ -14265,18 +14263,24 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                             : 680.0;
                                                         final liftMinimapAboveDock =
                                                             compactCanvas ||
-                                                            (canvasSize.width -
-                                                                        dockSpan) /
-                                                                    2 <
-                                                                (bezelActive &&
-                                                                        !aiComposerVisible
-                                                                    ? 160.0
-                                                                    : (bezelActive
-                                                                              ? 0.0
-                                                                              : canvasEdgeInsets.left) +
-                                                                          minimapWidth +
+                                                            (_minimapExpanded
+                                                                ? (canvasSize.width -
+                                                                              680.0) /
+                                                                          2 <
+                                                                      minimapWidth +
                                                                           AppSpacing
-                                                                              .md);
+                                                                              .md
+                                                                : (canvasSize.width -
+                                                                              dockSpan) /
+                                                                          2 <
+                                                                      (bezelActive &&
+                                                                              !aiComposerVisible
+                                                                          ? 160.0
+                                                                          : (bezelActive
+                                                                                    ? 0.0
+                                                                                    : canvasEdgeInsets.left) +
+                                                                                minimapWidth +
+                                                                                AppSpacing.md));
                                                         return Positioned(
                                                           left: bezelActive
                                                               ? 0.0
@@ -14310,6 +14314,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                 ? CanvasBezelMetrics
                                                                       .thickness
                                                                 : 0.0,
+                                                            onExpandedChanged: (expanded) {
+                                                              if (_minimapExpanded !=
+                                                                      expanded &&
+                                                                  mounted) {
+                                                                setState(
+                                                                  () => _minimapExpanded =
+                                                                      expanded,
+                                                                );
+                                                              }
+                                                            },
                                                             nodes: nodes,
                                                             edges: edges,
                                                             viewport: viewport,
@@ -17001,6 +17015,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     required Widget titleSlot,
     required Widget? actionsSlot,
   }) {
+    final palette = CanvasBezelPalette.of(context);
     final viewportWidth = MediaQuery.sizeOf(context).width;
     final topLeftMaxWidth = math.max(120.0, viewportWidth * 0.52);
     final headerConcaveSpan = viewportWidth < AppBreakpoints.compact
@@ -17033,7 +17048,20 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   height: CanvasBezelMetrics.topLipHeight,
                   child: Center(child: leadingSlot),
                 ),
-              if (leadingSlot != null) const SizedBox(width: AppSpacing.xs),
+              if (leadingSlot != null) ...[
+                const SizedBox(width: AppSpacing.xxs),
+                SizedBox(
+                  height: CanvasBezelMetrics.topLipHeight,
+                  child: Center(
+                    child: Icon(
+                      LucideIcons.chevronRight,
+                      size: 13,
+                      color: palette.foregroundMuted,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.xxs),
+              ],
               Flexible(child: titleSlot),
             ],
           ),

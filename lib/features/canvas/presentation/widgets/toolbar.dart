@@ -1818,6 +1818,11 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                   link: _dockLink,
                   child: AppFloatingBar(
                     clipContent: false,
+                    color: dockedToBezel ? tokens.panel : null,
+                    border: dockedToBezel
+                        ? Border.all(color: Colors.transparent, width: 0)
+                        : null,
+                    boxShadow: dockedToBezel ? const [] : null,
                     borderRadius: dockedToBezel
                         ? BorderRadius.vertical(
                             top: Radius.circular(tokens.panelRadius),

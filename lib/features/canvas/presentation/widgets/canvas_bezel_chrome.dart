@@ -60,119 +60,25 @@ class CanvasBezelPalette {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final opaqueCanvas = tokens.blueprintCanvas.withValues(alpha: 1.0);
     final accent = tokens.accent.withValues(alpha: 1.0);
-    const lightInk = Color(0xFFF8FAFC);
-
-    if (tokens.isBlueprintChrome) {
-      final base = tokens.panelElevated.withValues(alpha: 1.0);
-      var bezel = Color.alphaBlend(accent.withValues(alpha: 0.22), base);
-      if (wcagContrastRatio(bezel, opaqueCanvas) < 1.35) {
-        bezel = Color.lerp(base, const Color(0xFF040B24), 0.35) ?? base;
-      }
-      final fg = ensureWcagTextContrast(tokens.text, bezel, minRatio: 4.5);
-      final rawActive = tokens.accent;
-      final activeFg = ensureWcagTextContrast(
-        tokens.accentForeground,
-        rawActive,
-        minRatio: 4.5,
-      );
-      return CanvasBezelPalette(
-        bezelFill: bezel,
-        innerBorder: tokens.selection.withValues(alpha: 0.55),
-        foreground: fg,
-        foregroundMuted: fg.withValues(alpha: 0.78),
-        hoverFill: fg.withValues(alpha: 0.16),
-        activeFill: rawActive,
-        activeForeground: activeFg,
-        focusRing: tokens.selection,
-      );
-    }
-
-    final hslAccent = HSLColor.fromColor(accent);
-    final isChromatic = hslAccent.saturation > 0.22;
-    late final Color bezelFill;
-
-    if (!isDark) {
-      final darkBase = tokens.text.withValues(alpha: 1.0);
-      if (isChromatic) {
-        var chosen = darkBase;
-        for (var t = 0.74; t >= 0.32; t -= 0.06) {
-          final candidate = Color.lerp(darkBase, accent, t) ?? darkBase;
-          if (wcagContrastRatio(lightInk, candidate) >= 5.2 &&
-              wcagContrastRatio(candidate, opaqueCanvas) >= 4.0) {
-            chosen = candidate;
-            break;
-          }
-        }
-        bezelFill = chosen;
-      } else {
-        bezelFill = darkBase;
-      }
-    } else if (isChromatic) {
-      var chosen = Color.lerp(
-        tokens.panelElevated.withValues(alpha: 1.0),
-        accent,
-        0.55,
-      )!;
-      for (final l in const [0.46, 0.50, 0.54, 0.58, 0.42, 0.38, 0.62]) {
-        final candidate = hslAccent
-            .withSaturation((hslAccent.saturation * 0.85).clamp(0.35, 0.85))
-            .withLightness(l)
-            .toColor();
-        if (wcagContrastRatio(lightInk, candidate) >= 4.8 &&
-            wcagContrastRatio(candidate, opaqueCanvas) >= 3.0) {
-          chosen = candidate;
-          break;
-        }
-      }
-      if (wcagContrastRatio(lightInk, chosen) < 4.8 ||
-          wcagContrastRatio(chosen, opaqueCanvas) < 3.0) {
-        for (var t = 0.24; t <= 0.52; t += 0.04) {
-          final candidate = Color.lerp(opaqueCanvas, tokens.text, t) ?? chosen;
-          if (wcagContrastRatio(lightInk, candidate) >= 4.8 &&
-              wcagContrastRatio(candidate, opaqueCanvas) >= 3.0) {
-            chosen = candidate;
-            break;
-          }
-        }
-      }
-      bezelFill = chosen;
-    } else {
-      final darkPanel = tokens.panelElevated.withValues(alpha: 1.0);
-      final targetLight = tokens.text.withValues(alpha: 1.0);
-      var chosen = Color.lerp(darkPanel, targetLight, 0.28) ?? darkPanel;
-      for (var t = 0.24; t <= 0.48; t += 0.04) {
-        final candidate = Color.lerp(darkPanel, targetLight, t) ?? darkPanel;
-        if (wcagContrastRatio(candidate, opaqueCanvas) >= 3.1 &&
-            wcagContrastRatio(lightInk, candidate) >= 5.2) {
-          chosen = candidate;
-          break;
-        }
-      }
-      bezelFill = chosen;
-    }
-
-    final fg = ensureWcagTextContrast(lightInk, bezelFill, minRatio: 4.5);
-    final innerSeam = isDark
-        ? Color.alphaBlend(
-            (isChromatic ? tokens.selection : fg).withValues(alpha: 0.45),
-            bezelFill,
-          )
-        : Color.alphaBlend(
-            (isChromatic ? tokens.selection : fg).withValues(alpha: 0.28),
-            bezelFill,
-          );
-    final rawActive = isChromatic && !isDark
-        ? fg.withValues(alpha: 0.24)
-        : tokens.selection.withValues(alpha: isDark ? 0.38 : 0.28);
+    final fg = ensureWcagTextContrast(
+      tokens.text.withValues(alpha: 1.0),
+      opaqueCanvas,
+      minRatio: 4.5,
+    );
+    final activeFg = ensureWcagTextContrast(
+      tokens.accentForeground.withValues(alpha: 1.0),
+      accent,
+      minRatio: 4.5,
+    );
 
     return CanvasBezelPalette(
-      bezelFill: bezelFill,
-      innerBorder: innerSeam,
+      bezelFill: opaqueCanvas,
+      innerBorder: Colors.transparent,
       foreground: fg,
-      foregroundMuted: fg.withValues(alpha: 0.8),
-      hoverFill: fg.withValues(alpha: 0.16),
-      activeFill: rawActive,
-      activeForeground: fg,
+      foregroundMuted: fg.withValues(alpha: 0.72),
+      hoverFill: fg.withValues(alpha: isDark ? 0.14 : 0.08),
+      activeFill: accent,
+      activeForeground: activeFg,
       focusRing: tokens.selection,
     );
   }
@@ -253,7 +159,7 @@ class _CanvasBezelPerimeterPainter extends CustomPainter {
     final framePath = Path()
       ..fillType = PathFillType.evenOdd
       ..addRect(outer);
-    if (!inner.isEmpty) {
+    if (!inner.isEmpty && seamColor.a > 0) {
       final cornerR = (inner.shortestSide * 0.25).clamp(0.0, 12.0);
       framePath.addRRect(
         RRect.fromRectAndCorners(
@@ -280,7 +186,7 @@ class _CanvasBezelPerimeterPainter extends CustomPainter {
         ..style = PaintingStyle.fill,
     );
 
-    if (!inner.isEmpty) {
+    if (!inner.isEmpty && seamColor.a > 0) {
       final seamPaint = Paint()
         ..color = seamColor
         ..style = PaintingStyle.stroke
@@ -617,13 +523,15 @@ class _CanvasBezelCornerPainter extends CustomPainter {
         ..color = fillColor
         ..style = PaintingStyle.fill,
     );
-    canvas.drawPath(
-      seamPath,
-      Paint()
-        ..color = seamColor
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = AppBorder.thin,
-    );
+    if (seamColor.a > 0) {
+      canvas.drawPath(
+        seamPath,
+        Paint()
+          ..color = seamColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = AppBorder.thin,
+      );
+    }
   }
 
   @override
@@ -1361,13 +1269,15 @@ class _SilhouetteLipPainter extends CustomPainter {
         ..color = fillColor
         ..style = PaintingStyle.fill,
     );
-    canvas.drawPath(
-      seam,
-      Paint()
-        ..color = seamColor
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = AppBorder.thin,
-    );
+    if (seamColor.a > 0) {
+      canvas.drawPath(
+        seam,
+        Paint()
+          ..color = seamColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = AppBorder.thin,
+      );
+    }
   }
 
   @override
@@ -1431,13 +1341,7 @@ class CanvasBezelMergedSidePanel extends StatelessWidget {
         top: framePadding,
         bottom: framePadding,
       ),
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          borderRadius: innerRadius,
-          border: Border.all(color: palette.innerBorder, width: AppBorder.thin),
-        ),
-        child: ClipRRect(borderRadius: innerRadius, child: panel),
-      ),
+      child: ClipRRect(borderRadius: innerRadius, child: panel),
     );
 
     return Stack(
@@ -1589,13 +1493,15 @@ class _MergedSidePanelBezelPainter extends CustomPainter {
         ..color = fillColor
         ..style = PaintingStyle.fill,
     );
-    canvas.drawPath(
-      seamPath,
-      Paint()
-        ..color = seamColor
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = AppBorder.thin,
-    );
+    if (seamColor.a > 0) {
+      canvas.drawPath(
+        seamPath,
+        Paint()
+          ..color = seamColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = AppBorder.thin,
+      );
+    }
   }
 
   @override
@@ -1826,13 +1732,15 @@ class _CanvasBezelSidePocketPainter extends CustomPainter {
         ..color = fillColor
         ..style = PaintingStyle.fill,
     );
-    canvas.drawPath(
-      seamPath,
-      Paint()
-        ..color = seamColor
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = AppBorder.thin,
-    );
+    if (seamColor.a > 0) {
+      canvas.drawPath(
+        seamPath,
+        Paint()
+          ..color = seamColor
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = AppBorder.thin,
+      );
+    }
   }
 
   @override
@@ -2282,8 +2190,6 @@ class CanvasBezelDockedDialogFrame extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CanvasBezelPalette.of(context);
-    final tokens = context.appTokens;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     const rim = CanvasBezelMetrics.thickness;
     const sleeve = 4.0;
 
@@ -2301,7 +2207,6 @@ class CanvasBezelDockedDialogFrame extends StatelessWidget {
         final EdgeInsets sleevePadding;
         final BorderRadius outerRadius;
         final BorderRadius innerRadius;
-        final Border outerBorder;
 
         switch (edge) {
           case UiDialogDockEdge.topRight:
@@ -2328,20 +2233,6 @@ class CanvasBezelDockedDialogFrame extends StatelessWidget {
             innerRadius = const BorderRadius.vertical(
               bottom: Radius.circular(AppRadius.panel),
             );
-            outerBorder = Border(
-              left: BorderSide(
-                color: palette.innerBorder,
-                width: AppBorder.thin,
-              ),
-              right: BorderSide(
-                color: palette.innerBorder,
-                width: AppBorder.thin,
-              ),
-              bottom: BorderSide(
-                color: palette.innerBorder,
-                width: AppBorder.thin,
-              ),
-            );
           case UiDialogDockEdge.topLeft:
             alignment = Alignment.topLeft;
             topPad = rect != null && rect.bottom <= maxH * 0.42
@@ -2359,20 +2250,6 @@ class CanvasBezelDockedDialogFrame extends StatelessWidget {
             );
             innerRadius = const BorderRadius.vertical(
               bottom: Radius.circular(AppRadius.panel),
-            );
-            outerBorder = Border(
-              left: BorderSide(
-                color: palette.innerBorder,
-                width: AppBorder.thin,
-              ),
-              right: BorderSide(
-                color: palette.innerBorder,
-                width: AppBorder.thin,
-              ),
-              bottom: BorderSide(
-                color: palette.innerBorder,
-                width: AppBorder.thin,
-              ),
             );
           case UiDialogDockEdge.right:
             alignment = Alignment.topRight;
@@ -2396,20 +2273,6 @@ class CanvasBezelDockedDialogFrame extends StatelessWidget {
             innerRadius = const BorderRadius.horizontal(
               left: Radius.circular(AppRadius.panel),
             );
-            outerBorder = Border(
-              left: BorderSide(
-                color: palette.innerBorder,
-                width: AppBorder.thin,
-              ),
-              top: BorderSide(
-                color: palette.innerBorder,
-                width: AppBorder.thin,
-              ),
-              bottom: BorderSide(
-                color: palette.innerBorder,
-                width: AppBorder.thin,
-              ),
-            );
           case UiDialogDockEdge.left:
             alignment = Alignment.topLeft;
             final desiredLeft = rect != null && rect.right <= maxW * 0.45
@@ -2431,20 +2294,6 @@ class CanvasBezelDockedDialogFrame extends StatelessWidget {
             innerRadius = const BorderRadius.horizontal(
               right: Radius.circular(AppRadius.panel),
             );
-            outerBorder = Border(
-              right: BorderSide(
-                color: palette.innerBorder,
-                width: AppBorder.thin,
-              ),
-              top: BorderSide(
-                color: palette.innerBorder,
-                width: AppBorder.thin,
-              ),
-              bottom: BorderSide(
-                color: palette.innerBorder,
-                width: AppBorder.thin,
-              ),
-            );
           case UiDialogDockEdge.bottomLeft:
             alignment = Alignment.bottomLeft;
             leftPad = rim;
@@ -2462,20 +2311,6 @@ class CanvasBezelDockedDialogFrame extends StatelessWidget {
             );
             innerRadius = const BorderRadius.vertical(
               top: Radius.circular(AppRadius.panel),
-            );
-            outerBorder = Border(
-              left: BorderSide(
-                color: palette.innerBorder,
-                width: AppBorder.thin,
-              ),
-              right: BorderSide(
-                color: palette.innerBorder,
-                width: AppBorder.thin,
-              ),
-              top: BorderSide(
-                color: palette.innerBorder,
-                width: AppBorder.thin,
-              ),
             );
           case UiDialogDockEdge.bottomRight:
             alignment = Alignment.bottomRight;
@@ -2495,20 +2330,6 @@ class CanvasBezelDockedDialogFrame extends StatelessWidget {
             innerRadius = const BorderRadius.vertical(
               top: Radius.circular(AppRadius.panel),
             );
-            outerBorder = Border(
-              left: BorderSide(
-                color: palette.innerBorder,
-                width: AppBorder.thin,
-              ),
-              right: BorderSide(
-                color: palette.innerBorder,
-                width: AppBorder.thin,
-              ),
-              top: BorderSide(
-                color: palette.innerBorder,
-                width: AppBorder.thin,
-              ),
-            );
           case UiDialogDockEdge.bottomCenter:
             alignment = Alignment.bottomCenter;
             bottomPad = rect != null && (maxH - rect.top) <= maxH * 0.35
@@ -2527,20 +2348,6 @@ class CanvasBezelDockedDialogFrame extends StatelessWidget {
             );
             innerRadius = const BorderRadius.vertical(
               top: Radius.circular(AppRadius.panel),
-            );
-            outerBorder = Border(
-              left: BorderSide(
-                color: palette.innerBorder,
-                width: AppBorder.thin,
-              ),
-              right: BorderSide(
-                color: palette.innerBorder,
-                width: AppBorder.thin,
-              ),
-              top: BorderSide(
-                color: palette.innerBorder,
-                width: AppBorder.thin,
-              ),
             );
         }
 
@@ -2562,8 +2369,6 @@ class CanvasBezelDockedDialogFrame extends StatelessWidget {
                 decoration: BoxDecoration(
                   color: palette.bezelFill,
                   borderRadius: outerRadius,
-                  border: outerBorder,
-                  boxShadow: AppShadows.popover(tokens, dark: isDark),
                 ),
                 child: Padding(
                   padding: sleevePadding,
