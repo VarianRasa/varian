@@ -65,11 +65,11 @@ void main() {
       expect(find.byType(CanvasBezelConcaveCorner), findsNWidgets(4));
       expect(find.byType(CanvasBezelConcaveSidePocket), findsNWidgets(2));
 
-      // Tools bar stays full-height (44px) and rests flush on the 6px bottom bezel.
+      // Radial semicircle toolbar rests flush on the 6px bottom bezel.
       final dockRect = tester.getRect(
         find.byKey(const ValueKey('canvas-toolbar-sidebar-scroll')),
       );
-      expect(dockRect.height, AppControlSize.minimumHitTarget);
+      expect(dockRect.height, closeTo(164.0, 0.5));
       expect(dockRect.bottom, closeTo(900 - CanvasBezelMetrics.thickness, 0.5));
 
       // Bottom-left minimap + zoom controls sit flush inside the bottom-left concave pocket.
@@ -474,6 +474,100 @@ void main() {
         tester.getRect(dockedTheme).right,
         greaterThanOrEqualTo(1440 - CanvasBezelMetrics.sidePocketWidth - 16.0),
       );
+    },
+  );
+
+  testWidgets(
+    'semicircular radial dock switches categories with rotational animation and keeps bottom-left map/zoom anchored when left panel opens',
+    (tester) async {
+      await pumpBezelCanvas(
+        tester,
+        size: const Size(1280, 820),
+        theme: AppColorTheme.slate,
+      );
+
+      final toolbarRevealFinder = find.byKey(
+        const ValueKey('canvas-bezel-reveal-bottom-center'),
+      );
+      final toolbarRevealWidget = tester.widget<CanvasBezelLiquidReveal>(
+        toolbarRevealFinder,
+      );
+      expect(
+        toolbarRevealWidget.revealStyle,
+        equals(CanvasBezelRevealStyle.rotationalWheel),
+      );
+
+      // Expand radial dock by hovering and verify semicircular controls & hub.
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(640, 410));
+      await mouse.moveTo(tester.getCenter(toolbarRevealFinder));
+      await tester.pumpAndSettle();
+
+      final hubFinder = find.byKey(
+        const ValueKey('canvas-toolbar-center-category-hub'),
+      );
+      expect(hubFinder, findsOneWidget);
+      expect(find.text('QUICK'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('canvas-toolbar-radial-color-wheel')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('canvas-toolbar-radial-next-category')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('canvas-toolbar-launcher-button')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('canvas-toolbar-tool-lock')),
+        findsOneWidget,
+      );
+
+      // Tap center category hub to rotate cleanly into Shapes category.
+      await tester.tap(hubFinder);
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pumpAndSettle();
+      expect(find.text('SHAPES'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('canvas-toolbar-tool-arrow')),
+        findsOneWidget,
+      );
+
+      // Tap chevron rotator orb to rotate into Notes category.
+      await tester.tap(
+        find.byKey(const ValueKey('canvas-toolbar-radial-next-category')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('NOTES'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('canvas-toolbar-tool-stickyNote')),
+        findsOneWidget,
+      );
+
+      // Open Left Studio panel and ensure ZOOM / minimap stays flush on bottom bezel (not floating).
+      await tester.tap(find.byKey(const ValueKey('canvas-bezel-tab-layers')));
+      await tester.pumpAndSettle();
+
+      final bottomLeftReveal = find.byKey(
+        const ValueKey('canvas-bezel-reveal-bottom-left'),
+      );
+      expect(tester.getRect(bottomLeftReveal).bottom, closeTo(820.0, 1.0));
+
+      await tester.tap(
+        find.byKey(const ValueKey('canvas-minimap-collapsed-frame')),
+      );
+      await tester.pumpAndSettle();
+      final minimapFrame = find.byKey(const ValueKey('canvas-minimap-frame'));
+      expect(minimapFrame, findsOneWidget);
+      expect(
+        tester.getRect(minimapFrame).bottom,
+        closeTo(820.0 - CanvasBezelMetrics.thickness, 1.0),
+      );
+      expect(tester.takeException(), isNull);
+
+      await mouse.removePointer();
     },
   );
 }

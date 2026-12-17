@@ -14254,18 +14254,34 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                 safeBottomInset,
                                                           ),
                                                         );
+                                                        final aiComposerVisible =
+                                                            canUseAiComposer &&
+                                                            _showAiComposer;
+                                                        final dockSpan =
+                                                            bezelActive
+                                                            ? (aiComposerVisible
+                                                                  ? 560.0
+                                                                  : 304.0)
+                                                            : 680.0;
+                                                        final dockLiftHeight =
+                                                            aiComposerVisible
+                                                            ? AppControlSize
+                                                                  .minimumHitTarget
+                                                            : 164.0;
                                                         final liftMinimapAboveDock =
                                                             compactCanvas ||
                                                             (canvasSize.width -
-                                                                        680.0) /
+                                                                        dockSpan) /
                                                                     2 <
-                                                                (bezelActive
-                                                                        ? 0.0
-                                                                        : canvasEdgeInsets
-                                                                              .left) +
-                                                                    minimapWidth +
-                                                                    AppSpacing
-                                                                        .md;
+                                                                (bezelActive &&
+                                                                        !aiComposerVisible
+                                                                    ? 176.0
+                                                                    : (bezelActive
+                                                                              ? 0.0
+                                                                              : canvasEdgeInsets.left) +
+                                                                          minimapWidth +
+                                                                          AppSpacing
+                                                                              .md);
                                                         return Positioned(
                                                           left: bezelActive
                                                               ? 0.0
@@ -14275,7 +14291,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                               ? safeBottomInset +
                                                                     (liftMinimapAboveDock
                                                                         ? CanvasBezelMetrics.thickness +
-                                                                              AppControlSize.minimumHitTarget +
+                                                                              dockLiftHeight +
                                                                               AppSpacing.xs
                                                                         : 0.0)
                                                               : canvasEdgeInsets
@@ -14758,9 +14774,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                             canvasEdgeInsets
                                                                 .bottom +
                                                             safeBottomInset;
+                                                        final dockSpan =
+                                                            bezelActive
+                                                            ? 304.0
+                                                            : 680.0;
                                                         final dockClearance =
                                                             (canvasSize.width -
-                                                                        680.0) /
+                                                                        dockSpan) /
                                                                     2 <
                                                                 rightColumnWidth +
                                                                     AppSpacing
@@ -17077,7 +17097,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   bool _badgeLiftedAboveDock(double width) {
-    final dockMargin = (width - 680.0) / 2;
+    final dockMargin = (width - 304.0) / 2;
     return !_collaborationReadOnly &&
         dockMargin < MadeWithVarianBadge.bezelWidth + AppSpacing.sm;
   }
@@ -28189,9 +28209,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (!_editingDocumentTitle && !_showAiComposer) {
       final focus = FocusManager.instance.primaryFocus;
       if (focus != null &&
+          focus != _canvasKeyboardFocusNode &&
           FocusManager.instance.highlightMode !=
               FocusHighlightMode.traditional) {
         focus.unfocus();
+      }
+      if (!_canvasKeyboardFocusNode.hasFocus) {
+        _canvasKeyboardFocusNode.requestFocus();
       }
     }
   }
