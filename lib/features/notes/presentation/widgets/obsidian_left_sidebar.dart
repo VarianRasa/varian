@@ -64,7 +64,6 @@ class ObsidianLeftSidebar extends ConsumerWidget {
     this.onOpenNoteAtLine,
     this.onNoteDeleted,
     this.resolveIds,
-    this.onMinimizeSidebar,
     super.key,
   });
 
@@ -110,7 +109,6 @@ class ObsidianLeftSidebar extends ConsumerWidget {
   final void Function(String query, String? selectedTag) onBookmarkSearch;
   final Map<String, String> projectNames;
   final Set<String>? resolveIds;
-  final VoidCallback? onMinimizeSidebar;
 
   Future<void> _createFolder(
     BuildContext context,
@@ -266,66 +264,47 @@ class ObsidianLeftSidebar extends ConsumerWidget {
                 ),
               ),
             ),
-            child: Row(
-              children: [
-                if (onMinimizeSidebar != null) ...[
-                  UiIconButton(
-                    key: const ValueKey('obsidian-left-minimize-sidebar'),
-                    tooltip: 'Minimize sidebar',
-                    icon: shadcn.LucideIcons.panelLeftClose,
-                    size: UiButtonSize.sm,
-                    onPressed: onMinimizeSidebar,
-                  ),
-                  const SizedBox(width: AppSpacing.xxs),
-                ],
-                Expanded(
-                  child: Container(
-                    padding: const EdgeInsets.all(
-                      AppSpacing.xxs + AppBorder.thin,
-                    ),
-                    decoration: BoxDecoration(
-                      color: tokens.panel,
-                      borderRadius: outerRadius,
-                      border: Border.all(
-                        color: tokens.panelBorder,
-                        width: AppBorder.thin,
-                      ),
-                    ),
-                    child: Row(
-                      children: [
-                        _SidebarTabButton(
-                          key: const ValueKey('notes-all-notes'),
-                          tooltip: 'All notes',
-                          label: 'Files',
-                          icon: shadcn.LucideIcons.folder,
-                          selected: activeTab == ObsidianLeftTab.files,
-                          onPressed: () {
-                            onFolderSelected(null);
-                            onSelectTab(ObsidianLeftTab.files);
-                          },
-                        ),
-                        _SidebarTabButton(
-                          key: const ValueKey('obsidian-left-tab-search'),
-                          tooltip: 'Search',
-                          label: 'Search',
-                          icon: shadcn.LucideIcons.search,
-                          selected: activeTab == ObsidianLeftTab.search,
-                          onPressed: () => onSelectTab(ObsidianLeftTab.search),
-                        ),
-                        _SidebarTabButton(
-                          key: const ValueKey('notes-bookmarks'),
-                          tooltip: 'Bookmarks',
-                          label: 'Saved',
-                          icon: shadcn.LucideIcons.bookmark,
-                          selected: activeTab == ObsidianLeftTab.bookmarks,
-                          onPressed: () =>
-                              onSelectTab(ObsidianLeftTab.bookmarks),
-                        ),
-                      ],
-                    ),
-                  ),
+            child: Container(
+              padding: const EdgeInsets.all(AppSpacing.xxs + AppBorder.thin),
+              decoration: BoxDecoration(
+                color: tokens.panel,
+                borderRadius: outerRadius,
+                border: Border.all(
+                  color: tokens.panelBorder,
+                  width: AppBorder.thin,
                 ),
-              ],
+              ),
+              child: Row(
+                children: [
+                  _SidebarTabButton(
+                    key: const ValueKey('notes-all-notes'),
+                    tooltip: 'All notes',
+                    label: 'Files',
+                    icon: shadcn.LucideIcons.folder,
+                    selected: activeTab == ObsidianLeftTab.files,
+                    onPressed: () {
+                      onFolderSelected(null);
+                      onSelectTab(ObsidianLeftTab.files);
+                    },
+                  ),
+                  _SidebarTabButton(
+                    key: const ValueKey('obsidian-left-tab-search'),
+                    tooltip: 'Search',
+                    label: 'Search',
+                    icon: shadcn.LucideIcons.search,
+                    selected: activeTab == ObsidianLeftTab.search,
+                    onPressed: () => onSelectTab(ObsidianLeftTab.search),
+                  ),
+                  _SidebarTabButton(
+                    key: const ValueKey('notes-bookmarks'),
+                    tooltip: 'Bookmarks',
+                    label: 'Saved',
+                    icon: shadcn.LucideIcons.bookmark,
+                    selected: activeTab == ObsidianLeftTab.bookmarks,
+                    onPressed: () => onSelectTab(ObsidianLeftTab.bookmarks),
+                  ),
+                ],
+              ),
             ),
           ),
           if (projectIds.isNotEmpty)
@@ -492,12 +471,14 @@ class ObsidianLeftSidebar extends ConsumerWidget {
                   onPressed: onExportVault,
                 ),
                 UiIconButton(
+                  key: const ValueKey('notes-templates-action'),
                   tooltip: 'Manage templates',
                   icon: shadcn.LucideIcons.fileText,
                   size: UiButtonSize.xs,
                   onPressed: onOpenTemplates,
                 ),
                 UiIconButton(
+                  key: const ValueKey('obsidian-ribbon-trash'),
                   tooltip: 'Trash',
                   icon: shadcn.LucideIcons.trash2,
                   size: UiButtonSize.xs,
@@ -715,20 +696,35 @@ class _FilesTab extends ConsumerWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.xs,
-            vertical: AppSpacing.xs,
+          padding: const EdgeInsets.fromLTRB(
+            AppSpacing.sm,
+            AppSpacing.xs,
+            AppSpacing.sm,
+            AppSpacing.xs,
           ),
-          child: Wrap(
-            alignment: WrapAlignment.center,
-            spacing: 2,
+          child: Row(
             children: [
-              UiIconButton(
-                tooltip: 'New note here',
-                icon: shadcn.LucideIcons.squarePen,
-                size: UiButtonSize.sm,
-                onPressed: onNewNote,
+              Expanded(
+                child: Tooltip(
+                  message: selectedFolderId != null
+                      ? 'New note here'
+                      : 'New note',
+                  child: UiButton(
+                    key: const ValueKey('notes-sidebar-new-note'),
+                    variant: UiButtonVariant.outline,
+                    size: UiButtonSize.sm,
+                    mainAxisSize: MainAxisSize.max,
+                    prefix: const Icon(shadcn.LucideIcons.plus, size: 14),
+                    onPressed: onNewNote,
+                    child: Text(
+                      selectedFolderId != null
+                          ? 'New in folder'
+                          : 'Create note',
+                    ),
+                  ),
+                ),
               ),
+              const SizedBox(width: AppSpacing.xs),
               UiIconButton(
                 key: const ValueKey('notes-new-folder'),
                 tooltip: 'New folder',
@@ -745,12 +741,13 @@ class _FilesTab extends ConsumerWidget {
                 size: UiButtonSize.sm,
                 onPressed: onToggleSort,
               ),
-              UiIconButton(
-                tooltip: 'Collapse or expand all folders',
-                icon: shadcn.LucideIcons.chevronsDownUp,
-                size: UiButtonSize.sm,
-                onPressed: folderItems.isEmpty ? null : onToggleCollapseAll,
-              ),
+              if (folderItems.isNotEmpty)
+                UiIconButton(
+                  tooltip: 'Collapse or expand all folders',
+                  icon: shadcn.LucideIcons.chevronsDownUp,
+                  size: UiButtonSize.sm,
+                  onPressed: onToggleCollapseAll,
+                ),
             ],
           ),
         ),
@@ -1110,6 +1107,62 @@ class _ObsidianFileRow extends ConsumerWidget {
   final ValueChanged<String>? onNoteDeleted;
   final int? matchCount;
 
+  Future<void> _renameNote(BuildContext context, WidgetRef ref) async {
+    final activeAccountId = accountId;
+    if (activeAccountId == null) return;
+    final nextTitle = await _promptRenameNote(context, note.title);
+    if (nextTitle == null ||
+        nextTitle.trim().isEmpty ||
+        nextTitle.trim() == note.title ||
+        !context.mounted) {
+      return;
+    }
+    final outcome = await ref
+        .read(workspaceNotesProvider.notifier)
+        .renameNoteWithLinks(noteId: note.id, title: nextTitle.trim());
+    if (!context.mounted) return;
+    if (outcome is WorkspaceNoteRenameBlocked) {
+      showUiToast(
+        context,
+        'Rename blocked by ambiguous links.',
+        variant: UiToastVariant.error,
+      );
+    } else if (outcome is WorkspaceNoteRenameFailure ||
+        outcome is WorkspaceNoteRenameUnavailable) {
+      showUiToast(
+        context,
+        'Could not rename note.',
+        variant: UiToastVariant.error,
+      );
+    }
+  }
+
+  Future<void> _deleteNote(BuildContext context, WidgetRef ref) async {
+    final activeAccountId = accountId;
+    if (activeAccountId == null || note.ownerUserId != activeAccountId) return;
+    final confirmed = await showUiConfirmationDialog(
+      context: context,
+      title: 'Move Note to Trash?',
+      message: 'You can restore "${note.title}" from Trash.',
+      confirmLabel: 'Move to Trash',
+      icon: shadcn.LucideIcons.trash2,
+      destructive: true,
+    );
+    if (confirmed != true || !context.mounted) return;
+    final deleted = await ref
+        .read(workspaceNotesProvider.notifier)
+        .deleteNote(note);
+    if (deleted) {
+      onNoteDeleted?.call(note.id);
+    } else if (context.mounted) {
+      showUiToast(
+        context,
+        'Could not move note to Trash.',
+        variant: UiToastVariant.error,
+      );
+    }
+  }
+
   Future<void> _showContextMenu(
     BuildContext context,
     WidgetRef ref,
@@ -1151,7 +1204,7 @@ class _ObsidianFileRow extends ConsumerWidget {
           if (note.ownerUserId == activeAccountId)
             const UiMenuAction(
               value: 'delete',
-              label: 'Delete',
+              label: 'Move to Trash',
               icon: shadcn.LucideIcons.trash2,
               destructive: true,
               separatorBefore: true,
@@ -1211,55 +1264,11 @@ class _ObsidianFileRow extends ConsumerWidget {
       return;
     }
     if (action == 'rename') {
-      final nextTitle = await _promptRenameNote(context, note.title);
-      if (nextTitle == null ||
-          nextTitle.trim().isEmpty ||
-          nextTitle.trim() == note.title ||
-          !context.mounted) {
-        return;
-      }
-      final outcome = await ref
-          .read(workspaceNotesProvider.notifier)
-          .renameNoteWithLinks(noteId: note.id, title: nextTitle.trim());
-      if (!context.mounted) return;
-      if (outcome is WorkspaceNoteRenameBlocked) {
-        showUiToast(
-          context,
-          'Rename blocked by ambiguous links.',
-          variant: UiToastVariant.error,
-        );
-      } else if (outcome is WorkspaceNoteRenameFailure ||
-          outcome is WorkspaceNoteRenameUnavailable) {
-        showUiToast(
-          context,
-          'Could not rename note.',
-          variant: UiToastVariant.error,
-        );
-      }
+      await _renameNote(context, ref);
       return;
     }
     if (action == 'delete' && note.ownerUserId == activeAccountId) {
-      final confirmed = await showUiConfirmationDialog(
-        context: context,
-        title: 'Move Note to Trash?',
-        message: 'You can restore "${note.title}" from Trash.',
-        confirmLabel: 'Move to Trash',
-        icon: shadcn.LucideIcons.trash2,
-        destructive: true,
-      );
-      if (confirmed != true || !context.mounted) return;
-      final deleted = await ref
-          .read(workspaceNotesProvider.notifier)
-          .deleteNote(note);
-      if (deleted) {
-        onNoteDeleted?.call(note.id);
-      } else if (context.mounted) {
-        showUiToast(
-          context,
-          'Could not move note to Trash.',
-          variant: UiToastVariant.error,
-        );
-      }
+      await _deleteNote(context, ref);
     }
   }
 
@@ -1339,6 +1348,11 @@ class _ObsidianFileRow extends ConsumerWidget {
                   accountId: accountId!,
                   isPinned: isPinned,
                   folders: folders,
+                  onOpenInNewTab: onOpenInNewTab,
+                  onRename: () => unawaited(_renameNote(context, ref)),
+                  onDelete: note.ownerUserId == accountId
+                      ? () => unawaited(_deleteNote(context, ref))
+                      : null,
                 ),
             ],
           ),

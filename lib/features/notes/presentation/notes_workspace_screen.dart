@@ -2105,9 +2105,6 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
     );
 
     final leftSidebar = ObsidianLeftSidebar(
-      onMinimizeSidebar: narrow
-          ? null
-          : () => obsidianCtrl.setLeftSidebarOpen(false),
       accountId: state.accountId,
       accountLabel: accountLabel,
       isLocalVault: localOnly,

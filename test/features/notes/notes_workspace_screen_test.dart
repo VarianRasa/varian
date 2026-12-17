@@ -100,6 +100,7 @@ class _WritableNotes extends _Notes {
   final List<({String title, String? projectId, String? folderId})>
   createRequests = [];
   final List<({String noteId, String title})> renameRequests = [];
+  final List<String> deletedIds = [];
   int _seq = 0;
 
   @override
@@ -145,6 +146,15 @@ class _WritableNotes extends _Notes {
     ];
     state = state.copyWith(notes: updated);
     return WorkspaceNoteRenameSuccess(updated);
+  }
+
+  @override
+  Future<bool> deleteNote(WorkspaceNote note) async {
+    deletedIds.add(note.id);
+    state = state.copyWith(
+      notes: state.notes.where((item) => item.id != note.id).toList(),
+    );
+    return true;
   }
 }
 
@@ -1865,18 +1875,24 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final ribbonSearchIcon = tester
-          .widget<UiIconButton>(
-            find.byKey(const ValueKey('obsidian-ribbon-search')),
-          )
-          .icon;
+      expect(
+        find.byKey(const ValueKey('obsidian-ribbon-search')),
+        findsNothing,
+      );
+      expect(find.byKey(const ValueKey('obsidian-ribbon-files')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('obsidian-ribbon-new-note')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('notes-sidebar-new-note')),
+        findsOneWidget,
+      );
       final quickSwitcherIcon = tester
           .widget<UiIconButton>(
             find.byKey(const ValueKey('obsidian-quick-switcher-btn')),
           )
           .icon;
-      expect(ribbonSearchIcon, shadcn.LucideIcons.search);
-      expect(quickSwitcherIcon, isNot(ribbonSearchIcon));
 
       await tester.tap(find.byKey(const ValueKey('notes-folder-folder-1')));
       await tester.pumpAndSettle();
@@ -1885,11 +1901,18 @@ void main() {
         'folder-1',
       );
 
-      // Collapse left sidebar then click ribbon search -> opens & focuses search.
+      // Collapse left sidebar -> ribbon search reveals; clicking it opens & focuses search.
       container
           .read(obsidianWorkspaceProvider.notifier)
           .setLeftSidebarOpen(false);
       await tester.pumpAndSettle();
+      final ribbonSearchIcon = tester
+          .widget<UiIconButton>(
+            find.byKey(const ValueKey('obsidian-ribbon-search')),
+          )
+          .icon;
+      expect(ribbonSearchIcon, shadcn.LucideIcons.search);
+      expect(quickSwitcherIcon, isNot(ribbonSearchIcon));
       await tester.tap(find.byKey(const ValueKey('obsidian-ribbon-search')));
       await tester.pumpAndSettle();
       expect(
@@ -1902,7 +1925,11 @@ void main() {
       );
       expect(searchField.focusNode?.hasFocus, isTrue);
 
-      // Clicking ribbon files clears selectedFolderId and reveals all notes.
+      // Collapse left sidebar and click ribbon files -> clears selectedFolderId and reveals all notes.
+      container
+          .read(obsidianWorkspaceProvider.notifier)
+          .setLeftSidebarOpen(false);
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('obsidian-ribbon-files')));
       await tester.pumpAndSettle();
       expect(
@@ -2471,7 +2498,7 @@ void main() {
     expect(find.text('Add to Bookmarks'), findsOneWidget);
     expect(find.text('Move to folder...'), findsOneWidget);
     expect(find.text('Rename'), findsOneWidget);
-    expect(find.text('Delete'), findsOneWidget);
+    expect(find.text('Move to Trash'), findsOneWidget);
 
     await tester.tap(find.text('Open in new tab'));
     await tester.pumpAndSettle();
@@ -3207,7 +3234,7 @@ void main() {
 
       // Minimize left and right sidebars -> bezel edge reveals appear.
       await tester.tap(
-        find.byKey(const ValueKey('obsidian-left-minimize-sidebar')),
+        find.byKey(const ValueKey('obsidian-toggle-left-sidebar')),
       );
       await tester.tap(
         find.byKey(const ValueKey('obsidian-right-minimize-sidebar')),
@@ -3269,4 +3296,55 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('note row overflow menu exposes rename and move to trash', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1440, 900);
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final notes = _WritableNotes(
+      WorkspaceNotesState(
+        accountId: 'owner-a',
+        notes: [_note(id: 'note-a', title: 'Alpha')],
+      ),
+    );
+    final router = _router(initialLocation: '/notes/note-a');
+    addTearDown(router.dispose);
+
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          workspaceNotesProvider.overrideWith((_) => notes),
+          activeDocumentTabControllerProvider.overrideWith(
+            (ref) => _TabController(ref),
+          ),
+        ],
+        child: MaterialApp.router(
+          theme: AppTheme.darkTheme,
+          routerConfig: router,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('notes-actions-note-a')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Rename'), findsOneWidget);
+    expect(find.text('Move to Trash'), findsOneWidget);
+
+    await tester.tap(find.text('Move to Trash'));
+    await tester.pumpAndSettle();
+    expect(find.text('Move Note to Trash?'), findsOneWidget);
+
+    await tester.tap(find.widgetWithText(UiButton, 'Move to Trash'));
+    await tester.pumpAndSettle();
+
+    expect(notes.deletedIds, ['note-a']);
+    expect(tester.takeException(), isNull);
+  });
 }

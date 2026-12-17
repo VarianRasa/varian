@@ -3528,6 +3528,12 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
                 onPressed: _exportNote,
                 icon: shadcn.LucideIcons.arrowDownToLine,
               ),
+              Container(
+                width: AppBorder.thin,
+                height: 14,
+                margin: const EdgeInsets.symmetric(horizontal: AppSpacing.xxs),
+                color: tokens.panelBorder,
+              ),
               UiIconButton(
                 key: const ValueKey('note-delete-action'),
                 tooltip: 'Move to Trash',

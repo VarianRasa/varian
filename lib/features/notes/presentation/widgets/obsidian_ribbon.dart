@@ -54,6 +54,13 @@ class ObsidianRibbon extends StatelessWidget {
     final buttonSize = bezelMode ? UiButtonSize.sm : UiButtonSize.md;
 
     List<Widget> buildButtons({required bool useSpacer}) {
+      final divider = Container(
+        width: 18,
+        height: 1,
+        color: (bezelPalette?.foreground ?? tokens.panelBorder).withValues(
+          alpha: bezelPalette != null ? 0.2 : 1.0,
+        ),
+      );
       final primary = <Widget>[
         const SizedBox(height: AppSpacing.xs),
         UiIconButton(
@@ -65,51 +72,50 @@ class ObsidianRibbon extends StatelessWidget {
           onPressed: onToggleLeftSidebar,
         ),
         const SizedBox(height: AppSpacing.xs),
-        Container(
-          width: 18,
-          height: 1,
-          color: (bezelPalette?.foreground ?? tokens.panelBorder).withValues(
-            alpha: bezelPalette != null ? 0.2 : 1.0,
-          ),
-        ),
+        divider,
         const SizedBox(height: AppSpacing.xs),
-        UiIconButton(
-          key: const ValueKey('obsidian-ribbon-files'),
-          tooltip: 'File explorer',
-          icon: shadcn.LucideIcons.folder,
-          selected: leftTab == ObsidianLeftTab.files,
-          size: buttonSize,
-          onPressed: () => onSelectLeftTab(ObsidianLeftTab.files),
-        ),
-        UiIconButton(
-          key: const ValueKey('obsidian-ribbon-search'),
-          tooltip: 'Search',
-          icon: shadcn.LucideIcons.search,
-          selected: leftTab == ObsidianLeftTab.search,
-          size: buttonSize,
-          onPressed: () => onSelectLeftTab(ObsidianLeftTab.search),
-        ),
-        UiIconButton(
-          key: const ValueKey('obsidian-ribbon-bookmarks'),
-          tooltip: 'Bookmarks',
-          icon: shadcn.LucideIcons.bookmark,
-          selected: leftTab == ObsidianLeftTab.bookmarks,
-          size: buttonSize,
-          onPressed: () => onSelectLeftTab(ObsidianLeftTab.bookmarks),
-        ),
+        if (bezelMode) ...[
+          UiIconButton(
+            key: const ValueKey('obsidian-ribbon-files'),
+            tooltip: 'File explorer',
+            icon: shadcn.LucideIcons.folder,
+            selected: leftTab == ObsidianLeftTab.files,
+            size: buttonSize,
+            onPressed: () => onSelectLeftTab(ObsidianLeftTab.files),
+          ),
+          UiIconButton(
+            key: const ValueKey('obsidian-ribbon-search'),
+            tooltip: 'Search',
+            icon: shadcn.LucideIcons.search,
+            selected: leftTab == ObsidianLeftTab.search,
+            size: buttonSize,
+            onPressed: () => onSelectLeftTab(ObsidianLeftTab.search),
+          ),
+          UiIconButton(
+            key: const ValueKey('obsidian-ribbon-bookmarks'),
+            tooltip: 'Bookmarks',
+            icon: shadcn.LucideIcons.bookmark,
+            selected: leftTab == ObsidianLeftTab.bookmarks,
+            size: buttonSize,
+            onPressed: () => onSelectLeftTab(ObsidianLeftTab.bookmarks),
+          ),
+          UiIconButton(
+            key: const ValueKey('obsidian-ribbon-new-note'),
+            tooltip: 'New note',
+            icon: shadcn.LucideIcons.squarePen,
+            size: buttonSize,
+            onPressed: onNewNote,
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          divider,
+          const SizedBox(height: AppSpacing.xs),
+        ],
         UiIconButton(
           key: const ValueKey('obsidian-quick-switcher-btn'),
           tooltip: 'Quick switcher (Ctrl+O)',
           icon: shadcn.LucideIcons.compass,
           size: buttonSize,
           onPressed: onQuickSwitcher,
-        ),
-        UiIconButton(
-          key: const ValueKey('obsidian-ribbon-new-note'),
-          tooltip: 'New note',
-          icon: shadcn.LucideIcons.squarePen,
-          size: buttonSize,
-          onPressed: onNewNote,
         ),
         UiIconButton(
           key: const ValueKey('notes-daily-note-action'),
@@ -133,13 +139,6 @@ class ObsidianRibbon extends StatelessWidget {
           onPressed: onOpenCanvasBoards,
         ),
         UiIconButton(
-          key: const ValueKey('notes-templates-action'),
-          tooltip: 'Manage templates',
-          icon: shadcn.LucideIcons.fileText,
-          size: buttonSize,
-          onPressed: onOpenTemplates,
-        ),
-        UiIconButton(
           key: const ValueKey('obsidian-command-palette-btn'),
           tooltip: 'Command palette (Ctrl+P)',
           icon: shadcn.LucideIcons.terminal,
@@ -148,29 +147,31 @@ class ObsidianRibbon extends StatelessWidget {
         ),
       ];
       final secondary = <Widget>[
-        if (onToggleFocusMode != null)
+        if (bezelMode) ...[
+          const SizedBox(height: AppSpacing.xs),
+          divider,
+          const SizedBox(height: AppSpacing.xs),
           UiIconButton(
-            tooltip: focusMode ? 'Exit focus mode' : 'Focus mode',
-            icon: focusMode
-                ? shadcn.LucideIcons.maximize2
-                : shadcn.LucideIcons.minimize2,
-            selected: focusMode,
+            key: const ValueKey('notes-templates-action'),
+            tooltip: 'Manage templates',
+            icon: shadcn.LucideIcons.fileText,
             size: buttonSize,
-            onPressed: onToggleFocusMode,
+            onPressed: onOpenTemplates,
           ),
+          UiIconButton(
+            key: const ValueKey('obsidian-ribbon-trash'),
+            tooltip: 'Trash',
+            icon: shadcn.LucideIcons.trash2,
+            size: buttonSize,
+            onPressed: onOpenTrash,
+          ),
+        ],
         UiIconButton(
           key: const ValueKey('obsidian-ribbon-settings'),
           tooltip: 'Settings',
           icon: shadcn.LucideIcons.settings,
           size: buttonSize,
           onPressed: onOpenSettings,
-        ),
-        UiIconButton(
-          key: const ValueKey('obsidian-ribbon-trash'),
-          tooltip: 'Trash',
-          icon: shadcn.LucideIcons.trash2,
-          size: buttonSize,
-          onPressed: onOpenTrash,
         ),
         UiIconButton(
           key: const ValueKey('obsidian-back-to-canvas'),

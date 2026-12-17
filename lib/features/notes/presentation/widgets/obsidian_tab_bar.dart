@@ -75,25 +75,11 @@ class ObsidianTabBar extends StatelessWidget {
           if (routeLabel != null)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-              child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.sm,
-                  vertical: 3,
-                ),
-                decoration: BoxDecoration(
-                  color: tokens.panelElevated,
-                  borderRadius: BorderRadius.circular(tokens.controlRadius),
-                  border: Border.all(
-                    color: tokens.panelBorder.withValues(alpha: 0.7),
-                    width: AppBorder.thin,
-                  ),
-                ),
-                child: Text(
-                  routeLabel!,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: tokens.textMuted,
-                    fontWeight: FontWeight.w600,
-                  ),
+              child: Text(
+                routeLabel!,
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: tokens.textMuted,
+                  fontWeight: FontWeight.w500,
                 ),
               ),
             ),

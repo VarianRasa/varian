@@ -573,6 +573,9 @@ class NotesNoteActions extends ConsumerWidget {
     required this.accountId,
     required this.isPinned,
     required this.folders,
+    this.onOpenInNewTab,
+    this.onRename,
+    this.onDelete,
     super.key,
   });
 
@@ -580,6 +583,9 @@ class NotesNoteActions extends ConsumerWidget {
   final String accountId;
   final bool isPinned;
   final List<WorkspaceNoteFolder> folders;
+  final VoidCallback? onOpenInNewTab;
+  final VoidCallback? onRename;
+  final VoidCallback? onDelete;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) => UiMenuButton<String>(
@@ -587,11 +593,23 @@ class NotesNoteActions extends ConsumerWidget {
     tooltip: 'Note actions',
     icon: shadcn.LucideIcons.ellipsisVertical,
     items: [
+      if (onOpenInNewTab != null)
+        const UiMenuAction(
+          value: 'open_new',
+          label: 'Open in new tab',
+          icon: shadcn.LucideIcons.externalLink,
+        ),
       UiMenuAction(
         value: 'pin',
         label: isPinned ? 'Remove from Bookmarks' : 'Add to Bookmarks',
-        icon: isPinned ? shadcn.LucideIcons.pin : shadcn.LucideIcons.pin,
+        icon: shadcn.LucideIcons.bookmark,
       ),
+      if (onRename != null)
+        const UiMenuAction(
+          value: 'rename',
+          label: 'Rename',
+          icon: shadcn.LucideIcons.pencil,
+        ),
       const UiMenuAction(
         value: 'root',
         label: 'Move to top level',
@@ -604,8 +622,28 @@ class NotesNoteActions extends ConsumerWidget {
           label: 'Move to ${folder.name}',
           icon: shadcn.LucideIcons.folder,
         ),
+      if (onDelete != null)
+        const UiMenuAction(
+          value: 'delete',
+          label: 'Move to Trash',
+          icon: shadcn.LucideIcons.trash2,
+          destructive: true,
+          separatorBefore: true,
+        ),
     ],
     onSelected: (action) async {
+      if (action == 'open_new') {
+        onOpenInNewTab?.call();
+        return;
+      }
+      if (action == 'rename') {
+        onRename?.call();
+        return;
+      }
+      if (action == 'delete') {
+        onDelete?.call();
+        return;
+      }
       await _runOrganizationAction(context, () async {
         final repository = ref.read(workspaceNoteRepositoryProvider);
         if (action == 'pin') {
