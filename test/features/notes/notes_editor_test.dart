@@ -1020,7 +1020,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(
-        find.byKey(const ValueKey('note-markdown-editor')),
+        find.byKey(const ValueKey('note-docs-quill-editor')),
         findsOneWidget,
       );
       expect(find.byKey(const ValueKey('note-markdown-preview')), findsNothing);

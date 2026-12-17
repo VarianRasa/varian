@@ -1,16 +1,16 @@
 /// Persistable Notes workspace defaults (Obsidian-style Notes settings).
-enum NotesDefaultViewMode { editing, reading, split }
+enum NotesDefaultViewMode { docs, editing, reading, split }
 
 NotesDefaultViewMode notesDefaultViewModeFromName(String? name) {
   for (final mode in NotesDefaultViewMode.values) {
     if (mode.name == name) return mode;
   }
-  return NotesDefaultViewMode.editing;
+  return NotesDefaultViewMode.docs;
 }
 
 class NotesSettings {
   const NotesSettings({
-    this.defaultViewMode = NotesDefaultViewMode.editing,
+    this.defaultViewMode = NotesDefaultViewMode.docs,
     this.startWithLeftSidebarOpen = true,
     this.startWithRightSidebarOpen = true,
     this.sortAlphabeticalByDefault = false,

@@ -1315,7 +1315,8 @@ void main() {
     // label so the expected row is built.
     const queriesById = {
       'close-tab': 'Close current tab',
-      'view-editing': 'Editing view',
+      'view-docs': 'Docs view',
+      'view-editing': 'Source Markdown',
       'go-back': 'Go back in tab history',
       'go-forward': 'Go forward in tab history',
       'open-files': 'File Explorer pane',
@@ -1396,17 +1397,23 @@ void main() {
 
   testWidgets('Obsidian toggles between editing and reading', (tester) async {
     await pumpObsidian(tester, initialLocation: '/notes/note-a');
-    expect(find.byKey(const ValueKey('note-markdown-editor')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('note-docs-quill-editor')),
+      findsOneWidget,
+    );
     expect(find.byKey(const ValueKey('note-markdown-preview')), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('note-source-preview-toggle')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('note-markdown-preview')), findsOneWidget);
-    expect(find.byKey(const ValueKey('note-markdown-editor')), findsNothing);
+    expect(find.byKey(const ValueKey('note-docs-quill-editor')), findsNothing);
 
     await tester.tap(find.byKey(const ValueKey('note-source-preview-toggle')));
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('note-markdown-editor')), findsOneWidget);
+    expect(
+      find.byKey(const ValueKey('note-docs-quill-editor')),
+      findsOneWidget,
+    );
     expect(tester.takeException(), isNull);
   });
 
@@ -2408,6 +2415,11 @@ void main() {
         ProviderScope(
           overrides: [
             workspaceNotesProvider.overrideWith((ref) => writable),
+            obsidianWorkspaceProvider.overrideWith(
+              (ref) =>
+                  ObsidianWorkspaceController()
+                    ..setViewMode(ObsidianViewMode.editing),
+            ),
             activeDocumentTabControllerProvider.overrideWith(
               (ref) => _TabController(ref),
             ),
@@ -2691,7 +2703,7 @@ void main() {
       await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
       await tester.pumpAndSettle();
       expect(
-        find.byKey(const ValueKey('note-markdown-editor')),
+        find.byKey(const ValueKey('note-docs-quill-editor')),
         findsOneWidget,
       );
 
@@ -3062,6 +3074,11 @@ void main() {
       ProviderScope(
         overrides: [
           workspaceNotesProvider.overrideWith((_) => notes),
+          obsidianWorkspaceProvider.overrideWith(
+            (ref) =>
+                ObsidianWorkspaceController()
+                  ..setViewMode(ObsidianViewMode.editing),
+          ),
           activeDocumentTabControllerProvider.overrideWith(
             (ref) => _TabController(ref),
           ),
@@ -3204,6 +3221,11 @@ void main() {
       final container = ProviderContainer(
         overrides: [
           workspaceNotesProvider.overrideWith((_) => notes),
+          obsidianWorkspaceProvider.overrideWith(
+            (ref) =>
+                ObsidianWorkspaceController()
+                  ..setViewMode(ObsidianViewMode.editing),
+          ),
           activeDocumentTabControllerProvider.overrideWith(
             (ref) => _TabController(ref),
           ),
@@ -3319,6 +3341,11 @@ void main() {
       ProviderScope(
         overrides: [
           workspaceNotesProvider.overrideWith((_) => notes),
+          obsidianWorkspaceProvider.overrideWith(
+            (ref) =>
+                ObsidianWorkspaceController()
+                  ..setViewMode(ObsidianViewMode.editing),
+          ),
           activeDocumentTabControllerProvider.overrideWith(
             (ref) => _TabController(ref),
           ),

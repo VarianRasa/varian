@@ -6,7 +6,7 @@ enum ObsidianLeftTab { files, search, bookmarks }
 
 enum ObsidianRightTab { backlinks, outgoing, outline, tags }
 
-enum ObsidianViewMode { editing, livePreview, reading, split }
+enum ObsidianViewMode { docs, editing, livePreview, reading, split }
 
 class ObsidianWorkspaceTab {
   const ObsidianWorkspaceTab({required this.id, this.noteId});
@@ -38,7 +38,7 @@ class ObsidianWorkspaceState {
     this.leftTab = ObsidianLeftTab.files,
     this.rightSidebarOpen = true,
     this.rightTab = ObsidianRightTab.backlinks,
-    this.viewMode = ObsidianViewMode.editing,
+    this.viewMode = ObsidianViewMode.docs,
     this.sortAlphabetical = false,
     this.collapsedFolderIds = const {},
     this.selectedFolderId,
@@ -124,6 +124,7 @@ class ObsidianWorkspaceState {
 
 ObsidianViewMode _obsidianViewModeFromNotes(NotesDefaultViewMode mode) =>
     switch (mode) {
+      NotesDefaultViewMode.docs => ObsidianViewMode.docs,
       NotesDefaultViewMode.editing => ObsidianViewMode.editing,
       NotesDefaultViewMode.reading => ObsidianViewMode.reading,
       NotesDefaultViewMode.split => ObsidianViewMode.split,
@@ -153,7 +154,7 @@ class ObsidianWorkspaceController
   bool _leftSidebarExplicit = false;
   bool _rightSidebarExplicit = false;
   bool _hasAppliedInitialSidebarDefaults = false;
-  ObsidianViewMode _lastEditViewMode = ObsidianViewMode.editing;
+  ObsidianViewMode _lastEditViewMode = ObsidianViewMode.docs;
   int _tabSequence = 0;
 
   String _nextTabId() => 'tab-${++_tabSequence}';
@@ -470,7 +471,8 @@ class ObsidianWorkspaceController
   }
 
   void setViewMode(ObsidianViewMode mode) {
-    if (mode == ObsidianViewMode.editing ||
+    if (mode == ObsidianViewMode.docs ||
+        mode == ObsidianViewMode.editing ||
         mode == ObsidianViewMode.livePreview) {
       _lastEditViewMode = mode;
     }
@@ -481,7 +483,8 @@ class ObsidianWorkspaceController
 
   void toggleReadingMode() {
     _viewModeExplicit = true;
-    if (state.viewMode == ObsidianViewMode.editing ||
+    if (state.viewMode == ObsidianViewMode.docs ||
+        state.viewMode == ObsidianViewMode.editing ||
         state.viewMode == ObsidianViewMode.livePreview) {
       _lastEditViewMode = state.viewMode;
     }
@@ -523,7 +526,7 @@ class ObsidianWorkspaceController
     _hasAppliedInitialSidebarDefaults = true;
     final initialMode = _obsidianViewModeFromNotes(_defaults.defaultViewMode);
     _lastEditViewMode = initialMode == ObsidianViewMode.reading
-        ? ObsidianViewMode.editing
+        ? ObsidianViewMode.docs
         : initialMode;
     state = ObsidianWorkspaceState(
       leftSidebarOpen: _defaults.startWithLeftSidebarOpen,

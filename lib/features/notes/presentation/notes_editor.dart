@@ -6,6 +6,7 @@ import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_quill/flutter_quill.dart' as quill;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -24,6 +25,7 @@ import 'package:varian/features/notes/data/workspace_note_repository.dart';
 import 'package:varian/features/notes/domain/note_markdown_metadata.dart';
 import 'package:varian/features/notes/domain/note_markdown_properties.dart';
 import 'package:varian/features/notes/domain/notes_canvas_bridge.dart';
+import 'package:varian/features/notes/domain/notes_markdown_quill_bridge.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
 import 'package:varian/features/notes/domain/workspace_note_attachments.dart';
 import 'package:varian/features/notes/domain/workspace_note_callouts.dart';
@@ -43,6 +45,7 @@ import 'package:varian/features/notes/presentation/notes_history_panel.dart';
 import 'package:varian/features/notes/presentation/notes_markdown_syntax.dart';
 import 'package:varian/features/notes/presentation/notes_properties_panel.dart';
 import 'package:varian/features/notes/presentation/widgets/notes_inline_properties.dart';
+import 'package:varian/features/notes/presentation/widgets/obsidian_docs_editor.dart';
 import 'package:varian/features/notes/presentation/widgets/obsidian_live_preview_editor.dart';
 import 'package:varian/features/notes/state/obsidian_workspace_state.dart';
 import 'package:varian/features/notes/state/workspace_notes_provider.dart';
@@ -195,6 +198,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
   final ScrollController _editorScrollController = ScrollController();
   final ScrollController _previewScrollController = ScrollController();
   final GlobalKey<ObsidianLivePreviewEditorState> _livePreviewKey = GlobalKey();
+  final GlobalKey<ObsidianDocsEditorState> _docsEditorKey = GlobalKey();
   int? _livePreviewRequestedOffset;
   int _livePreviewAnchorToken = 0;
   bool _findOpen = false;
@@ -808,12 +812,58 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
     if (textChanged && _findOpen) {
       _rebaseActiveFindMatch(value.text);
     }
-    if (!_settingControllers) {
+    if (!_settingControllers &&
+        ref.read(obsidianWorkspaceProvider).viewMode != ObsidianViewMode.docs) {
       _updateWikiSuggestion(value);
       _updateSlashSuggestion(value);
       _updateTagSuggestion(value);
     }
     _onEdited();
+  }
+
+  void _onDocsPlainTextContextChanged(
+    String plainText,
+    TextSelection selection,
+  ) {
+    if (!mounted || _settingControllers) return;
+    final cleanText = plainText.endsWith('\n')
+        ? plainText.substring(0, plainText.length - 1)
+        : plainText;
+    final len = cleanText.length;
+    final synthetic = TextEditingValue(
+      text: cleanText,
+      selection: selection.isValid
+          ? TextSelection(
+              baseOffset: selection.baseOffset.clamp(0, len),
+              extentOffset: selection.extentOffset.clamp(0, len),
+            )
+          : TextSelection.collapsed(offset: len),
+    );
+    setState(() {
+      _updateWikiSuggestion(synthetic);
+      _updateSlashSuggestion(synthetic);
+      _updateTagSuggestion(synthetic);
+    });
+  }
+
+  void _replaceActiveRange(int start, int end, String replacement) {
+    if (ref.read(obsidianWorkspaceProvider).viewMode == ObsidianViewMode.docs) {
+      _docsEditorKey.currentState?.replacePlainTextRange(
+        start,
+        end,
+        replacement,
+      );
+      return;
+    }
+    final value = _markdownController.value;
+    final clampedStart = start.clamp(0, value.text.length);
+    final clampedEnd = end.clamp(clampedStart, value.text.length);
+    _markdownController.value = TextEditingValue(
+      text: value.text.replaceRange(clampedStart, clampedEnd, replacement),
+      selection: TextSelection.collapsed(
+        offset: clampedStart + replacement.length,
+      ),
+    );
   }
 
   bool get _isSlashOpen => _slashQuery != null && !_slashDismissed;
@@ -986,6 +1036,44 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
       unawaited(_openCanvasProjectPicker(insertionOffset: start));
       return;
     }
+    if (ref.read(obsidianWorkspaceProvider).viewMode == ObsidianViewMode.docs) {
+      final docsState = _docsEditorKey.currentState;
+      final ctrl = docsState?.controller;
+      if (docsState != null && ctrl != null) {
+        final slashEnd = query.end.clamp(0, ctrl.document.length);
+        final slashStart = query.start.clamp(0, slashEnd);
+        if (command == NoteSlashCommand.table) {
+          docsState.replacePlainTextRange(slashStart, slashEnd, '');
+          _slashQuery = null;
+          unawaited(_openTableSizePicker());
+          return;
+        }
+        if (command == NoteSlashCommand.internalLink) {
+          docsState.replacePlainTextRange(slashStart, slashEnd, '[[');
+          _slashQuery = null;
+          _markdownFocusNode.requestFocus();
+          return;
+        }
+        final quillBlockAttr = switch (command) {
+          NoteSlashCommand.heading1 => quill.Attribute.h1,
+          NoteSlashCommand.heading2 => quill.Attribute.h2,
+          NoteSlashCommand.heading3 => quill.Attribute.h3,
+          NoteSlashCommand.bulletList => quill.Attribute.ul,
+          NoteSlashCommand.numberedList => quill.Attribute.ol,
+          NoteSlashCommand.taskList => quill.Attribute.unchecked,
+          NoteSlashCommand.blockquote => quill.Attribute.blockQuote,
+          NoteSlashCommand.codeBlock => quill.Attribute.codeBlock,
+          _ => null,
+        };
+        if (quillBlockAttr != null) {
+          docsState.replacePlainTextRange(slashStart, slashEnd, '');
+          ctrl.formatSelection(quillBlockAttr);
+          _slashQuery = null;
+          _markdownFocusNode.requestFocus();
+          return;
+        }
+      }
+    }
     final result = applySlashCommand(_markdownController.text, query, command);
     _markdownController.value = TextEditingValue(
       text: result.text,
@@ -1063,11 +1151,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
         ? '${target.title}|$cleanAlias'
         : target.title;
     final inserted = '[[$linkBody]]<!--varian-note-id:${target.id}-->';
-    final text = value.text.replaceRange(start, end, inserted);
-    _markdownController.value = TextEditingValue(
-      text: text,
-      selection: TextSelection.collapsed(offset: start + inserted.length),
-    );
+    _replaceActiveRange(start, end, inserted);
     _clearWikiSuggestion();
     _markdownFocusNode.requestFocus();
   }
@@ -1090,11 +1174,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
         : base;
     final inserted =
         '[[$linkBody]]<!--varian-note-id:${suggestion.target.id}-->';
-    final text = value.text.replaceRange(start, end, inserted);
-    _markdownController.value = TextEditingValue(
-      text: text,
-      selection: TextSelection.collapsed(offset: start + inserted.length),
-    );
+    _replaceActiveRange(start, end, inserted);
     _clearWikiSuggestion();
     _markdownFocusNode.requestFocus();
   }
@@ -1106,13 +1186,9 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
     final start = query.start.clamp(0, value.text.length);
     final end = query.end.clamp(start, value.text.length);
     final insertion = '#$tag ';
-    final updated = value.text.replaceRange(start, end, insertion);
     _tagQuery = null;
     _tagDismissed = false;
-    _markdownController.value = TextEditingValue(
-      text: updated,
-      selection: TextSelection.collapsed(offset: start + insertion.length),
-    );
+    _replaceActiveRange(start, end, insertion);
     _markdownFocusNode.requestFocus();
   }
 
@@ -1752,7 +1828,9 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
         }
       }
     }
-    if (event.logicalKey == LogicalKeyboardKey.tab &&
+    final currentViewMode = ref.read(obsidianWorkspaceProvider).viewMode;
+    if (currentViewMode != ObsidianViewMode.docs &&
+        event.logicalKey == LogicalKeyboardKey.tab &&
         !hardware.isControlPressed &&
         !hardware.isMetaPressed &&
         !hardware.isAltPressed) {
@@ -1762,8 +1840,9 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
       );
       return KeyEventResult.handled;
     }
-    if (event.logicalKey == LogicalKeyboardKey.enter ||
-        event.logicalKey == LogicalKeyboardKey.numpadEnter) {
+    if (currentViewMode != ObsidianViewMode.docs &&
+        (event.logicalKey == LogicalKeyboardKey.enter ||
+            event.logicalKey == LogicalKeyboardKey.numpadEnter)) {
       if (hardware.isShiftPressed ||
           hardware.isControlPressed ||
           hardware.isMetaPressed ||
@@ -1779,8 +1858,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
         return KeyEventResult.handled;
       }
     }
-    if (ref.read(obsidianWorkspaceProvider).viewMode ==
-        ObsidianViewMode.livePreview) {
+    if (currentViewMode == ObsidianViewMode.livePreview) {
       final liveResult = _livePreviewKey.currentState?.handleKeyEvent(event);
       if (liveResult != null && liveResult != KeyEventResult.ignored) {
         return liveResult;
@@ -1865,6 +1943,30 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
   }
 
   void _toggleFormat({required String prefix, required String suffix}) {
+    if (ref.read(obsidianWorkspaceProvider).viewMode == ObsidianViewMode.docs) {
+      final ctrl = _docsEditorKey.currentState?.controller;
+      if (ctrl != null) {
+        final quill.Attribute<dynamic>? attr = switch (prefix) {
+          '**' => quill.Attribute.bold,
+          '*' => quill.Attribute.italic,
+          '`' => quill.Attribute.inlineCode,
+          '~~' => quill.Attribute.strikeThrough,
+          '==' => quill.BackgroundAttribute(
+            NotesMarkdownQuillBridge.defaultHighlightHex,
+          ),
+          _ => null,
+        };
+        if (attr != null) {
+          final style = ctrl.getSelectionStyle();
+          final active = style.containsKey(attr.key);
+          ctrl.formatSelection(
+            active ? quill.Attribute.clone(attr, null) : attr,
+          );
+          _markdownFocusNode.requestFocus();
+          return;
+        }
+      }
+    }
     final value = _markdownController.value;
     final selection = value.selection;
     final range = selection.isValid
@@ -2395,6 +2497,11 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
   }
 
   void _undoMarkdown() {
+    if (ref.read(obsidianWorkspaceProvider).viewMode == ObsidianViewMode.docs) {
+      _docsEditorKey.currentState?.undo();
+      _markdownFocusNode.requestFocus();
+      return;
+    }
     if (_markdownUndoStack.isEmpty) return;
     _markdownRedoStack.add(_markdownController.value);
     final previous = _markdownUndoStack.removeLast();
@@ -2406,6 +2513,11 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
   }
 
   void _redoMarkdown() {
+    if (ref.read(obsidianWorkspaceProvider).viewMode == ObsidianViewMode.docs) {
+      _docsEditorKey.currentState?.redo();
+      _markdownFocusNode.requestFocus();
+      return;
+    }
     if (_markdownRedoStack.isEmpty) return;
     _markdownUndoStack.add(_markdownController.value);
     final next = _markdownRedoStack.removeLast();
@@ -3528,6 +3640,26 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
                 onPressed: _exportNote,
                 icon: shadcn.LucideIcons.arrowDownToLine,
               ),
+              if (viewMode == ObsidianViewMode.docs) ...[
+                UiIconButton(
+                  key: const ValueKey('note-attachment-insert-action'),
+                  tooltip: 'Attach image or PDF',
+                  onPressed: _uploadingAttachment
+                      ? null
+                      : _insertNoteAttachment,
+                  icon: shadcn.LucideIcons.paperclip,
+                  iconWidget: _uploadingAttachment
+                      ? const UiProgressIndicator(size: 16)
+                      : const Icon(shadcn.LucideIcons.paperclip),
+                ),
+                UiIconButton(
+                  key: const ValueKey('note-find-action'),
+                  tooltip: 'Find & replace',
+                  onPressed: () =>
+                      _openFindPanel(replaceMode: _findReplaceMode),
+                  icon: shadcn.LucideIcons.search,
+                ),
+              ],
               Container(
                 width: AppBorder.thin,
                 height: 14,
@@ -3910,7 +4042,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
                   ),
                 ),
               ),
-            if (!isReading) ...[
+            if (!isReading && viewMode != ObsidianViewMode.docs) ...[
               (() {
                 final groupDivider = Container(
                   width: 1,
@@ -4130,6 +4262,27 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
               obsidianDocumentFrame(_buildFindPanel(tokens, isSplit: isSplit)),
             Expanded(
               child: switch (viewMode) {
+                ObsidianViewMode.docs => obsidianDocumentFrame(
+                  buildEditorWithOverlays(
+                    ObsidianDocsEditor(
+                      key: _docsEditorKey,
+                      markdownController: _markdownController,
+                      focusNode: _markdownFocusNode,
+                      scrollController: _editorScrollController,
+                      onTapLink: _openPreviewLink,
+                      imageBuilder: (src) {
+                        final uri = Uri.tryParse(src);
+                        return uri == null
+                            ? const SizedBox.shrink()
+                            : _notePreviewImage(uri, null, null);
+                      },
+                      onAttachMedia: _insertNoteAttachment,
+                      onPlainTextContextChanged: _onDocsPlainTextContextChanged,
+                    ),
+                    isSplitPane: false,
+                  ),
+                  expandHeight: true,
+                ),
                 ObsidianViewMode.editing => obsidianDocumentFrame(
                   buildEditorWithOverlays(
                     TextField(

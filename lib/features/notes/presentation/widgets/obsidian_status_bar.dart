@@ -60,16 +60,18 @@ class ObsidianStatusBar extends StatelessWidget {
         ? null
         : countStats(activeMarkdown);
     final modeLabel = switch (viewMode) {
-      ObsidianViewMode.editing => 'Editing',
+      ObsidianViewMode.docs => 'Docs',
+      ObsidianViewMode.editing => 'Markdown',
       ObsidianViewMode.livePreview => 'Live Preview',
       ObsidianViewMode.reading => 'Reading',
       ObsidianViewMode.split => 'Split',
     };
     final modeIcon = switch (viewMode) {
+      ObsidianViewMode.docs => shadcn.LucideIcons.fileText,
       ObsidianViewMode.reading => shadcn.LucideIcons.bookOpen,
       ObsidianViewMode.livePreview => shadcn.LucideIcons.sparkles,
       ObsidianViewMode.split => shadcn.LucideIcons.columns2,
-      ObsidianViewMode.editing => shadcn.LucideIcons.pencil,
+      ObsidianViewMode.editing => shadcn.LucideIcons.code,
     };
 
     Widget buildRowContent({required bool scrollable}) {
@@ -146,6 +148,12 @@ class ObsidianStatusBar extends StatelessWidget {
                 ),
                 items: [
                   UiMenuAction(
+                    value: ObsidianViewMode.docs,
+                    label: 'Docs (Rich text)',
+                    icon: shadcn.LucideIcons.fileText,
+                    selected: viewMode == ObsidianViewMode.docs,
+                  ),
+                  UiMenuAction(
                     value: ObsidianViewMode.livePreview,
                     label: 'Live Preview',
                     icon: shadcn.LucideIcons.sparkles,
@@ -153,8 +161,8 @@ class ObsidianStatusBar extends StatelessWidget {
                   ),
                   UiMenuAction(
                     value: ObsidianViewMode.editing,
-                    label: 'Source (Editing)',
-                    icon: shadcn.LucideIcons.pencil,
+                    label: 'Source Markdown',
+                    icon: shadcn.LucideIcons.code,
                     selected: viewMode == ObsidianViewMode.editing,
                   ),
                   UiMenuAction(

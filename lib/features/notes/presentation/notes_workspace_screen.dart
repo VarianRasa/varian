@@ -1264,6 +1264,14 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
               .setViewMode(ObsidianViewMode.split),
         ),
         ObsidianPaletteCommand(
+          id: 'view-docs',
+          label: 'Switch to Docs view',
+          icon: shadcn.LucideIcons.fileText,
+          onExecute: () => ref
+              .read(obsidianWorkspaceProvider.notifier)
+              .setViewMode(ObsidianViewMode.docs),
+        ),
+        ObsidianPaletteCommand(
           id: 'view-live-preview',
           label: 'Switch to Live Preview',
           icon: shadcn.LucideIcons.sparkles,
@@ -1273,8 +1281,8 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
         ),
         ObsidianPaletteCommand(
           id: 'view-editing',
-          label: 'Switch to Editing view',
-          icon: shadcn.LucideIcons.pencil,
+          label: 'Switch to Source Markdown',
+          icon: shadcn.LucideIcons.code,
           onExecute: () => ref
               .read(obsidianWorkspaceProvider.notifier)
               .setViewMode(ObsidianViewMode.editing),
@@ -1800,7 +1808,7 @@ class _NotesWorkspaceScreenState extends ConsumerState<NotesWorkspaceScreen> {
         } else if (action == 'toggleSplit') {
           obsidianCtrl.setViewMode(
             obsidian.viewMode == ObsidianViewMode.split
-                ? ObsidianViewMode.editing
+                ? ObsidianViewMode.docs
                 : ObsidianViewMode.split,
           );
         } else if (action == 'quickSwitcher') {

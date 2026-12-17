@@ -385,6 +385,12 @@ class ObsidianPaneSubheader extends StatelessWidget {
             icon: shadcn.LucideIcons.columns2,
             items: [
               UiMenuAction(
+                value: ObsidianViewMode.docs,
+                label: 'Docs (Rich text)',
+                icon: shadcn.LucideIcons.fileText,
+                enabled: viewMode != ObsidianViewMode.docs,
+              ),
+              UiMenuAction(
                 value: ObsidianViewMode.livePreview,
                 label: 'Live Preview',
                 icon: shadcn.LucideIcons.sparkles,
@@ -392,8 +398,8 @@ class ObsidianPaneSubheader extends StatelessWidget {
               ),
               UiMenuAction(
                 value: ObsidianViewMode.editing,
-                label: 'Source (Editing)',
-                icon: shadcn.LucideIcons.pencil,
+                label: 'Source Markdown',
+                icon: shadcn.LucideIcons.code,
                 enabled: viewMode != ObsidianViewMode.editing,
               ),
               UiMenuAction(

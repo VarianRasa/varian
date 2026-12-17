@@ -1698,6 +1698,7 @@ String _notesViewModeLabel(
   CreativeStudioLocalizations copy,
   NotesDefaultViewMode mode,
 ) => switch (mode) {
+  NotesDefaultViewMode.docs => 'Docs',
   NotesDefaultViewMode.editing => copy.settingsViewModeEditing,
   NotesDefaultViewMode.reading => copy.settingsViewModeReading,
   NotesDefaultViewMode.split => copy.settingsViewModeSplit,

@@ -142,10 +142,7 @@ void main() {
 
   group('NotesSettings', () {
     test('defaults and JSON round-trip', () {
-      expect(
-        NotesSettings.defaults.defaultViewMode,
-        NotesDefaultViewMode.editing,
-      );
+      expect(NotesSettings.defaults.defaultViewMode, NotesDefaultViewMode.docs);
       const custom = NotesSettings(
         defaultViewMode: NotesDefaultViewMode.split,
         startWithLeftSidebarOpen: false,
@@ -159,7 +156,7 @@ void main() {
       expect(NotesSettings.fromJson('junk'), NotesSettings.defaults);
       expect(
         NotesSettings.fromJson({'defaultViewMode': 'bogus'}).defaultViewMode,
-        NotesDefaultViewMode.editing,
+        NotesDefaultViewMode.docs,
       );
     });
   });
