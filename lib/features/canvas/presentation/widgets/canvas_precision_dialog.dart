@@ -21,6 +21,12 @@ class CanvasPrecisionDialog extends ConsumerStatefulWidget {
 
 class _CanvasPrecisionDialogState extends ConsumerState<CanvasPrecisionDialog> {
   late final TextEditingController _gridSpacingController;
+  late final TextEditingController _originXController;
+  late final TextEditingController _originYController;
+  late final TextEditingController _bayColsController;
+  late final TextEditingController _bayRowsController;
+  late final TextEditingController _bayWidthController;
+  late final TextEditingController _bayDepthController;
 
   @override
   void initState() {
@@ -29,11 +35,41 @@ class _CanvasPrecisionDialogState extends ConsumerState<CanvasPrecisionDialog> {
     _gridSpacingController = TextEditingController(
       text: initial.gridSpacing.toString(),
     );
+    _originXController = TextEditingController(
+      text: CanvasPrecisionMath.formatNumberForUnit(
+        CanvasPrecisionMath.worldToDisplay(
+          initial.rulerOriginX,
+          unit: initial.measurementUnit,
+          scaleDenominator: initial.drawingScaleDenominator,
+        ),
+        initial.measurementUnit,
+      ),
+    );
+    _originYController = TextEditingController(
+      text: CanvasPrecisionMath.formatNumberForUnit(
+        CanvasPrecisionMath.worldToDisplay(
+          initial.rulerOriginY,
+          unit: initial.measurementUnit,
+          scaleDenominator: initial.drawingScaleDenominator,
+        ),
+        initial.measurementUnit,
+      ),
+    );
+    _bayColsController = TextEditingController(text: '4');
+    _bayRowsController = TextEditingController(text: '3');
+    _bayWidthController = TextEditingController(text: '4');
+    _bayDepthController = TextEditingController(text: '4');
   }
 
   @override
   void dispose() {
     _gridSpacingController.dispose();
+    _originXController.dispose();
+    _originYController.dispose();
+    _bayColsController.dispose();
+    _bayRowsController.dispose();
+    _bayWidthController.dispose();
+    _bayDepthController.dispose();
     super.dispose();
   }
 
@@ -114,6 +150,90 @@ class _CanvasPrecisionDialogState extends ConsumerState<CanvasPrecisionDialog> {
                         label: const Text('Show rulers'),
                         value: state.rulersVisible,
                         onChange: notifier.setRulersVisible,
+                      ),
+                      UiSwitch(
+                        label: const Text('Cursor crosshair guides'),
+                        value: state.cursorGuidesEnabled,
+                        onChange: notifier.setCursorGuidesEnabled,
+                      ),
+                      UiSelect<CanvasMeasurementUnit>(
+                        label: 'Measurement unit',
+                        items: const {
+                          'Pixels (px)': CanvasMeasurementUnit.px,
+                          'Millimeters (mm)': CanvasMeasurementUnit.mm,
+                          'Centimeters (cm)': CanvasMeasurementUnit.cm,
+                          'Meters (m)': CanvasMeasurementUnit.m,
+                          'Feet (ft)': CanvasMeasurementUnit.ft,
+                        },
+                        value: state.measurementUnit,
+                        onChanged: (value) {
+                          if (value != null) notifier.setMeasurementUnit(value);
+                        },
+                      ),
+                      if (state.measurementUnit.usesArchitecturalScale)
+                        UiSelect<int>(
+                          label: 'Architectural scale',
+                          items: {
+                            for (final scale
+                                in CanvasPrecisionMath
+                                    .architecturalScalePresets)
+                              '1:$scale': scale,
+                          },
+                          value:
+                              CanvasPrecisionMath.architecturalScalePresets
+                                  .contains(state.drawingScaleDenominator)
+                              ? state.drawingScaleDenominator
+                              : 100,
+                          onChanged: (value) {
+                            if (value != null) {
+                              notifier.setDrawingScaleDenominator(value);
+                            }
+                          },
+                        ),
+                      const SizedBox(height: AppSpacing.xs),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: UiTextField(
+                              controller: _originXController,
+                              label:
+                                  'Origin X (${state.measurementUnit.shortLabel})',
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                    signed: true,
+                                  ),
+                              onSubmitted: (_) => _applyOrigin(state, notifier),
+                            ),
+                          ),
+                          const SizedBox(width: AppSpacing.sm),
+                          Expanded(
+                            child: UiTextField(
+                              controller: _originYController,
+                              label:
+                                  'Origin Y (${state.measurementUnit.shortLabel})',
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                    signed: true,
+                                  ),
+                              onSubmitted: (_) => _applyOrigin(state, notifier),
+                            ),
+                          ),
+                          const SizedBox(width: AppSpacing.xs),
+                          Padding(
+                            padding: const EdgeInsets.only(top: 18),
+                            child: UiButton(
+                              variant: UiButtonVariant.ghost,
+                              onPressed: () {
+                                notifier.resetRulerOrigin();
+                                _originXController.text = '0';
+                                _originYController.text = '0';
+                              },
+                              child: const Text('Reset 0,0'),
+                            ),
+                          ),
+                        ],
                       ),
                       UiSwitch(
                         label: const Text('Show guides'),
@@ -228,14 +348,84 @@ class _CanvasPrecisionDialogState extends ConsumerState<CanvasPrecisionDialog> {
                               ),
                             ),
                           ),
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: UiButton(
-                          variant: UiButtonVariant.ghost,
-                          onPressed: () => _addGuide(dialogContext, notifier),
-                          prefix: const Icon(LucideIcons.plus, size: 16),
-                          child: const Text('Add guide'),
-                        ),
+                      Wrap(
+                        spacing: AppSpacing.sm,
+                        runSpacing: AppSpacing.sm,
+                        children: [
+                          UiButton(
+                            variant: UiButtonVariant.ghost,
+                            onPressed: () => _addGuide(dialogContext, notifier),
+                            prefix: const Icon(LucideIcons.plus, size: 16),
+                            child: const Text('Add guide'),
+                          ),
+                          UiButton(
+                            variant: UiButtonVariant.ghost,
+                            onPressed: () {
+                              final cols =
+                                  int.tryParse(_bayColsController.text) ?? 4;
+                              final rows =
+                                  int.tryParse(_bayRowsController.text) ?? 3;
+                              final w =
+                                  double.tryParse(_bayWidthController.text) ??
+                                  4.0;
+                              final d =
+                                  double.tryParse(_bayDepthController.text) ??
+                                  4.0;
+                              notifier.addStructuralGrid(
+                                columns: cols,
+                                rows: rows,
+                                bayWidthDisplay: w,
+                                bayDepthDisplay: d,
+                              );
+                            },
+                            prefix: const Icon(LucideIcons.grid3x3, size: 16),
+                            child: const Text('Place structural grid'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: UiTextField(
+                              controller: _bayColsController,
+                              label: 'X bays',
+                              keyboardType: TextInputType.number,
+                            ),
+                          ),
+                          const SizedBox(width: AppSpacing.sm),
+                          Expanded(
+                            child: UiTextField(
+                              controller: _bayWidthController,
+                              label:
+                                  'Width (${state.measurementUnit.shortLabel})',
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                            ),
+                          ),
+                          const SizedBox(width: AppSpacing.sm),
+                          Expanded(
+                            child: UiTextField(
+                              controller: _bayRowsController,
+                              label: 'Y bays',
+                              keyboardType: TextInputType.number,
+                            ),
+                          ),
+                          const SizedBox(width: AppSpacing.sm),
+                          Expanded(
+                            child: UiTextField(
+                              controller: _bayDepthController,
+                              label:
+                                  'Depth (${state.measurementUnit.shortLabel})',
+                              keyboardType:
+                                  const TextInputType.numberWithOptions(
+                                    decimal: true,
+                                  ),
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -252,6 +442,28 @@ class _CanvasPrecisionDialogState extends ConsumerState<CanvasPrecisionDialog> {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  void _applyOrigin(
+    CanvasPrecisionState state,
+    CanvasPrecisionNotifier notifier,
+  ) {
+    final dx = double.tryParse(_originXController.text) ?? 0.0;
+    final dy = double.tryParse(_originYController.text) ?? 0.0;
+    notifier.setRulerOrigin(
+      Offset(
+        CanvasPrecisionMath.displayToWorld(
+          dx,
+          unit: state.measurementUnit,
+          scaleDenominator: state.drawingScaleDenominator,
+        ),
+        CanvasPrecisionMath.displayToWorld(
+          dy,
+          unit: state.measurementUnit,
+          scaleDenominator: state.drawingScaleDenominator,
         ),
       ),
     );

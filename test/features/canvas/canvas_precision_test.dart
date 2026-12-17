@@ -292,4 +292,81 @@ void main() {
       isTrue,
     );
   });
+
+  test('architectural unit, scale, area, and span math compute accurately', () {
+    // At 1:100 architectural scale, 100 world px equals 1.00 m (1 px = 1 cm).
+    expect(
+      CanvasPrecisionMath.pixelsPerUnit(CanvasMeasurementUnit.m, 100),
+      closeTo(100.0, 1e-6),
+    );
+    expect(
+      CanvasPrecisionMath.pixelsPerUnit(CanvasMeasurementUnit.cm, 100),
+      closeTo(1.0, 1e-6),
+    );
+    expect(
+      CanvasPrecisionMath.formatMeasurement(
+        450.0,
+        unit: CanvasMeasurementUnit.m,
+        scaleDenominator: 100,
+      ),
+      '4.50 m',
+    );
+    expect(
+      CanvasPrecisionMath.formatArea(
+        400.0,
+        300.0,
+        unit: CanvasMeasurementUnit.m,
+        scaleDenominator: 100,
+      ),
+      '12.00 m²',
+    );
+
+    final span = CanvasPrecisionMath.measureSpan(
+      const Offset(0, 0),
+      const Offset(400, -300),
+      unit: CanvasMeasurementUnit.m,
+      scaleDenominator: 100,
+    );
+    expect(span.dx, closeTo(4.0, 1e-6));
+    expect(span.dy, closeTo(-3.0, 1e-6));
+    expect(span.distance, closeTo(5.0, 1e-6));
+    expect(span.slopePercent, closeTo(75.0, 1e-6));
+    expect(span.rectArea, closeTo(12.0, 1e-6));
+  });
+
+  test(
+    'precision notifier persists unit, scale, datum origin, and builds structural grid',
+    () async {
+      final notifier = CanvasPrecisionNotifier('project-arch');
+      await notifier.ready;
+
+      notifier.setMeasurementUnit(CanvasMeasurementUnit.m);
+      notifier.setDrawingScaleDenominator(50);
+      notifier.setCursorGuidesEnabled(false);
+      notifier.setRulerOrigin(const Offset(100, 200));
+      notifier.addStructuralGrid(
+        columns: 2,
+        rows: 1,
+        bayWidthDisplay: 4.0,
+        bayDepthDisplay: 5.0,
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      final restored = CanvasPrecisionNotifier('project-arch');
+      await restored.ready;
+      expect(restored.state.measurementUnit, CanvasMeasurementUnit.m);
+      expect(restored.state.drawingScaleDenominator, 50);
+      expect(restored.state.cursorGuidesEnabled, isFalse);
+      expect(restored.state.rulerOriginX, 100);
+      expect(restored.state.rulerOriginY, 200);
+      // 2 columns -> 3 vertical axes (100, 900, 1700 at 1:50 where 200px = 1m)
+      // 1 row -> 2 horizontal axes (200, 1200)
+      expect(restored.state.guides, hasLength(5));
+      expect(restored.state.guides.first.label, 'Grid 1');
+      expect(restored.state.guides.first.position, closeTo(100.0, 1e-6));
+      expect(restored.state.guides[2].position, closeTo(1700.0, 1e-6));
+      expect(restored.state.guides[3].label, 'Grid A');
+      expect(restored.state.guides[4].position, closeTo(1200.0, 1e-6));
+    },
+  );
 }

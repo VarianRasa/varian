@@ -400,6 +400,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   Offset? _stickyStackDragWorldPosition;
   Offset? _pointerDownLocalPosition;
   Offset? _lastCanvasPointerLocalPosition;
+  final ValueNotifier<Offset?> _cursorScreenNotifier = ValueNotifier<Offset?>(
+    null,
+  );
   Offset _lastTapLocalPosition = Offset.zero;
   Offset? _lastSelectionWorldPosition;
   int _selectionCycleIndex = 0;
@@ -2738,7 +2741,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       }
     }
     _pointerDownLocalPosition = event.localPosition;
-    _lastCanvasPointerLocalPosition = null;
+    _setLastPointerLocalPosition(null);
     _suppressNextSecondaryTapUp = false;
     final isPrimaryButton =
         event.buttons == 0 || (event.buttons & kPrimaryButton) != 0;
@@ -2848,7 +2851,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             kTouchSlop) {
       _boardHold?.cancel();
     }
-    _lastCanvasPointerLocalPosition = event.localPosition;
+    _setLastPointerLocalPosition(event.localPosition);
     final moveWorld = ref
         .read(viewportProvider.notifier)
         .toWorld(event.localPosition);
@@ -2884,7 +2887,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   void _handleCanvasPointerUp(PointerUpEvent event) {
     _boardHold?.cancel();
-    _lastCanvasPointerLocalPosition = event.localPosition;
+    _setLastPointerLocalPosition(event.localPosition);
     if (ref.read(atelierPressedNodeIdProvider) != null) {
       ref.read(atelierPressedNodeIdProvider.notifier).state = null;
     }
@@ -8746,8 +8749,29 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     return null;
   }
 
+  void _setLastPointerLocalPosition(Offset? localPosition) {
+    _lastCanvasPointerLocalPosition = localPosition;
+    _cursorScreenNotifier.value = localPosition;
+  }
+
+  Rect? _selectionBoundsForNodes(
+    List<CanvasNode> nodes,
+    Set<String> selectedIds,
+  ) {
+    if (selectedIds.isEmpty) return null;
+    Rect? combined;
+    for (final node in nodes) {
+      if (!selectedIds.contains(node.id) || !node.visible) continue;
+      combined = combined == null
+          ? node.bounds
+          : combined.expandToInclude(node.bounds);
+    }
+    return combined;
+  }
+
   @override
   void dispose() {
+    _cursorScreenNotifier.dispose();
     _boardHold?.cancel();
     _previewBoard.dispose();
     _moodboardPeekState.dispose();
@@ -12722,6 +12746,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                           nodes,
                                                         ),
                                                     onExit: (_) {
+                                                      _cursorScreenNotifier
+                                                              .value =
+                                                          null;
                                                       if (ref.read(
                                                             atelierHoveredNodeIdProvider,
                                                           ) !=
@@ -12750,8 +12777,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                       }
                                                     },
                                                     onHover: (event) {
-                                                      _lastCanvasPointerLocalPosition =
-                                                          event.localPosition;
+                                                      _setLastPointerLocalPosition(
+                                                        event.localPosition,
+                                                      );
                                                       final world = ref
                                                           .read(
                                                             viewportProvider
@@ -13569,6 +13597,39 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                       canvasSize: canvasSize,
                                                       readOnly:
                                                           _collaborationReadOnly,
+                                                      topInset: bezelActive
+                                                          ? (panelPreferences
+                                                                        .keepBezelPanelsMaximized &&
+                                                                    widget
+                                                                        .services
+                                                                        .showProjectHeader &&
+                                                                    !focusMode
+                                                                ? CanvasBezelMetrics
+                                                                      .topLipHeight
+                                                                : CanvasBezelMetrics
+                                                                      .thickness)
+                                                          : 0.0,
+                                                      leftInset:
+                                                          leftPanelRailWidth +
+                                                                  navigatorLeftRailWidth >
+                                                              0
+                                                          ? 0.0
+                                                          : (bezelActive
+                                                                ? (panelPreferences
+                                                                              .keepBezelPanelsMaximized &&
+                                                                          showFloatingToggle
+                                                                      ? CanvasBezelMetrics
+                                                                            .sidePocketWidth
+                                                                      : CanvasBezelMetrics
+                                                                            .thickness)
+                                                                : 0.0),
+                                                      cursorScreenPositionListenable:
+                                                          _cursorScreenNotifier,
+                                                      selectionWorldBounds:
+                                                          _selectionBoundsForNodes(
+                                                            displayNodes,
+                                                            selectedIds,
+                                                          ),
                                                       onOpenPrecisionSettings:
                                                           () => unawaited(
                                                             _openCanvasPrecisionSettings(),

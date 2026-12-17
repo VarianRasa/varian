@@ -90,4 +90,95 @@ void main() {
       expect(openedSettings, isTrue);
     },
   );
+
+  testWidgets(
+    'cursor crosshair tracks pointer, HUD switches architectural units/area, and corner menu builds structural grid',
+    (tester) async {
+      const projectId = 'ruler-arch-test';
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      container
+          .read(canvasPrecisionProvider(projectId).notifier)
+          .setRulersVisible(true);
+
+      final cursorNotifier = ValueNotifier<Offset?>(const Offset(260, 180));
+      addTearDown(cursorNotifier.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: testApp(
+            SizedBox(
+              width: 900,
+              height: 600,
+              child: CanvasRulersAndGuidesOverlay(
+                projectId: projectId,
+                viewport: const canvas_model.Viewport(x: 0, y: 0, zoom: 1),
+                canvasSize: const Size(900, 600),
+                readOnly: false,
+                topInset: 34.0,
+                leftInset: 38.0,
+                cursorScreenPositionListenable: cursorNotifier,
+                selectionWorldBounds: const Rect.fromLTWH(0, 0, 400, 300),
+                onOpenPrecisionSettings: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Top & left drag zones respect topInset (34) and leftInset (38) cleanly
+      final topRect = tester.getRect(
+        find.byKey(const ValueKey('canvas-top-ruler-drag-zone')),
+      );
+      final leftRect = tester.getRect(
+        find.byKey(const ValueKey('canvas-left-ruler-drag-zone')),
+      );
+      expect(topRect.top, closeTo(34.0, 0.5));
+      expect(leftRect.left, closeTo(38.0, 0.5));
+
+      // Cursor crosshair painter is active and responds to pointer updates
+      expect(
+        find.byKey(const ValueKey('canvas-cursor-crosshair-paint')),
+        findsOneWidget,
+      );
+      expect(find.text('X 260  Y 180 px'), findsOneWidget);
+      cursorNotifier.value = const Offset(410, 290);
+      await tester.pump();
+      expect(find.text('X 410  Y 290 px'), findsOneWidget);
+
+      // Switch to Meters 1:100 via HUD unit-scale menu -> updates cursor & selection m2
+      await tester.tap(find.byKey(const ValueKey('canvas-ruler-unit-scale')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Meters (m)  1:100 Architectural'));
+      await tester.pumpAndSettle();
+
+      final precision = container.read(canvasPrecisionProvider(projectId));
+      expect(precision.measurementUnit, CanvasMeasurementUnit.m);
+      expect(precision.drawingScaleDenominator, 100);
+      expect(find.text('X 4.10  Y 2.90 m'), findsOneWidget);
+      expect(find.text('4.00 m x 3.00 m (12.00 m²)'), findsOneWidget);
+
+      // Corner menu: toggle cursor crosshair off then add 4x3 structural bay grid
+      await tester.tap(
+        find.byKey(const ValueKey('canvas-ruler-corner-settings')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Add Structural Bay Grid (4x3 @ 4m)'));
+      await tester.pumpAndSettle();
+      // 4 cols -> 5 vertical guides, 3 rows -> 4 horizontal guides = 9 axes
+      expect(
+        container.read(canvasPrecisionProvider(projectId)).guides,
+        hasLength(9),
+      );
+
+      // Point-to-point Measure toggle activates caliper overlay
+      await tester.tap(
+        find.byKey(const ValueKey('canvas-ruler-measure-toggle')),
+      );
+      await tester.pump();
+      expect(find.text('Measuring'), findsOneWidget);
+    },
+  );
 }

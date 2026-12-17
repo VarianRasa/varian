@@ -1,8 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'dart:ui';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:uuid/uuid.dart';
 
 import '../domain/canvas_precision.dart';
 
@@ -68,6 +71,83 @@ class CanvasPrecisionNotifier extends StateNotifier<CanvasPrecisionState> {
 
   void setSingleCharacterShortcutsEnabled(bool value) =>
       _update(state.copyWith(singleCharacterShortcutsEnabled: value));
+
+  void setCursorGuidesEnabled(bool value) =>
+      _update(state.copyWith(cursorGuidesEnabled: value));
+
+  void setMeasurementUnit(CanvasMeasurementUnit unit) =>
+      _update(state.copyWith(measurementUnit: unit));
+
+  void setDrawingScaleDenominator(int denominator) => _update(
+    state.copyWith(
+      drawingScaleDenominator: CanvasPrecisionMath.clampScaleDenominator(
+        denominator,
+      ),
+    ),
+  );
+
+  void setRulerOrigin(Offset origin) {
+    if (!origin.dx.isFinite || !origin.dy.isFinite) return;
+    _update(state.copyWith(rulerOriginX: origin.dx, rulerOriginY: origin.dy));
+  }
+
+  void resetRulerOrigin() =>
+      _update(state.copyWith(rulerOriginX: 0.0, rulerOriginY: 0.0));
+
+  /// Places labeled structural axis guides starting from `(originX, originY)`
+  /// at architectural bay intervals in active display units.
+  void addStructuralGrid({
+    required int columns,
+    required int rows,
+    required double bayWidthDisplay,
+    required double bayDepthDisplay,
+  }) {
+    final safeCols = columns.clamp(1, 24);
+    final safeRows = rows.clamp(1, 24);
+    if (!bayWidthDisplay.isFinite ||
+        !bayDepthDisplay.isFinite ||
+        bayWidthDisplay <= 0 ||
+        bayDepthDisplay <= 0) {
+      return;
+    }
+    final uuid = const Uuid();
+    final stepX = CanvasPrecisionMath.displayToWorld(
+      bayWidthDisplay,
+      unit: state.measurementUnit,
+      scaleDenominator: state.drawingScaleDenominator,
+    );
+    final stepY = CanvasPrecisionMath.displayToWorld(
+      bayDepthDisplay,
+      unit: state.measurementUnit,
+      scaleDenominator: state.drawingScaleDenominator,
+    );
+    final added = <CanvasGuide>[];
+    for (var col = 0; col <= safeCols; col++) {
+      added.add(
+        CanvasGuide(
+          id: uuid.v4(),
+          axis: CanvasGuideAxis.vertical,
+          position: state.rulerOriginX + col * stepX,
+          label: 'Grid ${col + 1}',
+        ),
+      );
+    }
+    for (var row = 0; row <= safeRows; row++) {
+      final rowLetter = String.fromCharCode(65 + (row % 26));
+      final suffix = row >= 26 ? '${row ~/ 26}' : '';
+      added.add(
+        CanvasGuide(
+          id: uuid.v4(),
+          axis: CanvasGuideAxis.horizontal,
+          position: state.rulerOriginY + row * stepY,
+          label: 'Grid $rowLetter$suffix',
+        ),
+      );
+    }
+    _update(
+      state.copyWith(guidesVisible: true, guides: [...state.guides, ...added]),
+    );
+  }
 
   void addGuide(CanvasGuide guide) {
     if (guide.id.isEmpty || !guide.position.isFinite) return;

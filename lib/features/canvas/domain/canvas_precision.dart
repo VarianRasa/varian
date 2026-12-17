@@ -11,6 +11,22 @@ enum CanvasNavigationMode { auto, mouse, trackpad }
 
 enum CanvasGuideAxis { horizontal, vertical }
 
+enum CanvasMeasurementUnit { px, mm, cm, m, ft }
+
+extension CanvasMeasurementUnitMeta on CanvasMeasurementUnit {
+  String get shortLabel => switch (this) {
+    CanvasMeasurementUnit.px => 'px',
+    CanvasMeasurementUnit.mm => 'mm',
+    CanvasMeasurementUnit.cm => 'cm',
+    CanvasMeasurementUnit.m => 'm',
+    CanvasMeasurementUnit.ft => 'ft',
+  };
+
+  String get areaLabel => '${shortLabel}2';
+
+  bool get usesArchitecturalScale => this != CanvasMeasurementUnit.px;
+}
+
 enum CanvasLayoutPreset { freeform, horizontal, vertical, grid }
 
 enum CanvasSpacingPreset { none, tight, compact, regular, relaxed }
@@ -249,6 +265,11 @@ class CanvasPrecisionState {
   final bool showObjectDimensions;
   final bool switchToolByInputType;
   final bool singleCharacterShortcutsEnabled;
+  final bool cursorGuidesEnabled;
+  final CanvasMeasurementUnit measurementUnit;
+  final int drawingScaleDenominator;
+  final double rulerOriginX;
+  final double rulerOriginY;
 
   const CanvasPrecisionState({
     this.gridVisible = true,
@@ -266,6 +287,11 @@ class CanvasPrecisionState {
     this.showObjectDimensions = true,
     this.switchToolByInputType = true,
     this.singleCharacterShortcutsEnabled = true,
+    this.cursorGuidesEnabled = true,
+    this.measurementUnit = CanvasMeasurementUnit.px,
+    this.drawingScaleDenominator = 100,
+    this.rulerOriginX = 0.0,
+    this.rulerOriginY = 0.0,
   });
 
   CanvasPrecisionState copyWith({
@@ -284,6 +310,11 @@ class CanvasPrecisionState {
     bool? showObjectDimensions,
     bool? switchToolByInputType,
     bool? singleCharacterShortcutsEnabled,
+    bool? cursorGuidesEnabled,
+    CanvasMeasurementUnit? measurementUnit,
+    int? drawingScaleDenominator,
+    double? rulerOriginX,
+    double? rulerOriginY,
   }) {
     return CanvasPrecisionState(
       gridVisible: gridVisible ?? this.gridVisible,
@@ -304,6 +335,12 @@ class CanvasPrecisionState {
       singleCharacterShortcutsEnabled:
           singleCharacterShortcutsEnabled ??
           this.singleCharacterShortcutsEnabled,
+      cursorGuidesEnabled: cursorGuidesEnabled ?? this.cursorGuidesEnabled,
+      measurementUnit: measurementUnit ?? this.measurementUnit,
+      drawingScaleDenominator:
+          drawingScaleDenominator ?? this.drawingScaleDenominator,
+      rulerOriginX: rulerOriginX ?? this.rulerOriginX,
+      rulerOriginY: rulerOriginY ?? this.rulerOriginY,
     );
   }
 
@@ -324,6 +361,11 @@ class CanvasPrecisionState {
     'showObjectDimensions': showObjectDimensions,
     'switchToolByInputType': switchToolByInputType,
     'singleCharacterShortcutsEnabled': singleCharacterShortcutsEnabled,
+    'cursorGuidesEnabled': cursorGuidesEnabled,
+    'measurementUnit': measurementUnit.name,
+    'drawingScaleDenominator': drawingScaleDenominator,
+    'rulerOriginX': rulerOriginX,
+    'rulerOriginY': rulerOriginY,
   };
 
   factory CanvasPrecisionState.fromJson(Object? raw) {
@@ -349,6 +391,10 @@ class CanvasPrecisionState {
     final navigationMode = CanvasNavigationMode.values.firstWhere(
       (value) => value.name == raw['navigationMode']?.toString(),
       orElse: () => CanvasNavigationMode.auto,
+    );
+    final measurementUnit = CanvasMeasurementUnit.values.firstWhere(
+      (value) => value.name == raw['measurementUnit']?.toString(),
+      orElse: () => CanvasMeasurementUnit.px,
     );
     final seen = <String>{};
     final guides = <CanvasGuide>[];
@@ -382,6 +428,13 @@ class CanvasPrecisionState {
       switchToolByInputType: raw['switchToolByInputType'] as bool? ?? true,
       singleCharacterShortcutsEnabled:
           raw['singleCharacterShortcutsEnabled'] as bool? ?? true,
+      cursorGuidesEnabled: raw['cursorGuidesEnabled'] as bool? ?? true,
+      measurementUnit: measurementUnit,
+      drawingScaleDenominator: CanvasPrecisionMath.clampScaleDenominator(
+        (raw['drawingScaleDenominator'] as num?)?.toInt() ?? 100,
+      ),
+      rulerOriginX: (raw['rulerOriginX'] as num?)?.toDouble() ?? 0.0,
+      rulerOriginY: (raw['rulerOriginY'] as num?)?.toDouble() ?? 0.0,
     );
   }
 }
@@ -501,17 +554,168 @@ class CanvasPrecisionMath {
     );
   }
 
+  static const double _feetPerMeter = 3.280839895013123;
+
+  static const List<int> architecturalScalePresets = <int>[
+    1,
+    10,
+    20,
+    25,
+    50,
+    100,
+    200,
+    500,
+    1000,
+  ];
+
+  static int clampScaleDenominator(int denominator) =>
+      denominator.clamp(1, 5000);
+
+  /// World pixels corresponding to 1 unit in [unit] at drawing scale `1:[scaleDenominator]`.
+  ///
+  /// At `1:100`, `100` world pixels represent `1.0 m` (`1 px = 1 cm`), so a
+  /// `400 px` floorplan wall reads directly as `4.00 m`.
+  static double pixelsPerUnit(
+    CanvasMeasurementUnit unit,
+    int scaleDenominator,
+  ) {
+    final safeScale = clampScaleDenominator(scaleDenominator);
+    final pxPerMeter = 10000.0 / safeScale;
+    return switch (unit) {
+      CanvasMeasurementUnit.px => 1.0,
+      CanvasMeasurementUnit.m => pxPerMeter,
+      CanvasMeasurementUnit.cm => pxPerMeter / 100.0,
+      CanvasMeasurementUnit.mm => pxPerMeter / 1000.0,
+      CanvasMeasurementUnit.ft => pxPerMeter / _feetPerMeter,
+    };
+  }
+
+  static double worldToDisplay(
+    double worldOffset, {
+    required CanvasMeasurementUnit unit,
+    required int scaleDenominator,
+  }) => worldOffset / pixelsPerUnit(unit, scaleDenominator);
+
+  static double displayToWorld(
+    double displayValue, {
+    required CanvasMeasurementUnit unit,
+    required int scaleDenominator,
+  }) => displayValue * pixelsPerUnit(unit, scaleDenominator);
+
+  static String formatNumberForUnit(
+    double value,
+    CanvasMeasurementUnit unit, {
+    int? fractionDigits,
+  }) {
+    if (!value.isFinite) return '0';
+    final cleanZero = value.abs() < 1e-6 ? 0.0 : value;
+    final digits =
+        fractionDigits ??
+        switch (unit) {
+          CanvasMeasurementUnit.px =>
+            cleanZero.roundToDouble() == cleanZero ? 0 : 1,
+          CanvasMeasurementUnit.mm =>
+            cleanZero.abs() >= 100
+                ? 0
+                : (cleanZero.roundToDouble() == cleanZero ? 0 : 1),
+          CanvasMeasurementUnit.cm =>
+            cleanZero.abs() >= 10
+                ? (cleanZero.roundToDouble() == cleanZero ? 0 : 1)
+                : 2,
+          CanvasMeasurementUnit.m => 2,
+          CanvasMeasurementUnit.ft => 2,
+        };
+    return cleanZero.toStringAsFixed(digits);
+  }
+
+  static String formatMeasurement(
+    double worldDelta, {
+    required CanvasMeasurementUnit unit,
+    required int scaleDenominator,
+    int? fractionDigits,
+  }) {
+    final val = worldToDisplay(
+      worldDelta,
+      unit: unit,
+      scaleDenominator: scaleDenominator,
+    );
+    return '${formatNumberForUnit(val, unit, fractionDigits: fractionDigits)} ${unit.shortLabel}';
+  }
+
+  static String formatArea(
+    double worldWidth,
+    double worldHeight, {
+    required CanvasMeasurementUnit unit,
+    required int scaleDenominator,
+  }) {
+    final ppu = pixelsPerUnit(unit, scaleDenominator);
+    final w = (worldWidth / ppu).abs();
+    final h = (worldHeight / ppu).abs();
+    final area = w * h;
+    final digits = unit == CanvasMeasurementUnit.px ? 0 : (area >= 100 ? 1 : 2);
+    final suffix = switch (unit) {
+      CanvasMeasurementUnit.px => 'px²',
+      CanvasMeasurementUnit.mm => 'mm²',
+      CanvasMeasurementUnit.cm => 'cm²',
+      CanvasMeasurementUnit.m => 'm²',
+      CanvasMeasurementUnit.ft => 'ft²',
+    };
+    return '${area.toStringAsFixed(digits)} $suffix';
+  }
+
+  /// Computes civil/architectural span metrics between two world coordinates.
+  static ({
+    double dx,
+    double dy,
+    double distance,
+    double angleDeg,
+    double slopePercent,
+    double rectArea,
+  })
+  measureSpan(
+    Offset worldA,
+    Offset worldB, {
+    required CanvasMeasurementUnit unit,
+    required int scaleDenominator,
+  }) {
+    final ppu = pixelsPerUnit(unit, scaleDenominator);
+    final rawDx = (worldB.dx - worldA.dx) / ppu;
+    final rawDy = (worldB.dy - worldA.dy) / ppu;
+    final distance = math.sqrt(rawDx * rawDx + rawDy * rawDy);
+    final angleRad = math.atan2(-rawDy, rawDx);
+    final angleDeg = angleRad * 180.0 / math.pi;
+    final slopePercent = rawDx.abs() < 1e-6
+        ? 0.0
+        : (rawDy.abs() / rawDx.abs()) * 100.0;
+    return (
+      dx: rawDx,
+      dy: rawDy,
+      distance: distance,
+      angleDeg: angleDeg,
+      slopePercent: slopePercent,
+      rectArea: (rawDx * rawDy).abs(),
+    );
+  }
+
   static List<RulerTick> rulerTicks({
     required double start,
     required double end,
     required double zoom,
     double targetPixels = 90,
+    double originWorld = 0.0,
+    CanvasMeasurementUnit unit = CanvasMeasurementUnit.px,
+    int scaleDenominator = 100,
+    bool includeSubTicks = false,
   }) {
     if (!start.isFinite || !end.isFinite || !zoom.isFinite || zoom <= 0) {
       return const [];
     }
-    final worldStep = targetPixels / zoom;
-    final magnitude = worldStep <= 0 ? 1 : worldStep;
+    final ppu = pixelsPerUnit(unit, scaleDenominator);
+    final dispStart = (start - originWorld) / ppu;
+    final dispEnd = (end - originWorld) / ppu;
+    final pxPerDisplayUnit = zoom * ppu;
+    final rawDisplayStep = targetPixels / math.max(1e-9, pxPerDisplayUnit);
+    final magnitude = rawDisplayStep <= 0 ? 1.0 : rawDisplayStep;
     final power = math.log(magnitude) / math.ln10;
     final base = math.pow(10, power.floor()).toDouble();
     final fraction = magnitude / base;
@@ -522,23 +726,50 @@ class CanvasPrecisionMath {
         : fraction <= 5
         ? 5
         : 10;
-    final step = math.max(1e-9, niceFraction * base).toDouble();
-    final first = ((start / step).floor() * step).toDouble();
+    final displayStep = math.max(1e-9, niceFraction * base).toDouble();
+    final subDivisions = includeSubTicks ? (niceFraction == 2 ? 4 : 5) : 1;
+    final subStep = displayStep / subDivisions;
+    final firstIndex = (dispStart / subStep).floor();
+    final lastIndex = (dispEnd / subStep).ceil();
     final result = <RulerTick>[];
-    for (var position = first; position <= end; position += step) {
-      final major = (position / step).round() % 5 == 0;
-      result.add(
-        RulerTick(
-          worldPosition: position.toDouble(),
-          major: major,
-          label: position.roundToDouble() == position
-              ? position.toInt().toString()
-              : position.toStringAsFixed(1),
-        ),
-      );
-      if (result.length > 1000) break;
+    for (var i = firstIndex; i <= lastIndex; i++) {
+      final dispPos = i * subStep;
+      final isStepTick = !includeSubTicks || (i % subDivisions == 0);
+      final majorIndex = i ~/ subDivisions;
+      final major = includeSubTicks
+          ? (i % (subDivisions * 2) == 0 || i == 0)
+          : (majorIndex % 5 == 0);
+      if (!isStepTick && includeSubTicks) {
+        result.add(
+          RulerTick(
+            worldPosition: originWorld + dispPos * ppu,
+            major: false,
+            label: '',
+          ),
+        );
+      } else {
+        final labelNum = (dispPos.abs() < displayStep * 1e-4) ? 0.0 : dispPos;
+        final labelText = _formatRulerTickLabel(labelNum, displayStep);
+        result.add(
+          RulerTick(
+            worldPosition: originWorld + dispPos * ppu,
+            major: major,
+            label: labelText,
+          ),
+        );
+      }
+      if (result.length >= 1000) break;
     }
     return result;
+  }
+
+  static String _formatRulerTickLabel(double value, double displayStep) {
+    if (value == 0) return '0';
+    if ((value - value.roundToDouble()).abs() < 1e-5) {
+      return value.round().toString();
+    }
+    if (displayStep >= 0.1) return value.toStringAsFixed(1);
+    return value.toStringAsFixed(2);
   }
 }
 
