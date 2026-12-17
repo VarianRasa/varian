@@ -13,6 +13,7 @@ import 'package:varian/domain/models/prototype_interaction.dart';
 import 'package:varian/features/canvas/domain/canvas_navigation.dart';
 import 'package:varian/features/canvas/domain/tool_registry.dart';
 import 'package:varian/features/canvas/presentation/widgets/atelier_dock_panels.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_bezel_chrome.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_tool_artwork.dart';
 import 'package:varian/features/canvas/presentation/widgets/color_picker_dialog.dart';
 import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
@@ -1802,251 +1803,353 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                 bottom: dockBottomInset,
                 width: dockWidth,
                 height: AppControlSize.minimumHitTarget,
-                child: SizedBox(
-                  key: const ValueKey('canvas-toolbar-sidebar-scroll'),
-                  width: dockWidth,
-                  height: AppControlSize.minimumHitTarget,
-                  child: CompositedTransformTarget(
-                    link: _dockLink,
-                    child: AppFloatingBar(
-                      clipContent: false,
-                      borderRadius: dockedToBezel
-                          ? BorderRadius.vertical(
-                              top: Radius.circular(tokens.panelRadius),
-                              bottom: Radius.zero,
-                            )
-                          : null,
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.xxs,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    if (dockedToBezel) ...[
+                      const Positioned(
+                        left: -15,
+                        bottom: 0,
+                        child: CanvasBezelDockCradleWing(isLeft: true),
                       ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          for (final item in navigationTools)
-                            _buildToolButton(
-                              context,
-                              item: item,
-                              isActive: activeTool == item.tool,
-                              tokens: tokens,
-                            ),
-                          _buildSeparator(tokens),
-                          if (scrollControlsWidth > 0)
-                            _buildToolScrollButton(
-                              context,
-                              key: const ValueKey('canvas-toolbar-scroll-left'),
-                              icon: LucideIcons.chevronLeft,
-                              tooltip: 'Previous tools',
-                              enabled: _canScrollToolsLeft,
-                              tokens: tokens,
-                              onPressed: () => _scrollToolsBy(
-                                -math.max(
-                                  AppControlSize.minimumHitTarget * 2,
-                                  toolViewportWidth * 0.7,
+                      const Positioned(
+                        right: -15,
+                        bottom: 0,
+                        child: CanvasBezelDockCradleWing(isLeft: false),
+                      ),
+                    ],
+                    SizedBox(
+                      key: const ValueKey('canvas-toolbar-sidebar-scroll'),
+                      width: dockWidth,
+                      height: AppControlSize.minimumHitTarget,
+                      child: CompositedTransformTarget(
+                        link: _dockLink,
+                        child: AppFloatingBar(
+                          clipContent: false,
+                          borderRadius: dockedToBezel
+                              ? BorderRadius.vertical(
+                                  top: Radius.circular(tokens.panelRadius),
+                                  bottom: Radius.zero,
+                                )
+                              : null,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.xxs,
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              for (final item in navigationTools)
+                                _buildToolButton(
+                                  context,
+                                  item: item,
+                                  isActive: activeTool == item.tool,
+                                  tokens: tokens,
                                 ),
-                              ),
-                            ),
-                          SizedBox(
-                            key: const ValueKey(
-                              'canvas-toolbar-tools-viewport',
-                            ),
-                            width: toolViewportWidth,
-                            height: AppControlSize.minimumHitTarget,
-                            child: ClipRect(
-                              clipper: const _HorizontalToolbarClipper(
-                                topOverflow: 28.0,
-                              ),
-                              child: NotificationListener<ScrollMetricsNotification>(
-                                onNotification: (_) {
-                                  WidgetsBinding.instance.addPostFrameCallback((
-                                    _,
-                                  ) {
-                                    _syncToolsScrollState();
-                                  });
-                                  return false;
-                                },
-                                child: ScrollConfiguration(
-                                  behavior: ScrollConfiguration.of(
-                                    context,
-                                  ).copyWith(scrollbars: false),
-                                  child: SingleChildScrollView(
-                                    key: const ValueKey(
-                                      'canvas-toolbar-tools-scroll',
-                                    ),
-                                    controller: _toolsScrollController,
-                                    scrollDirection: Axis.horizontal,
-                                    clipBehavior: Clip.none,
-                                    child: Row(
-                                      key: ValueKey(
-                                        'canvas-toolbar-tools-${mode.id}',
-                                      ),
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        for (final item in modeItems)
-                                          _buildToolButton(
-                                            context,
-                                            item: item,
-                                            isActive:
-                                                activeTool == item.tool ||
-                                                (item.tool ==
-                                                        CanvasTool.rectangle &&
-                                                    _legacyShapeTools.contains(
-                                                      activeTool,
-                                                    ) &&
-                                                    !modeItems.any(
-                                                      (m) =>
-                                                          m.tool == activeTool,
-                                                    )),
-                                            tokens: tokens,
-                                          ),
-                                        if (isAtelier) ...[
-                                          _buildSeparator(tokens),
-                                          TapRegion(
-                                            groupId: _toolLauncherTapGroup,
-                                            child: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                for (final feature
-                                                    in _atelierFeatureItems)
-                                                  _buildAtelierFeatureButton(
-                                                    keyId:
-                                                        'atelier-dock-${feature.panel.name}',
-                                                    icon: feature.icon,
-                                                    tooltip: feature.tooltip,
-                                                    isActive:
-                                                        atelierPanel ==
-                                                        feature.panel,
-                                                    tokens: tokens,
-                                                    onTap: () =>
-                                                        _toggleAtelierPanel(
-                                                          feature.panel,
-                                                        ),
-                                                  ),
-                                                _buildAtelierFeatureButton(
-                                                  keyId:
-                                                      'atelier-dock-navigator',
-                                                  icon: LucideIcons.layers,
-                                                  tooltip: 'Navigator',
-                                                  isActive: navigatorVisible,
-                                                  tokens: tokens,
-                                                  onTap:
-                                                      _toggleAtelierNavigator,
-                                                ),
-                                                _buildAtelierFeatureButton(
-                                                  keyId:
-                                                      'atelier-dock-variables',
-                                                  icon: LucideIcons.palette,
-                                                  tooltip: 'Variables',
-                                                  isActive: false,
-                                                  tokens: tokens,
-                                                  onTap: () {
-                                                    setState(() {
-                                                      _expandedCategoryId =
-                                                          null;
-                                                      _brushPickerOpen = false;
-                                                      _toolLauncherOpen = false;
-                                                    });
-                                                    _closeAtelierPanel();
-                                                    widget
-                                                        .onAtelierVariablesPressed
-                                                        ?.call();
-                                                  },
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        ],
-                                      ],
+                              _buildSeparator(tokens),
+                              if (scrollControlsWidth > 0)
+                                _buildToolScrollButton(
+                                  context,
+                                  key: const ValueKey(
+                                    'canvas-toolbar-scroll-left',
+                                  ),
+                                  icon: LucideIcons.chevronLeft,
+                                  tooltip: 'Previous tools',
+                                  enabled: _canScrollToolsLeft,
+                                  tokens: tokens,
+                                  onPressed: () => _scrollToolsBy(
+                                    -math.max(
+                                      AppControlSize.minimumHitTarget * 2,
+                                      toolViewportWidth * 0.7,
                                     ),
                                   ),
                                 ),
-                              ),
-                            ),
-                          ),
-                          if (scrollControlsWidth > 0)
-                            _buildToolScrollButton(
-                              context,
-                              key: const ValueKey(
-                                'canvas-toolbar-scroll-right',
-                              ),
-                              icon: LucideIcons.chevronRight,
-                              tooltip: 'More tools',
-                              enabled: _canScrollToolsRight,
-                              tokens: tokens,
-                              onPressed: () => _scrollToolsBy(
-                                math.max(
-                                  AppControlSize.minimumHitTarget * 2,
-                                  toolViewportWidth * 0.7,
+                              SizedBox(
+                                key: const ValueKey(
+                                  'canvas-toolbar-tools-viewport',
                                 ),
-                              ),
-                            ),
-                          if (showToolLockButton)
-                            UiFollowerSafeTooltip(
-                              message: ref.watch(isToolLockedProvider)
-                                  ? 'Unlock Tool (Q) — Auto-return to Select'
-                                  : 'Lock Active Tool (Q) — Keep drawing multiple',
-                              preferBelow: false,
-                              child: Semantics(
-                                button: true,
-                                toggled: ref.watch(isToolLockedProvider),
-                                label: 'Lock Active Tool (Q)',
-                                child: Material(
-                                  color: Colors.transparent,
-                                  child: UiPressable(
-                                    borderRadius: BorderRadius.circular(
-                                      AppRadius.pill,
-                                    ),
-                                    onTap: () {
-                                      final current = ref.read(
-                                        isToolLockedProvider,
-                                      );
-                                      ref
-                                              .read(
-                                                isToolLockedProvider.notifier,
-                                              )
-                                              .state =
-                                          !current;
+                                width: toolViewportWidth,
+                                height: AppControlSize.minimumHitTarget,
+                                child: ClipRect(
+                                  clipper: const _HorizontalToolbarClipper(
+                                    topOverflow: 28.0,
+                                  ),
+                                  child: NotificationListener<ScrollMetricsNotification>(
+                                    onNotification: (_) {
+                                      WidgetsBinding.instance
+                                          .addPostFrameCallback((_) {
+                                            _syncToolsScrollState();
+                                          });
+                                      return false;
                                     },
-                                    child: SizedBox(
-                                      key: const ValueKey(
-                                        'canvas-toolbar-tool-lock',
-                                      ),
-                                      width: AppControlSize.minimumHitTarget,
-                                      height: AppControlSize.minimumHitTarget,
-                                      child: Center(
-                                        child: AnimatedContainer(
-                                          duration: AppMotion.durationFor(
-                                            context,
-                                            AppMotion.hover,
+                                    child: ScrollConfiguration(
+                                      behavior: ScrollConfiguration.of(
+                                        context,
+                                      ).copyWith(scrollbars: false),
+                                      child: SingleChildScrollView(
+                                        key: const ValueKey(
+                                          'canvas-toolbar-tools-scroll',
+                                        ),
+                                        controller: _toolsScrollController,
+                                        scrollDirection: Axis.horizontal,
+                                        clipBehavior: Clip.none,
+                                        child: Row(
+                                          key: ValueKey(
+                                            'canvas-toolbar-tools-${mode.id}',
                                           ),
-                                          width: AppControlSize.regular,
-                                          height: AppControlSize.regular,
-                                          decoration: BoxDecoration(
-                                            color:
-                                                ref.watch(isToolLockedProvider)
-                                                ? tokens.accent
-                                                : Colors.transparent,
-                                            borderRadius: BorderRadius.circular(
-                                              AppRadius.pill,
-                                            ),
-                                            border:
-                                                ref.watch(isToolLockedProvider)
-                                                ? Border.all(
-                                                    color: tokens
-                                                        .accentForeground
-                                                        .withValues(alpha: 0.2),
-                                                    width: AppBorder.thin,
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            for (final item in modeItems)
+                                              _buildToolButton(
+                                                context,
+                                                item: item,
+                                                isActive:
+                                                    activeTool == item.tool ||
+                                                    (item.tool ==
+                                                            CanvasTool
+                                                                .rectangle &&
+                                                        _legacyShapeTools
+                                                            .contains(
+                                                              activeTool,
+                                                            ) &&
+                                                        !modeItems.any(
+                                                          (m) =>
+                                                              m.tool ==
+                                                              activeTool,
+                                                        )),
+                                                tokens: tokens,
+                                              ),
+                                            if (isAtelier) ...[
+                                              _buildSeparator(tokens),
+                                              TapRegion(
+                                                groupId: _toolLauncherTapGroup,
+                                                child: Row(
+                                                  mainAxisSize:
+                                                      MainAxisSize.min,
+                                                  children: [
+                                                    for (final feature
+                                                        in _atelierFeatureItems)
+                                                      _buildAtelierFeatureButton(
+                                                        keyId:
+                                                            'atelier-dock-${feature.panel.name}',
+                                                        icon: feature.icon,
+                                                        tooltip:
+                                                            feature.tooltip,
+                                                        isActive:
+                                                            atelierPanel ==
+                                                            feature.panel,
+                                                        tokens: tokens,
+                                                        onTap: () =>
+                                                            _toggleAtelierPanel(
+                                                              feature.panel,
+                                                            ),
+                                                      ),
+                                                    _buildAtelierFeatureButton(
+                                                      keyId:
+                                                          'atelier-dock-navigator',
+                                                      icon: LucideIcons.layers,
+                                                      tooltip: 'Navigator',
+                                                      isActive:
+                                                          navigatorVisible,
+                                                      tokens: tokens,
+                                                      onTap:
+                                                          _toggleAtelierNavigator,
+                                                    ),
+                                                    _buildAtelierFeatureButton(
+                                                      keyId:
+                                                          'atelier-dock-variables',
+                                                      icon: LucideIcons.palette,
+                                                      tooltip: 'Variables',
+                                                      isActive: false,
+                                                      tokens: tokens,
+                                                      onTap: () {
+                                                        setState(() {
+                                                          _expandedCategoryId =
+                                                              null;
+                                                          _brushPickerOpen =
+                                                              false;
+                                                          _toolLauncherOpen =
+                                                              false;
+                                                        });
+                                                        _closeAtelierPanel();
+                                                        widget
+                                                            .onAtelierVariablesPressed
+                                                            ?.call();
+                                                      },
+                                                    ),
+                                                  ],
+                                                ),
+                                              ),
+                                            ],
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              if (scrollControlsWidth > 0)
+                                _buildToolScrollButton(
+                                  context,
+                                  key: const ValueKey(
+                                    'canvas-toolbar-scroll-right',
+                                  ),
+                                  icon: LucideIcons.chevronRight,
+                                  tooltip: 'More tools',
+                                  enabled: _canScrollToolsRight,
+                                  tokens: tokens,
+                                  onPressed: () => _scrollToolsBy(
+                                    math.max(
+                                      AppControlSize.minimumHitTarget * 2,
+                                      toolViewportWidth * 0.7,
+                                    ),
+                                  ),
+                                ),
+                              if (showToolLockButton)
+                                UiFollowerSafeTooltip(
+                                  message: ref.watch(isToolLockedProvider)
+                                      ? 'Unlock Tool (Q) — Auto-return to Select'
+                                      : 'Lock Active Tool (Q) — Keep drawing multiple',
+                                  preferBelow: false,
+                                  child: Semantics(
+                                    button: true,
+                                    toggled: ref.watch(isToolLockedProvider),
+                                    label: 'Lock Active Tool (Q)',
+                                    child: Material(
+                                      color: Colors.transparent,
+                                      child: UiPressable(
+                                        borderRadius: BorderRadius.circular(
+                                          AppRadius.pill,
+                                        ),
+                                        onTap: () {
+                                          final current = ref.read(
+                                            isToolLockedProvider,
+                                          );
+                                          ref
+                                                  .read(
+                                                    isToolLockedProvider
+                                                        .notifier,
                                                   )
-                                                : null,
+                                                  .state =
+                                              !current;
+                                        },
+                                        child: SizedBox(
+                                          key: const ValueKey(
+                                            'canvas-toolbar-tool-lock',
                                           ),
-                                          child: Icon(
-                                            ref.watch(isToolLockedProvider)
-                                                ? LucideIcons.lock
-                                                : LucideIcons.lockOpen,
-                                            size: AppIconSize.compact,
-                                            color:
+                                          width:
+                                              AppControlSize.minimumHitTarget,
+                                          height:
+                                              AppControlSize.minimumHitTarget,
+                                          child: Center(
+                                            child: AnimatedContainer(
+                                              duration: AppMotion.durationFor(
+                                                context,
+                                                AppMotion.hover,
+                                              ),
+                                              width: AppControlSize.regular,
+                                              height: AppControlSize.regular,
+                                              decoration: BoxDecoration(
+                                                color:
+                                                    ref.watch(
+                                                      isToolLockedProvider,
+                                                    )
+                                                    ? tokens.accent
+                                                    : Colors.transparent,
+                                                borderRadius:
+                                                    BorderRadius.circular(
+                                                      AppRadius.pill,
+                                                    ),
+                                                border:
+                                                    ref.watch(
+                                                      isToolLockedProvider,
+                                                    )
+                                                    ? Border.all(
+                                                        color: tokens
+                                                            .accentForeground
+                                                            .withValues(
+                                                              alpha: 0.2,
+                                                            ),
+                                                        width: AppBorder.thin,
+                                                      )
+                                                    : null,
+                                              ),
+                                              child: Icon(
                                                 ref.watch(isToolLockedProvider)
-                                                ? tokens.accentForeground
-                                                : tokens.textMuted,
+                                                    ? LucideIcons.lock
+                                                    : LucideIcons.lockOpen,
+                                                size: AppIconSize.compact,
+                                                color:
+                                                    ref.watch(
+                                                      isToolLockedProvider,
+                                                    )
+                                                    ? tokens.accentForeground
+                                                    : tokens.textMuted,
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              TapRegion(
+                                groupId: _toolLauncherTapGroup,
+                                child: UiFollowerSafeTooltip(
+                                  message: 'Tools & Search (+)',
+                                  preferBelow: false,
+                                  child: Semantics(
+                                    button: true,
+                                    toggled: _toolLauncherOpen,
+                                    label: 'Tools & Search (+)',
+                                    child: Material(
+                                      color: Colors.transparent,
+                                      child: UiPressable(
+                                        borderRadius: BorderRadius.circular(
+                                          AppRadius.pill,
+                                        ),
+                                        onTap: _toggleToolLauncher,
+                                        child: SizedBox(
+                                          key: const ValueKey(
+                                            'canvas-toolbar-launcher-button',
+                                          ),
+                                          width:
+                                              AppControlSize.minimumHitTarget,
+                                          height:
+                                              AppControlSize.minimumHitTarget,
+                                          child: Center(
+                                            child: AnimatedContainer(
+                                              duration: AppMotion.durationFor(
+                                                context,
+                                                AppMotion.hover,
+                                              ),
+                                              width: AppControlSize.regular,
+                                              height: AppControlSize.regular,
+                                              decoration: BoxDecoration(
+                                                color: _toolLauncherOpen
+                                                    ? tokens.accent
+                                                    : tokens.accentSoft,
+                                                borderRadius:
+                                                    BorderRadius.circular(
+                                                      AppRadius.pill,
+                                                    ),
+                                                border: Border.all(
+                                                  color: _toolLauncherOpen
+                                                      ? tokens.accentForeground
+                                                            .withValues(
+                                                              alpha: 0.2,
+                                                            )
+                                                      : tokens.panelBorder,
+                                                  width: AppBorder.thin,
+                                                ),
+                                              ),
+                                              child: Icon(
+                                                LucideIcons.plus,
+                                                size: 19,
+                                                color: _toolLauncherOpen
+                                                    ? tokens.accentForeground
+                                                    : tokens.text,
+                                              ),
+                                            ),
                                           ),
                                         ),
                                       ),
@@ -2054,77 +2157,18 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                                   ),
                                 ),
                               ),
-                            ),
-                          TapRegion(
-                            groupId: _toolLauncherTapGroup,
-                            child: UiFollowerSafeTooltip(
-                              message: 'Tools & Search (+)',
-                              preferBelow: false,
-                              child: Semantics(
-                                button: true,
-                                toggled: _toolLauncherOpen,
-                                label: 'Tools & Search (+)',
-                                child: Material(
-                                  color: Colors.transparent,
-                                  child: UiPressable(
-                                    borderRadius: BorderRadius.circular(
-                                      AppRadius.pill,
-                                    ),
-                                    onTap: _toggleToolLauncher,
-                                    child: SizedBox(
-                                      key: const ValueKey(
-                                        'canvas-toolbar-launcher-button',
-                                      ),
-                                      width: AppControlSize.minimumHitTarget,
-                                      height: AppControlSize.minimumHitTarget,
-                                      child: Center(
-                                        child: AnimatedContainer(
-                                          duration: AppMotion.durationFor(
-                                            context,
-                                            AppMotion.hover,
-                                          ),
-                                          width: AppControlSize.regular,
-                                          height: AppControlSize.regular,
-                                          decoration: BoxDecoration(
-                                            color: _toolLauncherOpen
-                                                ? tokens.accent
-                                                : tokens.accentSoft,
-                                            borderRadius: BorderRadius.circular(
-                                              AppRadius.pill,
-                                            ),
-                                            border: Border.all(
-                                              color: _toolLauncherOpen
-                                                  ? tokens.accentForeground
-                                                        .withValues(alpha: 0.2)
-                                                  : tokens.panelBorder,
-                                              width: AppBorder.thin,
-                                            ),
-                                          ),
-                                          child: Icon(
-                                            LucideIcons.plus,
-                                            size: 19,
-                                            color: _toolLauncherOpen
-                                                ? tokens.accentForeground
-                                                : tokens.text,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
+                              _buildSeparator(tokens),
+                              WorkspaceStudioSwitcher(
+                                selectedMode: studioMode,
+                                compact: compactModeSelector,
+                                onSelected: _selectStudioMode,
                               ),
-                            ),
+                            ],
                           ),
-                          _buildSeparator(tokens),
-                          WorkspaceStudioSwitcher(
-                            selectedMode: studioMode,
-                            compact: compactModeSelector,
-                            onSelected: _selectStudioMode,
-                          ),
-                        ],
+                        ),
                       ),
                     ),
-                  ),
+                  ],
                 ),
               ),
               // Tool panels emerge centered above the toolbar dock.

@@ -7,28 +7,29 @@ import '../../../../app/widgets/ui_primitives.dart';
 /// Corner anchor positions for concave bezel pockets.
 enum CanvasBezelCornerLocation { topLeft, topRight, bottomLeft, bottomRight }
 
-/// Shared geometry constants for the thin organic canvas perimeter bezel.
+/// Shared geometry constants for the thin liquid perimeter bezel.
 ///
 /// A 6 px continuous perimeter frame wraps the canvas viewport so theme color
-/// reads crisply at 1x and HiDPI scales, while smooth concave S-curve corner
+/// reads crisply at 1x and HiDPI scales, while relaxed liquid S-curve corner
 /// and edge pockets embed clickable controls directly inside the bezel.
 abstract final class CanvasBezelMetrics {
   static const double thickness = 6.0;
-  static const double sidePocketWidth = 34.0;
-  static const double sideTabWidth = 34.0;
+  static const double sidePocketWidth = 38.0;
+  static const double sideTabWidth = 38.0;
   static const double sideTabHeight = 56.0;
-  static const double bottomLipHeight = 30.0;
-  static const double topLipHeight = 32.0;
-  static const double concaveSpan = 22.0;
-  static const double sideFlare = 14.0;
-  static const double iconSize = 15.0;
+  static const double bottomLipHeight = 34.0;
+  static const double topLipHeight = 34.0;
+  static const double concaveSpan = 38.0;
+  static const double cornerGusset = 16.0;
+  static const double sideFlare = 26.0;
+  static const double iconSize = 16.0;
 }
 
 /// Semantic, theme-adaptive color set for the canvas bezel and its controls.
 ///
 /// Computes a clearly visible bezel fill aligned with the active [AppTokens]
 /// accent hue while enforcing >= 3.0:1 boundary separation against the canvas
-/// and >= 4.8:1 foreground contrast inside the bezel across light, dark, and
+/// and >= 4.5:1 foreground contrast inside the bezel across light, dark, and
 /// blueprint palettes.
 @immutable
 class CanvasBezelPalette {
@@ -159,8 +160,8 @@ class CanvasBezelPalette {
             bezelFill,
           );
     final rawActive = isChromatic && !isDark
-        ? fg.withValues(alpha: 0.22)
-        : tokens.selection.withValues(alpha: isDark ? 0.36 : 0.26);
+        ? fg.withValues(alpha: 0.24)
+        : tokens.selection.withValues(alpha: isDark ? 0.38 : 0.28);
 
     return CanvasBezelPalette(
       bezelFill: bezelFill,
@@ -175,7 +176,8 @@ class CanvasBezelPalette {
   }
 }
 
-/// Paints the thin 6 px continuous perimeter bezel around the canvas viewport.
+/// Paints the thin 6 px continuous perimeter bezel with softly filleted inner
+/// corners around the canvas viewport.
 class CanvasBezelPerimeterOverlay extends StatelessWidget {
   final double thickness;
   final bool paintLeft;
@@ -250,7 +252,24 @@ class _CanvasBezelPerimeterPainter extends CustomPainter {
       ..fillType = PathFillType.evenOdd
       ..addRect(outer);
     if (!inner.isEmpty) {
-      framePath.addRect(inner);
+      final cornerR = (inner.shortestSide * 0.25).clamp(0.0, 12.0);
+      framePath.addRRect(
+        RRect.fromRectAndCorners(
+          inner,
+          topLeft: paintTop && paintLeft
+              ? Radius.circular(cornerR)
+              : Radius.zero,
+          topRight: paintTop && paintRight
+              ? Radius.circular(cornerR)
+              : Radius.zero,
+          bottomLeft: paintBottom && paintLeft
+              ? Radius.circular(cornerR)
+              : Radius.zero,
+          bottomRight: paintBottom && paintRight
+              ? Radius.circular(cornerR)
+              : Radius.zero,
+        ),
+      );
     }
     canvas.drawPath(
       framePath,
@@ -264,34 +283,25 @@ class _CanvasBezelPerimeterPainter extends CustomPainter {
         ..color = seamColor
         ..style = PaintingStyle.stroke
         ..strokeWidth = AppBorder.thin;
-      if (paintTop) {
-        canvas.drawLine(
-          Offset(leftInset, topInset + 0.5),
-          Offset(size.width - rightInset, topInset + 0.5),
-          seamPaint,
-        );
-      }
-      if (paintBottom) {
-        canvas.drawLine(
-          Offset(leftInset, size.height - bottomInset - 0.5),
-          Offset(size.width - rightInset, size.height - bottomInset - 0.5),
-          seamPaint,
-        );
-      }
-      if (paintLeft) {
-        canvas.drawLine(
-          Offset(leftInset + 0.5, topInset),
-          Offset(leftInset + 0.5, size.height - bottomInset),
-          seamPaint,
-        );
-      }
-      if (paintRight) {
-        canvas.drawLine(
-          Offset(size.width - rightInset - 0.5, topInset),
-          Offset(size.width - rightInset - 0.5, size.height - bottomInset),
-          seamPaint,
-        );
-      }
+      final cornerR = (inner.shortestSide * 0.25).clamp(0.0, 12.0);
+      canvas.drawRRect(
+        RRect.fromRectAndCorners(
+          inner.deflate(0.5),
+          topLeft: paintTop && paintLeft
+              ? Radius.circular(cornerR)
+              : Radius.zero,
+          topRight: paintTop && paintRight
+              ? Radius.circular(cornerR)
+              : Radius.zero,
+          bottomLeft: paintBottom && paintLeft
+              ? Radius.circular(cornerR)
+              : Radius.zero,
+          bottomRight: paintBottom && paintRight
+              ? Radius.circular(cornerR)
+              : Radius.zero,
+        ),
+        seamPaint,
+      );
     }
   }
 
@@ -306,10 +316,8 @@ class _CanvasBezelPerimeterPainter extends CustomPainter {
       oldDelegate.paintBottom != paintBottom;
 }
 
-/// Concave S-curve corner bezel pocket tucked flush into a canvas corner.
-///
-/// Replaces boxy rectangular lips with a tangent cubic-Bezier shoulder tapering
-/// seamlessly back into the horizontal [CanvasBezelMetrics.thickness] rim.
+/// Liquid concave S-curve corner bezel pocket tucked flush into a canvas
+/// corner with tangential transitions into both horizontal and vertical rims.
 class CanvasBezelConcaveCorner extends StatelessWidget {
   final CanvasBezelCornerLocation location;
   final Widget child;
@@ -317,6 +325,7 @@ class CanvasBezelConcaveCorner extends StatelessWidget {
   final double? minHeight;
   final double? fixedHeight;
   final double concaveSpan;
+  final double cornerGusset;
 
   const CanvasBezelConcaveCorner({
     required this.location,
@@ -325,6 +334,7 @@ class CanvasBezelConcaveCorner extends StatelessWidget {
     this.minHeight,
     this.fixedHeight,
     this.concaveSpan = CanvasBezelMetrics.concaveSpan,
+    this.cornerGusset = CanvasBezelMetrics.cornerGusset,
     super.key,
   });
 
@@ -360,6 +370,9 @@ class CanvasBezelConcaveCorner extends StatelessWidget {
     final isTop =
         location == CanvasBezelCornerLocation.topLeft ||
         location == CanvasBezelCornerLocation.topRight;
+    final paintHeight = fixedHeight != null
+        ? fixedHeight! + cornerGusset
+        : null;
     return UiOverlayHeaderScope(
       foreground: palette.foreground,
       foregroundMuted: palette.foregroundMuted,
@@ -377,9 +390,11 @@ class CanvasBezelConcaveCorner extends StatelessWidget {
             clipBehavior: Clip.none,
             children: [
               Positioned(
-                top: isTop || fixedHeight == null ? 0 : null,
-                bottom: !isTop || fixedHeight == null ? 0 : null,
-                height: fixedHeight,
+                top: isTop ? 0 : (paintHeight == null ? -cornerGusset : null),
+                bottom: !isTop
+                    ? 0
+                    : (paintHeight == null ? -cornerGusset : null),
+                height: paintHeight,
                 left: flareRight ? 0 : -concaveSpan,
                 right: flareRight ? -concaveSpan : 0,
                 child: IgnorePointer(
@@ -390,6 +405,7 @@ class CanvasBezelConcaveCorner extends StatelessWidget {
                       seamColor: palette.innerBorder,
                       bezelThickness: CanvasBezelMetrics.thickness,
                       concaveSpan: concaveSpan,
+                      cornerGusset: cornerGusset,
                       pocketHeight: fixedHeight,
                     ),
                   ),
@@ -417,6 +433,7 @@ class _CanvasBezelCornerPainter extends CustomPainter {
   final Color seamColor;
   final double bezelThickness;
   final double concaveSpan;
+  final double cornerGusset;
   final double? pocketHeight;
 
   const _CanvasBezelCornerPainter({
@@ -425,6 +442,7 @@ class _CanvasBezelCornerPainter extends CustomPainter {
     required this.seamColor,
     required this.bezelThickness,
     required this.concaveSpan,
+    required this.cornerGusset,
     this.pocketHeight,
   });
 
@@ -432,50 +450,64 @@ class _CanvasBezelCornerPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (size.isEmpty) return;
     final w = size.width;
-    final h = (pocketHeight ?? size.height).clamp(bezelThickness, size.height);
-    final span = concaveSpan.clamp(8.0, (w - bezelThickness).clamp(8.0, 28.0));
+    final gusset = cornerGusset.clamp(0.0, size.height * 0.35);
+    final h = (pocketHeight ?? (size.height - gusset)).clamp(
+      bezelThickness,
+      size.height,
+    );
+    final span = concaveSpan.clamp(8.0, (w - bezelThickness).clamp(8.0, 56.0));
+    final innerCornerR = (h - bezelThickness).clamp(0.0, 14.0);
 
     final fillPath = Path();
     final seamPath = Path();
 
     switch (location) {
       case CanvasBezelCornerLocation.topLeft:
-        final shoulderX = (w - span).clamp(bezelThickness, w);
+        final shoulderX = (w - span).clamp(bezelThickness + innerCornerR, w);
+        final vCurveX = bezelThickness + innerCornerR;
+        final vTailY = (h + gusset).clamp(h, size.height);
         fillPath
           ..moveTo(0, 0)
           ..lineTo(w, 0)
           ..lineTo(w, bezelThickness)
           ..cubicTo(
-            w - span * 0.55,
+            w - span * 0.64,
             bezelThickness,
-            shoulderX + span * 0.45,
+            shoulderX + span * 0.36,
             h,
             shoulderX,
             h,
           )
-          ..lineTo(0, h)
+          ..lineTo(vCurveX, h)
+          ..quadraticBezierTo(bezelThickness, h, bezelThickness, vTailY)
+          ..lineTo(0, vTailY)
           ..close();
         seamPath
-          ..moveTo(bezelThickness, h)
+          ..moveTo(bezelThickness, vTailY)
+          ..quadraticBezierTo(bezelThickness, h, vCurveX, h)
           ..lineTo(shoulderX, h)
           ..cubicTo(
-            shoulderX + span * 0.45,
+            shoulderX + span * 0.36,
             h,
-            w - span * 0.55,
+            w - span * 0.64,
             bezelThickness,
             w,
             bezelThickness,
           );
       case CanvasBezelCornerLocation.topRight:
+        final vCurveX = (w - bezelThickness - innerCornerR).clamp(0.0, w);
+        final vTailY = (h + gusset).clamp(h, size.height);
         fillPath
           ..moveTo(0, 0)
           ..lineTo(w, 0)
-          ..lineTo(w, h)
-          ..lineTo(span, h)
+          ..lineTo(w, vTailY)
+          ..lineTo(w - bezelThickness, vTailY)
+          ..quadraticBezierTo(w - bezelThickness, h, vCurveX, h)
+          ..lineTo(span.clamp(0.0, vCurveX), h)
           ..cubicTo(
-            span * 0.55,
+            span * 0.64,
             h,
-            span * 0.45,
+            span * 0.36,
             bezelThickness,
             0,
             bezelThickness,
@@ -483,20 +515,37 @@ class _CanvasBezelCornerPainter extends CustomPainter {
           ..close();
         seamPath
           ..moveTo(0, bezelThickness)
-          ..cubicTo(span * 0.45, bezelThickness, span * 0.55, h, span, h)
-          ..lineTo(w - bezelThickness, h);
+          ..cubicTo(
+            span * 0.36,
+            bezelThickness,
+            span * 0.64,
+            h,
+            span.clamp(0.0, vCurveX),
+            h,
+          )
+          ..lineTo(vCurveX, h)
+          ..quadraticBezierTo(
+            w - bezelThickness,
+            h,
+            w - bezelThickness,
+            vTailY,
+          );
       case CanvasBezelCornerLocation.bottomLeft:
         final topY = (size.height - h).clamp(0.0, size.height);
         final rimY = (size.height - bezelThickness).clamp(topY, size.height);
-        final shoulderX = (w - span).clamp(bezelThickness, w);
+        final shoulderX = (w - span).clamp(bezelThickness + innerCornerR, w);
+        final vCurveX = bezelThickness + innerCornerR;
+        final vTailY = (topY - gusset).clamp(0.0, topY);
         fillPath
           ..moveTo(0, size.height)
-          ..lineTo(0, topY)
+          ..lineTo(0, vTailY)
+          ..lineTo(bezelThickness, vTailY)
+          ..quadraticBezierTo(bezelThickness, topY, vCurveX, topY)
           ..lineTo(shoulderX, topY)
           ..cubicTo(
-            shoulderX + span * 0.45,
+            shoulderX + span * 0.36,
             topY,
-            w - span * 0.55,
+            w - span * 0.64,
             rimY,
             w,
             rimY,
@@ -504,12 +553,13 @@ class _CanvasBezelCornerPainter extends CustomPainter {
           ..lineTo(w, size.height)
           ..close();
         seamPath
-          ..moveTo(bezelThickness, topY)
+          ..moveTo(bezelThickness, vTailY)
+          ..quadraticBezierTo(bezelThickness, topY, vCurveX, topY)
           ..lineTo(shoulderX, topY)
           ..cubicTo(
-            shoulderX + span * 0.45,
+            shoulderX + span * 0.36,
             topY,
-            w - span * 0.55,
+            w - span * 0.64,
             rimY,
             w,
             rimY,
@@ -517,17 +567,46 @@ class _CanvasBezelCornerPainter extends CustomPainter {
       case CanvasBezelCornerLocation.bottomRight:
         final topY = (size.height - h).clamp(0.0, size.height);
         final rimY = (size.height - bezelThickness).clamp(topY, size.height);
+        final vCurveX = (w - bezelThickness - innerCornerR).clamp(0.0, w);
+        final vTailY = (topY - gusset).clamp(0.0, topY);
         fillPath
           ..moveTo(w, size.height)
           ..lineTo(0, size.height)
           ..lineTo(0, rimY)
-          ..cubicTo(span * 0.55, rimY, span * 0.45, topY, span, topY)
-          ..lineTo(w, topY)
+          ..cubicTo(
+            span * 0.64,
+            rimY,
+            span * 0.36,
+            topY,
+            span.clamp(0.0, vCurveX),
+            topY,
+          )
+          ..lineTo(vCurveX, topY)
+          ..quadraticBezierTo(
+            w - bezelThickness,
+            topY,
+            w - bezelThickness,
+            vTailY,
+          )
+          ..lineTo(w, vTailY)
           ..close();
         seamPath
           ..moveTo(0, rimY)
-          ..cubicTo(span * 0.55, rimY, span * 0.45, topY, span, topY)
-          ..lineTo(w - bezelThickness, topY);
+          ..cubicTo(
+            span * 0.64,
+            rimY,
+            span * 0.36,
+            topY,
+            span.clamp(0.0, vCurveX),
+            topY,
+          )
+          ..lineTo(vCurveX, topY)
+          ..quadraticBezierTo(
+            w - bezelThickness,
+            topY,
+            w - bezelThickness,
+            vTailY,
+          );
     }
 
     canvas.drawPath(
@@ -552,15 +631,90 @@ class _CanvasBezelCornerPainter extends CustomPainter {
       oldDelegate.seamColor != seamColor ||
       oldDelegate.bezelThickness != bezelThickness ||
       oldDelegate.concaveSpan != concaveSpan ||
+      oldDelegate.cornerGusset != cornerGusset ||
       oldDelegate.pocketHeight != pocketHeight;
 }
 
-/// Concave S-curve vertical bezel pocket anchored flush on the left or right
-/// canvas edge.
+/// Sculpted concave bezel wing pair for seating the floating bottom toolbar
+/// smoothly onto the 6 px bottom bezel rim.
+class CanvasBezelDockCradleWing extends StatelessWidget {
+  final bool isLeft;
+
+  const CanvasBezelDockCradleWing({required this.isLeft, super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CanvasBezelPalette.of(context);
+    return IgnorePointer(
+      child: CustomPaint(
+        size: const Size(16, 12),
+        painter: _CanvasBezelWingPainter(
+          isLeft: isLeft,
+          fillColor: palette.bezelFill,
+        ),
+      ),
+    );
+  }
+}
+
+class _CanvasBezelWingPainter extends CustomPainter {
+  final bool isLeft;
+  final Color fillColor;
+
+  const _CanvasBezelWingPainter({
+    required this.isLeft,
+    required this.fillColor,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path();
+    if (isLeft) {
+      path
+        ..moveTo(0, size.height)
+        ..lineTo(size.width, size.height)
+        ..lineTo(size.width, 0)
+        ..cubicTo(
+          size.width * 0.55,
+          size.height,
+          size.width * 0.25,
+          size.height,
+          0,
+          size.height,
+        )
+        ..close();
+    } else {
+      path
+        ..moveTo(0, size.height)
+        ..lineTo(size.width, size.height)
+        ..cubicTo(
+          size.width * 0.75,
+          size.height,
+          size.width * 0.45,
+          size.height,
+          0,
+          0,
+        )
+        ..close();
+    }
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = fillColor
+        ..style = PaintingStyle.fill,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _CanvasBezelWingPainter oldDelegate) =>
+      oldDelegate.isLeft != isLeft || oldDelegate.fillColor != fillColor;
+}
+
+/// Liquid concave S-curve vertical bezel pocket anchored flush on the left or
+/// right canvas edge.
 ///
-/// Renders tangential S-curve shoulders above and below [child] extending
-/// seamlessly along the 6 px perimeter rim without disturbing [child]'s top
-/// alignment coordinate.
+/// Renders relaxed tangential S-curve shoulders above and below [children]
+/// extending along the 6 px perimeter rim without shifting child layout bounds.
 class CanvasBezelConcaveSidePocket extends StatelessWidget {
   final SidebarPanelSide side;
   final List<Widget> children;
@@ -606,12 +760,15 @@ class CanvasBezelConcaveSidePocket extends StatelessWidget {
               ),
             ),
           ),
-          Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: isLeft
-                ? CrossAxisAlignment.start
-                : CrossAxisAlignment.end,
-            children: children,
+          Padding(
+            padding: const EdgeInsets.only(bottom: 2.0),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: isLeft
+                  ? CrossAxisAlignment.start
+                  : CrossAxisAlignment.end,
+              children: children,
+            ),
           ),
         ],
       ),
@@ -639,7 +796,8 @@ class _CanvasBezelSidePocketPainter extends CustomPainter {
     if (size.isEmpty) return;
     final w = size.width;
     final h = size.height;
-    final f = flare.clamp(4.0, h / 2);
+    final f = flare.clamp(8.0, h * 0.45);
+    final bodyR = 8.0;
 
     final fillPath = Path();
     final seamPath = Path();
@@ -648,13 +806,13 @@ class _CanvasBezelSidePocketPainter extends CustomPainter {
       fillPath
         ..moveTo(0, 0)
         ..lineTo(bezelThickness, 0)
-        ..cubicTo(bezelThickness, f * 0.55, w, f * 0.45, w, f)
-        ..lineTo(w, h - f)
+        ..cubicTo(bezelThickness, f * 0.65, w, f * 0.35, w, f + bodyR)
+        ..lineTo(w, h - f - bodyR)
         ..cubicTo(
           w,
-          h - f * 0.45,
+          h - f * 0.35,
           bezelThickness,
-          h - f * 0.55,
+          h - f * 0.65,
           bezelThickness,
           h,
         )
@@ -662,13 +820,13 @@ class _CanvasBezelSidePocketPainter extends CustomPainter {
         ..close();
       seamPath
         ..moveTo(bezelThickness, 0)
-        ..cubicTo(bezelThickness, f * 0.55, w, f * 0.45, w, f)
-        ..lineTo(w, h - f)
+        ..cubicTo(bezelThickness, f * 0.65, w, f * 0.35, w, f + bodyR)
+        ..lineTo(w, h - f - bodyR)
         ..cubicTo(
           w,
-          h - f * 0.45,
+          h - f * 0.35,
           bezelThickness,
-          h - f * 0.55,
+          h - f * 0.65,
           bezelThickness,
           h,
         );
@@ -677,16 +835,16 @@ class _CanvasBezelSidePocketPainter extends CustomPainter {
       fillPath
         ..moveTo(w, 0)
         ..lineTo(rimX, 0)
-        ..cubicTo(rimX, f * 0.55, 0, f * 0.45, 0, f)
-        ..lineTo(0, h - f)
-        ..cubicTo(0, h - f * 0.45, rimX, h - f * 0.55, rimX, h)
+        ..cubicTo(rimX, f * 0.65, 0, f * 0.35, 0, f + bodyR)
+        ..lineTo(0, h - f - bodyR)
+        ..cubicTo(0, h - f * 0.35, rimX, h - f * 0.65, rimX, h)
         ..lineTo(w, h)
         ..close();
       seamPath
         ..moveTo(rimX, 0)
-        ..cubicTo(rimX, f * 0.55, 0, f * 0.45, 0, f)
-        ..lineTo(0, h - f)
-        ..cubicTo(0, h - f * 0.45, rimX, h - f * 0.55, rimX, h);
+        ..cubicTo(rimX, f * 0.65, 0, f * 0.35, 0, f + bodyR)
+        ..lineTo(0, h - f - bodyR)
+        ..cubicTo(0, h - f * 0.35, rimX, h - f * 0.65, rimX, h);
     }
 
     canvas.drawPath(
@@ -713,10 +871,8 @@ class _CanvasBezelSidePocketPainter extends CustomPainter {
       oldDelegate.flare != flare;
 }
 
-/// Action button designed to sit cleanly inside a vertical bezel side pocket.
-///
-/// Renders a compact visual footprint matching [CanvasBezelMetrics.sidePocketWidth]
-/// while extending its interactive pointer/touch hit target to 44 px wide.
+/// Tactile action button inside a vertical bezel side pocket with smooth
+/// pill morphing, springy hover/press scale, and 44 px minimum hit width.
 class CanvasBezelPocketButton extends StatefulWidget {
   final SidebarPanelSide side;
   final String tooltip;
@@ -767,24 +923,40 @@ class _CanvasBezelPocketButtonState extends State<CanvasBezelPocketButton> {
         : widget.selected
         ? palette.activeForeground
         : palette.foreground;
+    final scale = !enabled
+        ? 1.0
+        : _pressed
+        ? 0.92
+        : _hovered
+        ? 1.08
+        : 1.0;
 
-    final innerPill = AnimatedContainer(
+    final pillDiameter = (widget.visualHeight - 6).clamp(
+      24.0,
+      CanvasBezelMetrics.sidePocketWidth - 8,
+    );
+    final innerPill = AnimatedScale(
+      scale: scale,
       duration: duration,
-      curve: AppMotion.smoothCurve,
-      width: CanvasBezelMetrics.sidePocketWidth - 6,
-      height: widget.visualHeight - 6,
-      margin: EdgeInsets.only(left: isLeft ? 4 : 2, right: isLeft ? 2 : 4),
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: BorderRadius.circular(AppRadius.control),
-        border: _focused
-            ? Border.all(color: palette.focusRing, width: AppBorder.focus)
-            : null,
-      ),
-      alignment: Alignment.center,
-      child: IconTheme(
-        data: IconThemeData(color: fg, size: CanvasBezelMetrics.iconSize),
-        child: widget.icon,
+      curve: AppMotion.snappyCurve,
+      child: AnimatedContainer(
+        duration: duration,
+        curve: AppMotion.smoothCurve,
+        width: pillDiameter,
+        height: pillDiameter,
+        margin: EdgeInsets.only(left: isLeft ? 5 : 3, right: isLeft ? 3 : 5),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(AppRadius.pill),
+          border: _focused
+              ? Border.all(color: palette.focusRing, width: AppBorder.focus)
+              : null,
+        ),
+        alignment: Alignment.center,
+        child: IconTheme(
+          data: IconThemeData(color: fg, size: CanvasBezelMetrics.iconSize),
+          child: widget.icon,
+        ),
       ),
     );
 
@@ -951,7 +1123,7 @@ class CanvasBezelPullHandle extends StatelessWidget {
   }
 }
 
-/// Compact bezel-integrated icon button with an accessible tap target.
+/// Compact bezel-integrated icon button with pill hover motion.
 class CanvasBezelIconButton extends StatefulWidget {
   final IconData icon;
   final String tooltip;
@@ -996,6 +1168,13 @@ class _CanvasBezelIconButtonState extends State<CanvasBezelIconButton> {
         : widget.selected
         ? palette.activeForeground
         : palette.foreground;
+    final scale = !enabled
+        ? 1.0
+        : _pressed
+        ? 0.92
+        : _hovered
+        ? 1.08
+        : 1.0;
 
     return Tooltip(
       message: widget.tooltip,
@@ -1052,23 +1231,28 @@ class _CanvasBezelIconButtonState extends State<CanvasBezelIconButton> {
               child: SizedBox(
                 width: widget.visualSize,
                 height: widget.visualSize,
-                child: AnimatedContainer(
+                child: AnimatedScale(
+                  scale: scale,
                   duration: duration,
-                  decoration: BoxDecoration(
-                    color: bg,
-                    borderRadius: BorderRadius.circular(AppRadius.control - 2),
-                    border: _focused
-                        ? Border.all(
-                            color: palette.focusRing,
-                            width: AppBorder.focus,
-                          )
-                        : null,
-                  ),
-                  alignment: Alignment.center,
-                  child: Icon(
-                    widget.icon,
-                    size: CanvasBezelMetrics.iconSize,
-                    color: fg,
+                  curve: AppMotion.snappyCurve,
+                  child: AnimatedContainer(
+                    duration: duration,
+                    decoration: BoxDecoration(
+                      color: bg,
+                      borderRadius: BorderRadius.circular(AppRadius.pill),
+                      border: _focused
+                          ? Border.all(
+                              color: palette.focusRing,
+                              width: AppBorder.focus,
+                            )
+                          : null,
+                    ),
+                    alignment: Alignment.center,
+                    child: Icon(
+                      widget.icon,
+                      size: CanvasBezelMetrics.iconSize - 1,
+                      color: fg,
+                    ),
                   ),
                 ),
               ),

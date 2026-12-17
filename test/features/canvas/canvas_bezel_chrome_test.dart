@@ -257,4 +257,25 @@ void main() {
       expect(recordedColors.toSet().length, equals(themes.length));
     },
   );
+
+  testWidgets(
+    'top-right bezel corner sits flush at right edge at 1907x950 desktop',
+    (tester) async {
+      await pumpBezelCanvas(
+        tester,
+        size: const Size(1907, 950),
+        theme: AppColorTheme.slate,
+      );
+      final corners = find.byType(CanvasBezelConcaveCorner);
+      final topRightCorner = tester.getRect(corners.at(3));
+      expect(topRightCorner.right, closeTo(1907, 0.5));
+      final settingsRect = tester.getRect(
+        find.byKey(const Key('canvas-settings-menu')),
+      );
+      expect(
+        settingsRect.right,
+        closeTo(1907 - CanvasBezelMetrics.thickness - 2, 6.0),
+      );
+    },
+  );
 }

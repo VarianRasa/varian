@@ -272,8 +272,9 @@ class CanvasRightStylePanel extends ConsumerWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final maxH = constraints.maxHeight;
-        final canFitSecondary = maxH >= 156;
-        final canFitTertiary = maxH >= 204;
+        final canFitSecondary = maxH >= 160;
+        final canFitTertiary = maxH >= 220;
+        final itemHeight = maxH >= 320 ? 38.0 : 34.0;
         return CanvasBezelConcaveSidePocket(
           side: SidebarPanelSide.right,
           children: [
@@ -283,7 +284,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
               tooltip: 'Pull out Style panel',
               semanticsLabel: 'Show Style panel',
               icon: const Icon(LucideIcons.slidersHorizontal),
-              visualHeight: 36,
+              visualHeight: itemHeight,
               onPressed: onToggleCollapsed,
             ),
             if (canFitSecondary &&
@@ -291,10 +292,13 @@ class CanvasRightStylePanel extends ConsumerWidget {
                     onOpenExportCenter != null ||
                     onToggleFocusMode != null))
               Container(
-                width: 16,
-                height: AppBorder.thin,
-                margin: const EdgeInsets.only(right: 9, top: 2, bottom: 2),
-                color: palette.innerBorder,
+                width: 14,
+                height: 2,
+                margin: const EdgeInsets.only(right: 12, top: 3, bottom: 3),
+                decoration: BoxDecoration(
+                  color: palette.innerBorder,
+                  borderRadius: BorderRadius.circular(AppRadius.pill),
+                ),
               ),
             if (canFitSecondary && onOpenThemePicker != null)
               CanvasBezelPocketButton(
@@ -303,7 +307,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
                 tooltip: 'Canvas theme',
                 semanticsLabel: 'Change canvas color theme',
                 icon: const Icon(LucideIcons.palette),
-                visualHeight: 34,
+                visualHeight: itemHeight,
                 onPressed: onOpenThemePicker,
               ),
             if (canFitTertiary && onOpenExportCenter != null)
@@ -313,7 +317,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
                 tooltip: 'Export canvas',
                 semanticsLabel: 'Open Export Center',
                 icon: const Icon(LucideIcons.arrowDownToLine),
-                visualHeight: 34,
+                visualHeight: itemHeight,
                 onPressed: onOpenExportCenter,
               ),
             if (canFitTertiary && onToggleFocusMode != null)
@@ -323,7 +327,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
                 tooltip: 'Focus mode',
                 semanticsLabel: 'Toggle focus mode',
                 icon: const Icon(LucideIcons.maximize2),
-                visualHeight: 34,
+                visualHeight: itemHeight,
                 onPressed: onToggleFocusMode,
               ),
           ],

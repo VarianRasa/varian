@@ -14766,71 +14766,24 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                           if (bezelActive)
                             CanvasBezelConcaveSidePocket(
                               side: SidebarPanelSide.left,
-                              children: [
-                                CanvasBezelPocketButton(
-                                  key: const ValueKey(
-                                    'canvas-panel-toggle-layers',
-                                  ),
-                                  side: SidebarPanelSide.left,
-                                  tooltip: 'Show studio panel',
-                                  semanticsLabel: 'Show studio panel',
-                                  icon: const SidebarPanelToggleIcon(
-                                    side: SidebarPanelSide.left,
-                                    expanded: false,
-                                  ),
-                                  visualHeight: 34,
-                                  onPressed: () {
-                                    if (stackiSheetOpen) {
-                                      ref
-                                              .read(
-                                                stackiPanelSheetOpenProvider
-                                                    .notifier,
-                                              )
-                                              .state =
-                                          false;
-                                    }
-                                    _selectStudioTab(
-                                      tabs.contains(_lastStudioTab)
-                                          ? _lastStudioTab
-                                          : tabs.first,
-                                    );
-                                  },
-                                ),
-                                if (editorConstraints.maxHeight >= 300 &&
-                                    tabs.contains(StudioPanelTab.layers))
+                              children: () {
+                                final itemHeight =
+                                    editorConstraints.maxHeight >= 480
+                                    ? 38.0
+                                    : 32.0;
+                                return [
                                   CanvasBezelPocketButton(
                                     key: const ValueKey(
-                                      'canvas-bezel-tab-layers',
+                                      'canvas-panel-toggle-layers',
                                     ),
                                     side: SidebarPanelSide.left,
-                                    tooltip: 'Pull out Layers',
-                                    semanticsLabel: 'Open Layers panel',
-                                    icon: const Icon(LucideIcons.layers),
-                                    visualHeight: 32,
-                                    onPressed: () {
-                                      if (stackiSheetOpen) {
-                                        ref
-                                                .read(
-                                                  stackiPanelSheetOpenProvider
-                                                      .notifier,
-                                                )
-                                                .state =
-                                            false;
-                                      }
-                                      _selectStudioTab(StudioPanelTab.layers);
-                                    },
-                                  ),
-                                if (editorConstraints.maxHeight >= 300 &&
-                                    tabs.contains(StudioPanelTab.workspace))
-                                  CanvasBezelPocketButton(
-                                    key: const ValueKey(
-                                      'canvas-bezel-tab-workspace',
+                                    tooltip: 'Show studio panel',
+                                    semanticsLabel: 'Show studio panel',
+                                    icon: const SidebarPanelToggleIcon(
+                                      side: SidebarPanelSide.left,
+                                      expanded: false,
                                     ),
-                                    side: SidebarPanelSide.left,
-                                    tooltip: 'Pull out Workspace',
-                                    semanticsLabel: 'Open Workspace panel',
-                                    icon: const Icon(LucideIcons.layoutGrid),
-                                    visualHeight: 32,
+                                    visualHeight: itemHeight,
                                     onPressed: () {
                                       if (stackiSheetOpen) {
                                         ref
@@ -14842,86 +14795,148 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                             false;
                                       }
                                       _selectStudioTab(
-                                        StudioPanelTab.workspace,
+                                        tabs.contains(_lastStudioTab)
+                                            ? _lastStudioTab
+                                            : tabs.first,
                                       );
                                     },
                                   ),
-                                if (editorConstraints.maxHeight >= 300 &&
-                                    tabs.contains(StudioPanelTab.ai))
-                                  CanvasBezelPocketButton(
-                                    key: const ValueKey('canvas-bezel-tab-ai'),
-                                    side: SidebarPanelSide.left,
-                                    tooltip: 'Pull out AI Studio',
-                                    semanticsLabel: 'Open AI Studio panel',
-                                    icon: const Icon(LucideIcons.bot),
-                                    visualHeight: 32,
-                                    onPressed: () {
-                                      if (stackiSheetOpen) {
-                                        ref
-                                                .read(
-                                                  stackiPanelSheetOpenProvider
-                                                      .notifier,
-                                                )
-                                                .state =
-                                            false;
-                                      }
-                                      _selectStudioTab(StudioPanelTab.ai);
-                                    },
-                                  ),
-                                if (editorConstraints.maxHeight >= 360 &&
-                                    bezelPalette != null) ...[
-                                  Container(
-                                    width: 16,
-                                    height: AppBorder.thin,
-                                    margin: const EdgeInsets.only(
-                                      left: 9,
-                                      top: 2,
-                                      bottom: 2,
+                                  if (editorConstraints.maxHeight >= 300 &&
+                                      tabs.contains(StudioPanelTab.layers))
+                                    CanvasBezelPocketButton(
+                                      key: const ValueKey(
+                                        'canvas-bezel-tab-layers',
+                                      ),
+                                      side: SidebarPanelSide.left,
+                                      tooltip: 'Pull out Layers',
+                                      semanticsLabel: 'Open Layers panel',
+                                      icon: const Icon(LucideIcons.layers),
+                                      visualHeight: itemHeight,
+                                      onPressed: () {
+                                        if (stackiSheetOpen) {
+                                          ref
+                                                  .read(
+                                                    stackiPanelSheetOpenProvider
+                                                        .notifier,
+                                                  )
+                                                  .state =
+                                              false;
+                                        }
+                                        _selectStudioTab(StudioPanelTab.layers);
+                                      },
                                     ),
-                                    color: bezelPalette.innerBorder,
-                                  ),
-                                  CanvasBezelPocketButton(
-                                    key: const ValueKey(
-                                      'canvas-bezel-toggle-rulers',
+                                  if (editorConstraints.maxHeight >= 300 &&
+                                      tabs.contains(StudioPanelTab.workspace))
+                                    CanvasBezelPocketButton(
+                                      key: const ValueKey(
+                                        'canvas-bezel-tab-workspace',
+                                      ),
+                                      side: SidebarPanelSide.left,
+                                      tooltip: 'Pull out Workspace',
+                                      semanticsLabel: 'Open Workspace panel',
+                                      icon: const Icon(LucideIcons.layoutGrid),
+                                      visualHeight: itemHeight,
+                                      onPressed: () {
+                                        if (stackiSheetOpen) {
+                                          ref
+                                                  .read(
+                                                    stackiPanelSheetOpenProvider
+                                                        .notifier,
+                                                  )
+                                                  .state =
+                                              false;
+                                        }
+                                        _selectStudioTab(
+                                          StudioPanelTab.workspace,
+                                        );
+                                      },
                                     ),
-                                    side: SidebarPanelSide.left,
-                                    tooltip: precision.rulersVisible
-                                        ? 'Hide rulers'
-                                        : 'Show rulers',
-                                    semanticsLabel: 'Toggle canvas rulers',
-                                    selected: precision.rulersVisible,
-                                    icon: const Icon(LucideIcons.ruler),
-                                    visualHeight: 32,
-                                    onPressed: () => ref
-                                        .read(
-                                          canvasPrecisionProvider(
-                                            widget.projectId,
-                                          ).notifier,
-                                        )
-                                        .toggleRulers(),
-                                  ),
-                                  CanvasBezelPocketButton(
-                                    key: const ValueKey(
-                                      'canvas-bezel-toggle-grid',
+                                  if (editorConstraints.maxHeight >= 300 &&
+                                      tabs.contains(StudioPanelTab.ai))
+                                    CanvasBezelPocketButton(
+                                      key: const ValueKey(
+                                        'canvas-bezel-tab-ai',
+                                      ),
+                                      side: SidebarPanelSide.left,
+                                      tooltip: 'Pull out AI Studio',
+                                      semanticsLabel: 'Open AI Studio panel',
+                                      icon: const Icon(LucideIcons.bot),
+                                      visualHeight: itemHeight,
+                                      onPressed: () {
+                                        if (stackiSheetOpen) {
+                                          ref
+                                                  .read(
+                                                    stackiPanelSheetOpenProvider
+                                                        .notifier,
+                                                  )
+                                                  .state =
+                                              false;
+                                        }
+                                        _selectStudioTab(StudioPanelTab.ai);
+                                      },
                                     ),
-                                    side: SidebarPanelSide.left,
-                                    tooltip: precision.gridVisible
-                                        ? 'Hide grid'
-                                        : 'Show grid',
-                                    semanticsLabel: 'Toggle canvas grid',
-                                    selected: precision.gridVisible,
-                                    icon: const Icon(LucideIcons.grid3x3),
-                                    visualHeight: 32,
-                                    onPressed: () => ref
-                                        .read(
-                                          canvasPrecisionProvider(
-                                            widget.projectId,
-                                          ).notifier,
-                                        )
-                                        .setGridVisible(!precision.gridVisible),
-                                  ),
-                                ],
-                              ],
+                                  if (editorConstraints.maxHeight >= 360 &&
+                                      bezelPalette != null) ...[
+                                    Container(
+                                      width: 14,
+                                      height: 2,
+                                      margin: const EdgeInsets.only(
+                                        left: 12,
+                                        top: 3,
+                                        bottom: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: bezelPalette.innerBorder,
+                                        borderRadius: BorderRadius.circular(
+                                          AppRadius.pill,
+                                        ),
+                                      ),
+                                    ),
+                                    CanvasBezelPocketButton(
+                                      key: const ValueKey(
+                                        'canvas-bezel-toggle-rulers',
+                                      ),
+                                      side: SidebarPanelSide.left,
+                                      tooltip: precision.rulersVisible
+                                          ? 'Hide rulers'
+                                          : 'Show rulers',
+                                      semanticsLabel: 'Toggle canvas rulers',
+                                      selected: precision.rulersVisible,
+                                      icon: const Icon(LucideIcons.ruler),
+                                      visualHeight: itemHeight,
+                                      onPressed: () => ref
+                                          .read(
+                                            canvasPrecisionProvider(
+                                              widget.projectId,
+                                            ).notifier,
+                                          )
+                                          .toggleRulers(),
+                                    ),
+                                    CanvasBezelPocketButton(
+                                      key: const ValueKey(
+                                        'canvas-bezel-toggle-grid',
+                                      ),
+                                      side: SidebarPanelSide.left,
+                                      tooltip: precision.gridVisible
+                                          ? 'Hide grid'
+                                          : 'Show grid',
+                                      semanticsLabel: 'Toggle canvas grid',
+                                      selected: precision.gridVisible,
+                                      icon: const Icon(LucideIcons.grid3x3),
+                                      visualHeight: itemHeight,
+                                      onPressed: () => ref
+                                          .read(
+                                            canvasPrecisionProvider(
+                                              widget.projectId,
+                                            ).notifier,
+                                          )
+                                          .setGridVisible(
+                                            !precision.gridVisible,
+                                          ),
+                                    ),
+                                  ],
+                                ];
+                              }(),
                             )
                           else
                             studioToggle,
@@ -16562,7 +16577,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final viewportWidth = MediaQuery.sizeOf(context).width;
     final topLeftMaxWidth = math.max(120.0, viewportWidth * 0.52);
     final headerConcaveSpan = viewportWidth < AppBreakpoints.compact
-        ? 12.0
+        ? 14.0
         : CanvasBezelMetrics.concaveSpan;
 
     final topLeftLip = ConstrainedBox(
@@ -16573,7 +16588,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         concaveSpan: headerConcaveSpan,
         padding: const EdgeInsets.only(
           left: CanvasBezelMetrics.thickness,
-          right: AppSpacing.xs,
+          right: AppSpacing.sm,
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
@@ -16598,7 +16613,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             fixedHeight: CanvasBezelMetrics.topLipHeight,
             concaveSpan: headerConcaveSpan,
             padding: const EdgeInsets.only(
-              left: AppSpacing.xs,
+              left: AppSpacing.sm,
               right: CanvasBezelMetrics.thickness,
             ),
             child: SizedBox(
@@ -16617,8 +16632,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Flexible(fit: FlexFit.loose, child: topLeftLip),
-          const Spacer(),
+          Expanded(
+            child: Align(
+              alignment: AlignmentDirectional.topStart,
+              child: topLeftLip,
+            ),
+          ),
+          const SizedBox(width: AppSpacing.xs),
           ?topRightLip,
         ],
       ),
