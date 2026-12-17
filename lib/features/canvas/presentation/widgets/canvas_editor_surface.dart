@@ -10909,6 +10909,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   @override
   Widget build(BuildContext context) {
     ref.listen<CanvasTool>(activeToolProvider, (previous, next) {
+      if (next != CanvasTool.select && _editingNodeId != null) {
+        _finishCardEditOverlay();
+      }
       if (next != CanvasTool.select && _activeDockedEditor != null) {
         _closeDockedEditorPanel();
       }

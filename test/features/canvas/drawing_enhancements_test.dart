@@ -15,6 +15,8 @@ import 'package:varian/features/canvas/presentation/widgets/canvas_editor_surfac
 import 'package:varian/features/canvas/presentation/widgets/canvas_right_style_panel.dart';
 import 'package:varian/features/canvas/presentation/widgets/object_context_toolbar.dart';
 import 'package:varian/features/canvas/presentation/widgets/toolbar.dart';
+import 'package:varian/features/canvas/state/document_nodes_provider.dart';
+import 'package:varian/features/canvas/state/selection_provider.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 
@@ -539,6 +541,101 @@ void main() {
             expectBrushTools ? findsOneWidget : findsNothing,
           );
         }
+      },
+    );
+
+    testWidgets(
+      'selecting brush or another tool clears canvas selection and switches right panel to the active tool',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        final rect = CanvasNode(
+          id: 'selected-rect-1',
+          type: NodeType.rectangle,
+          x: 240,
+          y: 220,
+          width: 282,
+          height: 203,
+          payload: ShapePayload(),
+        );
+        container.read(documentNodesProvider.notifier).setNodes([rect]);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: testApp(
+              const CanvasEditorSurface(
+                projectId: 'tool-switch-clears-selection-test',
+                services: CanvasEditorServices.embedded,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        container.read(selectionProvider.notifier).select(rect.id);
+        await tester.pumpAndSettle();
+
+        expect(container.read(selectionProvider), {rect.id});
+        expect(find.text('Add Label'), findsOneWidget);
+        expect(find.text('Ink color'), findsNothing);
+
+        // Switching to Drawing Studio while a node is selected clears selection
+        // and updates the right panel to Brush / Freehand.
+        await tester.tap(
+          find.byKey(const ValueKey('workspace-studio-tab-drawing')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(container.read(activeToolProvider), CanvasTool.brush);
+        expect(container.read(selectionProvider), isEmpty);
+        expect(find.text('Add Label'), findsNothing);
+        expect(find.text('Brush / Freehand'), findsOneWidget);
+        expect(find.text('Ink color'), findsOneWidget);
+        expect(find.text('Krita brush presets'), findsOneWidget);
+
+        // Selecting a node while in Drawing Studio and clicking Brush on the toolbar
+        // clears canvas selection and switches right panel to Brush settings.
+        await tester.tap(
+          find.byKey(const ValueKey('canvas-toolbar-tool-select')),
+        );
+        container.read(selectionProvider.notifier).select(rect.id);
+        await tester.pumpAndSettle();
+        expect(container.read(selectionProvider), {rect.id});
+        expect(find.text('Add Label'), findsOneWidget);
+
+        await tester.tap(
+          find.byKey(const ValueKey('canvas-toolbar-tool-brush')),
+        );
+        await tester.pumpAndSettle();
+        expect(container.read(activeToolProvider), CanvasTool.brush);
+        expect(container.read(selectionProvider), isEmpty);
+        expect(find.text('Add Label'), findsNothing);
+        expect(find.text('Brush / Freehand'), findsOneWidget);
+
+        // Clicking Eraser while a node is selected clears selection and shows Eraser settings.
+        await tester.tap(
+          find.byKey(const ValueKey('canvas-toolbar-tool-select')),
+        );
+        container.read(selectionProvider.notifier).select(rect.id);
+        await tester.pumpAndSettle();
+        expect(container.read(selectionProvider), {rect.id});
+        expect(find.text('Add Label'), findsOneWidget);
+
+        await tester.tap(
+          find.byKey(const ValueKey('canvas-toolbar-tool-eraser')),
+        );
+        await tester.pumpAndSettle();
+        expect(container.read(activeToolProvider), CanvasTool.eraser);
+        expect(container.read(selectionProvider), isEmpty);
+        expect(find.text('Add Label'), findsNothing);
+        expect(find.text('Eraser mode'), findsOneWidget);
+        expect(tester.takeException(), isNull);
       },
     );
   });

@@ -10,6 +10,7 @@ import 'package:varian/domain/models/drawing_payload.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/diagrams/domain/diagram_shape_catalog.dart';
 import '../domain/command_palette.dart';
+import 'selection_provider.dart';
 
 enum CanvasTool {
   select,
@@ -188,6 +189,9 @@ class ActiveToolNotifier extends StateNotifier<CanvasTool> {
   void setTool(CanvasTool tool) {
     state = tool;
     _ref?.read(canvasToolHistoryProvider.notifier).record(tool.name);
+    if (tool != CanvasTool.select) {
+      _ref?.read(selectionProvider.notifier).clear();
+    }
   }
 }
 
