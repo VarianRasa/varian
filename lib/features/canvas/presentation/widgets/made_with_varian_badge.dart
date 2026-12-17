@@ -7,12 +7,17 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../../../app/theme.dart';
 import '../../../../app/web_host.dart';
 import '../../../../app/widgets/varian_logo.dart';
+import 'canvas_bezel_chrome.dart';
 
 class MadeWithVarianBadge extends StatefulWidget {
-  const MadeWithVarianBadge({super.key});
+  final bool bezelMode;
+
+  const MadeWithVarianBadge({this.bezelMode = false, super.key});
 
   static const width = 112.0;
   static const height = AppControlSize.regular;
+  static const bezelWidth = 96.0;
+  static const bezelHeight = CanvasBezelMetrics.bottomLipHeight;
 
   @override
   State<MadeWithVarianBadge> createState() => _MadeWithVarianBadgeState();
@@ -54,6 +59,83 @@ class _MadeWithVarianBadgeState extends State<MadeWithVarianBadge> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
+    if (widget.bezelMode) {
+      final palette = CanvasBezelPalette.of(context);
+      const radius = BorderRadius.only(
+        topLeft: Radius.circular(AppRadius.control),
+      );
+      return Semantics(
+        link: true,
+        label: 'Made with Varian',
+        onTap: _openLanding,
+        excludeSemantics: true,
+        child: Tooltip(
+          message: 'Made with Varian',
+          excludeFromSemantics: true,
+          child: AnimatedOpacity(
+            opacity: _lit || _focused || MediaQuery.highContrastOf(context)
+                ? 1
+                : .72,
+            duration: AppMotion.smooth,
+            curve: AppMotion.smoothCurve,
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: radius,
+                onTap: _openLanding,
+                onHover: _hover,
+                onFocusChange: (value) => setState(() => _focused = value),
+                child: Container(
+                  width: MadeWithVarianBadge.bezelWidth,
+                  height: MadeWithVarianBadge.bezelHeight,
+                  decoration: BoxDecoration(
+                    color: palette.bezelFill,
+                    borderRadius: radius,
+                    border: Border(
+                      top: BorderSide(
+                        color: palette.innerBorder,
+                        width: AppBorder.thin,
+                      ),
+                      left: BorderSide(
+                        color: palette.innerBorder,
+                        width: AppBorder.thin,
+                      ),
+                    ),
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.xs,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const VarianBrandMark(size: CanvasBezelMetrics.iconSize),
+                      const SizedBox(width: AppSpacing.xs),
+                      Expanded(
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          alignment: Alignment.centerLeft,
+                          child: Text(
+                            'MADE WITH VARIAN',
+                            maxLines: 1,
+                            style: TextStyle(
+                              color: palette.foreground,
+                              fontSize: 9.0,
+                              letterSpacing: 0.6,
+                              height: 1.0,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
     final radius = BorderRadius.circular(AppRadius.control);
     return Semantics(
       link: true,

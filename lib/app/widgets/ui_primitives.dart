@@ -118,6 +118,14 @@ class UiOverlayHeaderScope extends InheritedWidget {
       borderColor != oldWidget.borderColor;
 }
 
+typedef UiOverlayHeaderBuilder =
+    Widget Function(
+      BuildContext context,
+      Widget? leading,
+      Widget title,
+      Widget? actions,
+    );
+
 class UiPageScaffold extends StatelessWidget {
   final Widget child;
   final Widget title;
@@ -133,6 +141,7 @@ class UiPageScaffold extends StatelessWidget {
   final String compactActionsMenuTooltip;
   final String compactActionsMenuCollapseTooltip;
   final bool overlayHeader;
+  final UiOverlayHeaderBuilder? overlayHeaderBuilder;
   final Color? scaffoldBackgroundColor;
   final bool centerTitle;
 
@@ -151,6 +160,7 @@ class UiPageScaffold extends StatelessWidget {
     this.compactActionsMenuTooltip = 'More actions',
     this.compactActionsMenuCollapseTooltip = 'Collapse actions',
     this.overlayHeader = false,
+    this.overlayHeaderBuilder,
     this.scaffoldBackgroundColor,
     this.centerTitle = false,
     super.key,
@@ -287,10 +297,8 @@ class UiPageScaffold extends StatelessWidget {
         ),
       ),
     );
-    final headerContent = Row(
-      children: [
-        if (compactLeadingHeader != null) ...[
-          ConstrainedBox(
+    final leadingSlot = compactLeadingHeader != null
+        ? ConstrainedBox(
             constraints: BoxConstraints(
               maxWidth: leadingWidth ?? AppControlSize.minimumHitTarget * 2,
             ),
@@ -298,7 +306,22 @@ class UiPageScaffold extends StatelessWidget {
               padding: leadingPadding,
               child: compactLeadingHeader,
             ),
-          ),
+          )
+        : null;
+    final titleSlot = ConstrainedBox(
+      constraints: const BoxConstraints(minWidth: 0),
+      child: headerTitle,
+    );
+    final actionsSlot = headerActions.isNotEmpty
+        ? ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 0),
+            child: constrainedHeaderActions,
+          )
+        : null;
+    final headerContent = Row(
+      children: [
+        if (leadingSlot != null) ...[
+          leadingSlot,
           const SizedBox(width: AppSpacing.sm),
         ],
         Expanded(
@@ -306,22 +329,12 @@ class UiPageScaffold extends StatelessWidget {
             alignment: centerTitle
                 ? Alignment.center
                 : AlignmentDirectional.centerStart,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: 0),
-              child: headerTitle,
-            ),
+            child: titleSlot,
           ),
         ),
-        if (headerActions.isNotEmpty) ...[
+        if (actionsSlot != null) ...[
           const SizedBox(width: AppSpacing.sm),
-          Flexible(
-            flex: 0,
-            fit: FlexFit.loose,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(minWidth: 0),
-              child: constrainedHeaderActions,
-            ),
-          ),
+          Flexible(flex: 0, fit: FlexFit.loose, child: actionsSlot),
         ],
       ],
     );
@@ -380,7 +393,17 @@ class UiPageScaffold extends StatelessWidget {
                 top: 0,
                 left: 0,
                 right: 0,
-                child: SafeArea(bottom: false, child: header),
+                child: SafeArea(
+                  bottom: false,
+                  child: overlayHeaderBuilder != null
+                      ? overlayHeaderBuilder!(
+                          context,
+                          leadingSlot,
+                          titleSlot,
+                          actionsSlot,
+                        )
+                      : header,
+                ),
               ),
             ],
           )
@@ -4403,12 +4426,16 @@ class AppFloatingBar extends StatelessWidget {
   final EdgeInsetsGeometry padding;
   final bool elevated;
   final bool clipContent;
+  final BorderRadius? borderRadius;
+  final Border? border;
 
   const AppFloatingBar({
     required this.child,
     this.padding = const EdgeInsets.all(AppSpacing.xs),
     this.elevated = false,
     this.clipContent = true,
+    this.borderRadius,
+    this.border,
     super.key,
   });
 
@@ -4417,13 +4444,15 @@ class AppFloatingBar extends StatelessWidget {
     final tokens = context.appTokens;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isPalette = tokens.isBlueprintChrome;
-    final radius = BorderRadius.circular(tokens.panelRadius);
+    final radius = borderRadius ?? BorderRadius.circular(tokens.panelRadius);
     final paddedChild = Padding(padding: padding, child: child);
     return DecoratedBox(
       decoration: BoxDecoration(
         color: isPalette && !elevated ? tokens.panel : tokens.panelElevated,
         borderRadius: radius,
-        border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
+        border:
+            border ??
+            Border.all(color: tokens.panelBorder, width: AppBorder.thin),
         boxShadow: isPalette ? const [] : AppShadows.dock(tokens, dark: isDark),
       ),
       child: clipContent

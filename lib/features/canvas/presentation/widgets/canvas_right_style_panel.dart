@@ -29,6 +29,7 @@ import '../../state/tool_provider.dart';
 import '../../utils/align_engine.dart';
 import '../../utils/frame_presets.dart';
 import '../dialogs/frame_preset_dialog.dart';
+import 'canvas_bezel_chrome.dart';
 import 'canvas_node_context_menu.dart' show CanvasNodeToolMetadata;
 import 'canvas_tool_artwork.dart';
 import 'color_picker_dialog.dart';
@@ -46,6 +47,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
   final bool readOnly;
   final bool canComment;
   final bool collapsed;
+  final bool bezelMode;
   final VoidCallback onToggleCollapsed;
   final ValueChanged<CanvasNode> onUpdateNode;
   final ValueChanged<CanvasEdge> onUpdateEdge;
@@ -88,6 +90,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
     this.readOnly = false,
     this.canComment = false,
     this.collapsed = false,
+    this.bezelMode = false,
     required this.onToggleCollapsed,
     required this.onUpdateNode,
     required this.onUpdateEdge,
@@ -166,13 +169,15 @@ class CanvasRightStylePanel extends ConsumerWidget {
     final hasToolDefaults = toolHasStyleSettings(activeTool);
 
     // Stay out of the user's way when nothing is selected & pointer/hand tool is active.
-    if (!hasSelection && !hasToolDefaults && collapsed) {
+    if (!bezelMode && !hasSelection && !hasToolDefaults && collapsed) {
       return const SizedBox.shrink();
     }
     if (collapsed) {
-      return _buildCollapsedPill(context);
+      return bezelMode
+          ? _buildBezelHandle(context)
+          : _buildCollapsedPill(context);
     }
-    if (!hasSelection && !hasToolDefaults) {
+    if (!bezelMode && !hasSelection && !hasToolDefaults) {
       return _buildCollapsedPill(context);
     }
 
@@ -180,15 +185,23 @@ class CanvasRightStylePanel extends ConsumerWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final viewportWidth = MediaQuery.sizeOf(context).width;
     final panelWidth = viewportWidth < 720 ? 224.0 : 244.0;
+    final panelRadius = bezelMode
+        ? const BorderRadius.horizontal(
+            left: Radius.circular(AppRadius.panel),
+            right: Radius.zero,
+          )
+        : BorderRadius.circular(AppRadius.panel);
     final header = _buildPanelHeader(context, tokens);
     final divider = Divider(
       height: AppBorder.thin,
       thickness: AppBorder.thin,
       color: tokens.panelBorder,
     );
-    final body = _buildBody(context, ref, tokens);
+    final body = (!hasSelection && !hasToolDefaults)
+        ? _buildEmptyStateBody(context, tokens)
+        : _buildBody(context, ref, tokens);
 
-    return Semantics(
+    final panel = Semantics(
       container: true,
       label: 'Tool and style settings panel',
       child: Material(
@@ -198,7 +211,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
           width: panelWidth,
           decoration: BoxDecoration(
             color: tokens.panelElevated.withValues(alpha: 0.96),
-            borderRadius: BorderRadius.circular(AppRadius.panel),
+            borderRadius: panelRadius,
             border: Border.all(
               color: tokens.panelBorder,
               width: AppBorder.thin,
@@ -206,7 +219,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
             boxShadow: AppShadows.dock(tokens, dark: isDark),
           ),
           child: ClipRRect(
-            borderRadius: BorderRadius.circular(AppRadius.panel),
+            borderRadius: panelRadius,
             child: LayoutBuilder(
               builder: (context, constraints) {
                 // A pinned header can consume the entire short viewport.
@@ -230,6 +243,72 @@ class CanvasRightStylePanel extends ConsumerWidget {
             ),
           ),
         ),
+      ),
+    );
+    if (!bezelMode) return panel;
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: 0, end: 1),
+      duration: AppMotion.durationFor(context, AppMotion.snappy),
+      curve: AppMotion.settleCurve,
+      builder: (context, progress, child) => ClipRect(
+        child: Align(
+          alignment: Alignment.topRight,
+          widthFactor: progress.clamp(0.05, 1.0),
+          child: Opacity(opacity: progress.clamp(0.0, 1.0), child: child),
+        ),
+      ),
+      child: panel,
+    );
+  }
+
+  Widget _buildBezelHandle(BuildContext context) => CanvasBezelPullHandle(
+    key: const ValueKey('canvas-right-style-panel-toggle'),
+    side: SidebarPanelSide.right,
+    expanded: false,
+    tooltip: 'Pull out Style panel',
+    semanticsLabel: 'Show Style panel',
+    icon: const Icon(LucideIcons.slidersHorizontal),
+    onPressed: onToggleCollapsed,
+  );
+
+  Widget _buildEmptyStateBody(BuildContext context, AppTokens tokens) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(
+        vertical: AppSpacing.md,
+        horizontal: AppSpacing.xs,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                LucideIcons.slidersHorizontal,
+                size: AppIconSize.regular,
+                color: tokens.textMuted,
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Text(
+                  'No style target',
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: tokens.text,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Text(
+            'Select an element on the canvas or pick a drawing, shape, or text tool from the dock to adjust styles.',
+            style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: tokens.textMuted,
+              height: 1.38,
+            ),
+          ),
+        ],
       ),
     );
   }

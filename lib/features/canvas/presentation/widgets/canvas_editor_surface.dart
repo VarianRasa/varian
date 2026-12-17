@@ -17,6 +17,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'canvas_edge_context_menu.dart';
+import 'canvas_bezel_chrome.dart';
 import 'canvas_empty_context_menu.dart';
 import 'stacki_insert_palette.dart';
 import 'atelier_heading_settings.dart';
@@ -447,6 +448,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   bool _isDraggingNodes = false;
   bool _isMotionExporting = false;
   bool _rightStylePanelCollapsed = false;
+  bool _rightStyleEmptyOpen = false;
   Map<String, CanvasNode>? _motionRecordDragOrigins;
   AutoLayoutDropZone? _activeDropZone;
   String? _resizingNodeId;
@@ -6796,14 +6798,18 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
   }
 
-  Widget _buildDocumentTitle(BuildContext context, AppTokens tokens) {
+  Widget _buildDocumentTitle(
+    BuildContext context,
+    AppTokens tokens, {
+    bool bezelCompact = false,
+  }) {
     final overlay = UiOverlayHeaderScope.maybeOf(context);
     final defaultTextStyle = DefaultTextStyle.of(context);
     final titleColor = overlay?.foreground ?? tokens.text;
     final titleStyle = defaultTextStyle.style.merge(
       Theme.of(context).textTheme.bodySmall!.copyWith(
         color: titleColor,
-        fontSize: 13.0,
+        fontSize: bezelCompact ? 12.0 : 13.0,
         fontWeight: FontWeight.w600,
       ),
     );
@@ -6848,101 +6854,116 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             maxWidth: 260,
           ),
           child: Align(
-            alignment: Alignment.centerLeft,
+            alignment: bezelCompact ? Alignment.topLeft : Alignment.centerLeft,
             widthFactor: 1,
             child: SizedBox(
-              width: titleWidth,
-              height: titleHeight,
-              child: Stack(
-                fit: StackFit.expand,
+              height: bezelCompact ? CanvasBezelMetrics.topLipHeight : null,
+              child: Align(
                 alignment: Alignment.centerLeft,
-                children: [
-                  TapRegion(
-                    groupId: 'document_title_editor',
-                    onTapOutside: _editingDocumentTitle
-                        ? (_) => _commitDocumentTitle()
-                        : null,
-                    child: Shortcuts(
-                      shortcuts: const <ShortcutActivator, Intent>{
-                        SingleActivator(LogicalKeyboardKey.escape):
-                            DismissIntent(),
-                      },
-                      child: Actions(
-                        actions: <Type, Action<Intent>>{
-                          DismissIntent: CallbackAction<DismissIntent>(
-                            onInvoke: (_) {
-                              _cancelDocumentTitleEdit();
-                              return null;
+                widthFactor: 1,
+                child: SizedBox(
+                  width: titleWidth,
+                  height: titleHeight,
+                  child: Stack(
+                    fit: StackFit.expand,
+                    alignment: Alignment.centerLeft,
+                    children: [
+                      TapRegion(
+                        groupId: 'document_title_editor',
+                        onTapOutside: _editingDocumentTitle
+                            ? (_) => _commitDocumentTitle()
+                            : null,
+                        child: Shortcuts(
+                          shortcuts: const <ShortcutActivator, Intent>{
+                            SingleActivator(LogicalKeyboardKey.escape):
+                                DismissIntent(),
+                          },
+                          child: Actions(
+                            actions: <Type, Action<Intent>>{
+                              DismissIntent: CallbackAction<DismissIntent>(
+                                onInvoke: (_) {
+                                  _cancelDocumentTitleEdit();
+                                  return null;
+                                },
+                              ),
                             },
-                          ),
-                        },
-                        child: TextField(
-                          key: const ValueKey('canvas-document-title-editor'),
-                          controller: _documentTitleController,
-                          focusNode: _documentTitleFocusNode,
-                          readOnly: !canRename || !_editingDocumentTitle,
-                          enableInteractiveSelection: _editingDocumentTitle,
-                          showCursor: _editingDocumentTitle,
-                          autofocus: _editingDocumentTitle,
-                          maxLines: 1,
-                          textInputAction: TextInputAction.done,
-                          textAlignVertical: TextAlignVertical.center,
-                          style: titleStyle.copyWith(color: Colors.transparent),
-                          cursorColor: titleColor,
-                          cursorHeight: textScaler.scale(
-                            titleStyle.fontSize ?? titleHeight,
-                          ),
-                          decoration: InputDecoration(
-                            isCollapsed: true,
-                            contentPadding: EdgeInsets.zero,
-                            filled: false,
-                            fillColor: Colors.transparent,
-                            hoverColor: Colors.transparent,
-                            focusColor: Colors.transparent,
-                            border: InputBorder.none,
-                            enabledBorder: InputBorder.none,
-                            focusedBorder: InputBorder.none,
-                            disabledBorder: InputBorder.none,
-                            hintText: 'Document title',
-                            hintStyle: titleStyle.copyWith(
-                              color: Colors.transparent,
+                            child: TextField(
+                              key: const ValueKey(
+                                'canvas-document-title-editor',
+                              ),
+                              controller: _documentTitleController,
+                              focusNode: _documentTitleFocusNode,
+                              readOnly: !canRename || !_editingDocumentTitle,
+                              enableInteractiveSelection: _editingDocumentTitle,
+                              showCursor: _editingDocumentTitle,
+                              autofocus: _editingDocumentTitle,
+                              maxLines: 1,
+                              textInputAction: TextInputAction.done,
+                              textAlignVertical: TextAlignVertical.center,
+                              style: titleStyle.copyWith(
+                                color: Colors.transparent,
+                              ),
+                              cursorColor: titleColor,
+                              cursorHeight: textScaler.scale(
+                                titleStyle.fontSize ?? titleHeight,
+                              ),
+                              decoration: InputDecoration(
+                                isCollapsed: true,
+                                contentPadding: EdgeInsets.zero,
+                                filled: false,
+                                fillColor: Colors.transparent,
+                                hoverColor: Colors.transparent,
+                                focusColor: Colors.transparent,
+                                border: InputBorder.none,
+                                enabledBorder: InputBorder.none,
+                                focusedBorder: InputBorder.none,
+                                disabledBorder: InputBorder.none,
+                                hintText: 'Document title',
+                                hintStyle: titleStyle.copyWith(
+                                  color: Colors.transparent,
+                                ),
+                              ),
+                              onTap: canRename && !_editingDocumentTitle
+                                  ? _startDocumentTitleEdit
+                                  : null,
+                              onSubmitted: _editingDocumentTitle
+                                  ? (_) => _commitDocumentTitle()
+                                  : null,
                             ),
                           ),
-                          onTap: canRename && !_editingDocumentTitle
-                              ? _startDocumentTitleEdit
-                              : null,
-                          onSubmitted: _editingDocumentTitle
-                              ? (_) => _commitDocumentTitle()
-                              : null,
                         ),
                       ),
-                    ),
-                  ),
-                  ExcludeSemantics(
-                    child: IgnorePointer(
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: ValueListenableBuilder<TextEditingValue>(
-                          valueListenable: _documentTitleController,
-                          builder: (context, value, _) => RichText(
-                            text: TextSpan(text: value.text, style: titleStyle),
-                            textAlign:
-                                defaultTextStyle.textAlign ?? TextAlign.start,
-                            textDirection: Directionality.of(context),
-                            locale: Localizations.maybeLocaleOf(context),
-                            textScaler: textScaler,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            softWrap: defaultTextStyle.softWrap,
-                            textWidthBasis: defaultTextStyle.textWidthBasis,
-                            textHeightBehavior:
-                                defaultTextStyle.textHeightBehavior,
+                      ExcludeSemantics(
+                        child: IgnorePointer(
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: ValueListenableBuilder<TextEditingValue>(
+                              valueListenable: _documentTitleController,
+                              builder: (context, value, _) => RichText(
+                                text: TextSpan(
+                                  text: value.text,
+                                  style: titleStyle,
+                                ),
+                                textAlign:
+                                    defaultTextStyle.textAlign ??
+                                    TextAlign.start,
+                                textDirection: Directionality.of(context),
+                                locale: Localizations.maybeLocaleOf(context),
+                                textScaler: textScaler,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                softWrap: defaultTextStyle.softWrap,
+                                textWidthBasis: defaultTextStyle.textWidthBasis,
+                                textHeightBehavior:
+                                    defaultTextStyle.textHeightBehavior,
+                              ),
+                            ),
                           ),
                         ),
                       ),
-                    ),
+                    ],
                   ),
-                ],
+                ),
               ),
             ),
           ),
@@ -7110,12 +7131,22 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             (isLive
                 ? 'Collaboration live ($count active)'
                 : 'Collaboration ($label) · Click to manage');
-        final borderColor = activeTint
-            ? dotColor.withValues(alpha: 0.35)
-            : tokens.panelBorder;
-        final bgColor = activeTint
-            ? dotColor.withValues(alpha: 0.12)
-            : tokens.panelElevated;
+        final overlay = UiOverlayHeaderScope.maybeOf(context);
+        final borderColor = overlay != null
+            ? (activeTint
+                  ? dotColor.withValues(alpha: 0.55)
+                  : overlay.borderColor)
+            : (activeTint
+                  ? dotColor.withValues(alpha: 0.35)
+                  : tokens.panelBorder);
+        final bgColor = overlay != null
+            ? (activeTint
+                  ? dotColor.withValues(alpha: 0.18)
+                  : Colors.transparent)
+            : (activeTint
+                  ? dotColor.withValues(alpha: 0.12)
+                  : tokens.panelElevated);
+        final labelColor = overlay?.foreground ?? tokens.text;
 
         return Semantics(
           button: true,
@@ -7126,7 +7157,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               color: Colors.transparent,
               child: InkWell(
                 borderRadius: BorderRadius.circular(tokens.controlRadius),
-                hoverColor: tokens.accentSoft,
+                hoverColor: overlay != null
+                    ? overlay.foreground.withValues(alpha: 0.12)
+                    : tokens.accentSoft,
                 onTap: () {
                   if (_collaborationReadOnly) {
                     unawaited(
@@ -7140,13 +7173,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   }
                 },
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    minHeight: AppControlSize.compact,
+                  constraints: BoxConstraints(
+                    minHeight: overlay != null ? 24 : AppControlSize.compact,
                   ),
                   child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.sm + 2,
-                      vertical: AppSpacing.xxs + 2,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: overlay != null
+                          ? AppSpacing.sm
+                          : AppSpacing.sm + 2,
+                      vertical: overlay != null ? 2 : AppSpacing.xxs + 2,
                     ),
                     decoration: BoxDecoration(
                       color: bgColor,
@@ -7172,8 +7207,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                           label,
                           style: Theme.of(context).textTheme.labelSmall
                               ?.copyWith(
-                                color: tokens.text,
-                                fontSize: 12.0,
+                                color: labelColor,
+                                fontSize: overlay != null ? 11.0 : 12.0,
                                 fontWeight: FontWeight.w500,
                               ),
                         ),
@@ -10691,6 +10726,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final tokens = context.appTokens;
     final designTokens = ref.watch(designTokenSetProvider);
     final focusMode = _navigationState.focusMode;
+    final bezelActive = widget.services.showProjectHeader && !focusMode;
     final showHomeButton = widget.services.showProjectHeader && !focusMode;
     final compactHeader = AppResponsive.isNarrow(context);
     final expandedHeader =
@@ -10755,6 +10791,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           compactActionsMenuTooltip: 'More canvas actions',
           compactActionsMenuCollapseTooltip: 'Collapse canvas actions',
           overlayHeader: widget.services.showProjectHeader && !focusMode,
+          overlayHeaderBuilder: bezelActive
+              ? (headerContext, leadingSlot, titleSlot, actionsSlot) =>
+                    _buildBezelOverlayHeader(
+                      headerContext,
+                      leadingSlot: leadingSlot,
+                      titleSlot: titleSlot,
+                      actionsSlot: actionsSlot,
+                    )
+              : null,
           scaffoldBackgroundColor:
               widget.services.showProjectHeader && !focusMode
               ? tokens.blueprintCanvas
@@ -10787,52 +10832,77 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               final headerMuted = overlay?.foregroundMuted ?? tokens.textMuted;
               return Row(
                 mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: bezelActive
+                    ? CrossAxisAlignment.start
+                    : CrossAxisAlignment.center,
                 children: [
                   Flexible(
                     child: ConstrainedBox(
                       constraints: BoxConstraints(
                         maxWidth: compactHeader ? 160 : 260,
                       ),
-                      child: _buildDocumentTitle(headerContext, tokens),
+                      child: _buildDocumentTitle(
+                        headerContext,
+                        tokens,
+                        bezelCompact: bezelActive,
+                      ),
                     ),
                   ),
                   if (detailedHeader) ...[
                     const SizedBox(width: AppSpacing.xxs),
-                    Icon(
-                      LucideIcons.chevronRight,
-                      size: 13,
-                      color: headerMuted.withValues(alpha: 0.72),
+                    SizedBox(
+                      height: bezelActive
+                          ? CanvasBezelMetrics.topLipHeight
+                          : null,
+                      child: Center(
+                        child: Icon(
+                          LucideIcons.chevronRight,
+                          size: 13,
+                          color: headerMuted.withValues(alpha: 0.72),
+                        ),
+                      ),
                     ),
                     const SizedBox(width: AppSpacing.xxs),
                   ],
                   if (MediaQuery.sizeOf(context).width >= AppBreakpoints.wide &&
                       !condensedHeader)
-                    DocumentBreadcrumbSwitcher(
-                      activeProjectId: widget.projectId,
-                      allowOtherDocuments: isSignedIn,
-                      onCreateProject:
-                          (widget.onCreateBlankCanvas ??
-                                  widget.onCreateProject) ==
-                              null
-                          ? null
-                          : _handleCreateBlankCanvasFromSwitcher,
-                      onCreateCanvas:
-                          (widget.onCreateBlankCanvas ??
-                                  widget.onCreateProject) ==
-                              null
-                          ? null
-                          : _handleCreateBlankCanvasFromSwitcher,
-                      onCreateNote: isSignedIn ? _createBlankNote : null,
-                      onOpenSavedCanvas: isSignedIn ? _openSavedCanvas : null,
-                      onOpenSavedNote: isSignedIn ? _openSavedNote : null,
-                      onSelectDocument: isSignedIn
-                          ? widget.onSelectDocument
+                    SizedBox(
+                      height: bezelActive
+                          ? CanvasBezelMetrics.topLipHeight
                           : null,
-                      onCloseDocument: isSignedIn
-                          ? widget.onCloseDocument
-                          : null,
-                      onSelectTypedTab: isSignedIn ? _selectTypedTab : null,
-                      onCloseTypedTab: isSignedIn ? _closeTypedTab : null,
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        widthFactor: 1,
+                        child: DocumentBreadcrumbSwitcher(
+                          activeProjectId: widget.projectId,
+                          allowOtherDocuments: isSignedIn,
+                          onCreateProject:
+                              (widget.onCreateBlankCanvas ??
+                                      widget.onCreateProject) ==
+                                  null
+                              ? null
+                              : _handleCreateBlankCanvasFromSwitcher,
+                          onCreateCanvas:
+                              (widget.onCreateBlankCanvas ??
+                                      widget.onCreateProject) ==
+                                  null
+                              ? null
+                              : _handleCreateBlankCanvasFromSwitcher,
+                          onCreateNote: isSignedIn ? _createBlankNote : null,
+                          onOpenSavedCanvas: isSignedIn
+                              ? _openSavedCanvas
+                              : null,
+                          onOpenSavedNote: isSignedIn ? _openSavedNote : null,
+                          onSelectDocument: isSignedIn
+                              ? widget.onSelectDocument
+                              : null,
+                          onCloseDocument: isSignedIn
+                              ? widget.onCloseDocument
+                              : null,
+                          onSelectTypedTab: isSignedIn ? _selectTypedTab : null,
+                          onCloseTypedTab: isSignedIn ? _closeTypedTab : null,
+                        ),
+                      ),
                     ),
                   if (_collaborationReadOnly && expandedHeader) ...[
                     const SizedBox(width: AppSpacing.md - AppSpacing.xxs),
@@ -11336,10 +11406,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   widget.services.showProjectHeader && !focusMode
                   ? safePadding.top +
                         AppControlSize.minimumHitTarget +
-                        AppSpacing.sm +
-                        ((MediaQuery.textScalerOf(context).scale(1) - 1.0)
-                                .clamp(0.0, 2.0) *
-                            4.0)
+                        (bezelActive
+                            ? 0.0
+                            : AppSpacing.sm +
+                                  ((MediaQuery.textScalerOf(context).scale(1) -
+                                              1.0)
+                                          .clamp(0.0, 2.0) *
+                                      4.0))
                   : 0.0;
               final compactBootstrapNoticeReserve =
                   RuntimeBootstrapNoticeScope.maybeOf(context) != null &&
@@ -11439,6 +11512,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       leftPanelContentTopInset +
                       AppSpacing.md +
                       compactBootstrapNoticeReserve,
+                  bezelBottomInset: bezelActive
+                      ? CanvasBezelMetrics.thickness
+                      : null,
                   onModel3dPressed: _importModel3DFromToolbar,
                   onBulkStickyPressed: _collaborationReadOnly
                       ? null
@@ -11755,14 +11831,23 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   tabs.isNotEmpty &&
                   widget.services.showProjectHeader &&
                   !focusMode;
-              final floatingToggleLeftInset =
-                  navigatorLeftRailWidth + panelInset;
+              final floatingToggleLeftInset = bezelActive
+                  ? navigatorLeftRailWidth
+                  : navigatorLeftRailWidth + panelInset;
               final canvasNoticeLeftInset = showFloatingToggle
                   ? floatingToggleLeftInset +
                         AppControlSize.minimumHitTarget +
                         AppSpacing.sm
                   : leftPanelRailWidth + navigatorLeftRailWidth + panelInset;
               final canvasNoticeRightInset = panelInset.toDouble();
+              final hasBottomModeStrip =
+                  !focusMode &&
+                  (studioMode == WorkspaceStudioMode.motion ||
+                      studioMode == WorkspaceStudioMode.decks ||
+                      studioMode == WorkspaceStudioMode.atelier);
+              final bezelPalette = bezelActive
+                  ? CanvasBezelPalette.of(context)
+                  : null;
 
               return Stack(
                 fit: StackFit.expand,
@@ -11778,7 +11863,26 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                 collapseImmediately: compactPanels,
                                 width: studioWidth,
                                 alignment: AlignmentDirectional.centerStart,
-                                child: Padding(
+                                child: Container(
+                                  decoration: bezelPalette == null
+                                      ? null
+                                      : BoxDecoration(
+                                          border: Border(
+                                            left: BorderSide(
+                                              color: bezelPalette.bezelFill,
+                                              width:
+                                                  CanvasBezelMetrics.thickness,
+                                            ),
+                                            bottom: hasBottomModeStrip
+                                                ? BorderSide.none
+                                                : BorderSide(
+                                                    color:
+                                                        bezelPalette.bezelFill,
+                                                    width: CanvasBezelMetrics
+                                                        .thickness,
+                                                  ),
+                                          ),
+                                        ),
                                   padding: EdgeInsets.only(
                                     top: leftPanelContentTopInset,
                                   ),
@@ -11938,11 +12042,22 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                               );
                                           final compactCanvas =
                                               canvasSize.width < 760;
-                                          final badgeBottom = _badgeBottomInset(
-                                            canvasSize.width,
-                                            canvasEdgeInsets,
-                                            safeBottomInset,
-                                          );
+                                          final badgeBottom = bezelActive
+                                              ? safeBottomInset +
+                                                    (_badgeLiftedAboveDock(
+                                                          canvasSize.width,
+                                                        )
+                                                        ? CanvasBezelMetrics
+                                                                  .thickness +
+                                                              AppControlSize
+                                                                  .minimumHitTarget +
+                                                              AppSpacing.xs
+                                                        : 0.0)
+                                              : _badgeBottomInset(
+                                                  canvasSize.width,
+                                                  canvasEdgeInsets,
+                                                  safeBottomInset,
+                                                );
                                           final facilitationState = ref.watch(
                                             facilitationProvider(
                                               widget.projectId,
@@ -13804,6 +13919,20 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                       );
                                                     });
                                                   }),
+                                              if (bezelActive)
+                                                Positioned.fill(
+                                                  child: CanvasBezelPerimeterOverlay(
+                                                    paintLeft:
+                                                        leftPanelRailWidth +
+                                                            navigatorLeftRailWidth ==
+                                                        0,
+                                                    paintRight:
+                                                        !showDevRightRail &&
+                                                        !showStackiRightRail,
+                                                    paintBottom:
+                                                        !hasBottomModeStrip,
+                                                  ),
+                                                ),
                                               if (canvasSize.width >= 128 &&
                                                   canvasSize.height >=
                                                       AppControlSize
@@ -13840,26 +13969,49 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                         (canvasSize.width -
                                                                     680.0) /
                                                                 2 <
-                                                            canvasEdgeInsets
-                                                                    .left +
+                                                            (bezelActive
+                                                                    ? 0.0
+                                                                    : canvasEdgeInsets
+                                                                          .left) +
                                                                 minimapWidth +
                                                                 AppSpacing.md;
                                                     return Positioned(
-                                                      left:
-                                                          canvasEdgeInsets.left,
-                                                      bottom:
-                                                          canvasEdgeInsets
-                                                              .bottom +
-                                                          safeBottomInset +
-                                                          (liftMinimapAboveDock
-                                                              ? AppControlSize
-                                                                        .minimumHitTarget +
-                                                                    AppSpacing
-                                                                        .md
-                                                              : 0),
+                                                      left: bezelActive
+                                                          ? 0.0
+                                                          : canvasEdgeInsets
+                                                                .left,
+                                                      bottom: bezelActive
+                                                          ? safeBottomInset +
+                                                                (liftMinimapAboveDock
+                                                                    ? CanvasBezelMetrics
+                                                                              .thickness +
+                                                                          AppControlSize
+                                                                              .minimumHitTarget +
+                                                                          AppSpacing
+                                                                              .xs
+                                                                    : 0.0)
+                                                          : canvasEdgeInsets
+                                                                    .bottom +
+                                                                safeBottomInset +
+                                                                (liftMinimapAboveDock
+                                                                    ? AppControlSize
+                                                                              .minimumHitTarget +
+                                                                          AppSpacing
+                                                                              .md
+                                                                    : 0),
                                                       width: minimapWidth,
                                                       height: minimapHeight,
                                                       child: CanvasMinimap(
+                                                        bezelMode: bezelActive,
+                                                        bezelLiftedAboveDock:
+                                                            liftMinimapAboveDock,
+                                                        bezelLeftInset:
+                                                            leftPanelRailWidth +
+                                                                    navigatorLeftRailWidth ==
+                                                                0
+                                                            ? CanvasBezelMetrics
+                                                                  .thickness
+                                                            : 0.0,
                                                         nodes: nodes,
                                                         edges: edges,
                                                         viewport: viewport,
@@ -14027,9 +14179,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                     controller: _dockController,
                                                     entry: _activeDockedEditor,
                                                     bottomOffset:
-                                                        AppResponsive.pagePadding(
-                                                          context,
-                                                        ).bottom +
+                                                        (bezelActive
+                                                            ? CanvasBezelMetrics
+                                                                  .thickness
+                                                            : AppResponsive.pagePadding(
+                                                                context,
+                                                              ).bottom) +
                                                         MediaQuery.paddingOf(
                                                           context,
                                                         ).bottom +
@@ -14235,19 +14390,28 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                               if (_activeDockedEditor == null &&
                                                   !focusMode &&
                                                   canvasSize.width >=
-                                                      MadeWithVarianBadge
-                                                              .width +
-                                                          canvasEdgeInsets
-                                                              .horizontal &&
+                                                      (bezelActive
+                                                          ? MadeWithVarianBadge
+                                                                .bezelWidth
+                                                          : MadeWithVarianBadge
+                                                                    .width +
+                                                                canvasEdgeInsets
+                                                                    .horizontal) &&
                                                   canvasSize.height >=
                                                       badgeBottom +
-                                                          MadeWithVarianBadge
-                                                              .height)
+                                                          (bezelActive
+                                                              ? MadeWithVarianBadge
+                                                                    .bezelHeight
+                                                              : MadeWithVarianBadge
+                                                                    .height))
                                                 Positioned(
-                                                  right: canvasEdgeInsets.right,
+                                                  right: bezelActive
+                                                      ? 0.0
+                                                      : canvasEdgeInsets.right,
                                                   bottom: badgeBottom,
-                                                  child:
-                                                      const MadeWithVarianBadge(),
+                                                  child: MadeWithVarianBadge(
+                                                    bezelMode: bezelActive,
+                                                  ),
                                                 ),
                                               if (!_collaborationReadOnly &&
                                                   !(isAtelierMode &&
@@ -14256,9 +14420,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                               null)))
                                                 ..._buildRightStylePanelOverlay(
                                                   canvasSize,
+                                                  bezelMode: bezelActive,
                                                   topInset:
                                                       leftPanelContentTopInset +
-                                                      AppSpacing.md +
+                                                      (bezelActive
+                                                          ? 0.0
+                                                          : AppSpacing.md) +
                                                       compactBootstrapNoticeReserve +
                                                       (focusMode
                                                           ? AppControlSize
@@ -14595,7 +14762,38 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                           'canvas-floating-panel-controls-left',
                         ),
                         mainAxisSize: MainAxisSize.min,
-                        children: [studioToggle],
+                        children: [
+                          if (bezelActive)
+                            CanvasBezelPullHandle(
+                              key: const ValueKey('canvas-panel-toggle-layers'),
+                              side: SidebarPanelSide.left,
+                              expanded: false,
+                              tooltip: 'Show studio panel',
+                              semanticsLabel: 'Show studio panel',
+                              icon: const SidebarPanelToggleIcon(
+                                side: SidebarPanelSide.left,
+                                expanded: false,
+                              ),
+                              onPressed: () {
+                                if (stackiSheetOpen) {
+                                  ref
+                                          .read(
+                                            stackiPanelSheetOpenProvider
+                                                .notifier,
+                                          )
+                                          .state =
+                                      false;
+                                }
+                                _selectStudioTab(
+                                  tabs.contains(_lastStudioTab)
+                                      ? _lastStudioTab
+                                      : tabs.first,
+                                );
+                              },
+                            )
+                          else
+                            studioToggle,
+                        ],
                       ),
                     ),
                   RuntimeBootstrapNoticeOverlay(
@@ -16223,6 +16421,139 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     );
   }
 
+  Widget _buildBezelOverlayHeader(
+    BuildContext context, {
+    required Widget? leadingSlot,
+    required Widget titleSlot,
+    required Widget? actionsSlot,
+  }) {
+    final palette = CanvasBezelPalette.of(context);
+    final viewportWidth = MediaQuery.sizeOf(context).width;
+    final topLeftMaxWidth = math.max(120.0, viewportWidth * 0.52);
+
+    Widget buildBezelLip({
+      required BorderRadius borderRadius,
+      required Border border,
+      required EdgeInsets padding,
+      required Widget child,
+    }) {
+      return UiOverlayHeaderScope(
+        foreground: palette.foreground,
+        foregroundMuted: palette.foregroundMuted,
+        accentForeground: palette.activeForeground,
+        surfaceTint: palette.bezelFill,
+        borderColor: palette.innerBorder,
+        child: IconTheme(
+          data: IconThemeData(
+            color: palette.foreground,
+            size: CanvasBezelMetrics.iconSize,
+          ),
+          child: DefaultTextStyle.merge(
+            style: TextStyle(color: palette.foreground),
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                Positioned(
+                  top: 0,
+                  left: 0,
+                  right: 0,
+                  height: CanvasBezelMetrics.topLipHeight,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: palette.bezelFill,
+                      borderRadius: borderRadius,
+                      border: border,
+                    ),
+                  ),
+                ),
+                Padding(padding: padding, child: child),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    final topLeftLip = ConstrainedBox(
+      constraints: BoxConstraints(maxWidth: topLeftMaxWidth),
+      child: buildBezelLip(
+        borderRadius: const BorderRadius.only(
+          bottomRight: Radius.circular(AppRadius.control),
+        ),
+        border: Border(
+          right: BorderSide(color: palette.innerBorder, width: AppBorder.thin),
+          bottom: BorderSide(color: palette.innerBorder, width: AppBorder.thin),
+        ),
+        padding: const EdgeInsets.only(
+          left: CanvasBezelMetrics.thickness,
+          right: AppSpacing.xs,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (leadingSlot != null)
+              SizedBox(
+                height: CanvasBezelMetrics.topLipHeight,
+                child: Center(child: leadingSlot),
+              ),
+            if (leadingSlot != null) const SizedBox(width: AppSpacing.xs),
+            Flexible(child: titleSlot),
+          ],
+        ),
+      ),
+    );
+
+    final topRightLip = actionsSlot == null
+        ? null
+        : buildBezelLip(
+            borderRadius: const BorderRadius.only(
+              bottomLeft: Radius.circular(AppRadius.control),
+            ),
+            border: Border(
+              left: BorderSide(
+                color: palette.innerBorder,
+                width: AppBorder.thin,
+              ),
+              bottom: BorderSide(
+                color: palette.innerBorder,
+                width: AppBorder.thin,
+              ),
+            ),
+            padding: const EdgeInsets.only(
+              left: AppSpacing.xs,
+              right: CanvasBezelMetrics.thickness,
+            ),
+            child: SizedBox(
+              height: CanvasBezelMetrics.topLipHeight,
+              child: Align(
+                alignment: Alignment.centerRight,
+                widthFactor: 1,
+                child: actionsSlot,
+              ),
+            ),
+          );
+
+    return DecoratedBox(
+      key: const ValueKey('ui-page-header'),
+      decoration: const BoxDecoration(color: Colors.transparent),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Flexible(fit: FlexFit.loose, child: topLeftLip),
+          const Spacer(),
+          ?topRightLip,
+        ],
+      ),
+    );
+  }
+
+  bool _badgeLiftedAboveDock(double width) {
+    final dockMargin = (width - 680.0) / 2;
+    return !_collaborationReadOnly &&
+        dockMargin < MadeWithVarianBadge.bezelWidth + AppSpacing.sm;
+  }
+
   double _badgeBottomInset(double width, EdgeInsets insets, double safeBottom) {
     // Match the centered dock allowance used by the minimap and style panel.
     final dockMargin = (width - 680.0) / 2;
@@ -16250,6 +16581,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     required double topInset,
     required double bottomReserve,
     required bool hiddenByRightRail,
+    bool bezelMode = false,
   }) {
     if (hiddenByRightRail ||
         _activeDockedEditor != null ||
@@ -16296,11 +16628,20 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         ? NotesCanvasBridge.extractLinkedNoteIdFromNode(singleNode!)
         : null;
     final canSendToNote = _canMutateCanvas && !_stackiInspectBlocksMutation;
+    final hasActiveTarget =
+        selectedNodes.isNotEmpty ||
+        selectedEdge != null ||
+        CanvasRightStylePanel.toolHasStyleSettings(activeTool);
+    final effectiveCollapsed = hasActiveTarget
+        ? _rightStylePanelCollapsed
+        : (bezelMode ? !_rightStyleEmptyOpen : _rightStylePanelCollapsed);
 
     return [
       Positioned(
         top: topInset,
-        right: AppSpacing.md,
+        right: bezelMode
+            ? (effectiveCollapsed ? 0.0 : CanvasBezelMetrics.thickness)
+            : AppSpacing.md,
         child: ConstrainedBox(
           constraints: BoxConstraints(maxHeight: availableHeight),
           child: Align(
@@ -16311,9 +16652,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               selectedEdge: selectedEdge,
               readOnly: _collaborationReadOnly,
               canComment: !widget.readOnly && _collaborationCanComment,
-              collapsed: _rightStylePanelCollapsed,
+              collapsed: effectiveCollapsed,
+              bezelMode: bezelMode,
               onToggleCollapsed: () => setState(() {
-                _rightStylePanelCollapsed = !_rightStylePanelCollapsed;
+                if (hasActiveTarget) {
+                  _rightStylePanelCollapsed = !_rightStylePanelCollapsed;
+                } else if (bezelMode) {
+                  _rightStyleEmptyOpen = !_rightStyleEmptyOpen;
+                } else {
+                  _rightStylePanelCollapsed = !_rightStylePanelCollapsed;
+                }
               }),
               onUpdateNode: (updated) {
                 ref.read(documentNodesProvider.notifier).updateNode(updated);

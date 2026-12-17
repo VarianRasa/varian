@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 
 import '../../../../app/theme.dart';
 import '../../../../app/widgets/ui_primitives.dart';
+import 'canvas_bezel_chrome.dart';
 
 enum _CanvasZoomAction { out, reset, zoomIn }
 
@@ -10,6 +11,7 @@ enum _CanvasZoomAction { out, reset, zoomIn }
 class CanvasZoomControls extends StatelessWidget {
   final double zoom;
   final bool compact;
+  final bool bezelMode;
   final VoidCallback onZoomOut;
   final VoidCallback onReset;
   final VoidCallback onZoomIn;
@@ -17,6 +19,7 @@ class CanvasZoomControls extends StatelessWidget {
   const CanvasZoomControls({
     required this.zoom,
     required this.compact,
+    this.bezelMode = false,
     required this.onZoomOut,
     required this.onReset,
     required this.onZoomIn,
@@ -51,6 +54,68 @@ class CanvasZoomControls extends StatelessWidget {
 
   Widget _buildCompactMenu(BuildContext context) {
     final tokens = context.appTokens;
+    final bezelPalette = bezelMode ? CanvasBezelPalette.of(context) : null;
+    final triggerSurface = bezelPalette != null
+        ? ConstrainedBox(
+            constraints: const BoxConstraints(
+              minWidth: AppControlSize.minimumHitTarget,
+              minHeight: AppControlSize.minimumHitTarget,
+            ),
+            child: Center(
+              widthFactor: 1,
+              heightFactor: 1,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+                child: Text(
+                  _zoomLabel,
+                  maxLines: 1,
+                  softWrap: false,
+                  style: AppTypography.mono(
+                    context,
+                    color: bezelPalette.foreground,
+                    fontSize: AppTypography.compactMetadataSize,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ),
+          )
+        : DecoratedBox(
+            decoration: BoxDecoration(
+              color: tokens.panelElevated.withValues(alpha: 0.96),
+              borderRadius: BorderRadius.circular(tokens.controlRadius),
+              border: Border.all(
+                color: tokens.panelBorder,
+                width: AppBorder.thin,
+              ),
+            ),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                minWidth: AppControlSize.minimumHitTarget,
+                minHeight: AppControlSize.minimumHitTarget,
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.xs,
+                  vertical: AppSpacing.xxs,
+                ),
+                child: Center(
+                  widthFactor: 1,
+                  heightFactor: 1,
+                  child: Text(
+                    _zoomLabel,
+                    maxLines: 1,
+                    softWrap: false,
+                    style: AppTypography.mono(
+                      context,
+                      color: tokens.text,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
     return Tooltip(
       message: 'Zoom controls',
       excludeFromSemantics: true,
@@ -81,44 +146,7 @@ class CanvasZoomControls extends StatelessWidget {
           button: true,
           label: 'Zoom controls, $_zoomLabel',
           hint: 'Open zoom controls',
-          child: ExcludeSemantics(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                color: tokens.panelElevated.withValues(alpha: 0.96),
-                borderRadius: BorderRadius.circular(tokens.controlRadius),
-                border: Border.all(
-                  color: tokens.panelBorder,
-                  width: AppBorder.thin,
-                ),
-              ),
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(
-                  minWidth: AppControlSize.minimumHitTarget,
-                  minHeight: AppControlSize.minimumHitTarget,
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.xs,
-                    vertical: AppSpacing.xxs,
-                  ),
-                  child: Center(
-                    widthFactor: 1,
-                    heightFactor: 1,
-                    child: Text(
-                      _zoomLabel,
-                      maxLines: 1,
-                      softWrap: false,
-                      style: AppTypography.mono(
-                        context,
-                        color: tokens.text,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
+          child: ExcludeSemantics(child: triggerSurface),
         ),
       ),
     );
@@ -145,6 +173,70 @@ class CanvasZoomControls extends StatelessWidget {
 
   Widget _buildDesktopControls(BuildContext context) {
     final tokens = context.appTokens;
+    if (bezelMode) {
+      final bezelPalette = CanvasBezelPalette.of(context);
+      return Row(
+        key: const ValueKey('canvas-zoom-controls'),
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          CanvasBezelIconButton(
+            key: const ValueKey('canvas-zoom-out'),
+            icon: LucideIcons.minus,
+            tooltip: 'Zoom out',
+            visualSize: 22,
+            onPressed: onZoomOut,
+          ),
+          Semantics(
+            container: true,
+            button: true,
+            label: 'Zoom $_zoomLabel',
+            hint: 'Reset zoom to 100 percent',
+            onTap: onReset,
+            child: GestureDetector(
+              key: const ValueKey('canvas-zoom-level'),
+              behavior: HitTestBehavior.opaque,
+              excludeFromSemantics: true,
+              onDoubleTap: onReset,
+              child: ExcludeSemantics(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minWidth: AppControlSize.regular + AppSpacing.xs,
+                    minHeight: CanvasBezelMetrics.bottomLipHeight,
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.xxs,
+                    ),
+                    child: Center(
+                      widthFactor: 1,
+                      heightFactor: 1,
+                      child: Text(
+                        _zoomLabel,
+                        maxLines: 1,
+                        softWrap: false,
+                        style: AppTypography.mono(
+                          context,
+                          color: bezelPalette.foreground,
+                          fontSize: AppTypography.compactMetadataSize,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          CanvasBezelIconButton(
+            key: const ValueKey('canvas-zoom-in'),
+            icon: LucideIcons.plus,
+            tooltip: 'Zoom in',
+            visualSize: 22,
+            onPressed: onZoomIn,
+          ),
+        ],
+      );
+    }
     return DecoratedBox(
       key: const ValueKey('canvas-zoom-controls'),
       decoration: BoxDecoration(

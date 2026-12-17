@@ -11,6 +11,7 @@ import '../../../../domain/models/node.dart';
 import '../../../../domain/models/node_payload.dart';
 import '../../../../domain/models/viewport.dart';
 import '../../domain/canvas_selection.dart';
+import 'canvas_bezel_chrome.dart';
 import 'canvas_zoom_controls.dart';
 import '../../utils/connector_router.dart';
 import '../../utils/minimap_geometry.dart';
@@ -35,6 +36,9 @@ class CanvasMinimap extends StatefulWidget {
   final VoidCallback? onJumpToStartView;
   final VoidCallback? onSetStartView;
   final Alignment collapsedAlignment;
+  final bool bezelMode;
+  final bool bezelLiftedAboveDock;
+  final double bezelLeftInset;
 
   const CanvasMinimap({
     super.key,
@@ -57,6 +61,9 @@ class CanvasMinimap extends StatefulWidget {
     this.onJumpToStartView,
     this.onSetStartView,
     this.collapsedAlignment = Alignment.bottomRight,
+    this.bezelMode = false,
+    this.bezelLiftedAboveDock = false,
+    this.bezelLeftInset = CanvasBezelMetrics.thickness,
   });
 
   @override
@@ -188,20 +195,86 @@ class _CanvasMinimapState extends State<CanvasMinimap> {
         }
 
         if (_collapsed) {
-          final expandButton = _CollapsedMinimapButton(
-            zoomLabel: '${(widget.viewport.zoom * 100).round()}%',
-            onPressed: () => setState(() {
-              _collapsed = false;
-              _autoCollapsed = false;
-              _userExpandedWhileEmpty = widget.nodes.isEmpty;
-            }),
-          );
           final zoomControls = CanvasZoomControls(
             zoom: widget.viewport.zoom,
             compact: width < 240,
+            bezelMode: widget.bezelMode,
             onZoomOut: widget.onZoomOut,
             onReset: widget.onZoomLevelReset ?? widget.onReset,
             onZoomIn: widget.onZoomIn,
+          );
+          void expandMinimap() => setState(() {
+            _collapsed = false;
+            _autoCollapsed = false;
+            _userExpandedWhileEmpty = widget.nodes.isEmpty;
+          });
+          if (widget.bezelMode) {
+            final palette = CanvasBezelPalette.of(context);
+            final cornerRadius = widget.bezelLiftedAboveDock
+                ? const BorderRadius.horizontal(
+                    right: Radius.circular(AppRadius.control),
+                  )
+                : const BorderRadius.only(
+                    topRight: Radius.circular(AppRadius.control),
+                  );
+            final border = Border(
+              top: BorderSide(
+                color: palette.innerBorder,
+                width: AppBorder.thin,
+              ),
+              right: BorderSide(
+                color: palette.innerBorder,
+                width: AppBorder.thin,
+              ),
+              bottom: widget.bezelLiftedAboveDock
+                  ? BorderSide(
+                      color: palette.innerBorder,
+                      width: AppBorder.thin,
+                    )
+                  : BorderSide.none,
+            );
+            return Align(
+              alignment: widget.collapsedAlignment,
+              child: CanvasBezelEdgeCluster(
+                minHeight: CanvasBezelMetrics.bottomLipHeight,
+                borderRadius: cornerRadius,
+                border: border,
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Semantics(
+                      button: true,
+                      label:
+                          'Expand minimap. Current zoom ${(widget.viewport.zoom * 100).round()}%',
+                      onTap: expandMinimap,
+                      child: ExcludeSemantics(
+                        child: CanvasBezelIconButton(
+                          key: const ValueKey('canvas-minimap-collapsed-frame'),
+                          icon: LucideIcons.map,
+                          tooltip: 'Expand minimap',
+                          visualSize: 22,
+                          onPressed: expandMinimap,
+                        ),
+                      ),
+                    ),
+                    Container(
+                      width: AppBorder.thin,
+                      height: 14,
+                      margin: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.xxs + 1,
+                      ),
+                      color: palette.innerBorder,
+                    ),
+                    zoomControls,
+                  ],
+                ),
+              ),
+            );
+          }
+          final expandButton = _CollapsedMinimapButton(
+            zoomLabel: '${(widget.viewport.zoom * 100).round()}%',
+            onPressed: expandMinimap,
           );
           final anchorLeft = widget.collapsedAlignment.x < 0;
           return Align(
@@ -265,117 +338,106 @@ class _CanvasMinimapState extends State<CanvasMinimap> {
                 }
               },
               child: Listener(
-                child: DecoratedBox(
-                  key: const ValueKey('canvas-minimap-frame'),
-                  decoration: BoxDecoration(
-                    color: tokens.panelElevated.withValues(alpha: 0.97),
-                    borderRadius: BorderRadius.circular(tokens.controlRadius),
-                    border: Border.all(
-                      color: tokens.panelBorder,
-                      width: AppBorder.thin,
-                    ),
-                    boxShadow: tokens.isBlueprintChrome
-                        ? const []
-                        : [
-                            BoxShadow(
-                              color: tokens.raisedShadow.withValues(
-                                alpha: 0.28,
+                child: () {
+                  final frameBorderRadius = widget.bezelMode
+                      ? BorderRadius.only(
+                          topRight: Radius.circular(tokens.controlRadius),
+                        )
+                      : BorderRadius.circular(tokens.controlRadius);
+                  final minimapFrame = DecoratedBox(
+                    key: const ValueKey('canvas-minimap-frame'),
+                    decoration: BoxDecoration(
+                      color: tokens.panelElevated.withValues(alpha: 0.97),
+                      borderRadius: frameBorderRadius,
+                      border: Border.all(
+                        color: tokens.panelBorder,
+                        width: AppBorder.thin,
+                      ),
+                      boxShadow: tokens.isBlueprintChrome
+                          ? const []
+                          : [
+                              BoxShadow(
+                                color: tokens.raisedShadow.withValues(
+                                  alpha: 0.28,
+                                ),
+                                blurRadius: 14,
+                                offset: const Offset(0, 5),
                               ),
-                              blurRadius: 14,
-                              offset: const Offset(0, 5),
-                            ),
-                          ],
-                  ),
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(tokens.controlRadius),
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTapUp: (details) {
-                            if (_didDrag) return;
-                            widget.onViewportCenterChanged(
-                              transform.minimapToWorld(details.localPosition),
-                            );
-                          },
-                          onPanStart: (details) {
-                            _didDrag = false;
-                            _gestureTransform = transform;
-                            _dragStart = details.localPosition;
-                            _draggingViewport = viewportMini.contains(
-                              details.localPosition,
-                            );
-                            final pointerWorld = transform.minimapToWorld(
-                              details.localPosition,
-                            );
-                            _dragGrabOffset = _draggingViewport
-                                ? viewportWorld.center - pointerWorld
-                                : Offset.zero;
-                            if (!_draggingViewport) {
-                              widget.onViewportCenterChanged(pointerWorld);
-                            }
-                          },
-                          onPanUpdate: (details) {
-                            final start = _dragStart;
-                            final gestureTransform = _gestureTransform;
-                            if (start == null || gestureTransform == null) {
-                              return;
-                            }
-                            if ((details.localPosition - start).distance > 2) {
-                              _didDrag = true;
-                            }
+                            ],
+                    ),
+                    child: ClipRRect(
+                      borderRadius: frameBorderRadius,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTapUp: (details) {
+                              if (_didDrag) return;
+                              widget.onViewportCenterChanged(
+                                transform.minimapToWorld(details.localPosition),
+                              );
+                            },
+                            onPanStart: (details) {
+                              _didDrag = false;
+                              _gestureTransform = transform;
+                              _dragStart = details.localPosition;
+                              _draggingViewport = viewportMini.contains(
+                                details.localPosition,
+                              );
+                              final pointerWorld = transform.minimapToWorld(
+                                details.localPosition,
+                              );
+                              _dragGrabOffset = _draggingViewport
+                                  ? viewportWorld.center - pointerWorld
+                                  : Offset.zero;
+                              if (!_draggingViewport) {
+                                widget.onViewportCenterChanged(pointerWorld);
+                              }
+                            },
+                            onPanUpdate: (details) {
+                              final start = _dragStart;
+                              final gestureTransform = _gestureTransform;
+                              if (start == null || gestureTransform == null) {
+                                return;
+                              }
+                              if ((details.localPosition - start).distance >
+                                  2) {
+                                _didDrag = true;
+                              }
 
-                            final pointerWorld = gestureTransform
-                                .minimapToWorld(details.localPosition);
-                            widget.onViewportCenterChanged(
-                              pointerWorld + (_dragGrabOffset ?? Offset.zero),
-                            );
-                          },
-                          onPanEnd: (_) {
-                            _dragStart = null;
-                            _dragGrabOffset = null;
-                            _gestureTransform = null;
-                            _draggingViewport = false;
-                            _didDrag = false;
-                          },
-                          onPanCancel: () {
-                            _dragStart = null;
-                            _dragGrabOffset = null;
-                            _gestureTransform = null;
-                            _draggingViewport = false;
-                            _didDrag = false;
-                          },
-                          child: CustomPaint(
-                            painter: _CanvasMinimapPainter(
-                              nodes: widget.nodes,
-                              edges: widget.edges,
-                              selectedNodeIds: widget.selectedNodeIds,
-                              transform: transform,
-                              viewportRect: viewportMini,
-                              tokens: tokens,
-                              showEdges: widget.showEdges,
-                              emptyStateStyle: Theme.of(context)
-                                  .textTheme
-                                  .labelSmall!
-                                  .copyWith(
-                                    color: tokens.blueprintInkMuted,
-                                    fontWeight: FontWeight.w600,
-                                    letterSpacing:
-                                        AppTypography.overlineTracking,
-                                  ),
-                            ),
-                            child: const SizedBox.expand(),
-                          ),
-                        ),
-                        if (height >= 52)
-                          Positioned(
-                            left: AppSpacing.sm,
-                            bottom: AppSpacing.xs + AppSpacing.xxs,
-                            child: IgnorePointer(
-                              child: Text(
-                                'MINIMAP',
-                                style: Theme.of(context).textTheme.labelSmall!
+                              final pointerWorld = gestureTransform
+                                  .minimapToWorld(details.localPosition);
+                              widget.onViewportCenterChanged(
+                                pointerWorld + (_dragGrabOffset ?? Offset.zero),
+                              );
+                            },
+                            onPanEnd: (_) {
+                              _dragStart = null;
+                              _dragGrabOffset = null;
+                              _gestureTransform = null;
+                              _draggingViewport = false;
+                              _didDrag = false;
+                            },
+                            onPanCancel: () {
+                              _dragStart = null;
+                              _dragGrabOffset = null;
+                              _gestureTransform = null;
+                              _draggingViewport = false;
+                              _didDrag = false;
+                            },
+                            child: CustomPaint(
+                              painter: _CanvasMinimapPainter(
+                                nodes: widget.nodes,
+                                edges: widget.edges,
+                                selectedNodeIds: widget.selectedNodeIds,
+                                transform: transform,
+                                viewportRect: viewportMini,
+                                tokens: tokens,
+                                showEdges: widget.showEdges,
+                                emptyStateStyle: Theme.of(context)
+                                    .textTheme
+                                    .labelSmall!
                                     .copyWith(
                                       color: tokens.blueprintInkMuted,
                                       fontWeight: FontWeight.w600,
@@ -383,181 +445,234 @@ class _CanvasMinimapState extends State<CanvasMinimap> {
                                           AppTypography.overlineTracking,
                                     ),
                               ),
+                              child: const SizedBox.expand(),
                             ),
                           ),
-                        Positioned(
-                          right: AppBorder.thin,
-                          top: AppBorder.thin,
-                          width: math.max(0.0, width - AppBorder.thin * 2),
-                          height: AppControlSize.minimumHitTarget,
-                          child: IgnorePointer(
-                            ignoring: !controlsVisible,
-                            child: AnimatedOpacity(
-                              key: const ValueKey('canvas-minimap-controls'),
-                              opacity: controlsVisible ? 1.0 : 0.0,
-                              duration: AppMotion.durationFor(
-                                context,
-                                AppMotion.hover,
-                              ),
-                              curve: AppMotion.smoothCurve,
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  color: tokens.panelElevated.withValues(
-                                    alpha: 0.92,
-                                  ),
-                                  borderRadius: BorderRadius.circular(
-                                    tokens.controlRadius,
-                                  ),
-                                  border: Border.all(
-                                    color: tokens.panelBorder,
-                                    width: AppBorder.thin,
-                                  ),
+                          if (height >= 52)
+                            Positioned(
+                              left: AppSpacing.sm,
+                              bottom: AppSpacing.xs + AppSpacing.xxs,
+                              child: IgnorePointer(
+                                child: Text(
+                                  'MINIMAP',
+                                  style: Theme.of(context).textTheme.labelSmall!
+                                      .copyWith(
+                                        color: tokens.blueprintInkMuted,
+                                        fontWeight: FontWeight.w600,
+                                        letterSpacing:
+                                            AppTypography.overlineTracking,
+                                      ),
                                 ),
-                                child: Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: AppSpacing.xxs,
+                              ),
+                            ),
+                          Positioned(
+                            right: AppBorder.thin,
+                            top: AppBorder.thin,
+                            width: math.max(0.0, width - AppBorder.thin * 2),
+                            height: AppControlSize.minimumHitTarget,
+                            child: IgnorePointer(
+                              ignoring: !controlsVisible,
+                              child: AnimatedOpacity(
+                                key: const ValueKey('canvas-minimap-controls'),
+                                opacity: controlsVisible ? 1.0 : 0.0,
+                                duration: AppMotion.durationFor(
+                                  context,
+                                  AppMotion.hover,
+                                ),
+                                curve: AppMotion.smoothCurve,
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    color: tokens.panelElevated.withValues(
+                                      alpha: 0.92,
+                                    ),
+                                    borderRadius: BorderRadius.circular(
+                                      tokens.controlRadius,
+                                    ),
+                                    border: Border.all(
+                                      color: tokens.panelBorder,
+                                      width: AppBorder.thin,
+                                    ),
                                   ),
-                                  child: Row(
-                                    children: [
-                                      Expanded(
-                                        child: NotificationListener<ScrollMetricsNotification>(
-                                          onNotification: (_) {
-                                            _syncControlsScrollState();
-                                            return false;
-                                          },
-                                          child: SingleChildScrollView(
-                                            controller:
-                                                _controlsScrollController,
-                                            scrollDirection: Axis.horizontal,
-                                            child: Row(
-                                              mainAxisSize: MainAxisSize.min,
-                                              children: [
-                                                _MiniMapIconButton(
-                                                  icon: LucideIcons.minus,
-                                                  tooltip: 'Zoom out canvas',
-                                                  onPressed: widget.onZoomOut,
-                                                ),
-                                                GestureDetector(
-                                                  key: const ValueKey(
-                                                    'canvas-minimap-zoom-level',
-                                                  ),
-                                                  onDoubleTap:
-                                                      widget.onZoomLevelReset ??
-                                                      widget.onReset,
-                                                  child: Tooltip(
-                                                    message:
-                                                        'Zoom level. Double-click to reset to 100%',
-                                                    child: UiBadge(
-                                                      '${(widget.viewport.zoom * 100).round()}%',
-                                                      variant: UiBadgeVariant
-                                                          .secondary,
-                                                    ),
-                                                  ),
-                                                ),
-                                                _MiniMapIconButton(
-                                                  icon: LucideIcons.plus,
-                                                  tooltip: 'Zoom in canvas',
-                                                  onPressed: widget.onZoomIn,
-                                                ),
-                                                _MiniMapIconButton(
-                                                  icon: LucideIcons.focus,
-                                                  tooltip: 'Fit canvas content',
-                                                  onPressed: widget.onFit,
-                                                ),
-                                                _MiniMapIconButton(
-                                                  icon: LucideIcons.refreshCw,
-                                                  tooltip: 'Reset canvas view',
-                                                  onPressed: widget.onReset,
-                                                ),
-                                                if (widget.onJumpToStartView !=
-                                                        null ||
-                                                    widget.onSetStartView !=
-                                                        null)
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: AppSpacing.xxs,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          child: NotificationListener<ScrollMetricsNotification>(
+                                            onNotification: (_) {
+                                              _syncControlsScrollState();
+                                              return false;
+                                            },
+                                            child: SingleChildScrollView(
+                                              controller:
+                                                  _controlsScrollController,
+                                              scrollDirection: Axis.horizontal,
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
                                                   _MiniMapIconButton(
+                                                    icon: LucideIcons.minus,
+                                                    tooltip: 'Zoom out canvas',
+                                                    onPressed: widget.onZoomOut,
+                                                  ),
+                                                  GestureDetector(
                                                     key: const ValueKey(
-                                                      'minimap-start-view',
+                                                      'canvas-minimap-zoom-level',
                                                     ),
-                                                    icon:
-                                                        widget.onJumpToStartView !=
-                                                            null
-                                                        ? LucideIcons.house
-                                                        : LucideIcons.flag,
-                                                    tooltip:
-                                                        widget.onJumpToStartView !=
-                                                            null
-                                                        ? 'Jump to start view'
-                                                        : 'Set start view',
-                                                    onPressed:
+                                                    onDoubleTap:
                                                         widget
-                                                            .onJumpToStartView ??
-                                                        widget.onSetStartView!,
-                                                  ),
-                                                if (widget.onPinnedChanged !=
-                                                    null)
-                                                  _MiniMapIconButton(
-                                                    key: const ValueKey(
-                                                      'minimap-pin-toggle',
+                                                            .onZoomLevelReset ??
+                                                        widget.onReset,
+                                                    child: Tooltip(
+                                                      message:
+                                                          'Zoom level. Double-click to reset to 100%',
+                                                      child: UiBadge(
+                                                        '${(widget.viewport.zoom * 100).round()}%',
+                                                        variant: UiBadgeVariant
+                                                            .secondary,
+                                                      ),
                                                     ),
-                                                    icon: widget.isPinned
-                                                        ? LucideIcons.pin
-                                                        : Icons
-                                                              .push_pin_outlined,
-                                                    tooltip: widget.isPinned
-                                                        ? 'Unpin minimap'
-                                                        : 'Pin minimap',
-                                                    onPressed: () =>
-                                                        widget.onPinnedChanged!(
-                                                          !widget.isPinned,
-                                                        ),
                                                   ),
-                                              ],
+                                                  _MiniMapIconButton(
+                                                    icon: LucideIcons.plus,
+                                                    tooltip: 'Zoom in canvas',
+                                                    onPressed: widget.onZoomIn,
+                                                  ),
+                                                  _MiniMapIconButton(
+                                                    icon: LucideIcons.focus,
+                                                    tooltip:
+                                                        'Fit canvas content',
+                                                    onPressed: widget.onFit,
+                                                  ),
+                                                  _MiniMapIconButton(
+                                                    icon: LucideIcons.refreshCw,
+                                                    tooltip:
+                                                        'Reset canvas view',
+                                                    onPressed: widget.onReset,
+                                                  ),
+                                                  if (widget.onJumpToStartView !=
+                                                          null ||
+                                                      widget.onSetStartView !=
+                                                          null)
+                                                    _MiniMapIconButton(
+                                                      key: const ValueKey(
+                                                        'minimap-start-view',
+                                                      ),
+                                                      icon:
+                                                          widget.onJumpToStartView !=
+                                                              null
+                                                          ? LucideIcons.house
+                                                          : LucideIcons.flag,
+                                                      tooltip:
+                                                          widget.onJumpToStartView !=
+                                                              null
+                                                          ? 'Jump to start view'
+                                                          : 'Set start view',
+                                                      onPressed:
+                                                          widget
+                                                              .onJumpToStartView ??
+                                                          widget
+                                                              .onSetStartView!,
+                                                    ),
+                                                  if (widget.onPinnedChanged !=
+                                                      null)
+                                                    _MiniMapIconButton(
+                                                      key: const ValueKey(
+                                                        'minimap-pin-toggle',
+                                                      ),
+                                                      icon: widget.isPinned
+                                                          ? LucideIcons.pin
+                                                          : Icons
+                                                                .push_pin_outlined,
+                                                      tooltip: widget.isPinned
+                                                          ? 'Unpin minimap'
+                                                          : 'Pin minimap',
+                                                      onPressed: () =>
+                                                          widget
+                                                              .onPinnedChanged!(
+                                                            !widget.isPinned,
+                                                          ),
+                                                    ),
+                                                ],
+                                              ),
                                             ),
                                           ),
                                         ),
-                                      ),
-                                      if (_hasHiddenControls &&
-                                          width >=
-                                              AppControlSize.minimumHitTarget *
-                                                      3 +
-                                                  AppSpacing.xxs * 2 +
-                                                  AppBorder.thin * 2)
+                                        if (_hasHiddenControls &&
+                                            width >=
+                                                AppControlSize
+                                                            .minimumHitTarget *
+                                                        3 +
+                                                    AppSpacing.xxs * 2 +
+                                                    AppBorder.thin * 2)
+                                          _MiniMapIconButton(
+                                            key: const ValueKey(
+                                              'canvas-minimap-scroll-more',
+                                            ),
+                                            icon: _hasControlsAfter
+                                                ? LucideIcons.chevronRight
+                                                : LucideIcons.chevronLeft,
+                                            tooltip: _hasControlsAfter
+                                                ? 'More controls to the right'
+                                                : 'Scroll left for earlier controls',
+                                            onPressed: _scrollControlsToMore,
+                                          ),
                                         _MiniMapIconButton(
                                           key: const ValueKey(
-                                            'canvas-minimap-scroll-more',
+                                            'canvas-minimap-collapse',
                                           ),
-                                          icon: _hasControlsAfter
-                                              ? LucideIcons.chevronRight
-                                              : LucideIcons.chevronLeft,
-                                          tooltip: _hasControlsAfter
-                                              ? 'More controls to the right'
-                                              : 'Scroll left for earlier controls',
-                                          onPressed: _scrollControlsToMore,
+                                          icon: LucideIcons.minimize2,
+                                          tooltip: 'Collapse minimap',
+                                          onPressed: () => setState(() {
+                                            _collapsed = true;
+                                            _autoCollapsed = false;
+                                            _userExpandedWhileEmpty = false;
+                                            _isHovered = false;
+                                            _hasKeyboardFocus = false;
+                                          }),
                                         ),
-                                      _MiniMapIconButton(
-                                        key: const ValueKey(
-                                          'canvas-minimap-collapse',
-                                        ),
-                                        icon: LucideIcons.minimize2,
-                                        tooltip: 'Collapse minimap',
-                                        onPressed: () => setState(() {
-                                          _collapsed = true;
-                                          _autoCollapsed = false;
-                                          _userExpandedWhileEmpty = false;
-                                          _isHovered = false;
-                                          _hasKeyboardFocus = false;
-                                        }),
-                                      ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
-                ),
+                  );
+                  if (!widget.bezelMode) return minimapFrame;
+                  return Padding(
+                    padding: EdgeInsets.only(
+                      left: widget.bezelLeftInset,
+                      bottom: widget.bezelLiftedAboveDock
+                          ? 0
+                          : CanvasBezelMetrics.thickness,
+                    ),
+                    child: TweenAnimationBuilder<double>(
+                      tween: Tween<double>(begin: 0, end: 1),
+                      duration: AppMotion.durationFor(
+                        context,
+                        AppMotion.snappy,
+                      ),
+                      curve: AppMotion.settleCurve,
+                      builder: (context, progress, child) => ClipRect(
+                        child: Align(
+                          alignment: Alignment.bottomLeft,
+                          heightFactor: progress.clamp(0.08, 1.0),
+                          child: Opacity(
+                            opacity: progress.clamp(0.0, 1.0),
+                            child: child,
+                          ),
+                        ),
+                      ),
+                      child: minimapFrame,
+                    ),
+                  );
+                }(),
               ),
             ),
           ),

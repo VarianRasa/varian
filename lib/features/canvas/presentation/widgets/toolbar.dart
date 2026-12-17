@@ -515,12 +515,17 @@ class CanvasToolbar extends ConsumerStatefulWidget {
   /// Canvas navigation state for the Pages panel (pages + active).
   final CanvasNavigationState? atelierNavigation;
 
+  /// When set, the toolbar sits flush against the inner edge of the bottom
+  /// canvas bezel instead of floating with page padding.
+  final double? bezelBottomInset;
+
   const CanvasToolbar({
     super.key,
     this.aiActive = false,
     this.showCollaborationTools = true,
     this.coveredByCompactPanel = false,
     this.panelTopInset = AppSpacing.md,
+    this.bezelBottomInset,
     this.onModel3dPressed,
     this.onBulkStickyPressed,
     this.onDrawingPaperPresetChanged,
@@ -1633,7 +1638,10 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
           final separatorWidth = (AppSpacing.xxs * 2) + AppBorder.thin;
           final canvasInsets = AppResponsive.pagePadding(context);
           final safeBottomInset = MediaQuery.paddingOf(context).bottom;
-          final dockBottomInset = canvasInsets.bottom + safeBottomInset;
+          final dockedToBezel = widget.bezelBottomInset != null;
+          final dockBottomInset =
+              (widget.bezelBottomInset ?? canvasInsets.bottom) +
+              safeBottomInset;
           final maxDockWidth = math.max(
             0.0,
             constraints.maxWidth - canvasInsets.horizontal,
@@ -1802,6 +1810,12 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                     link: _dockLink,
                     child: AppFloatingBar(
                       clipContent: false,
+                      borderRadius: dockedToBezel
+                          ? BorderRadius.vertical(
+                              top: Radius.circular(tokens.panelRadius),
+                              bottom: Radius.zero,
+                            )
+                          : null,
                       padding: const EdgeInsets.symmetric(
                         horizontal: AppSpacing.xxs,
                       ),
