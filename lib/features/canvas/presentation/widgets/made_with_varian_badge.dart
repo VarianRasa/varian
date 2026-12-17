@@ -16,7 +16,7 @@ class MadeWithVarianBadge extends StatefulWidget {
 
   static const width = 112.0;
   static const height = AppControlSize.regular;
-  static const bezelWidth = 96.0;
+  static const bezelWidth = 98.0;
   static const bezelHeight = CanvasBezelMetrics.bottomLipHeight;
 
   @override
@@ -61,9 +61,6 @@ class _MadeWithVarianBadgeState extends State<MadeWithVarianBadge> {
     final tokens = context.appTokens;
     if (widget.bezelMode) {
       final palette = CanvasBezelPalette.of(context);
-      const radius = BorderRadius.only(
-        topLeft: Radius.circular(AppRadius.control),
-      );
       return Semantics(
         link: true,
         label: 'Made with Varian',
@@ -75,59 +72,53 @@ class _MadeWithVarianBadgeState extends State<MadeWithVarianBadge> {
           child: AnimatedOpacity(
             opacity: _lit || _focused || MediaQuery.highContrastOf(context)
                 ? 1
-                : .72,
+                : .78,
             duration: AppMotion.smooth,
             curve: AppMotion.smoothCurve,
             child: Material(
               color: Colors.transparent,
               child: InkWell(
-                borderRadius: radius,
+                borderRadius: const BorderRadius.only(
+                  topLeft: Radius.circular(AppRadius.control),
+                ),
                 onTap: _openLanding,
                 onHover: _hover,
                 onFocusChange: (value) => setState(() => _focused = value),
-                child: Container(
+                child: SizedBox(
                   width: MadeWithVarianBadge.bezelWidth,
                   height: MadeWithVarianBadge.bezelHeight,
-                  decoration: BoxDecoration(
-                    color: palette.bezelFill,
-                    borderRadius: radius,
-                    border: Border(
-                      top: BorderSide(
-                        color: palette.innerBorder,
-                        width: AppBorder.thin,
-                      ),
-                      left: BorderSide(
-                        color: palette.innerBorder,
-                        width: AppBorder.thin,
-                      ),
+                  child: CanvasBezelConcaveCorner(
+                    location: CanvasBezelCornerLocation.bottomRight,
+                    fixedHeight: MadeWithVarianBadge.bezelHeight,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.xs,
                     ),
-                  ),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.xs,
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const VarianBrandMark(size: CanvasBezelMetrics.iconSize),
-                      const SizedBox(width: AppSpacing.xs),
-                      Expanded(
-                        child: FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            'MADE WITH VARIAN',
-                            maxLines: 1,
-                            style: TextStyle(
-                              color: palette.foreground,
-                              fontSize: 9.0,
-                              letterSpacing: 0.6,
-                              height: 1.0,
-                              fontWeight: FontWeight.w800,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const VarianBrandMark(
+                          size: CanvasBezelMetrics.iconSize,
+                        ),
+                        const SizedBox(width: AppSpacing.xs),
+                        Expanded(
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              'MADE WITH VARIAN',
+                              maxLines: 1,
+                              style: TextStyle(
+                                color: palette.foreground,
+                                fontSize: 9.0,
+                                letterSpacing: 0.6,
+                                height: 1.0,
+                                fontWeight: FontWeight.w800,
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),

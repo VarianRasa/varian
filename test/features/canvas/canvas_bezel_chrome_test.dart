@@ -7,6 +7,7 @@ import 'package:varian/features/canvas/presentation/canvas_screen.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_bezel_chrome.dart';
 import 'package:varian/features/canvas/presentation/widgets/layers_panel.dart';
 import 'package:varian/features/canvas/presentation/widgets/made_with_varian_badge.dart';
+import 'package:varian/features/canvas/state/canvas_precision_provider.dart';
 
 import '../../test_app.dart';
 
@@ -19,6 +20,7 @@ void main() {
   Future<void> pumpBezelCanvas(
     WidgetTester tester, {
     Size size = const Size(1440, 900),
+    AppColorTheme theme = AppColorTheme.slate,
     Brightness brightness = Brightness.light,
   }) async {
     tester.view.physicalSize = size;
@@ -33,7 +35,7 @@ void main() {
             projectName: 'Untitled Project',
           ),
           materialTheme: AppTheme.themeForPalette(
-            AppColorTheme.slate,
+            theme,
             brightness: brightness,
           ),
         ),
@@ -43,69 +45,125 @@ void main() {
   }
 
   testWidgets(
-    'canvas page renders 5px perimeter bezel, flush full-size tools bar, and edge-fused controls',
+    'canvas page renders 6px organic perimeter bezel, concave corner pockets, flush toolbar, and multi-tab side pockets',
     (tester) async {
-      await pumpBezelCanvas(tester, size: const Size(1440, 900));
+      await pumpBezelCanvas(
+        tester,
+        size: const Size(1440, 900),
+        theme: AppColorTheme.blue,
+      );
 
       expect(
         find.byKey(const ValueKey('canvas-bezel-perimeter')),
         findsOneWidget,
       );
+      expect(find.byType(CanvasBezelConcaveCorner), findsNWidgets(4));
+      expect(find.byType(CanvasBezelConcaveSidePocket), findsNWidgets(2));
 
-      // Tools bar stays full-height (44px) and rests flush on the 5px bottom bezel.
+      // Tools bar stays full-height (44px) and rests flush on the 6px bottom bezel.
       final dockRect = tester.getRect(
         find.byKey(const ValueKey('canvas-toolbar-sidebar-scroll')),
       );
       expect(dockRect.height, AppControlSize.minimumHitTarget);
       expect(dockRect.bottom, closeTo(900 - CanvasBezelMetrics.thickness, 0.5));
 
-      // Bottom-left minimap + zoom controls sit flush at the bottom-left bezel.
+      // Bottom-left minimap + zoom controls sit flush inside the bottom-left concave pocket.
       final minimapTriggerRect = tester.getRect(
         find.byKey(const ValueKey('canvas-minimap-collapsed-frame')),
       );
       expect(minimapTriggerRect.bottom, lessThanOrEqualTo(900));
-      expect(minimapTriggerRect.bottom, greaterThanOrEqualTo(870));
+      expect(minimapTriggerRect.bottom, greaterThanOrEqualTo(868));
 
-      // Bottom-right MadeWithVarian badge uses the 28px bezel height flush at corner.
+      // Bottom-right MadeWithVarian badge uses the curved bezel pocket flush at corner.
       final badgeRect = tester.getRect(find.byType(MadeWithVarianBadge));
       expect(badgeRect.width, MadeWithVarianBadge.bezelWidth);
       expect(badgeRect.height, MadeWithVarianBadge.bezelHeight);
       expect(badgeRect.right, closeTo(1440, 0.5));
       expect(badgeRect.bottom, closeTo(900, 0.5));
 
-      // Left studio pull handle sits flush at x=0 and pulls out LayersPanel attached to 5px bezel.
+      // Left bezel pocket includes Workspace, AI, Rulers, and Grid controls.
+      final rulersBtn = find.byKey(
+        const ValueKey('canvas-bezel-toggle-rulers'),
+      );
+      final gridBtn = find.byKey(const ValueKey('canvas-bezel-toggle-grid'));
+      expect(rulersBtn, findsOneWidget);
+      expect(gridBtn, findsOneWidget);
+      await tester.tap(rulersBtn);
+      await tester.pump();
+      final container = ProviderScope.containerOf(tester.element(rulersBtn));
+      expect(
+        container
+            .read(canvasPrecisionProvider('bezel-chrome-test'))
+            .rulersVisible,
+        isTrue,
+      );
+
+      // Tapping Workspace in left bezel pocket pulls out Workspace panel attached to bezel.
+      final workspaceBtn = find.byKey(
+        const ValueKey('canvas-bezel-tab-workspace'),
+      );
+      expect(tester.getRect(workspaceBtn).left, closeTo(0, 0.5));
+      await tester.tap(workspaceBtn);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('canvas-workspace-panel')),
+        findsOneWidget,
+      );
+
+      // Close via studio toggle back into bezel pocket.
       final leftHandle = find.byKey(
         const ValueKey('canvas-panel-toggle-layers'),
       );
-      expect(tester.getRect(leftHandle).left, closeTo(0, 0.5));
+      await tester.tap(leftHandle);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('canvas-workspace-panel')),
+        findsNothing,
+      );
+
+      // Tapping AI in left bezel pocket pulls out AI Studio directly.
+      await tester.tap(find.byKey(const ValueKey('canvas-bezel-tab-ai')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('ai-panel-shell')), findsOneWidget);
       await tester.tap(leftHandle);
       await tester.pumpAndSettle();
 
+      // Layers button in left bezel pocket opens LayersPanel directly, attached to 6px bezel.
+      await tester.tap(find.byKey(const ValueKey('canvas-bezel-tab-layers')));
+      await tester.pumpAndSettle();
       final layersRect = tester.getRect(find.byType(LayersPanel));
       expect(layersRect.left, closeTo(CanvasBezelMetrics.thickness, 0.5));
-
-      // Close LayersPanel before testing minimap flush against the 5px left bezel.
       await tester.tap(leftHandle);
       await tester.pumpAndSettle();
-      expect(find.byType(LayersPanel), findsNothing);
 
-      // Right style pull handle sits flush at right edge and pulls out empty-state Style panel.
+      // Right bezel pocket houses Style, Theme, Export, and Focus Mode flush at right edge.
       final styleHandle = find.byKey(
         const ValueKey('canvas-right-style-panel-toggle'),
       );
       expect(tester.getRect(styleHandle).right, closeTo(1440, 0.5));
+      expect(
+        find.byKey(const ValueKey('canvas-bezel-theme-button')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('canvas-bezel-export-button')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('canvas-bezel-focus-button')),
+        findsOneWidget,
+      );
+
       await tester.tap(styleHandle);
       await tester.pumpAndSettle();
-
       final stylePanel = find.byKey(const ValueKey('canvas-right-style-panel'));
       expect(stylePanel, findsOneWidget);
-      expect(find.text('No style target'), findsOneWidget);
       expect(
         tester.getRect(stylePanel).right,
         closeTo(1440 - CanvasBezelMetrics.thickness, 0.5),
       );
 
-      // Clicking minimap in bottom-left bezel pulls up minimap attached to 5px bezel.
+      // Minimap pulls up attached flush to 6px bezel.
       await tester.tap(
         find.byKey(const ValueKey('canvas-minimap-collapsed-frame')),
       );
@@ -128,6 +186,7 @@ void main() {
     await pumpBezelCanvas(
       tester,
       size: const Size(390, 844),
+      theme: AppColorTheme.violet,
       brightness: Brightness.dark,
     );
 
@@ -146,4 +205,56 @@ void main() {
     expect(zoomMenuRect.bottom, lessThanOrEqualTo(dockRect.top));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'bezel palette adapts to active theme with >= 3.0 boundary contrast and >= 4.5 text contrast',
+    (tester) async {
+      final recordedColors = <Color>[];
+      const themes = [
+        AppColorTheme.slate,
+        AppColorTheme.blue,
+        AppColorTheme.violet,
+        AppColorTheme.rose,
+        AppColorTheme.orange,
+        AppColorTheme.green,
+      ];
+      for (final brightness in Brightness.values) {
+        for (final colorTheme in themes) {
+          late CanvasBezelPalette palette;
+          late AppTokens tokens;
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: AppTheme.themeForPalette(
+                colorTheme,
+                brightness: brightness,
+              ),
+              home: Builder(
+                builder: (ctx) {
+                  palette = CanvasBezelPalette.of(ctx);
+                  tokens = ctx.appTokens;
+                  return const SizedBox.shrink();
+                },
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            wcagContrastRatio(palette.foreground, palette.bezelFill),
+            greaterThanOrEqualTo(4.5),
+            reason: '$colorTheme $brightness foreground contrast',
+          );
+          expect(
+            wcagContrastRatio(palette.bezelFill, tokens.blueprintCanvas),
+            greaterThanOrEqualTo(3.0),
+            reason: '$colorTheme $brightness canvas separation',
+          );
+          if (brightness == Brightness.light) {
+            recordedColors.add(palette.bezelFill);
+          }
+        }
+      }
+      // Different chromatic palettes yield distinct bezel colors.
+      expect(recordedColors.toSet().length, equals(themes.length));
+    },
+  );
 }

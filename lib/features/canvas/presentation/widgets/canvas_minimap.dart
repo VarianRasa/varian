@@ -210,13 +210,52 @@ class _CanvasMinimapState extends State<CanvasMinimap> {
           });
           if (widget.bezelMode) {
             final palette = CanvasBezelPalette.of(context);
-            final cornerRadius = widget.bezelLiftedAboveDock
-                ? const BorderRadius.horizontal(
-                    right: Radius.circular(AppRadius.control),
-                  )
-                : const BorderRadius.only(
-                    topRight: Radius.circular(AppRadius.control),
-                  );
+            final innerCluster = Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Semantics(
+                  button: true,
+                  label:
+                      'Expand minimap. Current zoom ${(widget.viewport.zoom * 100).round()}%',
+                  onTap: expandMinimap,
+                  child: ExcludeSemantics(
+                    child: CanvasBezelIconButton(
+                      key: const ValueKey('canvas-minimap-collapsed-frame'),
+                      icon: LucideIcons.map,
+                      tooltip: 'Expand minimap',
+                      visualSize: 22,
+                      onPressed: expandMinimap,
+                    ),
+                  ),
+                ),
+                Container(
+                  width: AppBorder.thin,
+                  height: 14,
+                  margin: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.xxs + 1,
+                  ),
+                  color: palette.innerBorder,
+                ),
+                zoomControls,
+              ],
+            );
+            if (!widget.bezelLiftedAboveDock) {
+              return Align(
+                alignment: widget.collapsedAlignment,
+                child: CanvasBezelConcaveCorner(
+                  location: CanvasBezelCornerLocation.bottomLeft,
+                  fixedHeight: CanvasBezelMetrics.bottomLipHeight,
+                  padding: const EdgeInsets.only(
+                    left: CanvasBezelMetrics.thickness + AppSpacing.xxs,
+                    right: AppSpacing.xs,
+                  ),
+                  child: innerCluster,
+                ),
+              );
+            }
+            const cornerRadius = BorderRadius.horizontal(
+              right: Radius.circular(AppRadius.panel),
+            );
             final border = Border(
               top: BorderSide(
                 color: palette.innerBorder,
@@ -226,12 +265,10 @@ class _CanvasMinimapState extends State<CanvasMinimap> {
                 color: palette.innerBorder,
                 width: AppBorder.thin,
               ),
-              bottom: widget.bezelLiftedAboveDock
-                  ? BorderSide(
-                      color: palette.innerBorder,
-                      width: AppBorder.thin,
-                    )
-                  : BorderSide.none,
+              bottom: BorderSide(
+                color: palette.innerBorder,
+                width: AppBorder.thin,
+              ),
             );
             return Align(
               alignment: widget.collapsedAlignment,
@@ -240,35 +277,7 @@ class _CanvasMinimapState extends State<CanvasMinimap> {
                 borderRadius: cornerRadius,
                 border: border,
                 padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Semantics(
-                      button: true,
-                      label:
-                          'Expand minimap. Current zoom ${(widget.viewport.zoom * 100).round()}%',
-                      onTap: expandMinimap,
-                      child: ExcludeSemantics(
-                        child: CanvasBezelIconButton(
-                          key: const ValueKey('canvas-minimap-collapsed-frame'),
-                          icon: LucideIcons.map,
-                          tooltip: 'Expand minimap',
-                          visualSize: 22,
-                          onPressed: expandMinimap,
-                        ),
-                      ),
-                    ),
-                    Container(
-                      width: AppBorder.thin,
-                      height: 14,
-                      margin: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.xxs + 1,
-                      ),
-                      color: palette.innerBorder,
-                    ),
-                    zoomControls,
-                  ],
-                ),
+                child: innerCluster,
               ),
             );
           }

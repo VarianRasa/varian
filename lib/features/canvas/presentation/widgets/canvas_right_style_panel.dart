@@ -79,6 +79,9 @@ class CanvasRightStylePanel extends ConsumerWidget {
   final ValueChanged<CanvasNode>? onCreateComponentInstance;
   final ValueChanged<CanvasNode>? onGoToMainComponent;
   final VoidCallback? onOpenDrawingStudio;
+  final VoidCallback? onOpenThemePicker;
+  final VoidCallback? onOpenExportCenter;
+  final VoidCallback? onToggleFocusMode;
   final Widget Function(BuildContext context, VoidCallback close)?
   allPropertiesPopoverBuilder;
 
@@ -122,6 +125,9 @@ class CanvasRightStylePanel extends ConsumerWidget {
     this.onCreateComponentInstance,
     this.onGoToMainComponent,
     this.onOpenDrawingStudio,
+    this.onOpenThemePicker,
+    this.onOpenExportCenter,
+    this.onToggleFocusMode,
     this.allPropertiesPopoverBuilder,
   });
 
@@ -261,15 +267,70 @@ class CanvasRightStylePanel extends ConsumerWidget {
     );
   }
 
-  Widget _buildBezelHandle(BuildContext context) => CanvasBezelPullHandle(
-    key: const ValueKey('canvas-right-style-panel-toggle'),
-    side: SidebarPanelSide.right,
-    expanded: false,
-    tooltip: 'Pull out Style panel',
-    semanticsLabel: 'Show Style panel',
-    icon: const Icon(LucideIcons.slidersHorizontal),
-    onPressed: onToggleCollapsed,
-  );
+  Widget _buildBezelHandle(BuildContext context) {
+    final palette = CanvasBezelPalette.of(context);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final maxH = constraints.maxHeight;
+        final canFitSecondary = maxH >= 156;
+        final canFitTertiary = maxH >= 204;
+        return CanvasBezelConcaveSidePocket(
+          side: SidebarPanelSide.right,
+          children: [
+            CanvasBezelPocketButton(
+              key: const ValueKey('canvas-right-style-panel-toggle'),
+              side: SidebarPanelSide.right,
+              tooltip: 'Pull out Style panel',
+              semanticsLabel: 'Show Style panel',
+              icon: const Icon(LucideIcons.slidersHorizontal),
+              visualHeight: 36,
+              onPressed: onToggleCollapsed,
+            ),
+            if (canFitSecondary &&
+                (onOpenThemePicker != null ||
+                    onOpenExportCenter != null ||
+                    onToggleFocusMode != null))
+              Container(
+                width: 16,
+                height: AppBorder.thin,
+                margin: const EdgeInsets.only(right: 9, top: 2, bottom: 2),
+                color: palette.innerBorder,
+              ),
+            if (canFitSecondary && onOpenThemePicker != null)
+              CanvasBezelPocketButton(
+                key: const ValueKey('canvas-bezel-theme-button'),
+                side: SidebarPanelSide.right,
+                tooltip: 'Canvas theme',
+                semanticsLabel: 'Change canvas color theme',
+                icon: const Icon(LucideIcons.palette),
+                visualHeight: 34,
+                onPressed: onOpenThemePicker,
+              ),
+            if (canFitTertiary && onOpenExportCenter != null)
+              CanvasBezelPocketButton(
+                key: const ValueKey('canvas-bezel-export-button'),
+                side: SidebarPanelSide.right,
+                tooltip: 'Export canvas',
+                semanticsLabel: 'Open Export Center',
+                icon: const Icon(LucideIcons.arrowDownToLine),
+                visualHeight: 34,
+                onPressed: onOpenExportCenter,
+              ),
+            if (canFitTertiary && onToggleFocusMode != null)
+              CanvasBezelPocketButton(
+                key: const ValueKey('canvas-bezel-focus-button'),
+                side: SidebarPanelSide.right,
+                tooltip: 'Focus mode',
+                semanticsLabel: 'Toggle focus mode',
+                icon: const Icon(LucideIcons.maximize2),
+                visualHeight: 34,
+                onPressed: onToggleFocusMode,
+              ),
+          ],
+        );
+      },
+    );
+  }
 
   Widget _buildEmptyStateBody(BuildContext context, AppTokens tokens) {
     return Padding(
