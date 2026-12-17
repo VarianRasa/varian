@@ -23,6 +23,66 @@ enum StudioBrushCursorShape {
   blur,
   bucketFill,
   lassoFill,
+
+  // Krita 5 Default Bundle shapes (1-to-1 with StudioBrushCategory)
+  basicOpacity,
+  basicFlow,
+  basicFlowOpacity,
+  basicSize,
+  basicDetails,
+  pencilHard,
+  pencil4B,
+  pencilTilted,
+  pencilQuickShade,
+  sketchGraphite,
+  charcoalSoft,
+  chalkGrainy,
+  pastelThin,
+  waxCrayon,
+  inkPrecision,
+  inkFineliner,
+  inkRough,
+  inkSumiE,
+  calligraphyNib,
+  quillFeather,
+  markerDry,
+  highlighter,
+  airbrushLinear,
+  bristlesDetails,
+  bristlesFlatRough,
+  bristlesLargeSmooth,
+  bristlesGlaze,
+  bristlesFlat,
+  dryBristles,
+  dryBrushing,
+  dryRoller,
+  dryCreases,
+  wetBristles,
+  wetBristlesRough,
+  wetPaintPlus,
+  wetKnife,
+  wetTexturedSoft,
+  rgbaImpasto,
+  blenderRake,
+  blenderSmear,
+  blenderKnife,
+  blenderTissue,
+  eraserKneaded,
+  fxGlow,
+  fxSprayMist,
+  fxRainbow,
+  pixelArt,
+  pixelDither,
+  screentoneHatch,
+  textureCrackle,
+  textureNoise,
+  textureSpatter,
+  textureFur,
+  stampFoliage,
+  stampGrass,
+  stampSparkles,
+  stampClouds,
+  stampSpeedLines,
 }
 
 class StudioBrushCursorPainter extends CustomPainter {
@@ -42,28 +102,95 @@ class StudioBrushCursorPainter extends CustomPainter {
     this.zoom = 1.0,
   });
 
-  static StudioBrushCursorShape shapeFor(StudioBrushCategory brush) =>
-      switch (brush) {
-        StudioBrushCategory.gPen => StudioBrushCursorShape.gPen,
-        StudioBrushCategory.maruPen => StudioBrushCursorShape.maruPen,
-        StudioBrushCategory.inkPen => StudioBrushCursorShape.inkPen,
-        StudioBrushCategory.fudeBrush => StudioBrushCursorShape.fudeBrush,
-        StudioBrushCategory.marker => StudioBrushCursorShape.marker,
-        StudioBrushCategory.airbrush => StudioBrushCursorShape.airbrush,
-        StudioBrushCategory.pencilRough => StudioBrushCursorShape.pencilRough,
-        StudioBrushCategory.oilPastel => StudioBrushCursorShape.oilPastel,
-        StudioBrushCategory.watercolor => StudioBrushCursorShape.watercolor,
-        StudioBrushCategory.screentoneBrush =>
-          StudioBrushCursorShape.screentone,
-        StudioBrushCategory.specialPen => StudioBrushCursorShape.specialPen,
-        StudioBrushCategory.eraserHard => StudioBrushCursorShape.hardEraser,
-        StudioBrushCategory.eraserSoft => StudioBrushCursorShape.softEraser,
-        StudioBrushCategory.eraserVector => StudioBrushCursorShape.vectorEraser,
-        StudioBrushCategory.smudge => StudioBrushCursorShape.smudge,
-        StudioBrushCategory.blurTool => StudioBrushCursorShape.blur,
-        StudioBrushCategory.bucketFill => StudioBrushCursorShape.bucketFill,
-        StudioBrushCategory.lassoFill => StudioBrushCursorShape.lassoFill,
-      };
+  static StudioBrushCursorShape shapeFor(
+    StudioBrushCategory brush,
+  ) => switch (brush) {
+    StudioBrushCategory.gPen => StudioBrushCursorShape.gPen,
+    StudioBrushCategory.maruPen => StudioBrushCursorShape.maruPen,
+    StudioBrushCategory.inkPen => StudioBrushCursorShape.inkPen,
+    StudioBrushCategory.fudeBrush => StudioBrushCursorShape.fudeBrush,
+    StudioBrushCategory.marker => StudioBrushCursorShape.marker,
+    StudioBrushCategory.airbrush => StudioBrushCursorShape.airbrush,
+    StudioBrushCategory.pencilRough => StudioBrushCursorShape.pencilRough,
+    StudioBrushCategory.oilPastel => StudioBrushCursorShape.oilPastel,
+    StudioBrushCategory.watercolor => StudioBrushCursorShape.watercolor,
+    StudioBrushCategory.screentoneBrush => StudioBrushCursorShape.screentone,
+    StudioBrushCategory.specialPen => StudioBrushCursorShape.specialPen,
+    StudioBrushCategory.eraserHard => StudioBrushCursorShape.hardEraser,
+    StudioBrushCategory.eraserSoft => StudioBrushCursorShape.softEraser,
+    StudioBrushCategory.eraserVector => StudioBrushCursorShape.vectorEraser,
+    StudioBrushCategory.smudge => StudioBrushCursorShape.smudge,
+    StudioBrushCategory.blurTool => StudioBrushCursorShape.blur,
+    StudioBrushCategory.bucketFill => StudioBrushCursorShape.bucketFill,
+    StudioBrushCategory.lassoFill => StudioBrushCursorShape.lassoFill,
+    StudioBrushCategory.basicOpacity => StudioBrushCursorShape.basicOpacity,
+    StudioBrushCategory.basicFlow => StudioBrushCursorShape.basicFlow,
+    StudioBrushCategory.basicFlowOpacity =>
+      StudioBrushCursorShape.basicFlowOpacity,
+    StudioBrushCategory.basicSize => StudioBrushCursorShape.basicSize,
+    StudioBrushCategory.basicDetails => StudioBrushCursorShape.basicDetails,
+    StudioBrushCategory.pencilHard => StudioBrushCursorShape.pencilHard,
+    StudioBrushCategory.pencil4B => StudioBrushCursorShape.pencil4B,
+    StudioBrushCategory.pencilTilted => StudioBrushCursorShape.pencilTilted,
+    StudioBrushCategory.pencilQuickShade =>
+      StudioBrushCursorShape.pencilQuickShade,
+    StudioBrushCategory.sketchGraphite => StudioBrushCursorShape.sketchGraphite,
+    StudioBrushCategory.charcoalSoft => StudioBrushCursorShape.charcoalSoft,
+    StudioBrushCategory.chalkGrainy => StudioBrushCursorShape.chalkGrainy,
+    StudioBrushCategory.pastelThin => StudioBrushCursorShape.pastelThin,
+    StudioBrushCategory.waxCrayon => StudioBrushCursorShape.waxCrayon,
+    StudioBrushCategory.inkPrecision => StudioBrushCursorShape.inkPrecision,
+    StudioBrushCategory.inkFineliner => StudioBrushCursorShape.inkFineliner,
+    StudioBrushCategory.inkRough => StudioBrushCursorShape.inkRough,
+    StudioBrushCategory.inkSumiE => StudioBrushCursorShape.inkSumiE,
+    StudioBrushCategory.calligraphyNib => StudioBrushCursorShape.calligraphyNib,
+    StudioBrushCategory.quillFeather => StudioBrushCursorShape.quillFeather,
+    StudioBrushCategory.markerDry => StudioBrushCursorShape.markerDry,
+    StudioBrushCategory.highlighter => StudioBrushCursorShape.highlighter,
+    StudioBrushCategory.airbrushLinear => StudioBrushCursorShape.airbrushLinear,
+    StudioBrushCategory.bristlesDetails =>
+      StudioBrushCursorShape.bristlesDetails,
+    StudioBrushCategory.bristlesFlatRough =>
+      StudioBrushCursorShape.bristlesFlatRough,
+    StudioBrushCategory.bristlesLargeSmooth =>
+      StudioBrushCursorShape.bristlesLargeSmooth,
+    StudioBrushCategory.bristlesGlaze => StudioBrushCursorShape.bristlesGlaze,
+    StudioBrushCategory.bristlesFlat => StudioBrushCursorShape.bristlesFlat,
+    StudioBrushCategory.dryBristles => StudioBrushCursorShape.dryBristles,
+    StudioBrushCategory.dryBrushing => StudioBrushCursorShape.dryBrushing,
+    StudioBrushCategory.dryRoller => StudioBrushCursorShape.dryRoller,
+    StudioBrushCategory.dryCreases => StudioBrushCursorShape.dryCreases,
+    StudioBrushCategory.wetBristles => StudioBrushCursorShape.wetBristles,
+    StudioBrushCategory.wetBristlesRough =>
+      StudioBrushCursorShape.wetBristlesRough,
+    StudioBrushCategory.wetPaintPlus => StudioBrushCursorShape.wetPaintPlus,
+    StudioBrushCategory.wetKnife => StudioBrushCursorShape.wetKnife,
+    StudioBrushCategory.wetTexturedSoft =>
+      StudioBrushCursorShape.wetTexturedSoft,
+    StudioBrushCategory.rgbaImpasto => StudioBrushCursorShape.rgbaImpasto,
+    StudioBrushCategory.blenderRake => StudioBrushCursorShape.blenderRake,
+    StudioBrushCategory.blenderSmear => StudioBrushCursorShape.blenderSmear,
+    StudioBrushCategory.blenderKnife => StudioBrushCursorShape.blenderKnife,
+    StudioBrushCategory.blenderTissue => StudioBrushCursorShape.blenderTissue,
+    StudioBrushCategory.eraserKneaded => StudioBrushCursorShape.eraserKneaded,
+    StudioBrushCategory.fxGlow => StudioBrushCursorShape.fxGlow,
+    StudioBrushCategory.fxSprayMist => StudioBrushCursorShape.fxSprayMist,
+    StudioBrushCategory.fxRainbow => StudioBrushCursorShape.fxRainbow,
+    StudioBrushCategory.pixelArt => StudioBrushCursorShape.pixelArt,
+    StudioBrushCategory.pixelDither => StudioBrushCursorShape.pixelDither,
+    StudioBrushCategory.screentoneHatch =>
+      StudioBrushCursorShape.screentoneHatch,
+    StudioBrushCategory.textureCrackle => StudioBrushCursorShape.textureCrackle,
+    StudioBrushCategory.textureNoise => StudioBrushCursorShape.textureNoise,
+    StudioBrushCategory.textureSpatter => StudioBrushCursorShape.textureSpatter,
+    StudioBrushCategory.textureFur => StudioBrushCursorShape.textureFur,
+    StudioBrushCategory.stampFoliage => StudioBrushCursorShape.stampFoliage,
+    StudioBrushCategory.stampGrass => StudioBrushCursorShape.stampGrass,
+    StudioBrushCategory.stampSparkles => StudioBrushCursorShape.stampSparkles,
+    StudioBrushCategory.stampClouds => StudioBrushCursorShape.stampClouds,
+    StudioBrushCategory.stampSpeedLines =>
+      StudioBrushCursorShape.stampSpeedLines,
+  };
 
   static StudioBrushCursorShape shapeForTool(
     StudioBrushCategory brush,
@@ -71,10 +198,14 @@ class StudioBrushCursorPainter extends CustomPainter {
   ) => switch (tool) {
     StudioTool.eraser => switch (brush) {
       StudioBrushCategory.eraserSoft => StudioBrushCursorShape.softEraser,
+      StudioBrushCategory.eraserKneaded => StudioBrushCursorShape.eraserKneaded,
       StudioBrushCategory.eraserVector => StudioBrushCursorShape.vectorEraser,
       _ => StudioBrushCursorShape.hardEraser,
     },
-    StudioTool.smudge => StudioBrushCursorShape.smudge,
+    StudioTool.smudge =>
+      brush == StudioBrushCategory.blenderRake
+          ? StudioBrushCursorShape.blenderRake
+          : StudioBrushCursorShape.smudge,
     StudioTool.blur => StudioBrushCursorShape.blur,
     StudioTool.bucketFill => StudioBrushCursorShape.bucketFill,
     StudioTool.lassoFill => StudioBrushCursorShape.lassoFill,
@@ -111,6 +242,7 @@ class StudioBrushCursorPainter extends CustomPainter {
     final cursorColor = switch (shape) {
       StudioBrushCursorShape.hardEraser ||
       StudioBrushCursorShape.softEraser ||
+      StudioBrushCursorShape.eraserKneaded ||
       StudioBrushCursorShape.vectorEraser => const Color(0xFFEF4444),
       _ => color,
     };
@@ -328,6 +460,135 @@ class StudioBrushCursorPainter extends CustomPainter {
           ..moveTo(position.dx + radius * 0.65, position.dy + radius * 0.45)
           ..lineTo(position.dx + radius * 1.15, position.dy + radius * 0.90);
         canvas.drawPath(path, stroke);
+      case StudioBrushCursorShape.eraserKneaded:
+        _polygon(
+          canvas,
+          position,
+          radius,
+          const [
+            Offset(-0.75, -0.3),
+            Offset(0.2, -0.85),
+            Offset(0.85, 0.25),
+            Offset(-0.25, 0.8),
+          ],
+          stroke,
+          fill,
+        );
+      case StudioBrushCursorShape.basicOpacity:
+      case StudioBrushCursorShape.basicFlow:
+      case StudioBrushCursorShape.basicFlowOpacity:
+      case StudioBrushCursorShape.basicSize:
+      case StudioBrushCursorShape.basicDetails:
+      case StudioBrushCursorShape.inkPrecision:
+      case StudioBrushCursorShape.inkFineliner:
+        canvas.drawCircle(position, radius, stroke);
+        canvas.drawCircle(position, math.max(1.2, radius * 0.2), stroke);
+      case StudioBrushCursorShape.inkRough:
+      case StudioBrushCursorShape.inkSumiE:
+      case StudioBrushCursorShape.calligraphyNib:
+      case StudioBrushCursorShape.quillFeather:
+        canvas.drawLine(
+          position.translate(-radius * 0.72, radius * 0.72),
+          position.translate(radius * 0.72, -radius * 0.72),
+          stroke,
+        );
+        canvas.drawCircle(position, radius * 0.85, stroke);
+      case StudioBrushCursorShape.pencilHard:
+      case StudioBrushCursorShape.pencil4B:
+      case StudioBrushCursorShape.pencilTilted:
+      case StudioBrushCursorShape.pencilQuickShade:
+      case StudioBrushCursorShape.sketchGraphite:
+      case StudioBrushCursorShape.charcoalSoft:
+      case StudioBrushCursorShape.chalkGrainy:
+      case StudioBrushCursorShape.pastelThin:
+      case StudioBrushCursorShape.waxCrayon:
+        _polygon(
+          canvas,
+          position,
+          radius,
+          const [
+            Offset(0, -1),
+            Offset(0.72, 0.45),
+            Offset(0, 1),
+            Offset(-0.72, 0.45),
+          ],
+          stroke,
+          fill,
+        );
+      case StudioBrushCursorShape.markerDry:
+      case StudioBrushCursorShape.highlighter:
+      case StudioBrushCursorShape.pixelArt:
+      case StudioBrushCursorShape.pixelDither:
+        canvas.drawRect(
+          Rect.fromCenter(
+            center: position,
+            width: radius * 1.9,
+            height: radius * 1.9,
+          ),
+          stroke,
+        );
+      case StudioBrushCursorShape.airbrushLinear:
+      case StudioBrushCursorShape.wetBristles:
+      case StudioBrushCursorShape.wetBristlesRough:
+      case StudioBrushCursorShape.wetPaintPlus:
+      case StudioBrushCursorShape.wetTexturedSoft:
+      case StudioBrushCursorShape.fxSprayMist:
+      case StudioBrushCursorShape.stampClouds:
+      case StudioBrushCursorShape.textureNoise:
+      case StudioBrushCursorShape.textureSpatter:
+        canvas.drawCircle(position, radius, fill);
+        canvas.drawCircle(position, radius, stroke);
+        canvas.drawCircle(position, radius * 0.45, stroke);
+      case StudioBrushCursorShape.bristlesDetails:
+      case StudioBrushCursorShape.bristlesFlatRough:
+      case StudioBrushCursorShape.bristlesLargeSmooth:
+      case StudioBrushCursorShape.bristlesGlaze:
+      case StudioBrushCursorShape.bristlesFlat:
+      case StudioBrushCursorShape.dryBristles:
+      case StudioBrushCursorShape.dryBrushing:
+      case StudioBrushCursorShape.dryRoller:
+      case StudioBrushCursorShape.dryCreases:
+      case StudioBrushCursorShape.rgbaImpasto:
+        canvas.drawRect(
+          Rect.fromCenter(
+            center: position,
+            width: radius * 1.9,
+            height: radius * 1.15,
+          ),
+          stroke,
+        );
+        for (int i = -1; i <= 1; i++) {
+          canvas.drawLine(
+            position.translate(i * radius * 0.5, -radius * 0.45),
+            position.translate(i * radius * 0.5, radius * 0.45),
+            stroke,
+          );
+        }
+      case StudioBrushCursorShape.wetKnife:
+      case StudioBrushCursorShape.blenderRake:
+      case StudioBrushCursorShape.blenderSmear:
+      case StudioBrushCursorShape.blenderKnife:
+      case StudioBrushCursorShape.blenderTissue:
+        canvas.drawCircle(position, radius, stroke);
+        for (int i = -1; i <= 1; i++) {
+          canvas.drawLine(
+            position.translate(-radius * 0.5, i * radius * 0.42),
+            position.translate(radius * 0.5, i * radius * 0.42),
+            stroke,
+          );
+        }
+      case StudioBrushCursorShape.fxGlow:
+      case StudioBrushCursorShape.fxRainbow:
+      case StudioBrushCursorShape.stampSparkles:
+        _star(canvas, position, radius, stroke);
+      case StudioBrushCursorShape.screentoneHatch:
+      case StudioBrushCursorShape.textureCrackle:
+      case StudioBrushCursorShape.textureFur:
+      case StudioBrushCursorShape.stampFoliage:
+      case StudioBrushCursorShape.stampGrass:
+      case StudioBrushCursorShape.stampSpeedLines:
+        canvas.drawCircle(position, radius, stroke);
+        _cross(canvas, position, radius * 0.65, stroke);
     }
   }
 

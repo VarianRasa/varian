@@ -24,6 +24,8 @@ import 'package:varian/features/canvas/presentation/widgets/tool_launcher_popove
 import 'package:varian/features/canvas/presentation/widgets/workspace_studio_switcher.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
+import 'package:varian/features/drawing_paper/domain/models/krita_brush_catalog.dart';
+import 'package:varian/features/drawing_paper/presentation/widgets/krita_brush_picker.dart';
 
 class ToolItem {
   final CanvasTool tool;
@@ -2769,13 +2771,20 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                                         tokens.controlRadius + 2,
                                       ),
                                       child: SizedBox(
-                                        width: 248,
+                                        width: math.min(
+                                          296.0,
+                                          math.max(
+                                            220.0,
+                                            constraints.maxWidth -
+                                                (AppSpacing.md * 2),
+                                          ),
+                                        ),
                                         child: ConstrainedBox(
                                           constraints: BoxConstraints(
                                             maxHeight: math.max(
-                                              120.0,
+                                              160.0,
                                               math.min(
-                                                320.0,
+                                                380.0,
                                                 brushContentHeight - 64,
                                               ),
                                             ),
@@ -2788,7 +2797,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                                               Row(
                                                 children: [
                                                   Text(
-                                                    'Brushes',
+                                                    'Krita Brushes',
                                                     style: Theme.of(context)
                                                         .textTheme
                                                         .labelLarge!
@@ -2901,157 +2910,42 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                                                 height: AppSpacing.xs,
                                               ),
                                               Flexible(
-                                                child: SingleChildScrollView(
-                                                  child: Column(
-                                                    mainAxisSize:
-                                                        MainAxisSize.min,
-                                                    children: BrushType.values.map((
-                                                      b,
-                                                    ) {
-                                                      final isSel =
-                                                          brushConfig
-                                                              .brushType ==
-                                                          b;
-                                                      final isEraser =
-                                                          b == BrushType.eraser;
-                                                      final label =
-                                                          b.displayLabel;
-                                                      return Padding(
-                                                        padding:
-                                                            const EdgeInsets.only(
-                                                              bottom: AppSpacing
-                                                                  .xxs,
-                                                            ),
-                                                        child: Semantics(
-                                                          button: true,
-                                                          label:
-                                                              'Brush type ${b.name}',
-                                                          selected: isSel,
-                                                          child: Material(
-                                                            color: Colors
-                                                                .transparent,
-                                                            child: UiPressable(
-                                                              borderRadius:
-                                                                  BorderRadius.circular(
-                                                                    tokens
-                                                                        .controlRadius,
-                                                                  ),
-                                                              onTap: () {
-                                                                ref
-                                                                    .read(
-                                                                      activeBrushConfigProvider
-                                                                          .notifier,
-                                                                    )
-                                                                    .setBrushType(
-                                                                      b,
-                                                                    );
-                                                              },
-                                                              child: Container(
-                                                                padding: const EdgeInsets.symmetric(
-                                                                  horizontal:
-                                                                      AppSpacing
-                                                                          .sm,
-                                                                  vertical:
-                                                                      AppSpacing
-                                                                          .xs,
-                                                                ),
-                                                                decoration: BoxDecoration(
-                                                                  color: isSel
-                                                                      ? tokens
-                                                                            .accentSoft
-                                                                      : Colors
-                                                                            .transparent,
-                                                                  borderRadius:
-                                                                      BorderRadius.circular(
-                                                                        tokens
-                                                                            .controlRadius,
-                                                                      ),
-                                                                  border: Border.all(
-                                                                    color: isSel
-                                                                        ? (isEraser
-                                                                              ? tokens.danger
-                                                                              : tokens.accent)
-                                                                        : Colors
-                                                                              .transparent,
-                                                                    width:
-                                                                        AppBorder
-                                                                            .thin,
-                                                                  ),
-                                                                ),
-                                                                child: Column(
-                                                                  crossAxisAlignment:
-                                                                      CrossAxisAlignment
-                                                                          .start,
-                                                                  children: [
-                                                                    Row(
-                                                                      children: [
-                                                                        if (isSel) ...[
-                                                                          Icon(
-                                                                            Icons.check,
-                                                                            size:
-                                                                                14,
-                                                                            color:
-                                                                                isEraser
-                                                                                ? tokens.danger
-                                                                                : tokens.accent,
-                                                                          ),
-                                                                          const SizedBox(
-                                                                            width:
-                                                                                AppSpacing.xxs,
-                                                                          ),
-                                                                        ],
-                                                                        Flexible(
-                                                                          child: Text(
-                                                                            label,
-                                                                            maxLines:
-                                                                                1,
-                                                                            overflow:
-                                                                                TextOverflow.ellipsis,
-                                                                            style:
-                                                                                Theme.of(
-                                                                                  context,
-                                                                                ).textTheme.labelMedium!.copyWith(
-                                                                                  color: isSel
-                                                                                      ? tokens.text
-                                                                                      : tokens.textMuted,
-                                                                                  fontWeight: isSel
-                                                                                      ? FontWeight.w600
-                                                                                      : FontWeight.w500,
-                                                                                ),
-                                                                          ),
-                                                                        ),
-                                                                      ],
-                                                                    ),
-                                                                    const SizedBox(
-                                                                      height: 4,
-                                                                    ),
-                                                                    SizedBox(
-                                                                      width: double
-                                                                          .infinity,
-                                                                      height:
-                                                                          22,
-                                                                      child: CustomPaint(
-                                                                        painter: _BrushStrokePreviewPainter(
-                                                                          brushType:
-                                                                              b,
-                                                                          color:
-                                                                              isEraser
-                                                                              ? tokens.danger
-                                                                              : tokens.text,
-                                                                          strokeWidth:
-                                                                              4.5,
-                                                                        ),
-                                                                      ),
-                                                                    ),
-                                                                  ],
-                                                                ),
-                                                              ),
-                                                            ),
-                                                          ),
-                                                        ),
-                                                      );
-                                                    }).toList(),
-                                                  ),
+                                                child: KritaBrushPicker(
+                                                  presets: [
+                                                    for (final p
+                                                        in KritaBrushCatalog
+                                                            .presets)
+                                                      if (p.canvasBrush != null)
+                                                        p,
+                                                  ],
+                                                  families: KritaBrushCatalog
+                                                      .canvasFamilies,
+                                                  activeBrush:
+                                                      KritaBrushCatalog.toStudioBrush(
+                                                        brushConfig.brushType,
+                                                      ),
+                                                  inkColor: brushConfig.color,
+                                                  surfaceColor:
+                                                      tokens.panelElevated,
+                                                  maxListHeight: 230,
+                                                  columns: 2,
+                                                  strokeWidth: 4.4,
+                                                  itemKeyName: (b) =>
+                                                      'canvas-brush-option-${b.name}',
+                                                  onSelected: (preset) {
+                                                    final canvasBrush =
+                                                        preset.canvasBrush;
+                                                    if (canvasBrush != null) {
+                                                      ref
+                                                          .read(
+                                                            activeBrushConfigProvider
+                                                                .notifier,
+                                                          )
+                                                          .setBrushType(
+                                                            canvasBrush,
+                                                          );
+                                                    }
+                                                  },
                                                 ),
                                               ),
                                             ],
@@ -3275,10 +3169,11 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                                                           width: 92,
                                                           height: 20,
                                                           child: CustomPaint(
-                                                            painter: _BrushStrokePreviewPainter(
-                                                              brushType:
-                                                                  brushConfig
-                                                                      .brushType,
+                                                            painter: KritaBrushStrokePreviewPainter(
+                                                              brush: KritaBrushCatalog.toStudioBrush(
+                                                                brushConfig
+                                                                    .brushType,
+                                                              ),
                                                               color:
                                                                   brushConfig
                                                                           .brushType ==
@@ -3666,224 +3561,6 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
       ),
     );
   }
-}
-
-class _BrushStrokePreviewPainter extends CustomPainter {
-  final BrushType brushType;
-  final Color color;
-  final double strokeWidth;
-
-  const _BrushStrokePreviewPainter({
-    required this.brushType,
-    required this.color,
-    required this.strokeWidth,
-  });
-
-  void _paintTapered(
-    Canvas canvas,
-    Path path, {
-    required double maxWidth,
-    required double minWidth,
-    required Color paintColor,
-    double taperPower = 0.85,
-  }) {
-    final dotPaint = Paint()
-      ..isAntiAlias = true
-      ..color = paintColor
-      ..style = PaintingStyle.fill;
-    for (final metric in path.computeMetrics()) {
-      if (metric.length <= 0.0) continue;
-      final steps = (metric.length / 0.85).ceil().clamp(64, 220);
-      for (int i = 0; i <= steps; i++) {
-        final t = i / steps;
-        final tangent = metric.getTangentForOffset(metric.length * t);
-        if (tangent == null) continue;
-        final env = math.pow(math.sin(t * math.pi), taperPower).toDouble();
-        final r = math.max(0.4, (minWidth + (maxWidth - minWidth) * env) / 2.0);
-        canvas.drawCircle(tangent.position, r, dotPaint);
-      }
-    }
-  }
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final path = Path()
-      ..moveTo(4, size.height * 0.65)
-      ..cubicTo(
-        size.width * 0.28,
-        size.height * 0.12,
-        size.width * 0.68,
-        size.height * 0.92,
-        size.width - 4,
-        size.height * 0.35,
-      );
-
-    switch (brushType) {
-      case BrushType.gPen:
-        _paintTapered(
-          canvas,
-          path,
-          maxWidth: math.max(strokeWidth * 1.15, 4.8),
-          minWidth: 0.9,
-          paintColor: color,
-          taperPower: 0.7,
-        );
-        return;
-      case BrushType.maruPen:
-        _paintTapered(
-          canvas,
-          path,
-          maxWidth: 2.0,
-          minWidth: 0.55,
-          paintColor: color,
-          taperPower: 0.9,
-        );
-        return;
-      case BrushType.fudeBrush:
-        _paintTapered(
-          canvas,
-          path,
-          maxWidth: math.max(strokeWidth * 1.85, 8.2),
-          minWidth: 0.65,
-          paintColor: color,
-          taperPower: 1.2,
-        );
-        final dryTip = Paint()
-          ..color = color.withValues(alpha: 0.45)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.0
-          ..strokeCap = StrokeCap.round;
-        canvas.drawPath(path.shift(const Offset(1.5, 2.0)), dryTip);
-        return;
-      case BrushType.oilPastel:
-        final body = Paint()
-          ..color = color.withValues(alpha: 0.72)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = math.max(strokeWidth * 1.35, 6.0)
-          ..strokeCap = StrokeCap.round;
-        final wax = Paint()
-          ..color = color.withValues(alpha: 0.45)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.4
-          ..strokeCap = StrokeCap.square;
-        canvas.drawPath(path, body);
-        canvas.drawPath(path.shift(const Offset(0, -1.7)), wax);
-        canvas.drawPath(path.shift(const Offset(1.0, 1.9)), wax);
-        return;
-      case BrushType.watercolor:
-        final outer = Paint()
-          ..color = color.withValues(alpha: 0.28)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = math.max(strokeWidth * 2.1, 9.5)
-          ..strokeCap = StrokeCap.round
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.4);
-        final inner = Paint()
-          ..color = color.withValues(alpha: 0.34)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = math.max(strokeWidth * 1.15, 5.0)
-          ..strokeCap = StrokeCap.round
-          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.0);
-        canvas.drawPath(path, outer);
-        canvas.drawPath(path.shift(const Offset(0, 0.8)), inner);
-        return;
-      case BrushType.screentone:
-        final dotPaint = Paint()
-          ..color = color.withValues(alpha: 0.9)
-          ..style = PaintingStyle.fill;
-        for (final metric in path.computeMetrics()) {
-          const steps = 22;
-          for (int i = 0; i <= steps; i++) {
-            final t = i / steps;
-            final tangent = metric.getTangentForOffset(metric.length * t);
-            if (tangent == null) continue;
-            final p = tangent.position;
-            canvas.drawCircle(p + const Offset(0, -2.0), 1.0, dotPaint);
-            canvas.drawCircle(p + const Offset(1.6, 0), 1.2, dotPaint);
-            canvas.drawCircle(p + const Offset(0, 2.0), 1.0, dotPaint);
-          }
-        }
-        return;
-      case BrushType.specialPen:
-        final main = Paint()
-          ..color = color
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.4
-          ..strokeCap = StrokeCap.round;
-        final accent = Paint()
-          ..color = color.withValues(alpha: 0.45)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.0
-          ..strokeCap = StrokeCap.round;
-        canvas.drawPath(path, main);
-        canvas.drawPath(path.shift(const Offset(0, -3.0)), accent);
-        canvas.drawPath(path.shift(const Offset(0, 3.0)), accent);
-        return;
-      case BrushType.ink:
-      case BrushType.marker:
-      case BrushType.airbrush:
-      case BrushType.highlighter:
-      case BrushType.calligraphy:
-      case BrushType.pencil:
-      case BrushType.eraser:
-        break;
-    }
-
-    final effectiveWidth = switch (brushType) {
-      BrushType.pencil => math.min(strokeWidth, 2.2),
-      BrushType.marker => math.max(strokeWidth, 5.0),
-      BrushType.highlighter => math.max(strokeWidth, 6.5),
-      BrushType.airbrush => math.max(strokeWidth, 5.5),
-      BrushType.calligraphy => math.max(strokeWidth, 4.5),
-      BrushType.eraser => math.min(strokeWidth, 3.0),
-      _ => strokeWidth,
-    };
-
-    final paint = Paint()
-      ..color = brushType == BrushType.highlighter
-          ? color.withValues(alpha: 0.45)
-          : color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = effectiveWidth
-      ..strokeCap =
-          brushType == BrushType.highlighter ||
-              brushType == BrushType.calligraphy
-          ? StrokeCap.square
-          : StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-
-    if (brushType == BrushType.airbrush) {
-      paint.maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.5);
-    }
-
-    if (brushType == BrushType.eraser) {
-      final metrics = path.computeMetrics();
-      for (final metric in metrics) {
-        var dist = 0.0;
-        while (dist < metric.length) {
-          final next = math.min(dist + 6.0, metric.length);
-          canvas.drawPath(metric.extractPath(dist, next), paint);
-          dist += 11.0;
-        }
-      }
-      return;
-    }
-
-    canvas.drawPath(path, paint);
-    if (brushType == BrushType.pencil) {
-      final secondary = Paint()
-        ..color = color.withValues(alpha: 0.45)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.0
-        ..strokeCap = StrokeCap.round;
-      canvas.drawPath(path.shift(const Offset(0, 1.5)), secondary);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _BrushStrokePreviewPainter oldDelegate) =>
-      oldDelegate.brushType != brushType ||
-      oldDelegate.color != color ||
-      oldDelegate.strokeWidth != strokeWidth;
 }
 
 class _FlyoutToolChip extends StatelessWidget {

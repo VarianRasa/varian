@@ -18,6 +18,8 @@ import '../../../../domain/models/node_payload.dart';
 import '../../../../domain/models/vector_path_payload.dart';
 import '../../../media/media_size_presets.dart';
 import 'package:varian/domain/models/media_timeline.dart';
+import '../../../drawing_paper/domain/models/krita_brush_catalog.dart';
+import '../../../drawing_paper/presentation/widgets/krita_brush_picker.dart';
 import '../../../media/universal_media_classifier.dart';
 import '../../../notes/domain/notes_canvas_bridge.dart';
 import '../../domain/font_catalog.dart';
@@ -1441,29 +1443,31 @@ class CanvasRightStylePanel extends ConsumerWidget {
               onChanged: brushNotifier.setStrokeWidth,
             ),
             _sectionDivider(tokens),
-            _sectionLabel(context, tokens, 'Brush style'),
+            _sectionLabel(
+              context,
+              tokens,
+              'Krita brush presets',
+              trailing: brush.brushType.displayLabel,
+            ),
             const SizedBox(height: AppSpacing.xs),
-            Wrap(
-              spacing: AppSpacing.xs,
-              runSpacing: AppSpacing.xs,
-              children: [
-                for (final bt in const [
-                  BrushType.ink,
-                  BrushType.gPen,
-                  BrushType.marker,
-                  BrushType.highlighter,
-                  BrushType.pencil,
-                  BrushType.calligraphy,
-                  BrushType.watercolor,
-                ])
-                  _actionTile(
-                    context,
-                    tokens,
-                    label: bt.displayLabel,
-                    selected: brush.brushType == bt,
-                    onTap: () => brushNotifier.setBrushType(bt),
-                  ),
+            KritaBrushPicker(
+              presets: [
+                for (final preset in KritaBrushCatalog.presets)
+                  if (preset.canvasBrush != null) preset,
               ],
+              families: KritaBrushCatalog.canvasFamilies,
+              activeBrush: KritaBrushCatalog.toStudioBrush(brush.brushType),
+              inkColor: brush.color,
+              surfaceColor: tokens.panel,
+              maxListHeight: 240,
+              columns: 2,
+              strokeWidth: brush.strokeWidth.clamp(2.2, 6.2).toDouble(),
+              onSelected: (preset) {
+                final canvasBrush = preset.canvasBrush;
+                if (canvasBrush != null) {
+                  brushNotifier.setBrushType(canvasBrush);
+                }
+              },
             ),
             _sectionDivider(tokens),
             _sectionLabel(

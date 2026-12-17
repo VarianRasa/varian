@@ -119,14 +119,36 @@ class FocusStudioItemGeometry {
 
   static double _strokeRadius(DrawingStroke stroke) {
     final scale = switch (stroke.brush) {
-      StudioBrushCategory.maruPen => 0.65,
-      StudioBrushCategory.fudeBrush => 1.35,
-      StudioBrushCategory.marker => 1.2,
-      StudioBrushCategory.airbrush => 1.9,
-      StudioBrushCategory.pencilRough => 0.85,
-      StudioBrushCategory.oilPastel => 1.25,
-      StudioBrushCategory.watercolor => 1.6,
-      StudioBrushCategory.eraserSoft => 1.35,
+      StudioBrushCategory.maruPen ||
+      StudioBrushCategory.inkPrecision ||
+      StudioBrushCategory.basicDetails ||
+      StudioBrushCategory.pencilHard => 0.65,
+      StudioBrushCategory.fudeBrush ||
+      StudioBrushCategory.inkSumiE ||
+      StudioBrushCategory.bristlesFlatRough ||
+      StudioBrushCategory.bristlesFlat ||
+      StudioBrushCategory.rgbaImpasto => 1.4,
+      StudioBrushCategory.marker || StudioBrushCategory.markerDry => 1.25,
+      StudioBrushCategory.highlighter ||
+      StudioBrushCategory.dryRoller ||
+      StudioBrushCategory.fxGlow => 2.1,
+      StudioBrushCategory.airbrush ||
+      StudioBrushCategory.airbrushLinear ||
+      StudioBrushCategory.stampClouds => 1.9,
+      StudioBrushCategory.pencilRough ||
+      StudioBrushCategory.inkFineliner => 0.85,
+      StudioBrushCategory.oilPastel ||
+      StudioBrushCategory.waxCrayon ||
+      StudioBrushCategory.chalkGrainy ||
+      StudioBrushCategory.charcoalSoft ||
+      StudioBrushCategory.pencil4B ||
+      StudioBrushCategory.pencilTilted => 1.4,
+      StudioBrushCategory.watercolor ||
+      StudioBrushCategory.wetBristles ||
+      StudioBrushCategory.wetPaintPlus ||
+      StudioBrushCategory.wetTexturedSoft => 1.75,
+      StudioBrushCategory.eraserSoft ||
+      StudioBrushCategory.eraserKneaded => 1.35,
       _ => 1.0,
     };
     return math.max(1.0, stroke.size * scale) / 2;

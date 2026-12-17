@@ -10,6 +10,7 @@ import 'package:varian/domain/models/design_tokens.dart';
 import 'grid_painter.dart';
 import 'package:varian/domain/models/connector_edge.dart';
 import 'package:varian/domain/models/drawing_payload.dart';
+import 'package:varian/features/drawing_paper/domain/models/krita_brush_catalog.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/domain/models/stacki_style.dart';
@@ -929,11 +930,29 @@ class CanvasPainter extends CustomPainter {
     if (pos == null) return;
 
     final double radius = switch (activeBrushType) {
-      BrushType.highlighter => activeBrushWidth * 1.25,
-      BrushType.watercolor => activeBrushWidth * 0.9,
-      BrushType.fudeBrush => activeBrushWidth * 0.75,
-      BrushType.oilPastel => activeBrushWidth * 0.65,
-      BrushType.maruPen => activeBrushWidth * 0.35,
+      BrushType.highlighter ||
+      BrushType.dryRoller ||
+      BrushType.fxGlow => activeBrushWidth * 1.25,
+      BrushType.watercolor ||
+      BrushType.airbrushLinear ||
+      BrushType.bristlesLargeSmooth ||
+      BrushType.bristlesGlaze ||
+      BrushType.wetBristles ||
+      BrushType.wetPaintPlus => activeBrushWidth * 0.9,
+      BrushType.fudeBrush ||
+      BrushType.inkSumiE ||
+      BrushType.bristlesFlatRough ||
+      BrushType.bristlesFlat ||
+      BrushType.rgbaImpasto => activeBrushWidth * 0.75,
+      BrushType.oilPastel ||
+      BrushType.chalkGrainy ||
+      BrushType.charcoalSoft ||
+      BrushType.pencil4B ||
+      BrushType.pencilTilted => activeBrushWidth * 0.65,
+      BrushType.maruPen ||
+      BrushType.inkPrecision ||
+      BrushType.basicDetails ||
+      BrushType.pencilHard => activeBrushWidth * 0.35,
       _ => activeBrushWidth / 2.0,
     };
 
@@ -942,17 +961,44 @@ class CanvasPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.5 / viewport.zoom;
 
+    if (activeBrushType == BrushType.eraser) {
+      outlinePaint.color = palette.danger;
+      final fillPaint = Paint()
+        ..color = palette.danger.withValues(alpha: 0.12)
+        ..style = PaintingStyle.fill;
+      canvas.drawCircle(pos, radius, fillPaint);
+      canvas.drawCircle(pos, radius, outlinePaint);
+      return;
+    }
+
     switch (activeBrushType) {
       case BrushType.marker:
+      case BrushType.markerDry:
       case BrushType.highlighter:
       case BrushType.oilPastel:
+      case BrushType.chalkGrainy:
+      case BrushType.waxCrayon:
+      case BrushType.pixelArt:
+      case BrushType.pixelDither:
+      case BrushType.bristlesFlat:
+      case BrushType.bristlesFlatRough:
+      case BrushType.bristlesGlaze:
+      case BrushType.dryRoller:
         canvas.drawRect(
           Rect.fromCenter(center: pos, width: radius * 2, height: radius * 2),
           outlinePaint,
         );
         break;
       case BrushType.airbrush:
+      case BrushType.airbrushLinear:
       case BrushType.watercolor:
+      case BrushType.wetBristles:
+      case BrushType.wetBristlesRough:
+      case BrushType.wetPaintPlus:
+      case BrushType.wetTexturedSoft:
+      case BrushType.fxGlow:
+      case BrushType.fxSprayMist:
+      case BrushType.stampClouds:
         final fillPaint = Paint()
           ..color = activeBrushColor.withValues(alpha: 0.15)
           ..style = PaintingStyle.fill;
@@ -961,6 +1007,10 @@ class CanvasPainter extends CustomPainter {
         break;
       case BrushType.calligraphy:
       case BrushType.fudeBrush:
+      case BrushType.inkSumiE:
+      case BrushType.quillFeather:
+      case BrushType.wetKnife:
+      case BrushType.pencilTilted:
         final calPaint = Paint()
           ..color = activeBrushColor
           ..style = PaintingStyle.stroke
@@ -971,23 +1021,26 @@ class CanvasPainter extends CustomPainter {
           calPaint,
         );
         break;
-      case BrushType.pencil:
-      case BrushType.screentone:
-        outlinePaint.color = activeBrushColor.withValues(alpha: 0.8);
-        canvas.drawCircle(pos, radius, outlinePaint);
+      case BrushType.blenderRake:
+        canvas.drawCircle(
+          pos,
+          radius,
+          outlinePaint..color = activeBrushColor.withValues(alpha: 0.72),
+        );
+        for (int i = -1; i <= 1; i++) {
+          canvas.drawCircle(
+            pos + Offset(i * radius * 0.45, 0),
+            max(1.0, radius * 0.14),
+            outlinePaint..style = PaintingStyle.fill,
+          );
+        }
         break;
-      case BrushType.eraser:
-        outlinePaint.color = palette.danger;
-        final fillPaint = Paint()
-          ..color = palette.danger.withValues(alpha: 0.12)
-          ..style = PaintingStyle.fill;
-        canvas.drawCircle(pos, radius, fillPaint);
-        canvas.drawCircle(pos, radius, outlinePaint);
-        break;
-      case BrushType.ink:
-      case BrushType.gPen:
-      case BrushType.maruPen:
-      case BrushType.specialPen:
+      default:
+        outlinePaint.color =
+            KritaBrushCatalog.canvasFamily(activeBrushType) ==
+                KritaBrushFamily.pencil
+            ? activeBrushColor.withValues(alpha: 0.8)
+            : activeBrushColor;
         canvas.drawCircle(pos, radius, outlinePaint);
         break;
     }

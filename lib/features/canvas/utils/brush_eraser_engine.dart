@@ -10,13 +10,32 @@ class BrushEraserEngine {
         ? payload.strokeWidth
         : 2.0;
     return switch (payload.brushType) {
-      BrushType.highlighter => base * 1.25,
-      BrushType.watercolor => base * 0.9,
-      BrushType.fudeBrush => base * 0.75,
-      BrushType.oilPastel => base * 0.65,
-      BrushType.screentone => base * 0.65,
-      BrushType.maruPen => base * 0.4,
-      _ => base * 0.5,
+      BrushType.highlighter ||
+      BrushType.dryRoller ||
+      BrushType.fxGlow => base * 1.25,
+      BrushType.watercolor ||
+      BrushType.airbrushLinear ||
+      BrushType.bristlesLargeSmooth ||
+      BrushType.bristlesGlaze ||
+      BrushType.wetBristles ||
+      BrushType.wetPaintPlus => base * 0.95,
+      BrushType.fudeBrush ||
+      BrushType.inkSumiE ||
+      BrushType.bristlesFlatRough ||
+      BrushType.bristlesFlat ||
+      BrushType.rgbaImpasto ||
+      BrushType.stampClouds => base * 0.85,
+      BrushType.oilPastel ||
+      BrushType.screentone ||
+      BrushType.charcoalSoft ||
+      BrushType.chalkGrainy ||
+      BrushType.pencil4B ||
+      BrushType.pencilTilted => base * 0.72,
+      BrushType.maruPen ||
+      BrushType.inkPrecision ||
+      BrushType.basicDetails ||
+      BrushType.pencilHard => base * 0.4,
+      _ => base * 0.55,
     };
   }
 

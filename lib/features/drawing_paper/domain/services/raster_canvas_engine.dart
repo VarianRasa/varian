@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
+import 'package:varian/features/drawing_paper/domain/models/krita_brush_catalog.dart';
 
 import '../models/selection_mask.dart';
 
@@ -201,39 +202,91 @@ class RasterCanvasEngine {
     if (points.isEmpty || size <= 0) return 0;
     final selectedBrush = brush ?? StudioBrushCategory.gPen;
     final radiusScale = switch (selectedBrush) {
-      StudioBrushCategory.gPen => 1.18,
-      StudioBrushCategory.maruPen => 0.48,
-      StudioBrushCategory.fudeBrush => 1.65,
-      StudioBrushCategory.marker => 1.35,
-      StudioBrushCategory.airbrush => 1.9,
-      StudioBrushCategory.pencilRough => 0.72,
-      StudioBrushCategory.oilPastel => 1.25,
-      StudioBrushCategory.watercolor => 2.0,
-      StudioBrushCategory.screentoneBrush => 1.25,
+      StudioBrushCategory.gPen || StudioBrushCategory.basicSize => 1.18,
+      StudioBrushCategory.maruPen ||
+      StudioBrushCategory.inkPrecision ||
+      StudioBrushCategory.basicDetails ||
+      StudioBrushCategory.pencilHard => 0.48,
+      StudioBrushCategory.fudeBrush || StudioBrushCategory.inkSumiE => 1.72,
+      StudioBrushCategory.marker || StudioBrushCategory.markerDry => 1.35,
+      StudioBrushCategory.highlighter ||
+      StudioBrushCategory.dryRoller ||
+      StudioBrushCategory.fxGlow => 2.1,
+      StudioBrushCategory.airbrush ||
+      StudioBrushCategory.airbrushLinear ||
+      StudioBrushCategory.stampClouds => 1.9,
+      StudioBrushCategory.pencilRough ||
+      StudioBrushCategory.inkFineliner => 0.72,
+      StudioBrushCategory.pencil4B ||
+      StudioBrushCategory.pencilTilted ||
+      StudioBrushCategory.charcoalSoft ||
+      StudioBrushCategory.chalkGrainy => 1.45,
+      StudioBrushCategory.oilPastel || StudioBrushCategory.waxCrayon => 1.25,
+      StudioBrushCategory.bristlesFlatRough ||
+      StudioBrushCategory.bristlesLargeSmooth ||
+      StudioBrushCategory.bristlesGlaze ||
+      StudioBrushCategory.bristlesFlat ||
+      StudioBrushCategory.dryBrushing ||
+      StudioBrushCategory.rgbaImpasto => 1.55,
+      StudioBrushCategory.watercolor ||
+      StudioBrushCategory.wetBristles ||
+      StudioBrushCategory.wetBristlesRough ||
+      StudioBrushCategory.wetPaintPlus ||
+      StudioBrushCategory.wetTexturedSoft => 1.95,
+      StudioBrushCategory.screentoneBrush ||
+      StudioBrushCategory.screentoneHatch => 1.25,
       StudioBrushCategory.specialPen => 0.85,
-      StudioBrushCategory.eraserSoft => 1.35,
+      StudioBrushCategory.eraserSoft ||
+      StudioBrushCategory.eraserKneaded => 1.35,
       _ => 1.0,
     };
     final opacityScale = switch (selectedBrush) {
-      StudioBrushCategory.marker => 0.62,
-      StudioBrushCategory.airbrush => 0.42,
-      StudioBrushCategory.oilPastel => 0.76,
-      StudioBrushCategory.watercolor => 0.24,
-      StudioBrushCategory.pencilRough => 0.68,
-      StudioBrushCategory.screentoneBrush => 0.88,
+      StudioBrushCategory.marker || StudioBrushCategory.markerDry => 0.62,
+      StudioBrushCategory.highlighter ||
+      StudioBrushCategory.bristlesGlaze => 0.36,
+      StudioBrushCategory.basicOpacity => 0.52,
+      StudioBrushCategory.basicFlow ||
+      StudioBrushCategory.basicFlowOpacity => 0.42,
+      StudioBrushCategory.airbrush ||
+      StudioBrushCategory.airbrushLinear ||
+      StudioBrushCategory.stampClouds => 0.4,
+      StudioBrushCategory.oilPastel ||
+      StudioBrushCategory.waxCrayon ||
+      StudioBrushCategory.chalkGrainy => 0.74,
+      StudioBrushCategory.watercolor || StudioBrushCategory.wetBristles => 0.24,
+      StudioBrushCategory.wetPaintPlus ||
+      StudioBrushCategory.wetTexturedSoft => 0.46,
+      StudioBrushCategory.pencilRough ||
+      StudioBrushCategory.pencil4B ||
+      StudioBrushCategory.pencilTilted ||
+      StudioBrushCategory.charcoalSoft => 0.65,
+      StudioBrushCategory.screentoneBrush ||
+      StudioBrushCategory.screentoneHatch => 0.88,
       _ => 1.0,
     };
     final baseRadius = math.max(0.5, size * radiusScale / 2.0);
     final useSoftFalloff =
-        soft ||
-        selectedBrush == StudioBrushCategory.airbrush ||
-        selectedBrush == StudioBrushCategory.watercolor ||
-        selectedBrush == StudioBrushCategory.eraserSoft;
+        soft || KritaBrushCatalog.isSoftRasterBrush(selectedBrush);
+    final isBlender =
+        !eraser && KritaBrushCatalog.isStudioBlender(selectedBrush);
     final isTapered =
         selectedBrush == StudioBrushCategory.gPen ||
         selectedBrush == StudioBrushCategory.maruPen ||
-        selectedBrush == StudioBrushCategory.fudeBrush;
-    final isSquareChisel = selectedBrush == StudioBrushCategory.marker;
+        selectedBrush == StudioBrushCategory.fudeBrush ||
+        selectedBrush == StudioBrushCategory.inkSumiE ||
+        selectedBrush == StudioBrushCategory.basicSize ||
+        selectedBrush == StudioBrushCategory.inkRough;
+    final isSquareChisel =
+        selectedBrush == StudioBrushCategory.marker ||
+        selectedBrush == StudioBrushCategory.markerDry ||
+        selectedBrush == StudioBrushCategory.highlighter ||
+        selectedBrush == StudioBrushCategory.bristlesFlat ||
+        selectedBrush == StudioBrushCategory.bristlesFlatRough ||
+        selectedBrush == StudioBrushCategory.bristlesGlaze ||
+        selectedBrush == StudioBrushCategory.dryRoller ||
+        selectedBrush == StudioBrushCategory.pixelArt ||
+        selectedBrush == StudioBrushCategory.pixelDither ||
+        selectedBrush == StudioBrushCategory.chalkGrainy;
 
     final cumulativeLengths = List<double>.filled(points.length, 0.0);
     for (int i = 1; i < points.length; i++) {
@@ -242,14 +295,29 @@ class RasterCanvasEngine {
     }
     final totalLength = cumulativeLengths.last;
 
+    Color stampColorForStep(int stepSeed) {
+      if (selectedBrush != StudioBrushCategory.fxRainbow) return color;
+      final hsl = HSLColor.fromColor(color);
+      return hsl
+          .withHue((hsl.hue + stepSeed * 9.0) % 360.0)
+          .withSaturation(0.8)
+          .toColor();
+    }
+
     int stampBrushAt(
       Offset center,
       double radius,
       double alphaMultiplier,
-      int stepSeed,
-    ) {
+      int stepSeed, {
+      Offset direction = Offset.zero,
+    }) {
       var localChanged = 0;
       final bounds = _circleBounds(center, radius);
+      final activeColor = stampColorForStep(stepSeed);
+      final dirLen = direction.distance;
+      final backDx = dirLen > 1e-4 ? (-direction.dx / dirLen * 2.2).round() : 0;
+      final backDy = dirLen > 1e-4 ? (-direction.dy / dirLen * 2.2).round() : 0;
+
       for (int y = bounds.top.floor(); y <= bounds.bottom.ceil(); y++) {
         for (int x = bounds.left.floor(); x <= bounds.right.ceil(); x++) {
           if (!_allows(x, y, selection)) continue;
@@ -261,12 +329,37 @@ class RasterCanvasEngine {
               continue;
             }
           }
-          if (selectedBrush == StudioBrushCategory.pencilRough &&
+          if (selectedBrush == StudioBrushCategory.screentoneHatch &&
+              (x + y) % math.max(3, (size * 0.35).round()) != 0) {
+            continue;
+          }
+          if (selectedBrush == StudioBrushCategory.pixelDither &&
+              ((x + y) & 1) == 1) {
+            continue;
+          }
+          if ((selectedBrush == StudioBrushCategory.pencilRough ||
+                  selectedBrush == StudioBrushCategory.pencilHard ||
+                  selectedBrush == StudioBrushCategory.pencil4B ||
+                  selectedBrush == StudioBrushCategory.charcoalSoft ||
+                  selectedBrush == StudioBrushCategory.textureNoise) &&
               (x * 31 + y * 17 + stepSeed * 13) % 11 < 4) {
             continue;
           }
-          if (selectedBrush == StudioBrushCategory.oilPastel &&
-              ((x + y * 3) % 7 == 0 || (x * 13 + y * 29) % 13 < 2)) {
+          if ((selectedBrush == StudioBrushCategory.oilPastel ||
+                  selectedBrush == StudioBrushCategory.chalkGrainy ||
+                  selectedBrush == StudioBrushCategory.waxCrayon ||
+                  selectedBrush == StudioBrushCategory.dryBrushing ||
+                  selectedBrush == StudioBrushCategory.dryRoller) &&
+              ((x + y * 3) % 7 == 0 || (x * 13 + y * 29) % 13 < 3)) {
+            continue;
+          }
+          if (selectedBrush == StudioBrushCategory.blenderRake &&
+              ((x + y) % 3 == 0)) {
+            continue;
+          }
+          if ((selectedBrush == StudioBrushCategory.fxSprayMist ||
+                  selectedBrush == StudioBrushCategory.textureSpatter) &&
+              (x * 41 + y * 23 + stepSeed * 19) % 17 < 12) {
             continue;
           }
           final point = Offset(x + 0.5, y + 0.5);
@@ -292,6 +385,18 @@ class RasterCanvasEngine {
             } else {
               surface.setColor(x, y, Colors.transparent);
             }
+          } else if (isBlender) {
+            final sx = (x + backDx).clamp(0, surface.width - 1);
+            final sy = (y + backDy).clamp(0, surface.height - 1);
+            final pulled = surface.colorAt(sx, sy);
+            final smearWeight =
+                (1 - distanceFromCenter / math.max(1.0, radius)).clamp(
+                  0.0,
+                  1.0,
+                ) *
+                0.55 *
+                opacity.clamp(0.0, 1.0);
+            surface.blendColor(x, y, pulled, opacity: smearWeight);
           } else {
             final falloff = useSoftFalloff
                 ? math
@@ -300,7 +405,9 @@ class RasterCanvasEngine {
                           0.0,
                           1.0,
                         ),
-                        selectedBrush == StudioBrushCategory.airbrush
+                        selectedBrush == StudioBrushCategory.airbrush ||
+                                selectedBrush ==
+                                    StudioBrushCategory.airbrushLinear
                             ? 1.8
                             : 1.1,
                       )
@@ -309,7 +416,7 @@ class RasterCanvasEngine {
             surface.blendColor(
               x,
               y,
-              color,
+              activeColor,
               opacity:
                   opacity.clamp(0.0, 1.0) *
                   opacityScale *
@@ -327,7 +434,8 @@ class RasterCanvasEngine {
     for (int i = 0; i < points.length; i++) {
       final start = i == 0 ? points[i] : points[i - 1];
       final end = points[i];
-      final distance = (end - start).distance;
+      final segVec = end - start;
+      final distance = segVec.distance;
       final steps = math.max(
         1,
         (distance / math.max(0.75, baseRadius * 0.4)).ceil(),
@@ -340,8 +448,8 @@ class RasterCanvasEngine {
       for (int step = 0; step <= steps; step++) {
         final t = step / steps;
         final center = Offset(
-          start.dx + (end.dx - start.dx) * t,
-          start.dy + (end.dy - start.dy) * t,
+          start.dx + segVec.dx * t,
+          start.dy + segVec.dy * t,
         );
         double radius;
         if (isTapered && totalLength > 1e-4) {
@@ -350,7 +458,8 @@ class RasterCanvasEngine {
             1.0,
           );
           final taperPower = switch (selectedBrush) {
-            StudioBrushCategory.fudeBrush => 1.2,
+            StudioBrushCategory.fudeBrush ||
+            StudioBrushCategory.inkSumiE => 1.2,
             StudioBrushCategory.maruPen => 0.85,
             _ => 0.65,
           };
@@ -363,7 +472,13 @@ class RasterCanvasEngine {
           radius = baseRadius * pressureScale;
         }
 
-        changed += stampBrushAt(center, radius, 1.0, i * 37 + step);
+        changed += stampBrushAt(
+          center,
+          radius,
+          1.0,
+          i * 37 + step,
+          direction: segVec,
+        );
 
         if (!eraser && selectedBrush == StudioBrushCategory.specialPen) {
           final gap = math.max(1.5, size * 0.6);
@@ -373,19 +488,24 @@ class RasterCanvasEngine {
             accentRadius,
             0.46,
             step,
+            direction: segVec,
           );
           changed += stampBrushAt(
             center + Offset(0, gap),
             accentRadius,
             0.46,
             step,
+            direction: segVec,
           );
-        } else if (!eraser && selectedBrush == StudioBrushCategory.fudeBrush) {
+        } else if (!eraser &&
+            (selectedBrush == StudioBrushCategory.fudeBrush ||
+                selectedBrush == StudioBrushCategory.inkSumiE)) {
           changed += stampBrushAt(
             center + Offset(size * 0.28, size * 0.34),
             math.max(0.4, radius * 0.22),
             0.4,
             step,
+            direction: segVec,
           );
         }
       }

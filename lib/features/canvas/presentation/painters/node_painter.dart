@@ -10,8 +10,10 @@ import 'package:varian/domain/models/design_tokens.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/domain/models/drawing_payload.dart';
 import 'package:varian/domain/models/model3d_payload.dart';
+import 'package:varian/features/drawing_paper/domain/models/krita_brush_catalog.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_persistence.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
+import 'package:varian/features/drawing_paper/domain/services/krita_brush_engine.dart';
 import 'package:varian/domain/models/rich_text.dart';
 import 'package:varian/domain/models/table_formula.dart';
 import 'package:varian/domain/models/vector_path_payload.dart';
@@ -1200,190 +1202,6 @@ class NodePainter {
     return true;
   }
 
-  static void _paintTaperedPath(
-    Canvas canvas,
-    Path path, {
-    required double maxWidth,
-    required double minWidth,
-    required Color color,
-    double taperPower = 0.8,
-  }) {
-    final fillPaint = Paint()
-      ..isAntiAlias = true
-      ..color = color
-      ..style = PaintingStyle.fill;
-    for (final metric in path.computeMetrics()) {
-      if (metric.length <= 0.0) continue;
-      final steps = (metric.length / max(2.5, maxWidth * 0.35)).ceil().clamp(
-        16,
-        160,
-      );
-      final leftEdge = <Offset>[];
-      final rightEdge = <Offset>[];
-      Offset? firstPos;
-      Offset? lastPos;
-      double firstRadius = minWidth / 2.0;
-      double lastRadius = minWidth / 2.0;
-
-      for (int i = 0; i <= steps; i++) {
-        final t = i / steps;
-        final tangent = metric.getTangentForOffset(metric.length * t);
-        if (tangent == null) continue;
-        final pos = tangent.position;
-        final dir = tangent.vector;
-        final len = dir.distance;
-        final normal = len > 1e-6
-            ? Offset(-dir.dy / len, dir.dx / len)
-            : const Offset(0, 1);
-        final env = pow(sin(t * pi), taperPower).toDouble();
-        final radius = max(
-          0.35,
-          (minWidth + (maxWidth - minWidth) * env) / 2.0,
-        );
-        if (firstPos == null) {
-          firstPos = pos;
-          firstRadius = radius;
-        }
-        lastPos = pos;
-        lastRadius = radius;
-        leftEdge.add(pos + normal * radius);
-        rightEdge.add(pos - normal * radius);
-      }
-
-      if (leftEdge.length >= 2) {
-        final ribbon = Path()..moveTo(leftEdge.first.dx, leftEdge.first.dy);
-        for (int i = 1; i < leftEdge.length; i++) {
-          ribbon.lineTo(leftEdge[i].dx, leftEdge[i].dy);
-        }
-        for (int i = rightEdge.length - 1; i >= 0; i--) {
-          ribbon.lineTo(rightEdge[i].dx, rightEdge[i].dy);
-        }
-        ribbon.close();
-        canvas.drawPath(ribbon, fillPaint);
-      }
-      if (firstPos != null) {
-        canvas.drawCircle(firstPos, firstRadius, fillPaint);
-      }
-      if (lastPos != null) {
-        canvas.drawCircle(lastPos, lastRadius, fillPaint);
-      }
-    }
-  }
-
-  static void _paintGrainyPath(
-    Canvas canvas,
-    Path path, {
-    required double strokeWidth,
-    required Color color,
-  }) {
-    final grainPaint = Paint()
-      ..isAntiAlias = true
-      ..color = color
-      ..style = PaintingStyle.fill;
-    final spread = max(1.6, strokeWidth * 0.52);
-    final grainRadius = max(0.65, strokeWidth * 0.16);
-    for (final metric in path.computeMetrics()) {
-      if (metric.length <= 0.0) continue;
-      final steps = (metric.length / max(1.8, strokeWidth * 0.28)).ceil().clamp(
-        8,
-        220,
-      );
-      for (int i = 0; i <= steps; i++) {
-        final t = i / steps;
-        final tangent = metric.getTangentForOffset(metric.length * t);
-        if (tangent == null) continue;
-        final p = tangent.position;
-        final seed = (p.dx.round() * 31 + p.dy.round() * 17 + i * 13).abs();
-        final jx = ((seed % 11) / 5.0 - 1.0) * spread;
-        final jy = (((seed ~/ 11) % 11) / 5.0 - 1.0) * spread;
-        canvas.drawCircle(
-          p + Offset(jx, jy),
-          (seed % 3 == 0) ? grainRadius * 1.25 : grainRadius * 0.78,
-          grainPaint,
-        );
-        if (seed % 2 == 0) {
-          canvas.drawCircle(
-            p - Offset(jx * 0.7, jy * 0.7),
-            grainRadius * 0.65,
-            grainPaint,
-          );
-        }
-      }
-    }
-  }
-
-  static void _paintCalligraphyNibPath(
-    Canvas canvas,
-    Path path, {
-    required double strokeWidth,
-    required Color color,
-  }) {
-    final nibPaint = Paint()
-      ..isAntiAlias = true
-      ..color = color
-      ..style = PaintingStyle.fill;
-    final nibLength = max(3.0, strokeWidth * 1.55);
-    final nibThickness = max(1.0, strokeWidth * 0.32);
-    final stepSize = max(0.9, nibThickness * 0.45);
-    for (final metric in path.computeMetrics()) {
-      if (metric.length <= 0.0) continue;
-      final steps = (metric.length / stepSize).ceil().clamp(10, 260);
-      for (int i = 0; i <= steps; i++) {
-        final t = i / steps;
-        final tangent = metric.getTangentForOffset(metric.length * t);
-        if (tangent == null) continue;
-        final p = tangent.position;
-        canvas.save();
-        canvas.translate(p.dx, p.dy);
-        canvas.rotate(-pi / 4);
-        canvas.drawRect(
-          Rect.fromCenter(
-            center: Offset.zero,
-            width: nibLength,
-            height: nibThickness,
-          ),
-          nibPaint,
-        );
-        canvas.restore();
-      }
-    }
-  }
-
-  static void _paintScreentonePath(
-    Canvas canvas,
-    Path path, {
-    required double strokeWidth,
-    required Color color,
-  }) {
-    final dotPaint = Paint()
-      ..isAntiAlias = true
-      ..color = color
-      ..style = PaintingStyle.fill;
-    final spacing = max(3.5, strokeWidth * 0.65);
-    final dotRadius = max(0.85, strokeWidth * 0.2);
-    final rowOffset = max(1.8, strokeWidth * 0.42);
-    for (final metric in path.computeMetrics()) {
-      if (metric.length <= 0.0) continue;
-      final steps = (metric.length / spacing).ceil().clamp(1, 240);
-      for (int i = 0; i <= steps; i++) {
-        final t = i / steps;
-        final tangent = metric.getTangentForOffset(metric.length * t);
-        if (tangent == null) continue;
-        final p = tangent.position;
-        final dir = tangent.vector;
-        final len = dir.distance;
-        final normal = len > 1e-6
-            ? Offset(-dir.dy / len, dir.dx / len)
-            : const Offset(0, 1);
-        canvas.drawCircle(p, dotRadius * 1.05, dotPaint);
-        if (i.isEven) {
-          canvas.drawCircle(p + normal * rowOffset, dotRadius * 0.85, dotPaint);
-          canvas.drawCircle(p - normal * rowOffset, dotRadius * 0.85, dotPaint);
-        }
-      }
-    }
-  }
-
   /// Paints a single-point brush dab matching the active [brushType] geometry.
   static void paintBrushDot(
     Canvas canvas, {
@@ -1392,102 +1210,14 @@ class NodePainter {
     required Paint strokePaint,
     required double safeScale,
   }) {
-    final fillPaint = Paint()
-      ..isAntiAlias = true
-      ..color = strokePaint.color
-      ..maskFilter = strokePaint.maskFilter
-      ..style = PaintingStyle.fill;
-    final diameter = max(1.0, strokePaint.strokeWidth);
-
-    switch (brushType) {
-      case BrushType.marker:
-      case BrushType.highlighter:
-        canvas.drawRect(
-          Rect.fromCenter(center: center, width: diameter, height: diameter),
-          fillPaint,
-        );
-        break;
-      case BrushType.calligraphy:
-      case BrushType.fudeBrush:
-        canvas.save();
-        canvas.translate(center.dx, center.dy);
-        canvas.rotate(-pi / 4);
-        final nibWidth = diameter + 3.0 * safeScale;
-        final nibHeight = max(1.5 * safeScale, diameter * 0.48);
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(
-            Rect.fromCenter(
-              center: Offset.zero,
-              width: nibWidth,
-              height: nibHeight,
-            ),
-            Radius.circular(nibHeight * 0.35),
-          ),
-          fillPaint,
-        );
-        canvas.restore();
-        break;
-      case BrushType.watercolor:
-        final outer = Paint()
-          ..isAntiAlias = true
-          ..color = strokePaint.color.withValues(
-            alpha: (strokePaint.color.a * 0.72).clamp(0.0, 1.0),
-          )
-          ..maskFilter = MaskFilter.blur(
-            BlurStyle.normal,
-            (diameter * 0.25).clamp(0.6, 24.0).toDouble(),
-          )
-          ..style = PaintingStyle.fill;
-        canvas.drawCircle(center, diameter * 0.65, outer);
-        canvas.drawCircle(center, diameter * 0.42, fillPaint);
-        break;
-      case BrushType.oilPastel:
-        canvas.drawCircle(center, diameter * 0.5, fillPaint);
-        final wax = Paint()
-          ..isAntiAlias = true
-          ..color = strokePaint.color.withValues(
-            alpha: (strokePaint.color.a * 0.65).clamp(0.0, 1.0),
-          )
-          ..style = PaintingStyle.fill;
-        canvas.drawRect(
-          Rect.fromCenter(
-            center: center + Offset(diameter * 0.14, -diameter * 0.12),
-            width: diameter * 0.55,
-            height: diameter * 0.45,
-          ),
-          wax,
-        );
-        break;
-      case BrushType.screentone:
-        final dotR = max(0.9 * safeScale, diameter * 0.2);
-        final spread = max(2.0 * safeScale, diameter * 0.42);
-        canvas.drawCircle(center, dotR * 1.1, fillPaint);
-        canvas.drawCircle(center + Offset(-spread, 0), dotR * 0.85, fillPaint);
-        canvas.drawCircle(center + Offset(spread, 0), dotR * 0.85, fillPaint);
-        canvas.drawCircle(center + Offset(0, -spread), dotR * 0.85, fillPaint);
-        canvas.drawCircle(center + Offset(0, spread), dotR * 0.85, fillPaint);
-        break;
-      case BrushType.specialPen:
-        canvas.drawCircle(center, diameter * 0.45, fillPaint);
-        final ring = Paint()
-          ..isAntiAlias = true
-          ..color = strokePaint.color.withValues(
-            alpha: (strokePaint.color.a * 0.45).clamp(0.0, 1.0),
-          )
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = max(0.8, safeScale);
-        canvas.drawCircle(center, diameter * 0.75, ring);
-        break;
-      case BrushType.ink:
-      case BrushType.gPen:
-      case BrushType.maruPen:
-      case BrushType.airbrush:
-      case BrushType.pencil:
-        canvas.drawCircle(center, diameter / 2.0, fillPaint);
-        break;
-      case BrushType.eraser:
-        break;
-    }
+    if (brushType == BrushType.eraser) return;
+    KritaBrushEngine.paintDot(
+      canvas,
+      center: center,
+      brush: KritaBrushCatalog.toStudioBrush(brushType),
+      color: strokePaint.color,
+      size: max(1.0, strokePaint.strokeWidth),
+    );
   }
 
   /// Renders a brush stroke (or single-point dot) in scaled device coordinates.
@@ -1504,100 +1234,18 @@ class NodePainter {
     required double safeScale,
   }) {
     if (points.isEmpty || brushType == BrushType.eraser) return;
-
-    final paint = Paint()
-      ..isAntiAlias = true
-      ..strokeWidth = strokeWidth * safeScale
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round
-      ..style = PaintingStyle.stroke;
-
-    switch (brushType) {
-      case BrushType.ink:
-      case BrushType.gPen:
-        paint.color = strokeColor.withValues(alpha: opacity);
-        break;
-      case BrushType.maruPen:
-        paint.color = strokeColor.withValues(alpha: opacity);
-        paint.strokeWidth = max(0.8, strokeWidth * 0.65 * safeScale);
-        break;
-      case BrushType.fudeBrush:
-        paint.color = strokeColor.withValues(alpha: opacity);
-        paint.strokeWidth = strokeWidth * 1.45 * safeScale;
-        break;
-      case BrushType.marker:
-        paint.color = strokeColor.withValues(
-          alpha: (opacity * 0.55).clamp(0.0, 1.0),
-        );
-        paint.strokeCap = StrokeCap.square;
-        break;
-      case BrushType.airbrush:
-        paint.color = strokeColor.withValues(
-          alpha: (opacity * 0.4).clamp(0.0, 1.0),
-        );
-        paint.maskFilter = MaskFilter.blur(
-          BlurStyle.normal,
-          (strokeWidth * 0.5 * safeScale).clamp(0.5, 48.0).toDouble(),
-        );
-        break;
-      case BrushType.highlighter:
-        paint.color = strokeColor.withValues(
-          alpha: (opacity * 0.4).clamp(0.0, 1.0),
-        );
-        paint.strokeCap = StrokeCap.square;
-        paint.strokeWidth = strokeWidth * 2.5 * safeScale;
-        break;
-      case BrushType.calligraphy:
-        paint.color = strokeColor.withValues(alpha: opacity);
-        paint.strokeCap = StrokeCap.butt;
-        break;
-      case BrushType.pencil:
-        paint.color = strokeColor.withValues(
-          alpha: (opacity * 0.7).clamp(0.0, 1.0),
-        );
-        paint.maskFilter = MaskFilter.blur(
-          BlurStyle.solid,
-          (0.4 * safeScale).clamp(0.3, 6.0).toDouble(),
-        );
-        paint.strokeWidth = strokeWidth * 0.8 * safeScale;
-        break;
-      case BrushType.oilPastel:
-        paint.color = strokeColor.withValues(
-          alpha: (opacity * 0.72).clamp(0.0, 1.0),
-        );
-        paint.strokeWidth = strokeWidth * 1.25 * safeScale;
-        break;
-      case BrushType.watercolor:
-        paint.color = strokeColor.withValues(
-          alpha: (opacity * 0.30).clamp(0.0, 1.0),
-        );
-        paint.strokeWidth = strokeWidth * 1.8 * safeScale;
-        paint.maskFilter = MaskFilter.blur(
-          BlurStyle.normal,
-          (strokeWidth * 0.35 * safeScale).clamp(0.5, 32.0).toDouble(),
-        );
-        break;
-      case BrushType.screentone:
-        paint.color = strokeColor.withValues(
-          alpha: (opacity * 0.88).clamp(0.0, 1.0),
-        );
-        paint.strokeWidth = strokeWidth * 1.2 * safeScale;
-        break;
-      case BrushType.specialPen:
-        paint.color = strokeColor.withValues(alpha: opacity);
-        paint.strokeWidth = max(1.0, strokeWidth * 0.85 * safeScale);
-        break;
-      case BrushType.eraser:
-        return;
-    }
+    final studioBrush = KritaBrushCatalog.toStudioBrush(brushType);
+    final effectiveColor = strokeColor.withValues(
+      alpha: opacity.clamp(0.0, 1.0),
+    );
 
     if (_isSingleDotStroke(points)) {
-      paintBrushDot(
+      KritaBrushEngine.paintDot(
         canvas,
         center: points.first * safeScale,
-        brushType: brushType,
-        strokePaint: paint,
-        safeScale: safeScale,
+        brush: studioBrush,
+        color: effectiveColor,
+        size: max(1.0, strokeWidth * safeScale),
       );
       return;
     }
@@ -1615,201 +1263,13 @@ class NodePainter {
             Matrix4.diagonal3Values(safeScale, safeScale, 1.0).storage,
           );
 
-    switch (brushType) {
-      case BrushType.gPen:
-        _paintTaperedPath(
-          canvas,
-          scaledPath,
-          maxWidth: strokeWidth * 1.15 * safeScale,
-          minWidth: max(0.7, strokeWidth * 0.22 * safeScale),
-          color: paint.color,
-          taperPower: 0.65,
-        );
-        break;
-      case BrushType.maruPen:
-        _paintTaperedPath(
-          canvas,
-          scaledPath,
-          maxWidth: max(1.0, strokeWidth * 0.48 * safeScale),
-          minWidth: max(0.45, strokeWidth * 0.14 * safeScale),
-          color: paint.color,
-          taperPower: 0.85,
-        );
-        break;
-      case BrushType.fudeBrush:
-        _paintTaperedPath(
-          canvas,
-          scaledPath,
-          maxWidth: strokeWidth * 1.65 * safeScale,
-          minWidth: max(0.6, strokeWidth * 0.14 * safeScale),
-          color: paint.color,
-          taperPower: 1.2,
-        );
-        final dryTip = Paint()
-          ..isAntiAlias = true
-          ..color = paint.color.withValues(
-            alpha: (paint.color.a * 0.42).clamp(0.0, 1.0),
-          )
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = max(0.8, strokeWidth * 0.22 * safeScale)
-          ..strokeCap = StrokeCap.round;
-        canvas.drawPath(
-          scaledPath.shift(
-            Offset(
-              strokeWidth * 0.30 * safeScale,
-              strokeWidth * 0.38 * safeScale,
-            ),
-          ),
-          dryTip,
-        );
-        canvas.drawPath(
-          scaledPath.shift(
-            Offset(
-              -strokeWidth * 0.18 * safeScale,
-              -strokeWidth * 0.24 * safeScale,
-            ),
-          ),
-          dryTip..strokeWidth = max(0.6, strokeWidth * 0.14 * safeScale),
-        );
-        break;
-      case BrushType.calligraphy:
-        _paintCalligraphyNibPath(
-          canvas,
-          scaledPath,
-          strokeWidth: strokeWidth * safeScale,
-          color: paint.color,
-        );
-        break;
-      case BrushType.airbrush:
-        final outerSpray = Paint()
-          ..isAntiAlias = true
-          ..color = strokeColor.withValues(
-            alpha: (opacity * 0.34).clamp(0.0, 1.0),
-          )
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = strokeWidth * 1.85 * safeScale
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round
-          ..maskFilter = MaskFilter.blur(
-            BlurStyle.normal,
-            (strokeWidth * 0.55 * safeScale).clamp(1.5, 48.0).toDouble(),
-          );
-        final innerSpray = Paint()
-          ..isAntiAlias = true
-          ..color = strokeColor.withValues(
-            alpha: (opacity * 0.28).clamp(0.0, 1.0),
-          )
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = strokeWidth * 0.9 * safeScale
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round
-          ..maskFilter = MaskFilter.blur(
-            BlurStyle.normal,
-            (strokeWidth * 0.28 * safeScale).clamp(0.8, 24.0).toDouble(),
-          );
-        canvas.drawPath(scaledPath, outerSpray);
-        canvas.drawPath(scaledPath, innerSpray);
-        break;
-      case BrushType.pencil:
-        final pencilCore = Paint()
-          ..isAntiAlias = true
-          ..color = strokeColor.withValues(
-            alpha: (opacity * 0.62).clamp(0.0, 1.0),
-          )
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = max(1.0, strokeWidth * 0.68 * safeScale)
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round;
-        canvas.drawPath(scaledPath, pencilCore);
-        _paintGrainyPath(
-          canvas,
-          scaledPath,
-          strokeWidth: strokeWidth * safeScale,
-          color: strokeColor.withValues(
-            alpha: (opacity * 0.52).clamp(0.0, 1.0),
-          ),
-        );
-        break;
-      case BrushType.oilPastel:
-        canvas.drawPath(
-          scaledPath,
-          paint
-            ..strokeCap = StrokeCap.square
-            ..strokeJoin = StrokeJoin.bevel,
-        );
-        final wax = Paint()
-          ..isAntiAlias = true
-          ..color = strokeColor.withValues(
-            alpha: (opacity * 0.48).clamp(0.0, 1.0),
-          )
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = max(1.0, strokeWidth * 0.42 * safeScale)
-          ..strokeCap = StrokeCap.square;
-        final shift = strokeWidth * 0.34 * safeScale;
-        final dash = max(4.0, strokeWidth * 0.9 * safeScale);
-        final gap = max(2.0, strokeWidth * 0.45 * safeScale);
-        for (final offset in [Offset(0, -shift), Offset(shift * 0.45, shift)]) {
-          final shifted = scaledPath.shift(offset);
-          for (final metric in shifted.computeMetrics()) {
-            var dist = offset.dy < 0 ? 0.0 : dash * 0.45;
-            while (dist < metric.length) {
-              final next = min(dist + dash, metric.length);
-              canvas.drawPath(metric.extractPath(dist, next), wax);
-              dist += dash + gap;
-            }
-          }
-        }
-        break;
-      case BrushType.watercolor:
-        canvas.drawPath(scaledPath, paint);
-        final innerBloom = Paint()
-          ..isAntiAlias = true
-          ..color = strokeColor.withValues(
-            alpha: (opacity * 0.32).clamp(0.0, 1.0),
-          )
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = strokeWidth * 1.05 * safeScale
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round
-          ..maskFilter = MaskFilter.blur(
-            BlurStyle.normal,
-            (strokeWidth * 0.16 * safeScale).clamp(0.4, 16.0).toDouble(),
-          );
-        canvas.drawPath(
-          scaledPath.shift(Offset(0, strokeWidth * 0.15 * safeScale)),
-          innerBloom,
-        );
-        break;
-      case BrushType.screentone:
-        _paintScreentonePath(
-          canvas,
-          scaledPath,
-          strokeWidth: strokeWidth * safeScale,
-          color: paint.color,
-        );
-        break;
-      case BrushType.specialPen:
-        canvas.drawPath(scaledPath, paint);
-        final accent = Paint()
-          ..isAntiAlias = true
-          ..color = strokeColor.withValues(
-            alpha: (opacity * 0.45).clamp(0.0, 1.0),
-          )
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = max(0.7, strokeWidth * 0.32 * safeScale)
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round;
-        final gap = max(1.8 * safeScale, strokeWidth * 0.65 * safeScale);
-        canvas.drawPath(scaledPath.shift(Offset(0, -gap)), accent);
-        canvas.drawPath(scaledPath.shift(Offset(0, gap)), accent);
-        break;
-      case BrushType.ink:
-      case BrushType.marker:
-      case BrushType.highlighter:
-      case BrushType.eraser:
-        canvas.drawPath(scaledPath, paint);
-        break;
-    }
+    KritaBrushEngine.paintPath(
+      canvas,
+      scaledPath,
+      brush: studioBrush,
+      color: effectiveColor,
+      strokeWidth: max(0.8, strokeWidth * safeScale),
+    );
   }
 
   static void _paintDrawing(Canvas canvas, CanvasNode node) {

@@ -2,6 +2,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
+import 'package:varian/features/drawing_paper/domain/models/krita_brush_catalog.dart';
 import 'package:varian/features/drawing_paper/domain/models/manga_frame.dart';
 import 'package:varian/features/drawing_paper/domain/models/raster_edit_operation.dart';
 import 'package:varian/features/drawing_paper/domain/models/ruler_guide.dart';
@@ -418,10 +419,15 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
     final tool = switch (brush) {
       StudioBrushCategory.bucketFill => StudioTool.bucketFill,
       StudioBrushCategory.lassoFill => StudioTool.lassoFill,
-      StudioBrushCategory.smudge => StudioTool.smudge,
       StudioBrushCategory.blurTool => StudioTool.blur,
+      StudioBrushCategory.smudge ||
+      StudioBrushCategory.blenderRake ||
+      StudioBrushCategory.blenderSmear ||
+      StudioBrushCategory.blenderKnife ||
+      StudioBrushCategory.blenderTissue => StudioTool.smudge,
       StudioBrushCategory.eraserHard ||
       StudioBrushCategory.eraserSoft ||
+      StudioBrushCategory.eraserKneaded ||
       StudioBrushCategory.eraserVector => StudioTool.eraser,
       _ => StudioTool.brush,
     };
@@ -883,10 +889,7 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
         size: committedStroke.size * state.rasterPreviewScale,
         opacity: committedStroke.opacity * target.opacity,
         eraser: committedStroke.isEraser,
-        soft:
-            committedStroke.brush == StudioBrushCategory.airbrush ||
-            committedStroke.brush == StudioBrushCategory.watercolor ||
-            committedStroke.brush == StudioBrushCategory.eraserSoft,
+        soft: KritaBrushCatalog.isSoftRasterBrush(committedStroke.brush),
         brush: committedStroke.brush,
         selection: state.selection,
       );
