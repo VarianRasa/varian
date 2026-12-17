@@ -47,6 +47,26 @@
       --surface-elevated: rgba(9, 9, 9, 0.1);
       --text: #090909;
     }
+    html.is-exhibit .boot-3d-slot {
+      position: relative;
+      inset: auto;
+      width: 48px;
+      height: 48px;
+      flex: none;
+    }
+    html.is-exhibit .boot-3d-slot::after {
+      width: 14px;
+      height: 14px;
+      border-width: 2px;
+      outline-width: 1.5px;
+    }
+    html.is-exhibit #varian-boot-snapshot.is-leaving .boot-3d-slot {
+      transform: scale(0.92);
+      opacity: 0;
+    }
+    html.is-exhibit .boot-bar {
+      display: none;
+    }
     * { box-sizing: border-box; }
     html, body {
       margin: 0;

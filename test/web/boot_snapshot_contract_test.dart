@@ -143,4 +143,15 @@ void main() {
     expect(shellJs, contains('removeBootSnapshotNow'));
     expect(shellJs, contains("host === 'varian.web.app'"));
   });
+
+  test(
+    'plus exhibit host sizes the 3d splash logo down to buffer dimensions',
+    () {
+      expect(index, contains('html.is-exhibit .boot-3d-slot'));
+      expect(index, contains('width: 48px;'));
+      expect(index, contains('height: 48px;'));
+      expect(shellJs, contains('isExhibitBuffer'));
+      expect(shellJs, contains('uBuffer'));
+    },
+  );
 }

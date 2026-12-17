@@ -98,6 +98,7 @@
       'uniform vec2 uRotation;' +
       'uniform float uTime;' +
       'uniform float uLight;' +
+      'uniform float uBuffer;' +
       'mat2 turn(float a){return mat2(cos(a),sin(a),-sin(a),cos(a));}' +
       'float arm(vec3 p){' +
       '  float h=(p.y+0.49)/1.02;' +
@@ -108,7 +109,7 @@
       '  return length(p-t*v)-(0.232+0.092*smoothstep(0.14,1.0,t));' +
       '}' +
       'float vSdf(vec3 p){' +
-      '  p.y-=0.045*sin(uTime*1.35);' +
+      '  p.y-=mix(0.045,0.0,uBuffer)*sin(uTime*1.35);' +
       '  p.xy=turn(-0.10)*p.xy;' +
       '  p.yz=turn(uRotation.y)*p.yz;' +
       '  p.xz=turn(uRotation.x)*p.xz;' +
@@ -141,6 +142,7 @@
       '}' +
       'vec2 mapScene(vec3 p){' +
       '  float dv=vSdf(p);' +
+      '  if(uBuffer>0.5) return vec2(dv,0.0);' +
       '  float dr=ringSdf(p);' +
       '  float sid=0.0;' +
       '  float ds=spheresSdf(p,sid);' +
@@ -206,9 +208,10 @@
       '  float s=min(uSize.x,uSize.y);' +
       '  vec2 uv=(vec2(gl_FragCoord.x,uSize.y-gl_FragCoord.y)-0.5*uSize)/s;' +
       '  vec2 suv=uv*vec2(1.0,-1.0);' +
-      '  vec3 ro=vec3(0.0,0.06,3.25);' +
+      '  vec3 ro=mix(vec3(0.0,0.06,3.25),vec3(0.0,0.0,2.55),uBuffer);' +
       '  vec3 rd=normalize(vec3(suv*1.45,-1.85));' +
-      '  vec3 col=backdrop(uv,ro,rd);' +
+      '  vec3 col=uBuffer>0.5?vec3(0.0):backdrop(uv,ro,rd);' +
+      '  float outAlpha=uBuffer>0.5?0.0:1.0;' +
       '  float b=dot(ro,rd);' +
       '  float c=dot(ro,ro)-2.75;' +
       '  if(b*b-c>0.0){' +
@@ -242,10 +245,15 @@
       '        objCol=mix(vec3(0.07,0.21,0.94),vec3(0.45,0.68,1.0),pow(1.0-max(0.0,dot(n,-rd)),2.0));' +
       '      }' +
       '      float edgeAlpha=1.0-smoothstep(0.001,0.006,res.x);' +
-      '      col=mix(col,objCol,edgeAlpha);' +
+      '      if(uBuffer>0.5){' +
+      '        col=objCol*edgeAlpha;' +
+      '        outAlpha=edgeAlpha;' +
+      '      }else{' +
+      '        col=mix(col,objCol,edgeAlpha);' +
+      '      }' +
       '    }' +
       '  }' +
-      '  gl_FragColor=vec4(col,1.0);' +
+      '  gl_FragColor=vec4(col,outAlpha);' +
       '}';
 
     function compile(type, src) {
@@ -286,6 +294,7 @@
     var uRotation = gl.getUniformLocation(program, 'uRotation');
     var uTime = gl.getUniformLocation(program, 'uTime');
     var uLight = gl.getUniformLocation(program, 'uLight');
+    var uBuffer = gl.getUniformLocation(program, 'uBuffer');
     gl.useProgram(program);
     gl.enableVertexAttribArray(aPos);
     gl.vertexAttribPointer(aPos, 2, gl.FLOAT, false, 0, 0);
@@ -306,8 +315,12 @@
       reduced = false;
     }
 
+    function isExhibitBuffer() {
+      return document.documentElement.classList.contains('is-exhibit');
+    }
+
     function isLightScene() {
-      if (document.documentElement.classList.contains('is-exhibit')) return 1.0;
+      if (isExhibitBuffer()) return 1.0;
       try {
         if (
           window.matchMedia &&
@@ -321,9 +334,10 @@
 
     function resize() {
       var rect = slot.getBoundingClientRect();
-      var dpr = Math.min(window.devicePixelRatio || 1, 1.5);
-      var w = Math.max(2, Math.round((rect.width || window.innerWidth || 960) * dpr));
-      var h = Math.max(2, Math.round((rect.height || window.innerHeight || 640) * dpr));
+      var buffer = isExhibitBuffer();
+      var dpr = Math.min(window.devicePixelRatio || 1, buffer ? 2.5 : 1.5);
+      var w = Math.max(2, Math.round((rect.width || (buffer ? 48 : window.innerWidth) || 960) * dpr));
+      var h = Math.max(2, Math.round((rect.height || (buffer ? 48 : window.innerHeight) || 640) * dpr));
       if (canvas.width !== w || canvas.height !== h) {
         canvas.width = w;
         canvas.height = h;
@@ -334,13 +348,19 @@
     function drawFrame(now) {
       if (disposed) return;
       resize();
+      var buffer = isExhibitBuffer();
       var elapsed = reduced ? 0 : (now - start) * 0.001;
-      var yaw = -0.22 + elapsed * 0.72;
-      var pitch = 0.08 + (reduced ? 0 : 0.09 * Math.sin(elapsed * 1.15));
+      var yaw = -0.22 + elapsed * (buffer ? 1.85 : 0.72);
+      var pitch = 0.08 + (reduced ? 0 : (buffer ? 0.06 : 0.09) * Math.sin(elapsed * 1.15));
+      if (buffer) {
+        gl.clearColor(0, 0, 0, 0);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+      }
       gl.uniform2f(uSize, canvas.width, canvas.height);
       gl.uniform2f(uRotation, yaw, pitch);
       gl.uniform1f(uTime, elapsed);
       gl.uniform1f(uLight, isLightScene());
+      gl.uniform1f(uBuffer, buffer ? 1.0 : 0.0);
       gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
       if (!reduced) {
         rafId = window.requestAnimationFrame(drawFrame);
