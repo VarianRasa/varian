@@ -69,13 +69,17 @@ class CanvasBezelPalette {
   /// Derives a seamless bezel palette blended into an arbitrary page [surface]
   /// (for instance, the Workspace Library background) while preserving WCAG
   /// contrast and hover/active fills.
-  factory CanvasBezelPalette.ofSurface(BuildContext context, Color surface) {
+  factory CanvasBezelPalette.ofSurface(
+    BuildContext context,
+    Color surface, {
+    Color? preferredForeground,
+  }) {
     final tokens = context.appTokens;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
     final opaqueCanvas = surface.withValues(alpha: 1.0);
+    final isDarkSurface = opaqueCanvas.computeLuminance() < 0.45;
     final accent = tokens.accent.withValues(alpha: 1.0);
     final fg = ensureWcagTextContrast(
-      tokens.text.withValues(alpha: 1.0),
+      (preferredForeground ?? tokens.text).withValues(alpha: 1.0),
       opaqueCanvas,
       minRatio: 4.5,
     );
@@ -90,7 +94,7 @@ class CanvasBezelPalette {
       innerBorder: Colors.transparent,
       foreground: fg,
       foregroundMuted: fg.withValues(alpha: 0.72),
-      hoverFill: fg.withValues(alpha: isDark ? 0.14 : 0.08),
+      hoverFill: fg.withValues(alpha: isDarkSurface ? 0.14 : 0.08),
       activeFill: accent,
       activeForeground: activeFg,
       focusRing: tokens.selection,
@@ -800,7 +804,7 @@ class CanvasBezelLiquidRevealState extends State<CanvasBezelLiquidReveal>
     final isTop = widget.anchor == CanvasBezelEdgeAnchor.top;
 
     return MouseRegion(
-      hitTestBehavior: HitTestBehavior.deferToChild,
+      hitTestBehavior: HitTestBehavior.opaque,
       onEnter: (_) {
         if (!_hovered) {
           _hovered = true;

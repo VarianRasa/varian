@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,7 +10,9 @@ import 'package:varian/app/localization/app_localizations.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/web_host.dart';
 import 'package:varian/app/web_host_launcher.dart';
+import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/app/widgets/varian_logo.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_bezel_chrome.dart';
 import 'package:varian/features/governance/state/accessibility_settings_provider.dart';
 
 import 'feature_guides.dart';
@@ -61,11 +65,13 @@ final _galleryOrder = [
 class _DocsScreenState extends State<DocsScreen> {
   final _scaffold = GlobalKey<ScaffoldState>();
   final _search = TextEditingController();
+  final _bezelLatchController = CanvasBezelLatchController();
 
   @override
   void dispose() {
     _scroll.dispose();
     _search.dispose();
+    _bezelLatchController.dispose();
     super.dispose();
   }
 
@@ -94,6 +100,44 @@ class _DocsScreenState extends State<DocsScreen> {
     final index = featureGuides.indexWhere((g) => g.slug == widget.topic);
     final gallery = widget.topic == null;
     final gutter = compact ? 16.0 : width * .032;
+    final bezelPalette = CanvasBezelPalette.ofSurface(
+      context,
+      AppTokens.exhibitPaper,
+      preferredForeground: AppTokens.exhibitInk,
+    );
+    final mainContent = DefaultTextStyle.merge(
+      style: const TextStyle(color: AppTokens.exhibitInk),
+      child: gallery
+          ? _gallery(id, width, gutter, compact: compact)
+          : SingleChildScrollView(
+              key: ValueKey('doc-$index'),
+              primary: false,
+              padding: EdgeInsets.fromLTRB(
+                compact ? width * .046 : 24,
+                compact ? 84 : 28,
+                compact ? width * .046 : 24,
+                70,
+              ),
+              child: index < 0
+                  ? Center(
+                      child: Column(
+                        children: [
+                          Text(
+                            id
+                                ? 'Panduan tidak ditemukan.'
+                                : 'Guide not found.',
+                          ),
+                          TextButton(
+                            onPressed: () => context.go('/docs'),
+                            child: Text(id ? 'Semua panduan' : 'All guides'),
+                          ),
+                        ],
+                      ),
+                    )
+                  : _article(id, index, compact),
+            ),
+    );
+
     return Theme(
       data: AppTheme.lightTheme,
       child: Scaffold(
@@ -105,135 +149,117 @@ class _DocsScreenState extends State<DocsScreen> {
         ),
         body: SafeArea(
           child: LandingTrail(
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  child: DefaultTextStyle.merge(
-                    style: const TextStyle(color: AppTokens.exhibitInk),
-                    child: gallery
-                        ? _gallery(id, width, gutter)
-                        : SingleChildScrollView(
-                            key: ValueKey('doc-$index'),
-                            primary: false,
-                            padding: EdgeInsets.fromLTRB(
-                              width * .046,
-                              compact ? 112 : 135,
-                              width * .046,
-                              70,
+            child: CanvasBezelPaletteScope(
+              palette: bezelPalette,
+              child: compact
+                  ? Stack(
+                      children: [
+                        Positioned.fill(child: mainContent),
+                        Positioned(
+                          top: 10,
+                          left: width * .044,
+                          right: width * .044,
+                          child: Container(
+                            decoration: ShapeDecoration(
+                              color: AppTokens.exhibitPaper,
+                              shape: StadiumBorder(
+                                side: BorderSide(
+                                  color: AppTokens.exhibitInk.withValues(
+                                    alpha: 0.14,
+                                  ),
+                                  width: AppBorder.thin,
+                                ),
+                              ),
                             ),
-                            child: index < 0
-                                ? Center(
-                                    child: Column(
-                                      children: [
-                                        Text(
-                                          id
-                                              ? 'Panduan tidak ditemukan.'
-                                              : 'Guide not found.',
-                                        ),
-                                        TextButton(
-                                          onPressed: () => context.go('/docs'),
-                                          child: Text(
-                                            id ? 'Semua panduan' : 'All guides',
-                                          ),
-                                        ),
-                                      ],
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                                vertical: 6,
+                              ),
+                              child: Row(
+                                children: [
+                                  TextButton(
+                                    onPressed: () =>
+                                        context.go(landingReturnPath),
+                                    child: const VarianBrandMark(size: 28),
+                                  ),
+                                  const Spacer(),
+                                  TextButton(
+                                    style: TextButton.styleFrom(
+                                      backgroundColor: const Color(0xffeeeeee),
+                                      foregroundColor: AppTokens.exhibitInk,
+                                      shape: const StadiumBorder(),
+                                      minimumSize: const Size(60, 42),
                                     ),
-                                  )
-                                : _article(id, index, compact),
-                          ),
-                  ),
-                ),
-                Positioned(
-                  top: 12,
-                  left: width * .044,
-                  right: width * .044,
-                  child: Material(
-                    color: Colors.white,
-                    elevation: 8,
-                    shadowColor: Colors.black26,
-                    borderRadius: BorderRadius.circular(40),
-                    child: Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: compact ? 6 : 14,
-                        vertical: 8,
-                      ),
-                      child: Row(
-                        children: [
-                          TextButton(
-                            onPressed: () => context.go(landingReturnPath),
-                            child: Row(
-                              children: [
-                                const VarianBrandMark(size: 28),
-                                if (!compact)
-                                  const Text(
-                                    '  Varian',
-                                    style: TextStyle(
-                                      fontWeight: FontWeight.w800,
-                                      fontSize: 18,
-                                      color: AppTokens.exhibitInk,
+                                    onPressed: () => context.go('/docs'),
+                                    child: Text(id ? 'Panduan' : 'Docs'),
+                                  ),
+                                  IconButton(
+                                    key: const ValueKey('docs-contents'),
+                                    tooltip: id ? 'Daftar isi' : 'Contents',
+                                    onPressed: () =>
+                                        _scaffold.currentState?.openDrawer(),
+                                    icon: const Icon(
+                                      shadcn.LucideIcons.menu,
+                                      size: 19,
                                     ),
                                   ),
+                                  const GuideLanguageButton(
+                                    color: AppTokens.exhibitInk,
+                                  ),
+                                  IconButton(
+                                    tooltip: id ? 'Buka kanvas' : 'Open canvas',
+                                    onPressed: () =>
+                                        openWorkspaceCanvas(context),
+                                    icon: const Icon(
+                                      shadcn.LucideIcons.arrowUpRight,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        const Positioned.fill(
+                          child: CanvasBezelPerimeterOverlay(),
+                        ),
+                      ],
+                    )
+                  : CanvasBezelLatchScope(
+                      controller: _bezelLatchController,
+                      child: Stack(
+                        fit: StackFit.expand,
+                        children: [
+                          Listener(
+                            behavior: HitTestBehavior.translucent,
+                            onPointerDown: (_) =>
+                                _bezelLatchController.collapseAll(),
+                            child: Column(
+                              children: [
+                                const SizedBox(height: 44.0),
+                                Expanded(
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 52,
+                                    ),
+                                    child: mainContent,
+                                  ),
+                                ),
                               ],
                             ),
                           ),
-                          const Spacer(),
-                          if (!compact) ...[
-                            if (gallery)
-                              SizedBox(width: 210, child: _field(id)),
-                            const SizedBox(width: 18),
-                            TextButton(
-                              onPressed: () => context.go(landingReturnPath),
-                              child: Text(id ? 'Beranda' : 'Home'),
-                            ),
-                          ],
-                          TextButton(
-                            style: TextButton.styleFrom(
-                              backgroundColor: const Color(0xffeeeeee),
-                              foregroundColor: AppTokens.exhibitInk,
-                              shape: const StadiumBorder(),
-                              minimumSize: const Size(60, 42),
-                            ),
-                            onPressed: () => context.go('/docs'),
-                            child: Text(id ? 'Panduan' : 'Docs'),
+                          const Positioned.fill(
+                            child: CanvasBezelPerimeterOverlay(),
                           ),
-                          IconButton(
-                            key: const ValueKey('docs-contents'),
-                            tooltip: id ? 'Daftar isi' : 'Contents',
-                            onPressed: () =>
-                                _scaffold.currentState?.openDrawer(),
-                            icon: const Icon(shadcn.LucideIcons.menu, size: 19),
+                          ..._buildDesktopBezelChrome(
+                            context,
+                            id: id,
+                            gallery: gallery,
+                            viewportWidth: width,
                           ),
-                          const GuideLanguageButton(
-                            color: AppTokens.exhibitInk,
-                          ),
-                          if (compact)
-                            IconButton(
-                              tooltip: id ? 'Buka kanvas' : 'Open canvas',
-                              onPressed: () => openWorkspaceCanvas(context),
-                              icon: const Icon(shadcn.LucideIcons.arrowUpRight),
-                            )
-                          else
-                            FilledButton.icon(
-                              style: FilledButton.styleFrom(
-                                backgroundColor: const Color(0xffe6e6e6),
-                                foregroundColor: AppTokens.exhibitInk,
-                                shape: const StadiumBorder(),
-                                minimumSize: const Size(128, 44),
-                              ),
-                              onPressed: () => openWorkspaceCanvas(context),
-                              iconAlignment: IconAlignment.end,
-                              icon: const Icon(
-                                shadcn.LucideIcons.arrowUpRight,
-                                size: 18,
-                              ),
-                              label: Text(id ? 'Buka kanvas' : 'Open canvas'),
-                            ),
                         ],
                       ),
                     ),
-                  ),
-                ),
-              ],
             ),
           ),
         ),
@@ -241,7 +267,251 @@ class _DocsScreenState extends State<DocsScreen> {
     );
   }
 
-  Widget _gallery(bool id, double width, double gutter) {
+  List<Widget> _buildDesktopBezelChrome(
+    BuildContext context, {
+    required bool id,
+    required bool gallery,
+    required double viewportWidth,
+  }) {
+    final palette = CanvasBezelPalette.of(context);
+    final maxRightWidth = math.max(360.0, viewportWidth * 0.78);
+    const lipHeight = 44.0;
+    const pocketButtonHeight = 34.0;
+
+    return [
+      Positioned(
+        top: 0,
+        left: 0,
+        child: Listener(
+          behavior: HitTestBehavior.opaque,
+          child: CanvasBezelLiquidReveal(
+            key: const ValueKey('docs-bezel-reveal-top-left'),
+            anchor: CanvasBezelEdgeAnchor.top,
+            cornerAlignment: Alignment.topLeft,
+            silhouetteLabel: 'VARIAN',
+            featureTickCount: 3,
+            child: CanvasBezelConcaveCorner(
+              location: CanvasBezelCornerLocation.topLeft,
+              fixedHeight: lipHeight,
+              padding: const EdgeInsets.only(
+                left: CanvasBezelMetrics.thickness + AppSpacing.xxs,
+                right: AppSpacing.sm,
+              ),
+              child: TextButton(
+                onPressed: () => context.go(landingReturnPath),
+                style: TextButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  minimumSize: const Size(44, lipHeight),
+                  foregroundColor: AppTokens.exhibitInk,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const VarianBrandMark(size: 20),
+                    const SizedBox(width: AppSpacing.xxs),
+                    Icon(
+                      shadcn.LucideIcons.chevronRight,
+                      size: 13,
+                      color: palette.foregroundMuted,
+                    ),
+                    const SizedBox(width: AppSpacing.xxs),
+                    const Text(
+                      'Varian',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w800,
+                        fontSize: 15,
+                        color: AppTokens.exhibitInk,
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.xxs),
+                    Icon(
+                      shadcn.LucideIcons.chevronRight,
+                      size: 13,
+                      color: palette.foregroundMuted,
+                    ),
+                    const SizedBox(width: AppSpacing.xxs),
+                    Text(
+                      id ? 'Panduan' : 'Docs',
+                      style: TextStyle(
+                        fontWeight: FontWeight.w500,
+                        fontSize: 13.5,
+                        color: palette.foregroundMuted,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+      Positioned(
+        top: 0,
+        right: 0,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: maxRightWidth),
+          child: Listener(
+            behavior: HitTestBehavior.opaque,
+            child: CanvasBezelLiquidReveal(
+              key: const ValueKey('docs-bezel-reveal-top-right'),
+              anchor: CanvasBezelEdgeAnchor.top,
+              cornerAlignment: Alignment.topRight,
+              silhouetteLabel: 'DOCS',
+              featureTickCount: 5,
+              hasActiveIndicator: _search.text.trim().isNotEmpty,
+              forceExpanded: _search.text.trim().isNotEmpty,
+              child: CanvasBezelConcaveCorner(
+                location: CanvasBezelCornerLocation.topRight,
+                fixedHeight: lipHeight,
+                padding: const EdgeInsets.only(
+                  left: AppSpacing.sm,
+                  right: CanvasBezelMetrics.thickness + AppSpacing.xxs,
+                ),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: SizedBox(
+                    height: lipHeight,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (gallery) ...[
+                          SizedBox(
+                            width: 196,
+                            height: 34,
+                            child: _field(id, compact: true),
+                          ),
+                          const SizedBox(width: AppSpacing.sm),
+                        ],
+                        TextButton(
+                          onPressed: () => context.go(landingReturnPath),
+                          style: TextButton.styleFrom(
+                            minimumSize: const Size(0, 36),
+                            foregroundColor: AppTokens.exhibitInk,
+                          ),
+                          child: Text(id ? 'Beranda' : 'Home'),
+                        ),
+                        TextButton(
+                          style: TextButton.styleFrom(
+                            backgroundColor: const Color(0xffeeeeee),
+                            foregroundColor: AppTokens.exhibitInk,
+                            shape: const StadiumBorder(),
+                            minimumSize: const Size(56, 36),
+                          ),
+                          onPressed: () => context.go('/docs'),
+                          child: Text(id ? 'Panduan' : 'Docs'),
+                        ),
+                        IconButton(
+                          key: const ValueKey('docs-contents'),
+                          tooltip: id ? 'Daftar isi' : 'Contents',
+                          onPressed: () => _scaffold.currentState?.openDrawer(),
+                          icon: const Icon(shadcn.LucideIcons.menu, size: 19),
+                        ),
+                        const GuideLanguageButton(color: AppTokens.exhibitInk),
+                        const SizedBox(width: 4),
+                        FilledButton.icon(
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xffe6e6e6),
+                            foregroundColor: AppTokens.exhibitInk,
+                            shape: const StadiumBorder(),
+                            minimumSize: const Size(116, 36),
+                            padding: const EdgeInsets.symmetric(horizontal: 14),
+                          ),
+                          onPressed: () => openWorkspaceCanvas(context),
+                          iconAlignment: IconAlignment.end,
+                          icon: const Icon(
+                            shadcn.LucideIcons.arrowUpRight,
+                            size: 16,
+                          ),
+                          label: Text(
+                            id ? 'Buka kanvas' : 'Open canvas',
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+      Positioned(
+        left: 0,
+        top: lipHeight + AppSpacing.md,
+        bottom: AppSpacing.md,
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Listener(
+            behavior: HitTestBehavior.opaque,
+            child: CanvasBezelLiquidReveal(
+              key: const ValueKey('docs-bezel-reveal-left'),
+              anchor: CanvasBezelEdgeAnchor.left,
+              cornerAlignment: Alignment.centerLeft,
+              silhouetteLabel: 'INDEX',
+              featureTickCount: 4,
+              child: CanvasBezelConcaveSidePocket(
+                side: SidebarPanelSide.left,
+                children: [
+                  CanvasBezelPocketButton(
+                    side: SidebarPanelSide.left,
+                    tooltip: id ? 'Daftar isi' : 'Contents',
+                    semanticsLabel: id ? 'Daftar isi' : 'Contents',
+                    icon: const Icon(shadcn.LucideIcons.menu),
+                    visualHeight: pocketButtonHeight,
+                    onPressed: () => _scaffold.currentState?.openDrawer(),
+                  ),
+                  CanvasBezelPocketButton(
+                    side: SidebarPanelSide.left,
+                    tooltip: id ? 'Semua panduan' : 'All guides',
+                    semanticsLabel: id ? 'Semua panduan' : 'All guides',
+                    icon: const Icon(shadcn.LucideIcons.bookOpen),
+                    visualHeight: pocketButtonHeight,
+                    onPressed: () => context.go('/docs'),
+                  ),
+                  CanvasBezelPocketButton(
+                    side: SidebarPanelSide.left,
+                    tooltip: id ? 'Beranda' : 'Home',
+                    semanticsLabel: id ? 'Beranda' : 'Home',
+                    icon: const Icon(shadcn.LucideIcons.arrowLeft),
+                    visualHeight: pocketButtonHeight,
+                    onPressed: () => context.go(landingReturnPath),
+                  ),
+                  Container(
+                    width: 14,
+                    height: 2,
+                    margin: const EdgeInsets.only(left: 12, top: 3, bottom: 3),
+                    decoration: BoxDecoration(
+                      color: palette.foreground.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(AppRadius.pill),
+                    ),
+                  ),
+                  CanvasBezelPocketButton(
+                    side: SidebarPanelSide.left,
+                    tooltip: id ? 'Buka kanvas' : 'Open canvas',
+                    semanticsLabel: id ? 'Buka kanvas' : 'Open canvas',
+                    icon: const Icon(shadcn.LucideIcons.arrowUpRight),
+                    visualHeight: pocketButtonHeight,
+                    onPressed: () => openWorkspaceCanvas(context),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    ];
+  }
+
+  Widget _gallery(
+    bool id,
+    double width,
+    double gutter, {
+    required bool compact,
+  }) {
     final small = width < 720;
     final size =
         (width *
@@ -262,11 +532,11 @@ class _DocsScreenState extends State<DocsScreen> {
           child: AnimatedSize(
             duration: AppMotion.durationFor(context, AppMotion.standard),
             child: searching
-                ? const SizedBox(height: 115)
+                ? SizedBox(height: compact ? 84 : 24)
                 : Padding(
                     padding: EdgeInsets.fromLTRB(
                       20,
-                      small ? 135 : 157,
+                      small ? 96 : (compact ? 110 : 44),
                       20,
                       small ? 48 : 76,
                     ),
@@ -377,7 +647,7 @@ class _DocsScreenState extends State<DocsScreen> {
     );
   }
 
-  Widget _field(bool id) => TextField(
+  Widget _field(bool id, {bool compact = false}) => TextField(
     controller: _search,
     key: const ValueKey('docs-search'),
     onChanged: (_) => _filter(),
@@ -387,14 +657,19 @@ class _DocsScreenState extends State<DocsScreen> {
           .firstOrNull;
       if (match != null) _open(match);
     },
+    style: const TextStyle(fontSize: 13.5, color: AppTokens.exhibitInk),
     decoration: InputDecoration(
+      isDense: compact,
+      contentPadding: compact
+          ? const EdgeInsets.symmetric(horizontal: 10, vertical: 6)
+          : null,
       hintText: id ? 'Cari panduan' : 'Search guides',
-      prefixIcon: const Icon(shadcn.LucideIcons.search, size: 18),
+      prefixIcon: const Icon(shadcn.LucideIcons.search, size: 16),
       suffixIcon: _search.text.isEmpty
           ? null
           : IconButton(
               tooltip: id ? 'Hapus pencarian' : 'Clear search',
-              icon: const Icon(shadcn.LucideIcons.x, size: 18),
+              icon: const Icon(shadcn.LucideIcons.x, size: 16),
               onPressed: () => _clear(),
             ),
       border: OutlineInputBorder(borderRadius: BorderRadius.circular(20)),

@@ -12,6 +12,7 @@ import 'package:varian/data/local/durable/durable_project_store.dart';
 import 'package:varian/data/local/durable/project_session.dart';
 import 'package:varian/data/remote/supabase_service.dart';
 import 'package:varian/features/canvas/presentation/canvas_screen.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_bezel_chrome.dart';
 import 'package:varian/features/landing/presentation/feature_guides.dart';
 import 'package:varian/features/landing/presentation/kinetic_mark.dart';
 import 'package:varian/features/landing/presentation/landing_feature_video.dart';
@@ -577,4 +578,73 @@ void main() {
     expect(bounds.right, lessThanOrEqualTo(390));
     expect(bounds.bottom, lessThanOrEqualTo(844));
   });
+
+  testWidgets(
+    'landing and docs dock navigation into minimized hover-reveal bezel pockets',
+    (tester) async {
+      await pumpLanding(tester);
+
+      final revealKeys = [
+        'landing-bezel-reveal-top-left',
+        'landing-bezel-reveal-top-right',
+        'landing-bezel-reveal-left',
+      ];
+      for (final key in revealKeys) {
+        final state = tester.state<CanvasBezelLiquidRevealState>(
+          find.byKey(ValueKey(key)),
+        );
+        expect(state.progress, 0.0, reason: '$key starts retracted');
+        expect(state.isPinned, isFalse, reason: '$key starts unpinned');
+      }
+
+      // Hover over the left jump pocket expands it cleanly without pinning.
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      addTearDown(mouse.removePointer);
+      await mouse.addPointer(location: const Offset(720, 450));
+      await mouse.moveTo(
+        tester.getCenter(
+          find.byKey(const ValueKey('landing-bezel-reveal-left')),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final leftState = tester.state<CanvasBezelLiquidRevealState>(
+        find.byKey(const ValueKey('landing-bezel-reveal-left')),
+      );
+      expect(leftState.progress, 1.0);
+      expect(leftState.isPinned, isFalse);
+
+      await mouse.moveTo(const Offset(720, 450));
+      await tester.pumpAndSettle();
+      expect(leftState.progress, 0.0);
+
+      // Navigate to Docs and verify Docs page uses the same minimized bezel pockets.
+      await tester.tap(find.byKey(const ValueKey('landing-docs')));
+      await tester.pumpAndSettle();
+
+      for (final key in [
+        'docs-bezel-reveal-top-left',
+        'docs-bezel-reveal-top-right',
+        'docs-bezel-reveal-left',
+      ]) {
+        final state = tester.state<CanvasBezelLiquidRevealState>(
+          find.byKey(ValueKey(key)),
+        );
+        expect(state.progress, 0.0, reason: '$key starts retracted on docs');
+      }
+
+      await mouse.moveTo(
+        tester.getCenter(find.byKey(const ValueKey('docs-bezel-reveal-left'))),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .state<CanvasBezelLiquidRevealState>(
+              find.byKey(const ValueKey('docs-bezel-reveal-left')),
+            )
+            .progress,
+        1.0,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
