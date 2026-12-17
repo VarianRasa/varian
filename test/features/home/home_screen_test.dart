@@ -277,10 +277,68 @@ void main() {
     await tester.pumpAndSettle();
     final projects = await LocalStorageService().getProjects();
     expect(projects, hasLength(1));
+    expect(
+      router.routeInformationProvider.value.uri.path,
+      '/project/${projects.single.id}',
+    );
     expect(find.text(projects.single.id), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'Tapping a space card updates route URI instead of staying on /library',
+    (tester) async {
+      final now = DateTime.utc(2026, 12, 17, 21, 25);
+      final seeded = LocalProjectMetadata(
+        id: 'space-2125',
+        name: '2026-12-17 21:25',
+        createdAt: now,
+        updatedAt: now,
+      );
+      SharedPreferences.setMockInitialValues({
+        'ccs_local_projects_list': jsonEncode([seeded.toJson()]),
+      });
+      final store = DurableProjectStore(
+        database: ProjectDurableDatabase(NativeDatabase.memory()),
+      );
+      addTearDown(store.close);
+      final router = GoRouter(
+        initialLocation: '/library',
+        routes: [
+          GoRoute(path: '/library', builder: (_, _) => const HomeScreen()),
+          GoRoute(
+            path: '/project/:id',
+            builder: (_, state) => Scaffold(
+              body: Text('OpenedProject:${state.pathParameters['id']!}'),
+            ),
+          ),
+        ],
+      );
+      addTearDown(router.dispose);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [durableProjectStoreProvider.overrideWithValue(store)],
+          child: MaterialApp.router(
+            theme: AppTheme.lightTheme,
+            routerConfig: router,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('2026-12-17 21:25'));
+      await tester.pumpAndSettle();
+
+      expect(
+        router.routeInformationProvider.value.uri.path,
+        '/project/space-2125',
+      );
+      expect(find.text('OpenedProject:space-2125'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 
   testWidgets(
     'Capture Inbox opens from Spaces and returns to the input after scrolling Notes',

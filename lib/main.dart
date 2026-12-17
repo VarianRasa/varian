@@ -94,7 +94,10 @@ Future<void> main() async {
   // reports at least reach debugPrint instead of vanishing silently.
   installErrorReporting(ErrorReportingConfig.fromEnvironment());
   AppTheme.registerBundledFontLicenses();
-  if (kIsWeb) usePathUrlStrategy();
+  if (kIsWeb) {
+    usePathUrlStrategy();
+    GoRouter.optionURLReflectsImperativeAPIs = true;
+  }
   ErrorWidget.builder = (details) =>
       BootstrapFatalErrorSurface(details: details);
   if (defaultTargetPlatform == TargetPlatform.windows) {
@@ -290,205 +293,220 @@ Future<bool> _onExitGuestCanvas(
 
 final _routerRefresh = ValueNotifier<int>(0);
 
-final _router = GoRouter(
-  refreshListenable: _routerRefresh,
-  initialLocation: '/',
-  errorBuilder: buildRouteErrorScreen,
-  redirect: (context, state) {
-    final path = state.uri.path;
-    // Legacy deep links: the guest canvas moved to the root route, so
-    // /studio lands on /, and a stray /plus on the plus host does too.
-    if (path == '/studio') return '/';
-    if (isPlusWebHost && path == '/plus') return '/';
-    return null;
-  },
-  routes: [
-    GoRoute(
-      path: '/',
-      onExit: _onExitGuestCanvas,
-      builder: (context, state) => isPlusWebHost
-          ? const LandingScreen()
-          : const GuestCanvasRouteScreen(),
-    ),
-    GoRoute(path: '/plus', builder: (context, state) => const LandingScreen()),
-    GoRoute(path: '/docs', builder: (context, state) => const DocsScreen()),
-    GoRoute(
-      path: '/docs/:topic',
-      builder: (context, state) =>
-          DocsScreen(topic: state.pathParameters['topic']),
-    ),
-    GoRoute(path: '/library', builder: (context, state) => const HomeScreen()),
-    GoRoute(
-      path: '/capture',
-      builder: (context, state) => const _CaptureInboxRouteScreen(),
-    ),
-    GoRoute(
-      path: '/canvas/save',
-      redirect: (context, state) =>
-          _hasActiveSupabaseSession(context) ? null : _authRedirectFor(state),
-      builder: (context, state) =>
-          const GuestCanvasRouteScreen(saveAfterAuthentication: true),
-    ),
-    GoRoute(
-      path: '/settings',
-      builder: (context, state) => const SettingsScreen(),
-    ),
-    GoRoute(
-      path: '/settings/:section',
-      builder: (context, state) =>
-          SettingsScreen(section: state.pathParameters['section']),
-    ),
-    GoRoute(
-      path: '/notes/canvas',
-      redirect: (context, state) =>
-          _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
-      builder: (context, state) =>
-          NotesCanvasScreen(projectId: state.uri.queryParameters['projectId']),
-    ),
-    GoRoute(
-      path: '/notes/canvas/:boardId',
-      redirect: (context, state) =>
-          _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
-      builder: (context, state) => NotesCanvasScreen(
-        boardId: state.pathParameters['boardId'],
-        projectId: state.uri.queryParameters['projectId'],
+GoRouter _createAppRouter() {
+  // Reflect imperative pushes in the browser address bar and router
+  // configuration URI so deep links and document titles always match.
+  GoRouter.optionURLReflectsImperativeAPIs = true;
+  return GoRouter(
+    refreshListenable: _routerRefresh,
+    initialLocation: '/',
+    errorBuilder: buildRouteErrorScreen,
+    redirect: (context, state) {
+      final path = state.uri.path;
+      // Legacy deep links: the guest canvas moved to the root route, so
+      // /studio lands on /, and a stray /plus on the plus host does too.
+      if (path == '/studio') return '/';
+      if (isPlusWebHost && path == '/plus') return '/';
+      return null;
+    },
+    routes: [
+      GoRoute(
+        path: '/',
+        onExit: _onExitGuestCanvas,
+        builder: (context, state) => isPlusWebHost
+            ? const LandingScreen()
+            : const GuestCanvasRouteScreen(),
       ),
-    ),
-    GoRoute(
-      path: '/notes/templates',
-      redirect: (context, state) =>
-          _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
-      builder: (context, state) => NotesTemplatesScreen(
-        projectId: state.uri.queryParameters['projectId'],
+      GoRoute(
+        path: '/plus',
+        builder: (context, state) => const LandingScreen(),
       ),
-    ),
-    GoRoute(
-      path: '/notes/trash',
-      redirect: (context, state) =>
-          _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
-      builder: (context, state) => const NotesTrashScreen(),
-    ),
-    GoRoute(
-      path: '/notes/graph',
-      redirect: (context, state) =>
-          _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
-      builder: (context, state) => NotesGraphScreen(
-        initialFocusNoteId: state.uri.queryParameters['focus'],
-        initialDepth: int.tryParse(state.uri.queryParameters['depth'] ?? ''),
+      GoRoute(path: '/docs', builder: (context, state) => const DocsScreen()),
+      GoRoute(
+        path: '/docs/:topic',
+        builder: (context, state) =>
+            DocsScreen(topic: state.pathParameters['topic']),
       ),
-    ),
-    GoRoute(
-      path: '/notes',
-      redirect: (context, state) =>
-          _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
-      builder: (context, state) => NotesWorkspaceScreen(
-        initialSearchQuery: state.uri.queryParameters['q'],
-        openDailyNoteOnStart: state.uri.queryParameters['daily'] == '1',
+      GoRoute(
+        path: '/library',
+        builder: (context, state) => const HomeScreen(),
       ),
-    ),
-    GoRoute(
-      path: '/notes/library',
-      redirect: (context, state) =>
-          _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
-      builder: (context, state) => const NotesLibraryScreen(),
-    ),
-    GoRoute(
-      path: '/notes/:noteId',
-      redirect: (context, state) =>
-          _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
-      builder: (context, state) => NotesRouteScreen(
-        noteId: state.pathParameters['noteId'] ?? '',
-        anchorFragment: state.uri.queryParameters['anchor'],
+      GoRoute(
+        path: '/capture',
+        builder: (context, state) => const _CaptureInboxRouteScreen(),
       ),
-    ),
-    GoRoute(
-      path: '/project/:projectId',
-      redirect: (context, state) =>
-          state.uri.queryParameters['role'] == null ||
-              _hasActiveSupabaseSession(context)
-          ? null
-          : _authRedirectFor(state),
-      onExit: (context, state) async {
-        final autosave = ProviderScope.containerOf(
-          context,
-        ).read(autosaveControllerProvider);
-        if (autosave.activeProjectId != state.pathParameters['projectId']) {
-          return true;
-        }
-        try {
-          await autosave.flush();
-          return true;
-        } catch (error) {
-          debugPrint('[Router] Project exit blocked by durable save: $error');
-          return false;
-        }
-      },
-      builder: (context, state) => ProjectRouteScreen(
-        projectId: state.pathParameters['projectId'] ?? '',
-        captureHandoff: state.extra is CaptureCanvasHandoff
-            ? state.extra as CaptureCanvasHandoff
-            : null,
-        collaborationRole: state.uri.queryParameters['role'] == null
+      GoRoute(
+        path: '/canvas/save',
+        redirect: (context, state) =>
+            _hasActiveSupabaseSession(context) ? null : _authRedirectFor(state),
+        builder: (context, state) =>
+            const GuestCanvasRouteScreen(saveAfterAuthentication: true),
+      ),
+      GoRoute(
+        path: '/settings',
+        builder: (context, state) => const SettingsScreen(),
+      ),
+      GoRoute(
+        path: '/settings/:section',
+        builder: (context, state) =>
+            SettingsScreen(section: state.pathParameters['section']),
+      ),
+      GoRoute(
+        path: '/notes/canvas',
+        redirect: (context, state) =>
+            _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
+        builder: (context, state) => NotesCanvasScreen(
+          projectId: state.uri.queryParameters['projectId'],
+        ),
+      ),
+      GoRoute(
+        path: '/notes/canvas/:boardId',
+        redirect: (context, state) =>
+            _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
+        builder: (context, state) => NotesCanvasScreen(
+          boardId: state.pathParameters['boardId'],
+          projectId: state.uri.queryParameters['projectId'],
+        ),
+      ),
+      GoRoute(
+        path: '/notes/templates',
+        redirect: (context, state) =>
+            _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
+        builder: (context, state) => NotesTemplatesScreen(
+          projectId: state.uri.queryParameters['projectId'],
+        ),
+      ),
+      GoRoute(
+        path: '/notes/trash',
+        redirect: (context, state) =>
+            _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
+        builder: (context, state) => const NotesTrashScreen(),
+      ),
+      GoRoute(
+        path: '/notes/graph',
+        redirect: (context, state) =>
+            _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
+        builder: (context, state) => NotesGraphScreen(
+          initialFocusNoteId: state.uri.queryParameters['focus'],
+          initialDepth: int.tryParse(state.uri.queryParameters['depth'] ?? ''),
+        ),
+      ),
+      GoRoute(
+        path: '/notes',
+        redirect: (context, state) =>
+            _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
+        builder: (context, state) => NotesWorkspaceScreen(
+          initialSearchQuery: state.uri.queryParameters['q'],
+          openDailyNoteOnStart: state.uri.queryParameters['daily'] == '1',
+        ),
+      ),
+      GoRoute(
+        path: '/notes/library',
+        redirect: (context, state) =>
+            _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
+        builder: (context, state) => const NotesLibraryScreen(),
+      ),
+      GoRoute(
+        path: '/notes/:noteId',
+        redirect: (context, state) =>
+            _canAccessNotesRoutes(context) ? null : _authRedirectFor(state),
+        builder: (context, state) => NotesRouteScreen(
+          noteId: state.pathParameters['noteId'] ?? '',
+          anchorFragment: state.uri.queryParameters['anchor'],
+        ),
+      ),
+      GoRoute(
+        path: '/project/:projectId',
+        redirect: (context, state) =>
+            state.uri.queryParameters['role'] == null ||
+                _hasActiveSupabaseSession(context)
             ? null
-            : CollaborationRole.fromWire(state.uri.queryParameters['role']),
-      ),
-    ),
-    GoRoute(
-      path: '/auth',
-      builder: (context, state) =>
-          AuthScreen(returnPath: state.uri.queryParameters['returnTo']),
-    ),
-    GoRoute(
-      path: '/auth/update-password',
-      builder: (context, state) => const UpdatePasswordScreen(),
-    ),
-    GoRoute(
-      path: '/auth/callback-error',
-      builder: (context, state) => const AuthCallbackErrorScreen(),
-    ),
-    GoRoute(
-      path: '/join',
-      redirect: (context, state) =>
-          _hasActiveSupabaseSession(context) ? null : _authRedirectFor(state),
-      builder: (context, state) =>
-          JoinRoomScreen(initialRoomCode: state.uri.queryParameters['roomId']),
-    ),
-    GoRoute(
-      path: '/meeting/:meetingId/stage',
-      redirect: (context, state) =>
-          _hasActiveSupabaseSession(context) ? null : _authRedirectFor(state),
-      builder: (context, state) => MeetingScreen(
-        meetingId: state.pathParameters['meetingId'] ?? '',
-        projectId: state.uri.queryParameters['projectId'] ?? '',
-      ),
-    ),
-    GoRoute(
-      path: '/meeting/:meetingId',
-      redirect: (context, state) =>
-          _hasActiveSupabaseSession(context) ? null : _authRedirectFor(state),
-      builder: (context, state) => PreJoinScreen(
-        meetingId: state.pathParameters['meetingId'] ?? '',
-        projectId: state.uri.queryParameters['projectId'] ?? '',
-      ),
-    ),
-    GoRoute(
-      path: '/share/:id',
-      builder: (context, state) {
-        final projectId = state.pathParameters['id'] ?? '';
-        final token = state.uri.queryParameters['token'] ?? '';
-        final embedRequested = state.uri.queryParameters['embed'] == '1';
-        return SecureShareScreen(
-          projectId: projectId,
-          token: token,
-          embedRequested: embedRequested,
-          reader: ProviderScope.containerOf(
+            : _authRedirectFor(state),
+        onExit: (context, state) async {
+          final autosave = ProviderScope.containerOf(
             context,
-          ).read(sharedCanvasReaderProvider),
-        );
-      },
-    ),
-  ],
-);
+          ).read(autosaveControllerProvider);
+          if (autosave.activeProjectId != state.pathParameters['projectId']) {
+            return true;
+          }
+          try {
+            await autosave.flush();
+            return true;
+          } catch (error) {
+            debugPrint('[Router] Project exit blocked by durable save: $error');
+            return false;
+          }
+        },
+        builder: (context, state) => ProjectRouteScreen(
+          projectId: state.pathParameters['projectId'] ?? '',
+          captureHandoff: state.extra is CaptureCanvasHandoff
+              ? state.extra as CaptureCanvasHandoff
+              : null,
+          collaborationRole: state.uri.queryParameters['role'] == null
+              ? null
+              : CollaborationRole.fromWire(state.uri.queryParameters['role']),
+        ),
+      ),
+      GoRoute(
+        path: '/auth',
+        builder: (context, state) =>
+            AuthScreen(returnPath: state.uri.queryParameters['returnTo']),
+      ),
+      GoRoute(
+        path: '/auth/update-password',
+        builder: (context, state) => const UpdatePasswordScreen(),
+      ),
+      GoRoute(
+        path: '/auth/callback-error',
+        builder: (context, state) => const AuthCallbackErrorScreen(),
+      ),
+      GoRoute(
+        path: '/join',
+        redirect: (context, state) =>
+            _hasActiveSupabaseSession(context) ? null : _authRedirectFor(state),
+        builder: (context, state) => JoinRoomScreen(
+          initialRoomCode: state.uri.queryParameters['roomId'],
+        ),
+      ),
+      GoRoute(
+        path: '/meeting/:meetingId/stage',
+        redirect: (context, state) =>
+            _hasActiveSupabaseSession(context) ? null : _authRedirectFor(state),
+        builder: (context, state) => MeetingScreen(
+          meetingId: state.pathParameters['meetingId'] ?? '',
+          projectId: state.uri.queryParameters['projectId'] ?? '',
+        ),
+      ),
+      GoRoute(
+        path: '/meeting/:meetingId',
+        redirect: (context, state) =>
+            _hasActiveSupabaseSession(context) ? null : _authRedirectFor(state),
+        builder: (context, state) => PreJoinScreen(
+          meetingId: state.pathParameters['meetingId'] ?? '',
+          projectId: state.uri.queryParameters['projectId'] ?? '',
+        ),
+      ),
+      GoRoute(
+        path: '/share/:id',
+        builder: (context, state) {
+          final projectId = state.pathParameters['id'] ?? '';
+          final token = state.uri.queryParameters['token'] ?? '';
+          final embedRequested = state.uri.queryParameters['embed'] == '1';
+          return SecureShareScreen(
+            projectId: projectId,
+            token: token,
+            embedRequested: embedRequested,
+            reader: ProviderScope.containerOf(
+              context,
+            ).read(sharedCanvasReaderProvider),
+          );
+        },
+      ),
+    ],
+  );
+}
+
+final GoRouter _router = _createAppRouter();
 
 String? _lastHandledCallbackNavigation;
 
@@ -572,26 +590,39 @@ class CreativeCanvasApp extends ConsumerStatefulWidget {
 class _CreativeCanvasAppState extends ConsumerState<CreativeCanvasApp> {
   String _lastRouteUri = '';
 
+  Uri get _currentRouteUri {
+    final reported = _router.routeInformationProvider.value.uri;
+    if (reported.toString().isNotEmpty) return reported;
+    return _router.routerDelegate.currentConfiguration.uri;
+  }
+
   @override
   void initState() {
     super.initState();
-    _lastRouteUri = _router.routerDelegate.currentConfiguration.uri.toString();
+    _lastRouteUri = _currentRouteUri.toString();
     _router.routerDelegate.addListener(_handleRouteChange);
+    _router.routeInformationProvider.addListener(_handleRouteChange);
   }
 
   @override
   void dispose() {
     _router.routerDelegate.removeListener(_handleRouteChange);
+    _router.routeInformationProvider.removeListener(_handleRouteChange);
     super.dispose();
   }
 
   void _handleRouteChange() {
-    final nextUri = _router.routerDelegate.currentConfiguration.uri.toString();
+    final nextUri = _currentRouteUri.toString();
     if (nextUri == _lastRouteUri) return;
     _lastRouteUri = nextUri;
+    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.idle) {
+      if (mounted) setState(() {});
+      return;
+    }
     SchedulerBinding.instance.addPostFrameCallback((_) {
       if (mounted) setState(() {});
     });
+    SchedulerBinding.instance.ensureVisualUpdate();
   }
 
   @override
@@ -671,7 +702,7 @@ class _CreativeCanvasAppState extends ConsumerState<CreativeCanvasApp> {
       ],
       supportedLocales: supportedLocales,
       onGenerateTitle: (_) => documentTitleFor(
-        uri: _router.routerDelegate.currentConfiguration.uri,
+        uri: _currentRouteUri,
         projectNamesById: projectNamesById,
         activeNoteName: activeTab?.isNote == true ? activeTab!.name : null,
         activeWorkspaceName: activeWorkspace?.title,

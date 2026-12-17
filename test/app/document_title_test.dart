@@ -1,6 +1,6 @@
 import 'dart:convert';
 
-import 'package:flutter/material.dart' show Navigator, Title;
+import 'package:flutter/material.dart' show Navigator, Size, Title;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -250,6 +250,55 @@ void main() {
       await pumpBounded(tester);
       expect(generatedTitle(tester), 'Varian');
       expect(activeWidgetTitle(tester), 'Varian');
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets(
+      'opening a space from library updates route URI and browser tab title',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(1280, 900);
+        addTearDown(tester.view.reset);
+
+        await pumpApp(tester);
+        final router = appRouter(tester);
+
+        router.go('/library');
+        await pumpBounded(tester);
+        expect(router.routeInformationProvider.value.uri.path, '/library');
+        expect(activeWidgetTitle(tester), 'Varian');
+
+        await tester.tap(find.text('Audit Sample Canvas'));
+        await pumpBounded(tester);
+
+        expect(
+          router.routeInformationProvider.value.uri.path,
+          '/project/seeded-local-project',
+        );
+        expect(generatedTitle(tester), 'Audit Sample Canvas — Varian');
+        expect(activeWidgetTitle(tester), 'Audit Sample Canvas — Varian');
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets('imperative push reflects in route URI and tab title', (
+      tester,
+    ) async {
+      await pumpApp(tester);
+      final router = appRouter(tester);
+
+      router.go('/library');
+      await pumpBounded(tester);
+      expect(activeWidgetTitle(tester), 'Varian');
+
+      router.push('/project/seeded-local-project');
+      await pumpBounded(tester);
+      expect(
+        router.routeInformationProvider.value.uri.path,
+        '/project/seeded-local-project',
+      );
+      expect(generatedTitle(tester), 'Audit Sample Canvas — Varian');
+      expect(activeWidgetTitle(tester), 'Audit Sample Canvas — Varian');
       expect(tester.takeException(), isNull);
     });
   });

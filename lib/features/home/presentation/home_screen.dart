@@ -2932,21 +2932,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     GoRouter.maybeOf(context)?.go('/notes');
   }
 
-  Future<void> _createNewProject(
-    BuildContext context, {
-    bool replaceCurrent = false,
-  }) async {
+  Future<void> _createNewProject(BuildContext context) async {
     try {
       final meta = await ref
           .read(homeProjectsProvider.notifier)
           .createProject('Untitled Doc');
       if (context.mounted) {
-        await _openProject(
-          context,
-          meta.id,
-          meta.name,
-          replaceCurrent: replaceCurrent,
-        );
+        _openProject(context, meta.id, meta.name);
       }
     } catch (_) {
       if (context.mounted) {
@@ -2990,7 +2982,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         .rememberCollaborationRoom(room, expectedAccountId: startingAccountId);
     await ref.read(homeProjectsProvider.notifier).loadProjects();
     if (!context.mounted) return;
-    await _openProject(
+    _openProject(
       context,
       room.projectId,
       room.projectName,
@@ -3067,7 +3059,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
             ),
           );
       if (context.mounted) {
-        await _openProject(context, meta.id, meta.name, replaceCurrent: true);
+        _openProject(context, meta.id, meta.name);
       }
     } catch (_) {
       if (context.mounted) {
@@ -3080,13 +3072,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
   }
 
-  Future<void> _openProject(
+  void _openProject(
     BuildContext context,
     String projectId,
     String name, {
-    bool replaceCurrent = false,
     CollaborationRole? collaborationRole,
-  }) async {
+  }) {
     if (!context.mounted) return;
     final query = collaborationRole == null
         ? null
@@ -3095,10 +3086,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       path: '/project/${Uri.encodeComponent(projectId)}',
       queryParameters: query,
     ).toString();
-    if (replaceCurrent) {
-      context.go(location);
-    } else {
-      await context.push(location);
-    }
+    context.go(location);
   }
 }
