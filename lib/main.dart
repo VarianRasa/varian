@@ -689,7 +689,7 @@ class _CreativeCanvasAppState extends ConsumerState<CreativeCanvasApp> {
         return Theme(
           data: materialTheme,
           child: DefaultSelectionStyle(
-            selectionColor: tokens.selection,
+            selectionColor: tokens.textSelectionHighlight,
             cursorColor: tokens.accent,
             child: ScaffoldMessenger(
               child: MixScope.inherit(

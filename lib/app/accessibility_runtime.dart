@@ -158,6 +158,11 @@ class _AppAccessibilityScopeState extends State<AppAccessibilityScope> {
               outlineVariant: activeTokens.panelBorder,
             ),
             dividerColor: activeTokens.panelBorder,
+            textSelectionTheme: TextSelectionThemeData(
+              cursorColor: activeTokens.accent,
+              selectionColor: activeTokens.textSelectionHighlight,
+              selectionHandleColor: activeTokens.accent,
+            ),
             extensions: [
               for (final extension in baseTheme.extensions.values)
                 if (extension is! AppTokens) extension,
@@ -170,9 +175,13 @@ class _AppAccessibilityScopeState extends State<AppAccessibilityScope> {
     final themedChild = highContrast
         ? Theme(
             data: activeTheme,
-            child: MixScope.inherit(
-              colors: AppMixTokens.colors(activeTokens),
-              child: widget.child,
+            child: DefaultSelectionStyle(
+              selectionColor: activeTokens.textSelectionHighlight,
+              cursorColor: activeTokens.accent,
+              child: MixScope.inherit(
+                colors: AppMixTokens.colors(activeTokens),
+                child: widget.child,
+              ),
             ),
           )
         : widget.child;

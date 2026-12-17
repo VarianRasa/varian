@@ -886,7 +886,7 @@ class _DocumentEditorScreenState extends ConsumerState<DocumentEditorScreen> {
                 ),
                 textSelectionTheme: TextSelectionThemeData(
                   cursorColor: tokens.accent,
-                  selectionColor: tokens.accent.withValues(alpha: 0.24),
+                  selectionColor: tokens.textSelectionHighlight,
                   selectionHandleColor: tokens.accent,
                 ),
               ),
@@ -1406,9 +1406,7 @@ class _DocumentEditorScreenState extends ConsumerState<DocumentEditorScreen> {
                                   const _DocumentEmbedFallbackBuilder(),
                               textSelectionThemeData: TextSelectionThemeData(
                                 cursorColor: tokens.accent,
-                                selectionColor: tokens.accent.withValues(
-                                  alpha: 0.22,
-                                ),
+                                selectionColor: tokens.textSelectionHighlight,
                                 selectionHandleColor: tokens.accent,
                               ),
                             ),

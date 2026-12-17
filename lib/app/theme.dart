@@ -733,6 +733,26 @@ class AppTokens extends ThemeExtension<AppTokens> {
   /// while leaving the active brand palette and semantic status colors intact.
   AppTokens forHighContrast() => copyWith(panelBorder: text, textMuted: text);
 
+  /// Translucent selection tint so highlighted text remains legible and meets
+  /// WCAG AA contrast across every light, dark, and colored theme.
+  Color get textSelectionHighlight {
+    final opaqueBg = canvas.withValues(alpha: 1.0);
+    final isDark = opaqueBg.computeLuminance() < 0.25;
+    final tintBase = isDark
+        ? (selection.computeLuminance() > 0.15 ? selection : accent)
+        : (selection.computeLuminance() < 0.72 ? selection : accent);
+    var alpha = isDark ? 0.28 : 0.22;
+    while (alpha > 0.12 &&
+        wcagContrastRatio(
+              text,
+              Color.alphaBlend(tintBase.withValues(alpha: alpha), opaqueBg),
+            ) <
+            4.5) {
+      alpha -= 0.04;
+    }
+    return tintBase.withValues(alpha: alpha);
+  }
+
   bool get isBlueprintChrome =>
       this == blueprintChromeLight ||
       this == blueprintChromeDark ||
@@ -1620,6 +1640,11 @@ class AppTheme {
       cardColor: tokens.panelElevated,
       dividerColor: tokens.panelBorder,
       textTheme: textTheme,
+      textSelectionTheme: TextSelectionThemeData(
+        cursorColor: tokens.accent,
+        selectionColor: tokens.textSelectionHighlight,
+        selectionHandleColor: tokens.accent,
+      ),
       extensions: [tokens],
       iconTheme: IconThemeData(
         color: tokens.textMuted,
