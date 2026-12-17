@@ -948,8 +948,45 @@ void main() {
 
     expect(find.text('LOCAL ONLY'), findsNothing);
     expect(find.text('COLLAB OFF'), findsNothing);
+    expect(find.byKey(const ValueKey('canvas-collab-status')), findsNothing);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'omits LOCAL ONLY pill on desktop and places polished Collab chip in right actions',
+    (tester) async {
+      final storage = LocalStorageService();
+      final tabs = OpenDocumentTabsNotifier(storage);
+      await tabs.open(projectId: 'top-bar-test', name: 'Untitled Project');
+
+      await pumpCanvas(
+        tester,
+        size: const Size(1440, 900),
+        signedIn: true,
+        tabsNotifier: tabs,
+      );
+
+      expect(find.text('LOCAL ONLY'), findsNothing);
+      expect(find.textContaining('LOCAL ONLY'), findsNothing);
+      expect(find.textContaining('COLLAB OFF'), findsNothing);
+
+      final collabChip = find.byKey(const ValueKey('canvas-collab-status'));
+      final switcher = find.byKey(const ValueKey('document-switcher-button'));
+      final settings = find.byKey(const Key('canvas-settings-menu'));
+
+      expect(collabChip, findsOneWidget);
+      expect(switcher, findsOneWidget);
+      expect(settings, findsOneWidget);
+      expect(find.text('Collab'), findsOneWidget);
+
+      final collabRect = tester.getRect(collabChip);
+      final switcherRect = tester.getRect(switcher);
+      final settingsRect = tester.getRect(settings);
+      expect(collabRect.left, greaterThan(switcherRect.right + 100));
+      expect(collabRect.right, lessThanOrEqualTo(settingsRect.left));
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('canvas sync indicator announces its state once', (tester) async {
     final semantics = tester.ensureSemantics();

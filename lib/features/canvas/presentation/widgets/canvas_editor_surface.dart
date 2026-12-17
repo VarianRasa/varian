@@ -6944,6 +6944,246 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     );
   }
 
+  Widget _buildSyncStatusIndicator(
+    BuildContext headerContext,
+    AppTokens tokens,
+  ) {
+    final overlay = UiOverlayHeaderScope.maybeOf(headerContext);
+    final headerWarning = tokens.warning;
+    final headerDanger = tokens.danger;
+    return Consumer(
+      builder: (context, ref, _) {
+        final syncState = ref.watch(syncStatusProvider);
+        final status = syncState.status;
+        final isError = status == SyncStatus.error;
+        final label = switch (status) {
+          SyncStatus.synced => 'CLOUD SYNCED',
+          SyncStatus.syncing => 'SYNCING...',
+          SyncStatus.cloudPending => 'CLOUD PENDING',
+          SyncStatus.error => 'LOCAL SAVE FAILED',
+          SyncStatus.localDegraded => 'LOCAL DEGRADED',
+          SyncStatus.localSaved => 'LOCAL SAVED',
+          SyncStatus.localOnly => 'LOCAL ONLY',
+        };
+        final showVisibleIndicator =
+            status == SyncStatus.syncing ||
+            status == SyncStatus.error ||
+            status == SyncStatus.cloudPending ||
+            status == SyncStatus.localDegraded;
+
+        if (!showVisibleIndicator) {
+          return Semantics(
+            container: true,
+            label: 'Canvas sync status',
+            value: isError ? (syncState.errorMessage ?? label) : label,
+            liveRegion: true,
+            child: const SizedBox(width: 1, height: 1),
+          );
+        }
+
+        final color = (isError || status == SyncStatus.cloudPending)
+            ? headerDanger
+            : (overlay?.foregroundMuted ?? headerWarning);
+
+        return Padding(
+          padding: const EdgeInsets.only(left: AppSpacing.sm),
+          child: Tooltip(
+            excludeFromSemantics: true,
+            message: isError
+                ? (syncState.errorMessage ?? 'Sync error')
+                : 'Status: $label',
+            child: Semantics(
+              container: true,
+              label: 'Canvas sync status',
+              value: isError ? (syncState.errorMessage ?? label) : label,
+              liveRegion: true,
+              child: ExcludeSemantics(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.sm,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.panelElevated,
+                    borderRadius: BorderRadius.circular(tokens.controlRadius),
+                    border: Border.all(
+                      color: color.withValues(alpha: 0.36),
+                      width: AppBorder.thin,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 6,
+                        height: 6,
+                        decoration: BoxDecoration(
+                          color: color,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.xs + 2),
+                      Text(
+                        switch (status) {
+                          SyncStatus.syncing => 'Syncing...',
+                          SyncStatus.cloudPending => 'Cloud pending',
+                          SyncStatus.error => 'Save failed',
+                          SyncStatus.localDegraded => 'Local degraded',
+                          _ => label,
+                        },
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: tokens.text,
+                          fontSize: 12.0,
+                          fontWeight: FontWeight.w500,
+                          letterSpacing: -0.1,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildCollabStatusChip(
+    BuildContext context,
+    AppTokens tokens, {
+    Key? key,
+  }) {
+    return Consumer(
+      key: key,
+      builder: (context, ref, _) {
+        final collaboration = ref.watch(
+          collaborationSessionProvider(widget.projectId),
+        );
+        final count = collaboration.participantCount;
+        final isLive =
+            collaboration.connection == CollaborationConnectionState.live;
+        final (
+          label,
+          dotColor,
+          activeTint,
+        ) = switch (collaboration.connection) {
+          CollaborationConnectionState.live => (
+            count > 0 ? 'Live · $count' : 'Live',
+            tokens.success,
+            true,
+          ),
+          CollaborationConnectionState.catchingUp => (
+            'Catching up',
+            tokens.warning,
+            true,
+          ),
+          CollaborationConnectionState.connecting => (
+            'Connecting',
+            tokens.warning,
+            true,
+          ),
+          CollaborationConnectionState.offline => (
+            'Offline queued',
+            tokens.warning,
+            true,
+          ),
+          CollaborationConnectionState.error => (
+            'Collab error',
+            tokens.danger,
+            true,
+          ),
+          CollaborationConnectionState.disconnected => (
+            count > 0 ? 'Collab · $count' : 'Collab',
+            tokens.textMuted.withValues(alpha: 0.7),
+            false,
+          ),
+        };
+        final tooltipText =
+            collaboration.errorMessage ??
+            (isLive
+                ? 'Collaboration live ($count active)'
+                : 'Collaboration ($label) · Click to manage');
+        final borderColor = activeTint
+            ? dotColor.withValues(alpha: 0.35)
+            : tokens.panelBorder;
+        final bgColor = activeTint
+            ? dotColor.withValues(alpha: 0.12)
+            : tokens.panelElevated;
+
+        return Semantics(
+          button: true,
+          label: 'Collaboration status: $label',
+          child: Tooltip(
+            message: tooltipText,
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(tokens.controlRadius),
+                hoverColor: tokens.accentSoft,
+                onTap: () {
+                  if (_collaborationReadOnly) {
+                    unawaited(
+                      showCollaboratorsPanel(
+                        context,
+                        projectId: widget.projectId,
+                      ),
+                    );
+                  } else {
+                    unawaited(_openRoomDialog());
+                  }
+                },
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(
+                    minHeight: AppControlSize.compact,
+                  ),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm + 2,
+                      vertical: AppSpacing.xxs + 2,
+                    ),
+                    decoration: BoxDecoration(
+                      color: bgColor,
+                      borderRadius: BorderRadius.circular(tokens.controlRadius),
+                      border: Border.all(
+                        color: borderColor,
+                        width: AppBorder.thin,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 6.5,
+                          height: 6.5,
+                          decoration: BoxDecoration(
+                            color: dotColor,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.xs + 2),
+                        Text(
+                          label,
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                color: tokens.text,
+                                fontSize: 12.0,
+                                fontWeight: FontWeight.w500,
+                                letterSpacing: -0.1,
+                              ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   void _startDocumentTitleEdit() {
     if (_collaborationReadOnly ||
         _editingDocumentTitle ||
@@ -10444,8 +10684,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         const ValueKey('canvas-undo'),
         const ValueKey('canvas-redo'),
       ],
-      if (headerWidth >= AppBreakpoints.expanded)
+      if (headerWidth >= AppBreakpoints.expanded) ...[
+        if (isSignedIn && widget.services.enableCollaboration)
+          const ValueKey('canvas-collab-status'),
         const ValueKey('canvas-settings-menu'),
+      ],
     };
     final commentThreads = <String, List<CanvasComment>>{};
     for (final comment in comments) {
@@ -10504,8 +10747,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           title: Builder(
             builder: (headerContext) {
               final overlay = UiOverlayHeaderScope.maybeOf(headerContext);
-              final headerSuccess = tokens.success;
-              final headerWarning = tokens.warning;
               final headerDanger = tokens.danger;
               final headerMuted = overlay?.foregroundMuted ?? tokens.textMuted;
               return Row(
@@ -10580,183 +10821,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                         ),
                       ),
                     ),
-                  ] else if (expandedHeader) ...[
-                    const SizedBox(width: AppSpacing.md - AppSpacing.xxs),
-                    Consumer(
-                      builder: (context, ref, _) {
-                        final syncState = ref.watch(syncStatusProvider);
-                        final isSynced = syncState.status == SyncStatus.synced;
-                        final isSyncing =
-                            syncState.status == SyncStatus.syncing;
-                        final isError = syncState.status == SyncStatus.error;
-                        final isCloudPending =
-                            syncState.status == SyncStatus.cloudPending;
-                        final isLocalSaved =
-                            syncState.status == SyncStatus.localSaved;
-                        final isLocalDegraded =
-                            syncState.status == SyncStatus.localDegraded;
-
-                        final color = isSynced || isLocalSaved
-                            ? headerSuccess
-                            : isLocalDegraded || isSyncing
-                            ? headerWarning
-                            : isError || isCloudPending
-                            ? headerDanger
-                            : headerMuted;
-
-                        final label = isSynced
-                            ? 'CLOUD SYNCED'
-                            : isSyncing
-                            ? 'SYNCING...'
-                            : isCloudPending
-                            ? 'CLOUD PENDING'
-                            : isError
-                            ? 'LOCAL SAVE FAILED'
-                            : isLocalDegraded
-                            ? 'LOCAL DEGRADED'
-                            : isLocalSaved
-                            ? 'LOCAL SAVED'
-                            : 'LOCAL ONLY';
-
-                        return Tooltip(
-                          excludeFromSemantics: true,
-                          message: isError
-                              ? (syncState.errorMessage ?? 'Sync error')
-                              : 'Status: $label',
-                          child: Semantics(
-                            container: true,
-                            label: 'Canvas sync status',
-                            value: isError
-                                ? (syncState.errorMessage ?? label)
-                                : label,
-                            liveRegion: true,
-                            child: ExcludeSemantics(
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: AppSpacing.sm,
-                                  vertical: 3,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: color.withValues(alpha: 0.14),
-                                  borderRadius: BorderRadius.circular(
-                                    AppRadius.pill,
-                                  ),
-                                  border: Border.all(
-                                    color: color.withValues(alpha: 0.32),
-                                  ),
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      isSynced
-                                          ? LucideIcons.cloud
-                                          : isSyncing
-                                          ? LucideIcons.cloud
-                                          : isError
-                                          ? LucideIcons.cloud
-                                          : LucideIcons.cloud,
-                                      size: 12,
-                                      color: color,
-                                    ),
-                                    const SizedBox(width: AppSpacing.xs),
-                                    Text(
-                                      label,
-                                      style: AppTypography.overline(
-                                        context,
-                                        fontSize: AppTypography.metadataSize,
-                                        color: color,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                    if (isSignedIn && widget.services.enableCollaboration)
-                      Consumer(
-                        builder: (context, ref, _) {
-                          final collaboration = ref.watch(
-                            collaborationSessionProvider(widget.projectId),
-                          );
-                          final (
-                            label,
-                            color,
-                            icon,
-                          ) = switch (collaboration.connection) {
-                            CollaborationConnectionState.live => (
-                              'COLLAB LIVE',
-                              headerSuccess,
-                              LucideIcons.users,
-                            ),
-                            CollaborationConnectionState.catchingUp => (
-                              'CATCHING UP',
-                              headerWarning,
-                              LucideIcons.refreshCw,
-                            ),
-                            CollaborationConnectionState.connecting => (
-                              'CONNECTING',
-                              headerWarning,
-                              LucideIcons.refreshCw,
-                            ),
-                            CollaborationConnectionState.offline => (
-                              'OFFLINE QUEUED',
-                              headerWarning,
-                              LucideIcons.cloud,
-                            ),
-                            CollaborationConnectionState.error => (
-                              'COLLAB ERROR',
-                              headerDanger,
-                              LucideIcons.circleAlert,
-                            ),
-                            CollaborationConnectionState.disconnected => (
-                              'COLLAB OFF',
-                              headerMuted,
-                              LucideIcons.users,
-                            ),
-                          };
-                          return Tooltip(
-                            message: collaboration.errorMessage ?? label,
-                            child: Container(
-                              margin: const EdgeInsets.only(
-                                left: AppSpacing.xs + AppSpacing.xxs,
-                              ),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: AppSpacing.sm,
-                                vertical: 3,
-                              ),
-                              decoration: BoxDecoration(
-                                color: color.withValues(alpha: 0.14),
-                                borderRadius: BorderRadius.circular(
-                                  AppRadius.pill,
-                                ),
-                                border: Border.all(
-                                  color: color.withValues(alpha: 0.32),
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Icon(icon, size: 12, color: color),
-                                  const SizedBox(width: AppSpacing.xs),
-                                  Text(
-                                    '$label · ${collaboration.participantCount}',
-                                    style: AppTypography.overline(
-                                      context,
-                                      fontSize: AppTypography.metadataSize,
-                                      color: color,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                  ],
+                  ] else if (expandedHeader)
+                    _buildSyncStatusIndicator(headerContext, tokens),
                 ],
               );
             },
@@ -11028,6 +11094,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     );
                   }
                 },
+              ),
+            if (isSignedIn &&
+                widget.services.enableCollaboration &&
+                expandedHeader)
+              _buildCollabStatusChip(
+                context,
+                tokens,
+                key: const ValueKey('canvas-collab-status'),
               ),
             UiMenuButton<String>(
               key: const Key('canvas-settings-menu'),
