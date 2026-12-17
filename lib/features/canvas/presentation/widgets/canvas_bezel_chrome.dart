@@ -1,7 +1,6 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 
 import '../../../../app/theme.dart';
@@ -706,9 +705,6 @@ class CanvasBezelLatchScope
   }
 }
 
-/// Visual animation mode used by [CanvasBezelLiquidReveal].
-enum CanvasBezelRevealStyle { liquidOpacity, rotationalWheel }
-
 /// Auto-hiding liquid reveal container for bezel-attached pockets and bars.
 ///
 /// At rest (not hovered, focused, pinned, or forced expanded), the full bar
@@ -723,7 +719,6 @@ class CanvasBezelLiquidReveal extends StatefulWidget {
   final int featureTickCount;
   final bool hasActiveIndicator;
   final bool forceExpanded;
-  final CanvasBezelRevealStyle revealStyle;
   final Widget child;
 
   const CanvasBezelLiquidReveal({
@@ -733,7 +728,6 @@ class CanvasBezelLiquidReveal extends StatefulWidget {
     this.featureTickCount = 3,
     this.hasActiveIndicator = false,
     this.forceExpanded = false,
-    this.revealStyle = CanvasBezelRevealStyle.liquidOpacity,
     required this.child,
     super.key,
   });
@@ -896,22 +890,16 @@ class CanvasBezelLiquidRevealState extends State<CanvasBezelLiquidReveal>
             child: widget.child,
             builder: (context, child) {
               final raw = _controller.value;
-              final isReversing = _controller.status == AnimationStatus.reverse;
-              final expandT = isReversing
+              final expandT = _controller.status == AnimationStatus.reverse
                   ? Curves.easeInOutCubic.transform(raw)
                   : Curves.easeOutCubic.transform(raw);
-              final isRotational =
-                  widget.revealStyle == CanvasBezelRevealStyle.rotationalWheel;
               final contentOpacity = ((expandT - 0.18) / 0.82).clamp(0.0, 1.0);
-              final waveOpacity = isRotational
-                  ? (expandT < 0.28 ? 1.0 : 0.0)
-                  : (1.0 - (expandT - 0.55).clamp(0.0, 0.45) / 0.45).clamp(
-                      0.0,
-                      1.0,
-                    );
-              final labelOpacity = isRotational
-                  ? (expandT < 0.22 ? 1.0 : 0.0)
-                  : (1.0 - expandT * 2.2).clamp(0.0, 1.0);
+              final waveOpacity =
+                  (1.0 - (expandT - 0.55).clamp(0.0, 0.45) / 0.45).clamp(
+                    0.0,
+                    1.0,
+                  );
+              final labelOpacity = (1.0 - expandT * 2.2).clamp(0.0, 1.0);
 
               final cueWidget = GestureDetector(
                 behavior: HitTestBehavior.opaque,
@@ -960,18 +948,11 @@ class CanvasBezelLiquidRevealState extends State<CanvasBezelLiquidReveal>
                                 : (!isLeft ? 0.0 : null),
                             child: cueWidget,
                           ),
-                  if (isRotational)
-                    _RotationalBezelDialReveal(
-                      progress: expandT,
-                      reversing: isReversing,
-                      child: child,
-                    )
-                  else
-                    Opacity(
-                      opacity: contentOpacity,
-                      alwaysIncludeSemantics: true,
-                      child: child,
-                    ),
+                  Opacity(
+                    opacity: contentOpacity,
+                    alwaysIncludeSemantics: true,
+                    child: child,
+                  ),
                 ],
               );
             },
@@ -2597,92 +2578,5 @@ class CanvasBezelDockedDialogFrame extends StatelessWidget {
         );
       },
     );
-  }
-}
-
-class _RotationalBezelDialReveal extends SingleChildRenderObjectWidget {
-  final double progress;
-  final bool reversing;
-
-  const _RotationalBezelDialReveal({
-    required this.progress,
-    required this.reversing,
-    super.child,
-  });
-
-  @override
-  RenderObject createRenderObject(BuildContext context) =>
-      _RenderRotationalBezelDialReveal(
-        progress: progress,
-        reversing: reversing,
-      );
-
-  @override
-  void updateRenderObject(
-    BuildContext context,
-    covariant _RenderRotationalBezelDialReveal renderObject,
-  ) {
-    renderObject
-      ..progress = progress
-      ..reversing = reversing;
-  }
-}
-
-class _RenderRotationalBezelDialReveal extends RenderProxyBox {
-  double _progress;
-  bool _reversing;
-
-  _RenderRotationalBezelDialReveal({
-    required double progress,
-    required bool reversing,
-  }) : this._raw(progress, reversing);
-
-  _RenderRotationalBezelDialReveal._raw(this._progress, this._reversing);
-
-  double get progress => _progress;
-  set progress(double value) {
-    if (_progress == value) return;
-    _progress = value;
-    markNeedsPaint();
-  }
-
-  bool get reversing => _reversing;
-  set reversing(bool value) {
-    if (_reversing == value) return;
-    _reversing = value;
-    markNeedsPaint();
-  }
-
-  @override
-  bool get alwaysNeedsCompositing => _progress < 0.999;
-
-  @override
-  void paint(PaintingContext context, Offset offset) {
-    if (_progress >= 0.999) {
-      super.paint(context, offset);
-      return;
-    }
-    final bezelTop = offset.dy + size.height - CanvasBezelMetrics.thickness;
-    final clipRect = Rect.fromLTRB(
-      offset.dx - 36.0,
-      offset.dy - 36.0,
-      offset.dx + size.width + 36.0,
-      bezelTop,
-    );
-    context.pushClipRect(needsCompositing, offset, clipRect, (clipCtx, _) {
-      if (_progress <= 0.001) return;
-      final angle = _reversing
-          ? math.pi * (1.0 - _progress)
-          : -math.pi * (1.0 - _progress);
-      final pivotX = offset.dx + size.width / 2;
-      final pivotY = bezelTop;
-      final matrix = Matrix4.identity()
-        ..translateByDouble(pivotX, pivotY, 0, 1)
-        ..rotateZ(angle)
-        ..translateByDouble(-pivotX, -pivotY, 0, 1);
-      clipCtx.pushTransform(needsCompositing, Offset.zero, matrix, (txCtx, _) {
-        super.paint(txCtx, offset);
-      });
-    });
   }
 }
