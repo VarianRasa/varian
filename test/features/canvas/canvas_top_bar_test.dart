@@ -806,7 +806,7 @@ void main() {
   ) async {
     await pumpCanvas(
       tester,
-      size: const Size(929, 720),
+      size: const Size(560, 720),
       onCreateProject: (_) async {},
     );
 
@@ -821,9 +821,13 @@ void main() {
       find.byKey(const ValueKey('ui-compact-actions-tray')),
       findsOneWidget,
     );
-    expect(find.byKey(const ValueKey('canvas-save-workspace')), findsOneWidget);
     expect(find.byKey(const ValueKey('canvas-toggle-inspector')), findsNothing);
     expect(find.byTooltip('Settings'), findsOneWidget);
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Save as workspace'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
     await tester.tap(menuButton);
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('ui-compact-actions-tray')), findsNothing);
@@ -833,7 +837,7 @@ void main() {
   testWidgets('compact menu follows design tokens and motion preferences', (
     tester,
   ) async {
-    await pumpCanvas(tester, size: const Size(929, 720));
+    await pumpCanvas(tester, size: const Size(560, 720));
 
     final menuButton = find.byKey(const ValueKey('ui-compact-actions-menu'));
     expect(find.byIcon(LucideIcons.chevronsLeft), findsOneWidget);
@@ -860,12 +864,12 @@ void main() {
     expect(find.byTooltip('Panels'), findsNothing);
     expect(find.byTooltip('Show Inspector panel'), findsNothing);
     expect(find.byTooltip('Show AI Studio panel'), findsNothing);
-    expect(find.byTooltip('Export Options'), findsOneWidget);
+    expect(find.byTooltip('Export Options'), findsNothing);
     expect(tester.takeException(), isNull);
 
     final trayRect = tester.getRect(tray);
     expect(trayRect.left, greaterThanOrEqualTo(0));
-    expect(trayRect.right, lessThanOrEqualTo(929));
+    expect(trayRect.right, lessThanOrEqualTo(560));
     expect(trayRect.top, greaterThanOrEqualTo(0));
     expect(trayRect.bottom, lessThanOrEqualTo(720));
 
@@ -877,7 +881,7 @@ void main() {
     tester.platformDispatcher.accessibilityFeaturesTestValue =
         const FakeAccessibilityFeatures(disableAnimations: true);
     addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
-    await pumpCanvas(tester, size: const Size(929, 720));
+    await pumpCanvas(tester, size: const Size(560, 720));
     final reducedRotation = tester.widget<AnimatedRotation>(
       find.descendant(
         of: find.byKey(const ValueKey('ui-compact-actions-menu')),
@@ -1320,10 +1324,7 @@ void main() {
 
     final appBar = find.byKey(const ValueKey('ui-page-header'));
     final settings = find.byKey(const Key('canvas-settings-menu')).first;
-    expect(
-      find.byKey(const ValueKey('ui-compact-actions-menu')),
-      findsOneWidget,
-    );
+    expect(find.byKey(const ValueKey('ui-compact-actions-menu')), findsNothing);
     expect(tester.getRect(settings).overlaps(tester.getRect(appBar)), isTrue);
     expect(find.byTooltip('Settings'), findsOneWidget);
     await tester.ensureVisible(settings);
@@ -1366,9 +1367,20 @@ void main() {
     );
     expect(find.byTooltip('Search (Ctrl/Cmd+F or /)'), findsOneWidget);
     expect(find.byTooltip('Settings'), findsOneWidget);
-    expect(find.byTooltip('More canvas actions'), findsOneWidget);
-    expect(find.byTooltip('Collaboration Room'), findsNothing);
+    expect(find.byTooltip('More canvas actions'), findsNothing);
     expect(find.byTooltip('Export Options'), findsNothing);
+    expect(
+      find.byKey(const ValueKey('canvas-bezel-navigation-button')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('canvas-bezel-collab-button')),
+      findsOneWidget,
+    );
+    expect(
+      find.byKey(const ValueKey('canvas-bezel-export-button')),
+      findsOneWidget,
+    );
     for (final tooltip in [
       'Import Diagram / JSON',
       'Quick Capture (Ctrl/Cmd+K)',
@@ -1380,13 +1392,13 @@ void main() {
       expect(find.byTooltip(tooltip), findsNothing);
     }
 
-    await tester.tap(find.byTooltip('More canvas actions'));
+    await tester.tap(find.byKey(const ValueKey('canvas-bezel-collab-button')));
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Collaboration Room'), findsOneWidget);
-    expect(find.byTooltip('Export Options'), findsOneWidget);
-    await tester.tap(find.byTooltip('Collapse canvas actions'));
+    expect(find.text('Collaboration Room'), findsOneWidget);
+    expect(find.text('Collaboration members'), findsOneWidget);
+    await tester.tapAt(const Offset(200, 400));
     await tester.pumpAndSettle();
-    expect(find.byTooltip('Collaboration Room'), findsNothing);
+    expect(find.text('Collaboration Room'), findsNothing);
 
     await openSettings(tester);
 
@@ -1482,14 +1494,21 @@ void main() {
       expect(find.text('Open saved Notes'), findsNothing);
       expect(find.text('New blank Canvas'), findsOneWidget);
 
-      // Dismiss Documents menu and verify login-required actions are hidden.
+      // Dismiss Documents menu and verify login-required right-panel actions are hidden.
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('More canvas actions'));
-      await tester.pumpAndSettle();
-      expect(find.byTooltip('Collaboration Room'), findsNothing);
-      expect(find.byTooltip('Collaboration members'), findsNothing);
-      expect(find.byTooltip('Export Options'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('canvas-bezel-collab-button')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('canvas-bezel-navigation-button')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('canvas-bezel-export-button')),
+        findsOneWidget,
+      );
       expect(find.textContaining('COLLAB'), findsNothing);
 
       // Settings menu hides cloud/collaboration actions when signed out.

@@ -82,6 +82,8 @@ class CanvasRightStylePanel extends ConsumerWidget {
   final VoidCallback? onOpenThemePicker;
   final VoidCallback? onOpenExportCenter;
   final VoidCallback? onToggleFocusMode;
+  final void Function(BuildContext anchorContext)? onOpenNavigationMenu;
+  final void Function(BuildContext anchorContext)? onOpenCollaborationHub;
   final Widget Function(BuildContext context, VoidCallback close)?
   allPropertiesPopoverBuilder;
 
@@ -128,6 +130,8 @@ class CanvasRightStylePanel extends ConsumerWidget {
     this.onOpenThemePicker,
     this.onOpenExportCenter,
     this.onToggleFocusMode,
+    this.onOpenNavigationMenu,
+    this.onOpenCollaborationHub,
     this.allPropertiesPopoverBuilder,
   });
 
@@ -295,10 +299,10 @@ class CanvasRightStylePanel extends ConsumerWidget {
     required double maxHeight,
     required bool isExpanded,
   }) {
-    final palette = CanvasBezelPalette.of(context);
-    final canFitSecondary = maxHeight >= 160;
+    final canFitSecondary = maxHeight >= 150;
     final canFitTertiary = maxHeight >= 220;
-    final itemHeight = maxHeight >= 320 ? 38.0 : 34.0;
+    final canFitExtra = maxHeight >= 290;
+    final itemHeight = maxHeight >= 340 ? 38.0 : 32.0;
     return [
       CanvasBezelPocketButton(
         key: const ValueKey('canvas-right-style-panel-toggle'),
@@ -310,17 +314,28 @@ class CanvasRightStylePanel extends ConsumerWidget {
         visualHeight: itemHeight,
         onPressed: onToggleCollapsed,
       ),
-      if (canFitSecondary &&
-          (onOpenThemePicker != null ||
-              onOpenExportCenter != null ||
-              onToggleFocusMode != null))
-        Container(
-          width: 14,
-          height: 2,
-          margin: const EdgeInsets.only(right: 12, top: 3, bottom: 3),
-          decoration: BoxDecoration(
-            color: palette.innerBorder,
-            borderRadius: BorderRadius.circular(AppRadius.pill),
+      if (canFitSecondary && onOpenNavigationMenu != null)
+        Builder(
+          builder: (navCtx) => CanvasBezelPocketButton(
+            key: const ValueKey('canvas-bezel-navigation-button'),
+            side: SidebarPanelSide.right,
+            tooltip: 'Pages & navigation',
+            semanticsLabel: 'Open pages and canvas navigation',
+            icon: const Icon(LucideIcons.compass),
+            visualHeight: itemHeight,
+            onPressed: () => onOpenNavigationMenu!(navCtx),
+          ),
+        ),
+      if (canFitExtra && onOpenCollaborationHub != null)
+        Builder(
+          builder: (collabCtx) => CanvasBezelPocketButton(
+            key: const ValueKey('canvas-bezel-collab-button'),
+            side: SidebarPanelSide.right,
+            tooltip: 'Collaboration & inbox',
+            semanticsLabel: 'Open collaboration tools and notifications',
+            icon: const Icon(LucideIcons.users),
+            visualHeight: itemHeight,
+            onPressed: () => onOpenCollaborationHub!(collabCtx),
           ),
         ),
       if (canFitSecondary && onOpenThemePicker != null)
@@ -360,18 +375,22 @@ class CanvasRightStylePanel extends ConsumerWidget {
     return LayoutBuilder(
       builder: (context, constraints) {
         final maxH = constraints.maxHeight;
-        final canFitSecondary = maxH >= 160;
+        final canFitSecondary = maxH >= 150;
         final canFitTertiary = maxH >= 220;
+        final canFitExtra = maxH >= 290;
+        final count =
+            1 +
+            (canFitSecondary && onOpenNavigationMenu != null ? 1 : 0) +
+            (canFitExtra && onOpenCollaborationHub != null ? 1 : 0) +
+            (canFitSecondary && onOpenThemePicker != null ? 1 : 0) +
+            (canFitTertiary && onOpenExportCenter != null ? 1 : 0) +
+            (canFitTertiary && onToggleFocusMode != null ? 1 : 0);
         return CanvasBezelLiquidReveal(
           key: const ValueKey('canvas-bezel-reveal-right'),
           anchor: CanvasBezelEdgeAnchor.right,
           cornerAlignment: Alignment.topRight,
           silhouetteLabel: 'STYLE',
-          featureTickCount: canFitTertiary
-              ? 4
-              : canFitSecondary
-              ? 2
-              : 1,
+          featureTickCount: count.clamp(1, 5),
           child: CanvasBezelConcaveSidePocket(
             side: SidebarPanelSide.right,
             children: _buildBezelPocketChildren(

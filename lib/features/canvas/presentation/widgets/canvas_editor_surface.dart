@@ -6619,17 +6619,399 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     return null;
   }
 
+  void _handleCanvasNavigationChoice(String choice) {
+    if (choice.startsWith('rename_section:')) {
+      unawaited(_renameCanvasSection(choice.substring(15)));
+      return;
+    }
+    if (choice.startsWith('move_section:')) {
+      final sectionId = choice.substring(13);
+      _moveActiveCanvasPageToSection(sectionId == 'none' ? null : sectionId);
+      return;
+    }
+    switch (choice) {
+      case 'zoom_content':
+        _zoomToCanvasContent();
+      case 'bookmarks':
+        unawaited(_openViewportBookmarks());
+      case 'focus':
+        _toggleCanvasFocusMode();
+      case 'new_page':
+        unawaited(_createCanvasPage());
+      case 'rename_page':
+        unawaited(_renameActiveCanvasPage());
+      case 'archive_page':
+        unawaited(_archiveActiveCanvasPage());
+      case 'new_section':
+        unawaited(_createCanvasSection());
+    }
+  }
+
+  Future<void> _openRightNavigationDialog(BuildContext anchorContext) async {
+    final pageItems = _navigationLoaded
+        ? _canvasPageMenuItems()
+        : const <UiMenuAction<String>>[];
+    final navItems = _canvasNavigationMenuItems();
+    await showUiDialog<void>(
+      context: anchorContext,
+      anchorContext: anchorContext,
+      dockEdge: UiDialogDockEdge.right,
+      builder: (dialogContext) {
+        final tokens = dialogContext.appTokens;
+        return UiDialog(
+          key: const ValueKey('canvas-right-navigation-dialog'),
+          semanticsLabel: 'Pages and canvas navigation',
+          constraints: AppResponsive.dialogConstraints(
+            dialogContext,
+            maxWidth: 320,
+            maxHeight: 520,
+          ),
+          builder: (ctx, style) => Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  AppSpacing.md,
+                  AppSpacing.sm,
+                  AppSpacing.xs,
+                  AppSpacing.xs,
+                ),
+                child: Row(
+                  children: [
+                    Icon(LucideIcons.compass, size: 16, color: tokens.accent),
+                    const SizedBox(width: AppSpacing.xs),
+                    Expanded(
+                      child: Text(
+                        'Pages & Navigation',
+                        style: style.titleTextStyle,
+                      ),
+                    ),
+                    UiIconButton(
+                      tooltip: 'Close',
+                      icon: LucideIcons.x,
+                      onPressed: () => Navigator.of(dialogContext).pop(),
+                    ),
+                  ],
+                ),
+              ),
+              Divider(height: AppBorder.thin, color: tokens.panelBorder),
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(AppSpacing.xs),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (pageItems.isNotEmpty) ...[
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.xs,
+                            vertical: AppSpacing.xxs,
+                          ),
+                          child: Text(
+                            'PAGES',
+                            style: AppTypography.overline(ctx),
+                          ),
+                        ),
+                        for (final item in pageItems)
+                          ListTile(
+                            dense: true,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(
+                                tokens.controlRadius,
+                              ),
+                            ),
+                            leading: Icon(
+                              item.icon ?? LucideIcons.fileText,
+                              size: 16,
+                              color: item.selected
+                                  ? tokens.accent
+                                  : tokens.textMuted,
+                            ),
+                            title: Text(
+                              item.label ?? '',
+                              style: Theme.of(ctx).textTheme.bodySmall
+                                  ?.copyWith(
+                                    fontWeight: item.selected
+                                        ? FontWeight.w600
+                                        : FontWeight.w500,
+                                  ),
+                            ),
+                            trailing: item.selected
+                                ? Icon(
+                                    LucideIcons.check,
+                                    size: 14,
+                                    color: tokens.accent,
+                                  )
+                                : null,
+                            onTap: () {
+                              Navigator.of(dialogContext).pop();
+                              _selectCanvasPage(item.value);
+                            },
+                          ),
+                        const SizedBox(height: AppSpacing.xs),
+                      ],
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.xs,
+                          vertical: AppSpacing.xxs,
+                        ),
+                        child: Text(
+                          'NAVIGATION & PAGE ACTIONS',
+                          style: AppTypography.overline(ctx),
+                        ),
+                      ),
+                      for (final item in navItems)
+                        ListTile(
+                          dense: true,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(
+                              tokens.controlRadius,
+                            ),
+                          ),
+                          leading: Icon(
+                            item.icon ?? LucideIcons.compass,
+                            size: 16,
+                            color: item.selected
+                                ? tokens.accent
+                                : tokens.textMuted,
+                          ),
+                          title: Text(
+                            item.label ?? '',
+                            style: Theme.of(ctx).textTheme.bodySmall,
+                          ),
+                          trailing: item.suffix,
+                          onTap: () {
+                            Navigator.of(dialogContext).pop();
+                            _handleCanvasNavigationChoice(item.value);
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _openRightCollaborationDialog(BuildContext anchorContext) async {
+    final allComments = ref.read(
+      collaborationCommentsProvider(_projectionScope),
+    );
+    await showUiDialog<void>(
+      context: anchorContext,
+      anchorContext: anchorContext,
+      dockEdge: UiDialogDockEdge.right,
+      builder: (dialogContext) {
+        final tokens = dialogContext.appTokens;
+        return Consumer(
+          builder: (ctx, dialogRef, _) {
+            final meetingConfig = dialogRef.watch(meetingConfigurationProvider);
+            final meetingState = dialogRef.watch(
+              meetingControllerProvider(widget.projectId),
+            );
+            final meetingActive =
+                meetingState.status == MeetingStatus.connected ||
+                meetingState.status == MeetingStatus.reconnecting ||
+                meetingState.status == MeetingStatus.creating ||
+                meetingState.status == MeetingStatus.joining;
+            final notifScope = CommentNotificationScope(
+              projectId: widget.projectId,
+              userId: _commentNotificationUserId,
+            );
+            final unreadCount = dialogRef
+                .watch(commentNotificationsProvider(notifScope))
+                .unreadCount;
+
+            return UiDialog(
+              key: const ValueKey('canvas-right-collab-dialog'),
+              semanticsLabel: 'Collaboration and notifications',
+              constraints: AppResponsive.dialogConstraints(
+                dialogContext,
+                maxWidth: 320,
+                maxHeight: 460,
+              ),
+              builder: (innerCtx, style) => Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.md,
+                      AppSpacing.sm,
+                      AppSpacing.xs,
+                      AppSpacing.xs,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(LucideIcons.users, size: 16, color: tokens.accent),
+                        const SizedBox(width: AppSpacing.xs),
+                        Expanded(
+                          child: Text(
+                            'Collaboration',
+                            style: style.titleTextStyle,
+                          ),
+                        ),
+                        UiIconButton(
+                          tooltip: 'Close',
+                          icon: LucideIcons.x,
+                          onPressed: () => Navigator.of(dialogContext).pop(),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Divider(height: AppBorder.thin, color: tokens.panelBorder),
+                  Flexible(
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.all(AppSpacing.xs),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          ListTile(
+                            dense: true,
+                            leading: Icon(
+                              unreadCount == 0
+                                  ? LucideIcons.bell
+                                  : LucideIcons.bellRing,
+                              size: 16,
+                              color: unreadCount > 0
+                                  ? tokens.accent
+                                  : tokens.textMuted,
+                            ),
+                            title: const Text('Notifikasi komentar'),
+                            trailing: unreadCount > 0
+                                ? UiBadge('$unreadCount')
+                                : null,
+                            onTap: () {
+                              Navigator.of(dialogContext).pop();
+                              unawaited(
+                                showCommentNotificationInbox(
+                                  context,
+                                  projectId: widget.projectId,
+                                  userId: _commentNotificationUserId,
+                                  onSelected: _focusCommentFromNotification,
+                                ),
+                              );
+                            },
+                          ),
+                          ListTile(
+                            dense: true,
+                            leading: Icon(
+                              LucideIcons.userCheck,
+                              size: 16,
+                              color: tokens.textMuted,
+                            ),
+                            title: const Text('Collaboration members'),
+                            onTap: () {
+                              Navigator.of(dialogContext).pop();
+                              unawaited(
+                                showCollaboratorsPanel(
+                                  context,
+                                  projectId: widget.projectId,
+                                  dockEdge: UiDialogDockEdge.right,
+                                ),
+                              );
+                            },
+                          ),
+                          if (!_collaborationReadOnly &&
+                              meetingConfig.isAvailable)
+                            ListTile(
+                              dense: true,
+                              leading: Icon(
+                                LucideIcons.video,
+                                size: 16,
+                                color: meetingActive
+                                    ? tokens.accent
+                                    : tokens.textMuted,
+                              ),
+                              title: Text(
+                                meetingActive
+                                    ? 'Open video meeting'
+                                    : 'Start video meeting',
+                              ),
+                              onTap: () {
+                                Navigator.of(dialogContext).pop();
+                                unawaited(_openMeetingEntry());
+                              },
+                            ),
+                          if (!_collaborationReadOnly)
+                            ListTile(
+                              dense: true,
+                              leading: Icon(
+                                LucideIcons.users,
+                                size: 16,
+                                color: tokens.textMuted,
+                              ),
+                              title: const Text('Collaboration Room'),
+                              onTap: () {
+                                Navigator.of(dialogContext).pop();
+                                unawaited(_openRoomDialog());
+                              },
+                            ),
+                          if (allComments.isNotEmpty) ...[
+                            Divider(
+                              height: AppBorder.thin,
+                              color: tokens.panelBorder,
+                            ),
+                            ListTile(
+                              dense: true,
+                              leading: Icon(
+                                LucideIcons.listFilter,
+                                size: 16,
+                                color: tokens.textMuted,
+                              ),
+                              title: Text(
+                                _showUnresolvedCommentsOnly
+                                    ? 'Komentar: Belum selesai'
+                                    : 'Komentar: Semua komentar',
+                              ),
+                              subtitle: const Text('Ketuk untuk ganti filter'),
+                              onTap: () {
+                                Navigator.of(dialogContext).pop();
+                                _setUnresolvedCommentsOnly(
+                                  !_showUnresolvedCommentsOnly,
+                                );
+                              },
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   List<UiMenuAction<String>> _buildSettingsMenuItems({
     required AppColorTheme colorTheme,
     required CanvasPanelPreferences panelPreferences,
     required bool isSignedIn,
   }) => [
-    if (!_collaborationReadOnly)
+    if (widget.onCreateProject != null)
       const UiMenuAction(
+        value: 'save_workspace',
+        icon: LucideIcons.save,
+        label: 'Save as workspace',
+        sectionTitleBefore: 'PROJECT & PRESENTATION',
+      ),
+    if (!_collaborationReadOnly)
+      UiMenuAction(
         value: 'import',
         icon: LucideIcons.arrowRight,
         label: 'Import Diagram / JSON',
-        sectionTitleBefore: 'PROJECT & PRESENTATION',
+        sectionTitleBefore: widget.onCreateProject == null
+            ? 'PROJECT & PRESENTATION'
+            : null,
       ),
     if (!_collaborationReadOnly)
       const UiMenuAction(
@@ -6637,11 +7019,24 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         icon: LucideIcons.clock,
         label: 'Board History',
       ),
+    if (widget.services.enableExport) ...[
+      const UiMenuAction(
+        value: 'export_queue',
+        icon: LucideIcons.listChecks,
+        label: 'Export Queue',
+      ),
+      const UiMenuAction(
+        value: 'inspect_handoff',
+        icon: LucideIcons.crosshair,
+        label: 'Inspect & Handoff',
+      ),
+    ],
     UiMenuAction(
       value: 'presentation',
       icon: LucideIcons.circlePlay,
       label: 'Play Presentation Mode',
-      sectionTitleBefore: _collaborationReadOnly
+      sectionTitleBefore:
+          widget.onCreateProject == null && _collaborationReadOnly
           ? 'PROJECT & PRESENTATION'
           : null,
     ),
@@ -10989,14 +11384,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                 },
               ),
               actions: [
-                if (widget.onCreateProject != null)
-                  UiIconButton(
-                    key: const ValueKey('canvas-save-workspace'),
-                    icon: LucideIcons.save,
-                    tooltip: 'Save as workspace',
-                    onPressed: () =>
-                        unawaited(widget.onCreateProject!(context)),
-                  ),
                 if (!_collaborationReadOnly) ...[
                   UiIconButton(
                     key: const ValueKey('canvas-undo'),
@@ -11022,261 +11409,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   icon: LucideIcons.search,
                   onPressed: _openSearchDialog,
                 ),
-                if (isSignedIn)
-                  CommentNotificationInboxButton(
-                    projectId: widget.projectId,
-                    userId: _commentNotificationUserId,
-                    onSelected: _focusCommentFromNotification,
-                  ),
-                if (isSignedIn && allComments.isNotEmpty)
-                  UiMenuButton<String>(
-                    buttonKey: const ValueKey('canvas-comment-filter'),
-                    tooltip: 'Filter komentar',
-                    icon: _showUnresolvedCommentsOnly
-                        ? LucideIcons.listFilter
-                        : LucideIcons.listFilter,
-                    items: [
-                      UiMenuAction(
-                        value: 'all',
-                        icon: LucideIcons.messagesSquare,
-                        label: 'Semua komentar',
-                        selected: !_showUnresolvedCommentsOnly,
-                      ),
-                      UiMenuAction(
-                        value: 'unresolved',
-                        icon: LucideIcons.listFilter,
-                        label: 'Belum selesai',
-                        selected: _showUnresolvedCommentsOnly,
-                      ),
-                    ],
-                    onSelected: (value) =>
-                        _setUnresolvedCommentsOnly(value == 'unresolved'),
-                  ),
-                if (isSignedIn)
-                  UiIconButton(
-                    tooltip: 'Collaboration members',
-                    icon: LucideIcons.userCheck,
-                    onPressed: () => unawaited(
-                      showCollaboratorsPanel(
-                        context,
-                        projectId: widget.projectId,
-                        dockEdge: UiDialogDockEdge.topRight,
-                      ),
-                    ),
-                  ),
-                if (isSignedIn && !_collaborationReadOnly) ...[
-                  Consumer(
-                    builder: (context, ref, _) {
-                      final configuration = ref.watch(
-                        meetingConfigurationProvider,
-                      );
-                      if (!configuration.isAvailable) {
-                        return const SizedBox.shrink();
-                      }
-                      final meetingState = ref.watch(
-                        meetingControllerProvider(widget.projectId),
-                      );
-                      final active =
-                          meetingState.status == MeetingStatus.connected ||
-                          meetingState.status == MeetingStatus.reconnecting ||
-                          meetingState.status == MeetingStatus.creating ||
-                          meetingState.status == MeetingStatus.joining;
-                      return UiIconButton(
-                        tooltip: active
-                            ? 'Open video meeting'
-                            : 'Start video meeting',
-                        icon: active ? LucideIcons.video : LucideIcons.video,
-                        onPressed: () => unawaited(_openMeetingEntry()),
-                      );
-                    },
-                  ),
-                  UiIconButton(
-                    tooltip: 'Collaboration Room',
-                    icon: LucideIcons.users,
-                    onPressed: () => unawaited(_openRoomDialog()),
-                  ),
-                ],
-                if (_navigationLoaded && _activeCanvasPage != null) ...[
-                  const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 150),
-                    child: Builder(
-                      builder: (crumbContext) {
-                        final overlay = UiOverlayHeaderScope.maybeOf(
-                          crumbContext,
-                        );
-                        return Tooltip(
-                          message: _canvasPageBreadcrumb(_activeCanvasPage!),
-                          child: Text(
-                            _canvasPageBreadcrumb(_activeCanvasPage!),
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color:
-                                  overlay?.foregroundMuted ?? tokens.textMuted,
-                              fontSize: AppTypography.metadataSize,
-                            ),
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                  UiMenuButton<String>(
-                    tooltip: 'Pages and sections',
-                    icon: LucideIcons.layers,
-                    items: _canvasPageMenuItems(),
-                    onSelected: _selectCanvasPage,
-                  ),
-                ],
-                UiMenuButton<String>(
-                  tooltip: 'Canvas navigation',
-                  icon: LucideIcons.compass,
-                  items: _canvasNavigationMenuItems(),
-                  onSelected: (choice) {
-                    if (choice.startsWith('rename_section:')) {
-                      unawaited(_renameCanvasSection(choice.substring(15)));
-                      return;
-                    }
-                    if (choice.startsWith('move_section:')) {
-                      final sectionId = choice.substring(13);
-                      _moveActiveCanvasPageToSection(
-                        sectionId == 'none' ? null : sectionId,
-                      );
-                      return;
-                    }
-                    switch (choice) {
-                      case 'zoom_content':
-                        _zoomToCanvasContent();
-                      case 'bookmarks':
-                        unawaited(_openViewportBookmarks());
-                      case 'focus':
-                        _toggleCanvasFocusMode();
-                      case 'new_page':
-                        unawaited(_createCanvasPage());
-                      case 'rename_page':
-                        unawaited(_renameActiveCanvasPage());
-                      case 'archive_page':
-                        unawaited(_archiveActiveCanvasPage());
-                      case 'new_section':
-                        unawaited(_createCanvasSection());
-                    }
-                  },
-                ),
-                if (widget.services.enableExport)
-                  UiMenuButton<String>(
-                    tooltip: 'Export Options',
-                    icon: LucideIcons.arrowDownToLine,
-                    items: const [
-                      UiMenuAction(
-                        value: 'export_center',
-                        icon: LucideIcons.slidersHorizontal,
-                        label: 'Open Export Center',
-                      ),
-                      UiMenuAction(
-                        value: 'export_queue',
-                        icon: LucideIcons.pencil,
-                        label: 'Open Export Queue',
-                      ),
-                      UiMenuAction(
-                        value: 'inspect_handoff',
-                        icon: LucideIcons.crosshair,
-                        label: 'Inspect & Handoff',
-                      ),
-                      UiMenuAction(
-                        value: 'svg',
-                        icon: LucideIcons.penTool,
-                        label: 'Export SVG Vector',
-                      ),
-                      UiMenuAction(
-                        value: 'png',
-                        icon: LucideIcons.image,
-                        label: 'Export PNG Image',
-                      ),
-                      UiMenuAction(
-                        value: 'jpeg',
-                        icon: LucideIcons.image,
-                        label: 'Export JPEG Image',
-                      ),
-                      UiMenuAction(
-                        value: 'webp',
-                        icon: LucideIcons.images,
-                        label: 'Export WebP Image',
-                      ),
-                      UiMenuAction(
-                        value: 'markdown',
-                        icon: LucideIcons.alignLeft,
-                        label: 'Export Markdown',
-                      ),
-                      UiMenuAction(
-                        value: 'text',
-                        icon: LucideIcons.type,
-                        label: 'Export Plain Text',
-                      ),
-                      UiMenuAction(
-                        value: 'mermaid',
-                        icon: LucideIcons.gitBranch,
-                        label: 'Export Mermaid',
-                      ),
-                      UiMenuAction(
-                        value: 'drawio',
-                        icon: LucideIcons.gitBranch,
-                        label: 'Export Draw.io XML',
-                      ),
-                      UiMenuAction(
-                        value: 'json',
-                        icon: LucideIcons.code,
-                        label: 'Export JSON',
-                      ),
-                    ],
-                    onSelected: (choice) {
-                      if (choice == 'export_center') {
-                        _openExportCenter();
-                      } else if (choice == 'export_queue') {
-                        showUiDialog(
-                          context: context,
-                          builder: (_) =>
-                              ExportQueueDialog(queue: _exportQueue),
-                        );
-                      } else if (choice == 'inspect_handoff') {
-                        _openInspectHandoff();
-                      } else if (choice == 'json') {
-                        _openExportCenter(
-                          initialPreset: ExportPresetRegistry.json,
-                        );
-                      } else if (choice == 'png') {
-                        _openExportCenter(
-                          initialPreset: ExportPresetRegistry.png,
-                        );
-                      } else if (choice == 'jpeg') {
-                        _openExportCenter(
-                          initialPreset: ExportPresetRegistry.jpeg,
-                        );
-                      } else if (choice == 'webp') {
-                        _openExportCenter(
-                          initialPreset: ExportPresetRegistry.webp,
-                        );
-                      } else if (choice == 'svg') {
-                        _openExportCenter(
-                          initialPreset: ExportPresetRegistry.svg,
-                        );
-                      } else if (choice == 'markdown') {
-                        _openExportCenter(
-                          initialPreset: ExportPresetRegistry.markdown,
-                        );
-                      } else if (choice == 'text') {
-                        _openExportCenter(
-                          initialPreset: ExportPresetRegistry.plainText,
-                        );
-                      } else if (choice == 'mermaid') {
-                        _openExportCenter(
-                          initialPreset: ExportPresetRegistry.mermaid,
-                        );
-                      } else if (choice == 'drawio') {
-                        _openExportCenter(
-                          initialPreset: ExportPresetRegistry.drawio,
-                        );
-                      }
-                    },
-                  ),
                 if (isSignedIn &&
                     widget.services.enableCollaboration &&
                     expandedHeader)
@@ -11297,6 +11429,18 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   ),
                   onSelected: (choice) {
                     switch (choice) {
+                      case 'save_workspace':
+                        if (widget.onCreateProject != null) {
+                          unawaited(widget.onCreateProject!(context));
+                        }
+                      case 'export_queue':
+                        showUiDialog(
+                          context: context,
+                          builder: (_) =>
+                              ExportQueueDialog(queue: _exportQueue),
+                        );
+                      case 'inspect_handoff':
+                        _openInspectHandoff();
                       case 'import':
                         if (_collaborationReadOnly) break;
                         showUiDialog(
@@ -17509,6 +17653,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               onToggleFocusMode:
                   _canMutateCanvas && !_stackiInspectBlocksMutation
                   ? _toggleCanvasFocusMode
+                  : null,
+              onOpenNavigationMenu: (anchorCtx) =>
+                  unawaited(_openRightNavigationDialog(anchorCtx)),
+              onOpenCollaborationHub: ref.read(isSignedInProvider)
+                  ? (anchorCtx) =>
+                        unawaited(_openRightCollaborationDialog(anchorCtx))
                   : null,
               allPropertiesPopoverBuilder: (popoverCtx, close) =>
                   InspectorPanel(

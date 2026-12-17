@@ -141,7 +141,9 @@ void main() {
 
     await tester.tap(find.byKey(const ValueKey('ui-compact-actions-menu')));
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('canvas-save-workspace')));
+    await tester.tap(find.byKey(const Key('canvas-settings-menu')).last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save as workspace'));
     await tester.pumpAndSettle();
     final menuTransitionException = tester.takeException();
     expect(

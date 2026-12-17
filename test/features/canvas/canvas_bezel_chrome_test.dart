@@ -480,6 +480,20 @@ void main() {
         tester.getRect(dockedTheme).right,
         greaterThanOrEqualTo(1440 - CanvasBezelMetrics.sidePocketWidth - 16.0),
       );
+      await tester.tapAt(const Offset(200, 400));
+      await tester.pumpAndSettle();
+
+      // Pages & Navigation opened from right bezel docks alongside right bezel pocket.
+      await tester.tap(
+        find.byKey(const ValueKey('canvas-bezel-navigation-button')),
+      );
+      await tester.pumpAndSettle();
+      final navDialog = find.byKey(
+        const ValueKey('canvas-right-navigation-dialog'),
+      );
+      expect(navDialog, findsOneWidget);
+      expect(find.text('Pages & Navigation'), findsOneWidget);
+      expect(tester.getRect(navDialog).left, greaterThan(720.0));
     },
   );
 
