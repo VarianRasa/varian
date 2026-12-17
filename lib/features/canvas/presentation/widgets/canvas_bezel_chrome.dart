@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -638,13 +640,48 @@ class _CanvasBezelCornerPainter extends CustomPainter {
 /// Screen edge toward which a bezel pocket retracts when not hovered.
 enum CanvasBezelEdgeAnchor { top, left, right, bottom }
 
+/// Coordinates click-to-pin state across all canvas bezel bars and releases
+/// them when the user taps on empty canvas.
+class CanvasBezelLatchController extends ChangeNotifier {
+  int _collapseGeneration = 0;
+
+  /// Incremented every time empty-canvas tap requests all bezel bars to hide.
+  int get collapseGeneration => _collapseGeneration;
+
+  /// Unpins all latched bezel bars so they retract smoothly when not hovered.
+  void collapseAll() {
+    _collapseGeneration += 1;
+    notifyListeners();
+  }
+}
+
+/// Inherited scope exposing [CanvasBezelLatchController] to nested bezel bars.
+class CanvasBezelLatchScope
+    extends InheritedNotifier<CanvasBezelLatchController> {
+  const CanvasBezelLatchScope({
+    required CanvasBezelLatchController controller,
+    required super.child,
+    super.key,
+  }) : super(notifier: controller);
+
+  static CanvasBezelLatchController? maybeOf(
+    BuildContext context, {
+    bool listen = true,
+  }) {
+    final scope = listen
+        ? context.dependOnInheritedWidgetOfExactType<CanvasBezelLatchScope>()
+        : context.getInheritedWidgetOfExactType<CanvasBezelLatchScope>();
+    return scope?.notifier;
+  }
+}
+
 /// Auto-hiding liquid reveal container for bezel-attached pockets and bars.
 ///
-/// At rest (not hovered, focused, or forced expanded), the full bar retracts
-/// smoothly into the thin 6 px bezel leaving only a subtle carved silhouette
-/// bar with mini feature lines and a compact label. Hovering anywhere inside
-/// the edge region or focusing a child control triggers a fluid cubic-out
-/// emergence of the full bar.
+/// At rest (not hovered, focused, pinned, or forced expanded), the full bar
+/// retracts smoothly into the thin 6 px bezel leaving only a subtle carved
+/// silhouette bar with mini feature lines and a compact label. Hovering opens
+/// temporarily; clicking/interacting latches it open until empty canvas is
+/// clicked via [CanvasBezelLatchController.collapseAll].
 class CanvasBezelLiquidReveal extends StatefulWidget {
   final CanvasBezelEdgeAnchor anchor;
   final Alignment cornerAlignment;
@@ -673,15 +710,22 @@ class CanvasBezelLiquidReveal extends StatefulWidget {
 class CanvasBezelLiquidRevealState extends State<CanvasBezelLiquidReveal>
     with SingleTickerProviderStateMixin {
   late final AnimationController _controller;
+  CanvasBezelLatchController? _latchController;
+  int _lastCollapseGeneration = 0;
   bool _hovered = false;
   bool _focused = false;
+  bool _pinned = false;
   bool _disableAnimations = false;
 
   /// Current expansion progress in `[0.0, 1.0]`.
   double get progress => _controller.value;
 
+  /// Whether the reveal was clicked/latched to stay open until empty canvas tap.
+  bool get isPinned => _pinned;
+
   /// Whether the reveal is currently targeting the expanded state.
-  bool get isTargetExpanded => widget.forceExpanded || _hovered || _focused;
+  bool get isTargetExpanded =>
+      widget.forceExpanded || _hovered || _focused || _pinned;
 
   @override
   void initState() {
@@ -698,6 +742,33 @@ class CanvasBezelLiquidRevealState extends State<CanvasBezelLiquidReveal>
   void didChangeDependencies() {
     super.didChangeDependencies();
     _disableAnimations = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final nextLatch = CanvasBezelLatchScope.maybeOf(context, listen: false);
+    if (!identical(nextLatch, _latchController)) {
+      _latchController?.removeListener(_handleLatchChange);
+      _latchController = nextLatch;
+      if (nextLatch != null) {
+        _lastCollapseGeneration = nextLatch.collapseGeneration;
+        nextLatch.addListener(_handleLatchChange);
+      }
+    }
+    _syncTarget();
+  }
+
+  void _handleLatchChange() {
+    final controller = _latchController;
+    if (!mounted || controller == null) return;
+    if (controller.collapseGeneration != _lastCollapseGeneration) {
+      _lastCollapseGeneration = controller.collapseGeneration;
+      if (_pinned) {
+        _pinned = false;
+        _syncTarget();
+      }
+    }
+  }
+
+  void _pinFromInteraction() {
+    if (!mounted || _pinned) return;
+    _pinned = true;
     _syncTarget();
   }
 
@@ -725,6 +796,7 @@ class CanvasBezelLiquidRevealState extends State<CanvasBezelLiquidReveal>
 
   @override
   void dispose() {
+    _latchController?.removeListener(_handleLatchChange);
     _controller.dispose();
     super.dispose();
   }
@@ -735,6 +807,7 @@ class CanvasBezelLiquidRevealState extends State<CanvasBezelLiquidReveal>
     final isHorizontal =
         widget.anchor == CanvasBezelEdgeAnchor.top ||
         widget.anchor == CanvasBezelEdgeAnchor.bottom;
+    final isCentered = isHorizontal && widget.cornerAlignment.x.abs() < 0.01;
     final isLeft = widget.cornerAlignment.x <= 0;
     final isTop = widget.anchor == CanvasBezelEdgeAnchor.top;
 
@@ -761,62 +834,81 @@ class CanvasBezelLiquidRevealState extends State<CanvasBezelLiquidReveal>
             _syncTarget();
           }
         },
-        child: AnimatedBuilder(
-          animation: _controller,
-          child: widget.child,
-          builder: (context, child) {
-            final raw = _controller.value;
-            final expandT = _controller.status == AnimationStatus.reverse
-                ? Curves.easeInOutCubic.transform(raw)
-                : Curves.easeOutCubic.transform(raw);
-            final contentOpacity = ((expandT - 0.18) / 0.82).clamp(0.0, 1.0);
-            final waveOpacity = (1.0 - (expandT - 0.55).clamp(0.0, 0.45) / 0.45)
-                .clamp(0.0, 1.0);
-            final labelOpacity = (1.0 - expandT * 2.2).clamp(0.0, 1.0);
+        child: Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: (_) => _pinFromInteraction(),
+          child: AnimatedBuilder(
+            animation: _controller,
+            child: widget.child,
+            builder: (context, child) {
+              final raw = _controller.value;
+              final expandT = _controller.status == AnimationStatus.reverse
+                  ? Curves.easeInOutCubic.transform(raw)
+                  : Curves.easeOutCubic.transform(raw);
+              final contentOpacity = ((expandT - 0.18) / 0.82).clamp(0.0, 1.0);
+              final waveOpacity =
+                  (1.0 - (expandT - 0.55).clamp(0.0, 0.45) / 0.45).clamp(
+                    0.0,
+                    1.0,
+                  );
+              final labelOpacity = (1.0 - expandT * 2.2).clamp(0.0, 1.0);
 
-            return Stack(
-              clipBehavior: Clip.none,
-              children: [
-                if (waveOpacity > 0.01)
-                  Positioned(
-                    top: isHorizontal ? (isTop ? 0.0 : null) : 4.0,
-                    bottom: isHorizontal ? (!isTop ? 0.0 : null) : null,
-                    left: !isHorizontal
-                        ? (widget.anchor == CanvasBezelEdgeAnchor.left
-                              ? 0.0
-                              : null)
-                        : (isLeft ? 0.0 : null),
-                    right: !isHorizontal
-                        ? (widget.anchor == CanvasBezelEdgeAnchor.right
-                              ? 0.0
-                              : null)
-                        : (!isLeft ? 0.0 : null),
-                    child: IgnorePointer(
-                      child: ExcludeSemantics(
-                        child: Opacity(
-                          opacity: waveOpacity,
-                          child: _BezelSilhouetteCue(
-                            anchor: widget.anchor,
-                            cornerAlignment: widget.cornerAlignment,
-                            palette: palette,
-                            label: widget.silhouetteLabel,
-                            featureTickCount: widget.featureTickCount,
-                            hasActiveIndicator: widget.hasActiveIndicator,
-                            expandT: expandT,
-                            labelOpacity: labelOpacity,
-                          ),
-                        ),
-                      ),
+              final cueWidget = GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _pinFromInteraction,
+                child: ExcludeSemantics(
+                  child: Opacity(
+                    opacity: waveOpacity,
+                    child: _BezelSilhouetteCue(
+                      anchor: widget.anchor,
+                      cornerAlignment: widget.cornerAlignment,
+                      palette: palette,
+                      label: widget.silhouetteLabel,
+                      featureTickCount: widget.featureTickCount,
+                      hasActiveIndicator: widget.hasActiveIndicator,
+                      expandT: expandT,
+                      labelOpacity: labelOpacity,
                     ),
                   ),
-                Opacity(
-                  opacity: contentOpacity,
-                  alwaysIncludeSemantics: true,
-                  child: child,
                 ),
-              ],
-            );
-          },
+              );
+
+              return Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  if (waveOpacity > 0.01)
+                    isCentered
+                        ? Positioned(
+                            top: isTop ? 0.0 : null,
+                            bottom: isTop ? null : 0.0,
+                            left: 0.0,
+                            right: 0.0,
+                            child: Center(child: cueWidget),
+                          )
+                        : Positioned(
+                            top: isHorizontal ? (isTop ? 0.0 : null) : 4.0,
+                            bottom: isHorizontal ? (!isTop ? 0.0 : null) : null,
+                            left: !isHorizontal
+                                ? (widget.anchor == CanvasBezelEdgeAnchor.left
+                                      ? 0.0
+                                      : null)
+                                : (isLeft ? 0.0 : null),
+                            right: !isHorizontal
+                                ? (widget.anchor == CanvasBezelEdgeAnchor.right
+                                      ? 0.0
+                                      : null)
+                                : (!isLeft ? 0.0 : null),
+                            child: cueWidget,
+                          ),
+                  Opacity(
+                    opacity: contentOpacity,
+                    alwaysIncludeSemantics: true,
+                    child: child,
+                  ),
+                ],
+              );
+            },
+          ),
         ),
       ),
     );
@@ -856,6 +948,7 @@ class _BezelSilhouetteCue extends StatelessWidget {
         : palette.foreground.withValues(alpha: 0.55);
 
     if (isHorizontal) {
+      final isCentered = cornerAlignment.x.abs() < 0.01;
       final isLeft = cornerAlignment.x <= 0;
       final isTop = anchor == CanvasBezelEdgeAnchor.top;
       final targetHeight = isTop
@@ -905,6 +998,7 @@ class _BezelSilhouetteCue extends StatelessWidget {
           isHorizontal: true,
           isStartEdge: isTop,
           isLeftCorner: isLeft,
+          isCentered: isCentered,
           fillColor: palette.bezelFill,
           seamColor: palette.innerBorder,
           expandT: expandT,
@@ -912,10 +1006,14 @@ class _BezelSilhouetteCue extends StatelessWidget {
         child: Container(
           height: morphedHeight,
           padding: EdgeInsets.only(
-            left: isLeft
+            left: isCentered
+                ? 24.0 + 16.0 * expandT
+                : isLeft
                 ? CanvasBezelMetrics.thickness + 4
                 : 16.0 + 10.0 * expandT,
-            right: isLeft
+            right: isCentered
+                ? 24.0 + 16.0 * expandT
+                : isLeft
                 ? 16.0 + 10.0 * expandT
                 : CanvasBezelMetrics.thickness + 4,
             top: isTop ? 2.0 : 0.0,
@@ -926,7 +1024,39 @@ class _BezelSilhouetteCue extends StatelessWidget {
             opacity: labelOpacity,
             child: Row(
               mainAxisSize: MainAxisSize.min,
-              children: isLeft
+              children: isCentered
+                  ? [
+                      Container(
+                        width: 14,
+                        height: 2,
+                        decoration: BoxDecoration(
+                          color: lineColor,
+                          borderRadius: BorderRadius.circular(AppRadius.pill),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      labelWidget,
+                      const SizedBox(width: 6),
+                      for (
+                        var i = 0;
+                        i < featureTickCount.clamp(1, 5);
+                        i++
+                      ) ...[
+                        Container(
+                          width: 2.5,
+                          height: 2.5,
+                          decoration: BoxDecoration(
+                            color: i == 0 && hasActiveIndicator
+                                ? dotColor
+                                : palette.foreground.withValues(alpha: 0.35),
+                            borderRadius: BorderRadius.circular(AppRadius.pill),
+                          ),
+                        ),
+                        if (i < featureTickCount.clamp(1, 5) - 1)
+                          const SizedBox(width: 2.5),
+                      ],
+                    ]
+                  : isLeft
                   ? [ticks, const SizedBox(width: 6), labelWidget]
                   : [labelWidget, const SizedBox(width: 6), ticks],
             ),
@@ -1010,6 +1140,7 @@ class _SilhouetteLipPainter extends CustomPainter {
   final bool isHorizontal;
   final bool isStartEdge;
   final bool isLeftCorner;
+  final bool isCentered;
   final Color fillColor;
   final Color seamColor;
   final double expandT;
@@ -1018,6 +1149,7 @@ class _SilhouetteLipPainter extends CustomPainter {
     required this.isHorizontal,
     required this.isStartEdge,
     required this.isLeftCorner,
+    this.isCentered = false,
     required this.fillColor,
     required this.seamColor,
     this.expandT = 0.0,
@@ -1034,7 +1166,54 @@ class _SilhouetteLipPainter extends CustomPainter {
 
     if (isHorizontal) {
       final span = (14.0 + 18.0 * expandT).clamp(8.0, w);
-      if (isStartEdge && isLeftCorner) {
+      if (isCentered) {
+        final wingSpan = math.min(w * 0.28, span * 1.15);
+        final rimY = isStartEdge ? rim : (h - rim).clamp(0.0, h);
+        final tipY = isStartEdge ? h : 0.0;
+        final leftShoulderX = wingSpan;
+        final rightShoulderX = w - wingSpan;
+        path
+          ..moveTo(0, isStartEdge ? 0 : h)
+          ..lineTo(0, rimY)
+          ..cubicTo(
+            wingSpan * 0.42,
+            rimY,
+            wingSpan * 0.62,
+            tipY,
+            leftShoulderX,
+            tipY,
+          )
+          ..lineTo(rightShoulderX, tipY)
+          ..cubicTo(
+            w - wingSpan * 0.62,
+            tipY,
+            w - wingSpan * 0.42,
+            rimY,
+            w,
+            rimY,
+          )
+          ..lineTo(w, isStartEdge ? 0 : h)
+          ..close();
+        seam
+          ..moveTo(0, rimY)
+          ..cubicTo(
+            wingSpan * 0.42,
+            rimY,
+            wingSpan * 0.62,
+            tipY,
+            leftShoulderX,
+            tipY,
+          )
+          ..lineTo(rightShoulderX, tipY)
+          ..cubicTo(
+            w - wingSpan * 0.62,
+            tipY,
+            w - wingSpan * 0.42,
+            rimY,
+            w,
+            rimY,
+          );
+      } else if (isStartEdge && isLeftCorner) {
         final shoulderX = (w - span).clamp(rim, w);
         path
           ..moveTo(0, 0)
@@ -1148,9 +1327,237 @@ class _SilhouetteLipPainter extends CustomPainter {
       oldDelegate.isHorizontal != isHorizontal ||
       oldDelegate.isStartEdge != isStartEdge ||
       oldDelegate.isLeftCorner != isLeftCorner ||
+      oldDelegate.isCentered != isCentered ||
       oldDelegate.fillColor != fillColor ||
       oldDelegate.seamColor != seamColor ||
       oldDelegate.expandT != expandT;
+}
+
+/// Sculpted S-curve bezel pocket that stays fused around both an expanded side
+/// inspector panel and its persistent outer bezel action rail.
+class CanvasBezelMergedSidePanel extends StatelessWidget {
+  final SidebarPanelSide side;
+  final List<Widget> railChildren;
+  final Widget panel;
+  final double flare;
+  final double framePadding;
+
+  const CanvasBezelMergedSidePanel({
+    required this.side,
+    required this.railChildren,
+    required this.panel,
+    this.flare = CanvasBezelMetrics.sideFlare,
+    this.framePadding = 4.0,
+    super.key,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = CanvasBezelPalette.of(context);
+    final isLeft = side == SidebarPanelSide.left;
+    final innerRadius = BorderRadius.circular(AppRadius.panel - 2);
+    final railColumn = SizedBox(
+      width: CanvasBezelMetrics.sidePocketWidth,
+      child: UiOverlayHeaderScope(
+        foreground: palette.foreground,
+        foregroundMuted: palette.foregroundMuted,
+        accentForeground: palette.activeForeground,
+        surfaceTint: palette.bezelFill,
+        borderColor: palette.innerBorder,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 2.0),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: isLeft
+                ? CrossAxisAlignment.start
+                : CrossAxisAlignment.end,
+            children: railChildren,
+          ),
+        ),
+      ),
+    );
+    final cradledPanel = Padding(
+      padding: EdgeInsets.only(
+        left: isLeft ? 0.0 : framePadding,
+        right: isLeft ? framePadding : 0.0,
+        top: framePadding,
+        bottom: framePadding,
+      ),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: innerRadius,
+          border: Border.all(color: palette.innerBorder, width: AppBorder.thin),
+        ),
+        child: ClipRRect(borderRadius: innerRadius, child: panel),
+      ),
+    );
+
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        Positioned(
+          top: -flare,
+          bottom: -flare,
+          left: 0,
+          right: 0,
+          child: IgnorePointer(
+            child: CustomPaint(
+              painter: _MergedSidePanelBezelPainter(
+                isLeft: isLeft,
+                fillColor: palette.bezelFill,
+                seamColor: palette.innerBorder,
+                bezelThickness: CanvasBezelMetrics.thickness,
+                flare: flare,
+                cornerRadius: AppRadius.panel,
+              ),
+            ),
+          ),
+        ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: isLeft
+              ? [railColumn, cradledPanel]
+              : [cradledPanel, railColumn],
+        ),
+      ],
+    );
+  }
+}
+
+class _MergedSidePanelBezelPainter extends CustomPainter {
+  final bool isLeft;
+  final Color fillColor;
+  final Color seamColor;
+  final double bezelThickness;
+  final double flare;
+  final double cornerRadius;
+
+  const _MergedSidePanelBezelPainter({
+    required this.isLeft,
+    required this.fillColor,
+    required this.seamColor,
+    required this.bezelThickness,
+    required this.flare,
+    required this.cornerRadius,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final w = size.width;
+    final h = size.height;
+    final f = flare.clamp(8.0, h * 0.35);
+    final rim = bezelThickness.clamp(1.0, w * 0.4);
+    final maxR = math.min(cornerRadius, math.min(w * 0.35, (h - f * 2) * 0.45));
+    final bodyR = math.max(6.0, maxR);
+    final shoulderAnchor = math.max(rim + 20.0, w - bodyR);
+
+    final fillPath = Path();
+    final seamPath = Path();
+    if (isLeft) {
+      final topCurveStartX = math.min(w - bodyR, rim + 24.0);
+      fillPath
+        ..moveTo(0, 0)
+        ..lineTo(rim, 0)
+        ..cubicTo(rim, f * 0.56, topCurveStartX * 0.5, f, topCurveStartX, f)
+        ..lineTo(w - bodyR, f)
+        ..quadraticBezierTo(w, f, w, f + bodyR)
+        ..lineTo(w, h - f - bodyR)
+        ..quadraticBezierTo(w, h - f, w - bodyR, h - f)
+        ..lineTo(topCurveStartX, h - f)
+        ..cubicTo(topCurveStartX * 0.5, h - f, rim, h - f * 0.56, rim, h)
+        ..lineTo(0, h)
+        ..close();
+
+      seamPath
+        ..moveTo(rim, 0)
+        ..cubicTo(rim, f * 0.56, topCurveStartX * 0.5, f, topCurveStartX, f)
+        ..lineTo(w - bodyR, f)
+        ..quadraticBezierTo(w, f, w, f + bodyR)
+        ..lineTo(w, h - f - bodyR)
+        ..quadraticBezierTo(w, h - f, w - bodyR, h - f)
+        ..lineTo(topCurveStartX, h - f)
+        ..cubicTo(topCurveStartX * 0.5, h - f, rim, h - f * 0.56, rim, h);
+    } else {
+      final rightRim = w - rim;
+      final topCurveStartX = math.max(bodyR, rightRim - 24.0);
+      final shoulderX = math.min(shoulderAnchor, topCurveStartX);
+      fillPath
+        ..moveTo(w, 0)
+        ..lineTo(rightRim, 0)
+        ..cubicTo(
+          rightRim,
+          f * 0.56,
+          rightRim - (rightRim - shoulderX) * 0.55,
+          f,
+          shoulderX,
+          f,
+        )
+        ..lineTo(bodyR, f)
+        ..quadraticBezierTo(0, f, 0, f + bodyR)
+        ..lineTo(0, h - f - bodyR)
+        ..quadraticBezierTo(0, h - f, bodyR, h - f)
+        ..lineTo(shoulderX, h - f)
+        ..cubicTo(
+          rightRim - (rightRim - shoulderX) * 0.55,
+          h - f,
+          rightRim,
+          h - f * 0.56,
+          rightRim,
+          h,
+        )
+        ..lineTo(w, h)
+        ..close();
+
+      seamPath
+        ..moveTo(rightRim, 0)
+        ..cubicTo(
+          rightRim,
+          f * 0.56,
+          rightRim - (rightRim - shoulderX) * 0.55,
+          f,
+          shoulderX,
+          f,
+        )
+        ..lineTo(bodyR, f)
+        ..quadraticBezierTo(0, f, 0, f + bodyR)
+        ..lineTo(0, h - f - bodyR)
+        ..quadraticBezierTo(0, h - f, bodyR, h - f)
+        ..lineTo(shoulderX, h - f)
+        ..cubicTo(
+          rightRim - (rightRim - shoulderX) * 0.55,
+          h - f,
+          rightRim,
+          h - f * 0.56,
+          rightRim,
+          h,
+        );
+    }
+
+    canvas.drawPath(
+      fillPath,
+      Paint()
+        ..color = fillColor
+        ..style = PaintingStyle.fill,
+    );
+    canvas.drawPath(
+      seamPath,
+      Paint()
+        ..color = seamColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = AppBorder.thin,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _MergedSidePanelBezelPainter oldDelegate) =>
+      oldDelegate.isLeft != isLeft ||
+      oldDelegate.fillColor != fillColor ||
+      oldDelegate.seamColor != seamColor ||
+      oldDelegate.bezelThickness != bezelThickness ||
+      oldDelegate.flare != flare ||
+      oldDelegate.cornerRadius != cornerRadius;
 }
 
 /// Sculpted concave bezel wing pair for seating the floating bottom toolbar
@@ -1481,6 +1888,33 @@ class _CanvasBezelPocketButtonState extends State<CanvasBezelPocketButton> {
     return Tooltip(
       message: widget.tooltip,
       excludeFromSemantics: true,
+      positionDelegate: (ctx) {
+        final dy = (ctx.target.dy - ctx.tooltipSize.height / 2)
+            .clamp(
+              8.0,
+              math.max(
+                8.0,
+                ctx.overlaySize.height - ctx.tooltipSize.height - 8.0,
+              ),
+            )
+            .toDouble();
+        final rawDx = isLeft
+            ? ctx.target.dx + ctx.targetSize.width / 2 + 10.0
+            : ctx.target.dx -
+                  ctx.targetSize.width / 2 -
+                  10.0 -
+                  ctx.tooltipSize.width;
+        final dx = rawDx
+            .clamp(
+              8.0,
+              math.max(
+                8.0,
+                ctx.overlaySize.width - ctx.tooltipSize.width - 8.0,
+              ),
+            )
+            .toDouble();
+        return Offset(dx, dy);
+      },
       child: Semantics(
         button: true,
         enabled: enabled,

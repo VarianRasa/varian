@@ -670,9 +670,15 @@ class _CanvasMinimapState extends State<CanvasMinimap> {
                     ),
                   );
                   if (!widget.bezelMode) return minimapFrame;
+                  final palette = CanvasBezelPalette.of(context);
+                  final cradleBorder = BorderRadius.only(
+                    topRight: Radius.circular(tokens.controlRadius + 3),
+                  );
                   return Padding(
                     padding: EdgeInsets.only(
-                      left: widget.bezelLeftInset,
+                      left: widget.bezelLeftInset > 0
+                          ? (widget.bezelLeftInset - 4.0).clamp(0.0, 6.0)
+                          : 0.0,
                       bottom: widget.bezelLiftedAboveDock
                           ? 0
                           : CanvasBezelMetrics.thickness,
@@ -694,7 +700,30 @@ class _CanvasMinimapState extends State<CanvasMinimap> {
                           ),
                         ),
                       ),
-                      child: minimapFrame,
+                      child: Stack(
+                        clipBehavior: Clip.none,
+                        children: [
+                          const Positioned(
+                            right: -15,
+                            bottom: 0,
+                            child: CanvasBezelDockCradleWing(isLeft: false),
+                          ),
+                          DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: palette.bezelFill,
+                              borderRadius: cradleBorder,
+                            ),
+                            child: Padding(
+                              padding: EdgeInsets.only(
+                                left: widget.bezelLeftInset > 0 ? 4.0 : 0.0,
+                                top: 4.0,
+                                right: 4.0,
+                              ),
+                              child: minimapFrame,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   );
                 }(),

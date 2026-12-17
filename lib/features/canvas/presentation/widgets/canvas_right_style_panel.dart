@@ -190,13 +190,19 @@ class CanvasRightStylePanel extends ConsumerWidget {
     final tokens = context.appTokens;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final viewportWidth = MediaQuery.sizeOf(context).width;
-    final panelWidth = viewportWidth < 720 ? 224.0 : 244.0;
-    final panelRadius = bezelMode
-        ? const BorderRadius.horizontal(
-            left: Radius.circular(AppRadius.panel),
-            right: Radius.zero,
+    final rawPanelWidth = viewportWidth < 720 ? 224.0 : 244.0;
+    final panelWidth = bezelMode
+        ? math.min(
+            rawPanelWidth,
+            math.max(
+              160.0,
+              viewportWidth - CanvasBezelMetrics.sidePocketWidth - 24.0,
+            ),
           )
-        : BorderRadius.circular(AppRadius.panel);
+        : rawPanelWidth;
+    final panelRadius = BorderRadius.circular(
+      bezelMode ? AppRadius.panel - 2 : AppRadius.panel,
+    );
     final header = _buildPanelHeader(context, tokens);
     final divider = Divider(
       height: AppBorder.thin,
@@ -216,13 +222,16 @@ class CanvasRightStylePanel extends ConsumerWidget {
           key: const ValueKey('canvas-right-style-panel'),
           width: panelWidth,
           decoration: BoxDecoration(
-            color: tokens.panelElevated.withValues(alpha: 0.96),
-            borderRadius: panelRadius,
-            border: Border.all(
-              color: tokens.panelBorder,
-              width: AppBorder.thin,
+            color: tokens.panelElevated.withValues(
+              alpha: bezelMode ? 0.98 : 0.96,
             ),
-            boxShadow: AppShadows.dock(tokens, dark: isDark),
+            borderRadius: panelRadius,
+            border: bezelMode
+                ? null
+                : Border.all(color: tokens.panelBorder, width: AppBorder.thin),
+            boxShadow: bezelMode
+                ? const []
+                : AppShadows.dock(tokens, dark: isDark),
           ),
           child: ClipRRect(
             borderRadius: panelRadius,
@@ -252,29 +261,107 @@ class CanvasRightStylePanel extends ConsumerWidget {
       ),
     );
     if (!bezelMode) return panel;
-    return TweenAnimationBuilder<double>(
-      tween: Tween<double>(begin: 0, end: 1),
-      duration: AppMotion.durationFor(context, AppMotion.snappy),
-      curve: AppMotion.settleCurve,
-      builder: (context, progress, child) => ClipRect(
-        child: Align(
-          alignment: Alignment.topRight,
-          widthFactor: progress.clamp(0.05, 1.0),
-          child: Opacity(opacity: progress.clamp(0.0, 1.0), child: child),
-        ),
-      ),
-      child: panel,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final railButtons = _buildBezelPocketChildren(
+          context,
+          maxHeight: constraints.maxHeight,
+          isExpanded: true,
+        );
+        final emergingPanel = TweenAnimationBuilder<double>(
+          tween: Tween<double>(begin: 0, end: 1),
+          duration: AppMotion.durationFor(context, AppMotion.snappy),
+          curve: AppMotion.settleCurve,
+          builder: (context, progress, child) => ClipRect(
+            child: Align(
+              alignment: Alignment.topRight,
+              widthFactor: progress.clamp(0.08, 1.0),
+              child: Opacity(opacity: progress.clamp(0.0, 1.0), child: child),
+            ),
+          ),
+          child: panel,
+        );
+        return CanvasBezelMergedSidePanel(
+          side: SidebarPanelSide.right,
+          railChildren: railButtons,
+          panel: emergingPanel,
+        );
+      },
     );
   }
 
-  Widget _buildBezelHandle(BuildContext context) {
+  List<Widget> _buildBezelPocketChildren(
+    BuildContext context, {
+    required double maxHeight,
+    required bool isExpanded,
+  }) {
     final palette = CanvasBezelPalette.of(context);
+    final canFitSecondary = maxHeight >= 160;
+    final canFitTertiary = maxHeight >= 220;
+    final itemHeight = maxHeight >= 320 ? 38.0 : 34.0;
+    return [
+      CanvasBezelPocketButton(
+        key: const ValueKey('canvas-right-style-panel-toggle'),
+        side: SidebarPanelSide.right,
+        tooltip: isExpanded ? 'Collapse Style panel' : 'Pull out Style panel',
+        semanticsLabel: isExpanded ? 'Hide Style panel' : 'Show Style panel',
+        selected: isExpanded,
+        icon: const Icon(LucideIcons.slidersHorizontal),
+        visualHeight: itemHeight,
+        onPressed: onToggleCollapsed,
+      ),
+      if (canFitSecondary &&
+          (onOpenThemePicker != null ||
+              onOpenExportCenter != null ||
+              onToggleFocusMode != null))
+        Container(
+          width: 14,
+          height: 2,
+          margin: const EdgeInsets.only(right: 12, top: 3, bottom: 3),
+          decoration: BoxDecoration(
+            color: palette.innerBorder,
+            borderRadius: BorderRadius.circular(AppRadius.pill),
+          ),
+        ),
+      if (canFitSecondary && onOpenThemePicker != null)
+        CanvasBezelPocketButton(
+          key: const ValueKey('canvas-bezel-theme-button'),
+          side: SidebarPanelSide.right,
+          tooltip: 'Canvas theme',
+          semanticsLabel: 'Change canvas color theme',
+          icon: const Icon(LucideIcons.palette),
+          visualHeight: itemHeight,
+          onPressed: onOpenThemePicker,
+        ),
+      if (canFitTertiary && onOpenExportCenter != null)
+        CanvasBezelPocketButton(
+          key: const ValueKey('canvas-bezel-export-button'),
+          side: SidebarPanelSide.right,
+          tooltip: 'Export canvas',
+          semanticsLabel: 'Open Export Center',
+          icon: const Icon(LucideIcons.arrowDownToLine),
+          visualHeight: itemHeight,
+          onPressed: onOpenExportCenter,
+        ),
+      if (canFitTertiary && onToggleFocusMode != null)
+        CanvasBezelPocketButton(
+          key: const ValueKey('canvas-bezel-focus-button'),
+          side: SidebarPanelSide.right,
+          tooltip: 'Focus mode',
+          semanticsLabel: 'Toggle focus mode',
+          icon: const Icon(LucideIcons.maximize2),
+          visualHeight: itemHeight,
+          onPressed: onToggleFocusMode,
+        ),
+    ];
+  }
+
+  Widget _buildBezelHandle(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
         final maxH = constraints.maxHeight;
         final canFitSecondary = maxH >= 160;
         final canFitTertiary = maxH >= 220;
-        final itemHeight = maxH >= 320 ? 38.0 : 34.0;
         return CanvasBezelLiquidReveal(
           key: const ValueKey('canvas-bezel-reveal-right'),
           anchor: CanvasBezelEdgeAnchor.right,
@@ -287,60 +374,11 @@ class CanvasRightStylePanel extends ConsumerWidget {
               : 1,
           child: CanvasBezelConcaveSidePocket(
             side: SidebarPanelSide.right,
-            children: [
-              CanvasBezelPocketButton(
-                key: const ValueKey('canvas-right-style-panel-toggle'),
-                side: SidebarPanelSide.right,
-                tooltip: 'Pull out Style panel',
-                semanticsLabel: 'Show Style panel',
-                icon: const Icon(LucideIcons.slidersHorizontal),
-                visualHeight: itemHeight,
-                onPressed: onToggleCollapsed,
-              ),
-              if (canFitSecondary &&
-                  (onOpenThemePicker != null ||
-                      onOpenExportCenter != null ||
-                      onToggleFocusMode != null))
-                Container(
-                  width: 14,
-                  height: 2,
-                  margin: const EdgeInsets.only(right: 12, top: 3, bottom: 3),
-                  decoration: BoxDecoration(
-                    color: palette.innerBorder,
-                    borderRadius: BorderRadius.circular(AppRadius.pill),
-                  ),
-                ),
-              if (canFitSecondary && onOpenThemePicker != null)
-                CanvasBezelPocketButton(
-                  key: const ValueKey('canvas-bezel-theme-button'),
-                  side: SidebarPanelSide.right,
-                  tooltip: 'Canvas theme',
-                  semanticsLabel: 'Change canvas color theme',
-                  icon: const Icon(LucideIcons.palette),
-                  visualHeight: itemHeight,
-                  onPressed: onOpenThemePicker,
-                ),
-              if (canFitTertiary && onOpenExportCenter != null)
-                CanvasBezelPocketButton(
-                  key: const ValueKey('canvas-bezel-export-button'),
-                  side: SidebarPanelSide.right,
-                  tooltip: 'Export canvas',
-                  semanticsLabel: 'Open Export Center',
-                  icon: const Icon(LucideIcons.arrowDownToLine),
-                  visualHeight: itemHeight,
-                  onPressed: onOpenExportCenter,
-                ),
-              if (canFitTertiary && onToggleFocusMode != null)
-                CanvasBezelPocketButton(
-                  key: const ValueKey('canvas-bezel-focus-button'),
-                  side: SidebarPanelSide.right,
-                  tooltip: 'Focus mode',
-                  semanticsLabel: 'Toggle focus mode',
-                  icon: const Icon(LucideIcons.maximize2),
-                  visualHeight: itemHeight,
-                  onPressed: onToggleFocusMode,
-                ),
-            ],
+            children: _buildBezelPocketChildren(
+              context,
+              maxHeight: maxH,
+              isExpanded: false,
+            ),
           ),
         );
       },

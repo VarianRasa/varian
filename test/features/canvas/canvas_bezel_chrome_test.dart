@@ -130,11 +130,25 @@ void main() {
       await tester.tap(leftHandle);
       await tester.pumpAndSettle();
 
-      // Layers button in left bezel pocket opens LayersPanel directly, attached to 6px bezel.
+      // Layers button in left bezel pocket pulls out LayersPanel while keeping the left bezel rail merged open.
       await tester.tap(find.byKey(const ValueKey('canvas-bezel-tab-layers')));
       await tester.pumpAndSettle();
       final layersRect = tester.getRect(find.byType(LayersPanel));
-      expect(layersRect.left, closeTo(CanvasBezelMetrics.thickness, 0.5));
+      expect(
+        layersRect.left,
+        closeTo(
+          CanvasBezelMetrics.thickness + CanvasBezelMetrics.sidePocketWidth,
+          1.0,
+        ),
+      );
+      expect(
+        find.byKey(const ValueKey('canvas-bezel-tab-layers')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('canvas-bezel-tab-workspace')),
+        findsOneWidget,
+      );
       await tester.tap(leftHandle);
       await tester.pumpAndSettle();
 
@@ -160,9 +174,28 @@ void main() {
       await tester.pumpAndSettle();
       final stylePanel = find.byKey(const ValueKey('canvas-right-style-panel'));
       expect(stylePanel, findsOneWidget);
+      expect(find.byType(CanvasBezelMergedSidePanel), findsOneWidget);
+      expect(
+        tester.getRect(find.byType(CanvasBezelMergedSidePanel)).right,
+        closeTo(1440, 0.5),
+      );
       expect(
         tester.getRect(stylePanel).right,
-        closeTo(1440 - CanvasBezelMetrics.thickness, 0.5),
+        closeTo(1440 - CanvasBezelMetrics.sidePocketWidth, 0.5),
+      );
+      // Persistent Image 2 pocket rail stays open alongside expanded Style panel.
+      expect(styleHandle, findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('canvas-bezel-theme-button')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('canvas-bezel-export-button')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('canvas-bezel-focus-button')),
+        findsOneWidget,
       );
 
       // Minimap pulls up attached flush to 6px bezel.
@@ -296,6 +329,7 @@ void main() {
         const ValueKey('canvas-bezel-reveal-left'),
         const ValueKey('canvas-bezel-reveal-right'),
         const ValueKey('canvas-bezel-reveal-bottom-left'),
+        const ValueKey('canvas-bezel-reveal-bottom-center'),
         const ValueKey('canvas-bezel-reveal-bottom-right'),
       ];
       for (final key in revealKeys) {
@@ -310,6 +344,7 @@ void main() {
       expect(find.text('STUDIO'), findsOneWidget);
       expect(find.text('STYLE'), findsOneWidget);
       expect(find.text('ZOOM'), findsOneWidget);
+      expect(find.text('TOOLS'), findsOneWidget);
       expect(find.text('VARIAN'), findsOneWidget);
 
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
@@ -333,6 +368,56 @@ void main() {
         );
         expect(state.progress, equals(0.0), reason: '$key retracts on exit');
       }
+      await mouse.removePointer();
+    },
+  );
+
+  testWidgets(
+    'clicking a bezel bar or bottom toolbar latches it open until empty canvas tap',
+    (tester) async {
+      await pumpBezelCanvas(
+        tester,
+        size: const Size(1440, 900),
+        theme: AppColorTheme.blue,
+      );
+
+      final toolbarReveal = find.byKey(
+        const ValueKey('canvas-bezel-reveal-bottom-center'),
+      );
+      final leftReveal = find.byKey(const ValueKey('canvas-bezel-reveal-left'));
+      final toolbarState = tester.state<CanvasBezelLiquidRevealState>(
+        toolbarReveal,
+      );
+      final leftState = tester.state<CanvasBezelLiquidRevealState>(leftReveal);
+
+      expect(toolbarState.progress, equals(0.0));
+      expect(leftState.progress, equals(0.0));
+
+      // Clicking a tool on bottom toolbar latches it open even after cursor leaves.
+      final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+      await mouse.addPointer(location: const Offset(720, 450));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('canvas-toolbar-tool-hand')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('canvas-bezel-toggle-grid')));
+      await tester.pumpAndSettle();
+
+      await mouse.moveTo(const Offset(720, 450));
+      await tester.pumpAndSettle();
+      expect(toolbarState.isPinned, isTrue);
+      expect(toolbarState.progress, equals(1.0));
+      expect(leftState.isPinned, isTrue);
+      expect(leftState.progress, equals(1.0));
+
+      // Tapping empty canvas collapses all pinned bezel bars smoothly.
+      await tester.tapAt(const Offset(720, 450));
+      await tester.pumpAndSettle();
+      expect(toolbarState.isPinned, isFalse);
+      expect(toolbarState.progress, equals(0.0));
+      expect(leftState.isPinned, isFalse);
+      expect(leftState.progress, equals(0.0));
+
       await mouse.removePointer();
     },
   );
