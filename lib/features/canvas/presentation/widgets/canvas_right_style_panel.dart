@@ -155,24 +155,8 @@ class CanvasRightStylePanel extends ConsumerWidget {
   ];
 
   static bool toolHasStyleSettings(CanvasTool tool) => switch (tool) {
-    CanvasTool.brush ||
-    CanvasTool.highlight ||
-    CanvasTool.pen ||
-    CanvasTool.eraser ||
-    CanvasTool.arrow ||
-    CanvasTool.line ||
-    CanvasTool.connector ||
-    CanvasTool.rectangle ||
-    CanvasTool.ellipse ||
-    CanvasTool.diamond ||
-    CanvasTool.cylinder ||
-    CanvasTool.parallelogram ||
-    CanvasTool.diagramShape ||
-    CanvasTool.text ||
-    CanvasTool.stickyNote ||
-    CanvasTool.frame ||
-    CanvasTool.chart => true,
-    _ => false,
+    CanvasTool.select || CanvasTool.hand || CanvasTool.zoom => false,
+    _ => true,
   };
 
   @override
@@ -1396,10 +1380,15 @@ class CanvasRightStylePanel extends ConsumerWidget {
     if (activeTool == CanvasTool.brush ||
         activeTool == CanvasTool.highlight ||
         activeTool == CanvasTool.pen ||
-        activeTool == CanvasTool.eraser) {
+        activeTool == CanvasTool.eraser ||
+        activeTool == CanvasTool.annotate ||
+        activeTool == CanvasTool.sketchCard ||
+        activeTool == CanvasTool.laser) {
       final brush = ref.watch(activeBrushConfigProvider);
       final brushNotifier = ref.read(activeBrushConfigProvider.notifier);
       final autoSnap = ref.watch(drawAutoSnapShapeProvider);
+      final opacityPct = (brush.opacity * 100).round();
+      const opacityLevels = <double>[1.0, 0.75, 0.45, 0.25];
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
@@ -1417,7 +1406,35 @@ class CanvasRightStylePanel extends ConsumerWidget {
               ],
               onSelected: brushNotifier.setEraserMode,
             ),
-            const SizedBox(height: AppSpacing.sm),
+            _sectionDivider(tokens),
+            _sectionLabel(
+              context,
+              tokens,
+              'Eraser size',
+              trailing: '${brush.strokeWidth.round()} px',
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            Row(
+              children: [
+                Expanded(
+                  child: UiSlider(
+                    key: const ValueKey('brush-width-slider'),
+                    value: brush.strokeWidth
+                        .clamp(minBrushWidth, maxBrushWidth)
+                        .toDouble(),
+                    min: minBrushWidth,
+                    max: maxBrushWidth,
+                    onChanged: (value) =>
+                        brushNotifier.setStrokeWidth(value.roundToDouble()),
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                _RightBrushWidthField(
+                  value: brush.strokeWidth,
+                  onChanged: brushNotifier.setStrokeWidth,
+                ),
+              ],
+            ),
           ] else ...[
             _sectionLabel(context, tokens, 'Ink color'),
             const SizedBox(height: AppSpacing.xs),
@@ -1427,6 +1444,9 @@ class CanvasRightStylePanel extends ConsumerWidget {
               colors: _strokeSwatches,
               selected: brush.color,
               allowTransparent: false,
+              swatchKeyPrefix: 'brush-quick-swatch',
+              customColorKey: const ValueKey('brush-color-swatch-target'),
+              customColorSemanticLabel: 'Pick brush color',
               onPick: brushNotifier.setColor,
             ),
             _sectionDivider(tokens),
@@ -1436,11 +1456,27 @@ class CanvasRightStylePanel extends ConsumerWidget {
               'Brush size',
               trailing: '${brush.strokeWidth.round()} px',
             ),
-            UiSlider(
-              value: brush.strokeWidth.clamp(1.0, 48.0),
-              min: 1.0,
-              max: 48.0,
-              onChanged: brushNotifier.setStrokeWidth,
+            const SizedBox(height: AppSpacing.xs),
+            Row(
+              children: [
+                Expanded(
+                  child: UiSlider(
+                    key: const ValueKey('brush-width-slider'),
+                    value: brush.strokeWidth
+                        .clamp(minBrushWidth, maxBrushWidth)
+                        .toDouble(),
+                    min: minBrushWidth,
+                    max: maxBrushWidth,
+                    onChanged: (value) =>
+                        brushNotifier.setStrokeWidth(value.roundToDouble()),
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                _RightBrushWidthField(
+                  value: brush.strokeWidth,
+                  onChanged: brushNotifier.setStrokeWidth,
+                ),
+              ],
             ),
             _sectionDivider(tokens),
             _sectionLabel(
@@ -1448,6 +1484,22 @@ class CanvasRightStylePanel extends ConsumerWidget {
               tokens,
               'Krita brush presets',
               trailing: brush.brushType.displayLabel,
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            SizedBox(
+              key: const ValueKey('brush-stroke-preview'),
+              height: 22,
+              child: CustomPaint(
+                painter: KritaBrushStrokePreviewPainter(
+                  brush: KritaBrushCatalog.toStudioBrush(brush.brushType),
+                  color: brush.brushType == BrushType.eraser
+                      ? tokens.danger
+                      : brush.color.withValues(
+                          alpha: brush.opacity.clamp(0.3, 1.0),
+                        ),
+                  strokeWidth: brush.strokeWidth.clamp(1.8, 7.5),
+                ),
+              ),
             ),
             const SizedBox(height: AppSpacing.xs),
             KritaBrushPicker(
@@ -1462,6 +1514,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
               maxListHeight: 240,
               columns: 2,
               strokeWidth: brush.strokeWidth.clamp(2.2, 6.2).toDouble(),
+              itemKeyName: (b) => 'canvas-brush-option-${b.name}',
               onSelected: (preset) {
                 final canvasBrush = preset.canvasBrush;
                 if (canvasBrush != null) {
@@ -1470,17 +1523,35 @@ class CanvasRightStylePanel extends ConsumerWidget {
               },
             ),
             _sectionDivider(tokens),
-            _sectionLabel(
-              context,
-              tokens,
-              'Opacity',
-              trailing: '${(brush.opacity * 100).round()}%',
-            ),
-            UiSlider(
-              value: brush.opacity.clamp(0.1, 1.0),
-              min: 0.1,
-              max: 1.0,
-              onChanged: brushNotifier.setOpacity,
+            _sectionLabel(context, tokens, 'Opacity', trailing: '$opacityPct%'),
+            Row(
+              children: [
+                Expanded(
+                  child: UiSlider(
+                    value: brush.opacity.clamp(0.1, 1.0),
+                    min: 0.1,
+                    max: 1.0,
+                    onChanged: brushNotifier.setOpacity,
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                _actionTile(
+                  context,
+                  tokens,
+                  key: const ValueKey('brush-opacity-toggle'),
+                  label: '$opacityPct%',
+                  selected: brush.opacity < 0.99,
+                  onTap: () {
+                    var idx = opacityLevels.indexWhere(
+                      (v) => (v - brush.opacity).abs() < 0.08,
+                    );
+                    if (idx < 0) idx = 0;
+                    brushNotifier.setOpacity(
+                      opacityLevels[(idx + 1) % opacityLevels.length],
+                    );
+                  },
+                ),
+              ],
             ),
             _sectionDivider(tokens),
             Wrap(
@@ -1499,6 +1570,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
                 _actionTile(
                   context,
                   tokens,
+                  key: const ValueKey('brush-shape-snap-toggle'),
                   icon: LucideIcons.sparkles,
                   label: 'Auto-Snap',
                   selected: autoSnap,
@@ -1514,6 +1586,125 @@ class CanvasRightStylePanel extends ConsumerWidget {
             _actionTile(
               context,
               tokens,
+              key: const ValueKey('draw-open-paper-studio'),
+              icon: LucideIcons.paintbrush,
+              label: 'Open Paper Studio',
+              onTap: onOpenDrawingStudio!,
+            ),
+          ],
+        ],
+      );
+    }
+
+    if (activeTool == CanvasTool.drawingPaper) {
+      final activePreset = ref.watch(activeDrawingPaperPresetProvider);
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          _sectionLabel(
+            context,
+            tokens,
+            'Paper preset',
+            trailing: activePreset.name,
+          ),
+          const SizedBox(height: AppSpacing.xxs),
+          Text(
+            'Choose a preset, then click the canvas to place it.',
+            style: Theme.of(
+              context,
+            ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          for (var i = 0; i < PaperPresetSpec.presets.length; i++) ...[
+            if (i > 0) const SizedBox(height: AppSpacing.xs),
+            Builder(
+              builder: (context) {
+                final preset = PaperPresetSpec.presets[i];
+                final isSelected = preset.name == activePreset.name;
+                return Semantics(
+                  button: true,
+                  selected: isSelected,
+                  label:
+                      '${preset.name}, ${preset.pixelWidth} by ${preset.pixelHeight} pixels, ${preset.defaultDpi.toInt()} DPI',
+                  child: UiPressable(
+                    key: ValueKey('right-style-paper-preset-${preset.name}'),
+                    onTap: () =>
+                        ref
+                                .read(activeDrawingPaperPresetProvider.notifier)
+                                .state =
+                            preset,
+                    borderRadius: BorderRadius.circular(AppRadius.control),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.sm,
+                        vertical: AppSpacing.xs + 2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: isSelected ? tokens.accentSoft : tokens.panel,
+                        borderRadius: BorderRadius.circular(AppRadius.control),
+                        border: Border.all(
+                          color: isSelected
+                              ? tokens.accent
+                              : tokens.panelBorder,
+                          width: AppBorder.thin,
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  preset.name,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.labelSmall
+                                      ?.copyWith(
+                                        color: isSelected
+                                            ? tokens.accent
+                                            : tokens.text,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                ),
+                                Text(
+                                  '${preset.pixelWidth} × ${preset.pixelHeight} px · ${preset.defaultDpi.toInt()} DPI',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.labelSmall
+                                      ?.copyWith(
+                                        color: tokens.textMuted,
+                                        fontSize: AppTypography.metadataSize,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (isSelected)
+                            Icon(
+                              LucideIcons.check,
+                              size: 14,
+                              color: tokens.accent,
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ],
+          if (onOpenDrawingStudio != null) ...[
+            _sectionDivider(tokens),
+            _actionTile(
+              context,
+              tokens,
+              key: const ValueKey('draw-open-paper-studio'),
               icon: LucideIcons.paintbrush,
               label: 'Open Paper Studio',
               onTap: onOpenDrawingStudio!,
@@ -1622,41 +1813,72 @@ class CanvasRightStylePanel extends ConsumerWidget {
               ),
             ],
           ),
+          _sectionDivider(tokens),
+          _sectionLabel(
+            context,
+            tokens,
+            'Opacity',
+            trailing: '${(defaults.opacity * 100).round()}%',
+          ),
+          UiSlider(
+            value: defaults.opacity.clamp(0.1, 1.0),
+            min: 0.1,
+            max: 1.0,
+            onChanged: (v) => notifier.state = defaults.copyWith(opacity: v),
+          ),
         ],
       );
     }
 
-    if (activeTool == CanvasTool.text || activeTool == CanvasTool.stickyNote) {
+    if (activeTool == CanvasTool.text ||
+        activeTool == CanvasTool.stickyNote ||
+        activeTool == CanvasTool.stickyStack ||
+        activeTool == CanvasTool.flipCard ||
+        activeTool == CanvasTool.document ||
+        activeTool == CanvasTool.codeBlock) {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (activeTool == CanvasTool.stickyNote) ...[
-            _sectionLabel(context, tokens, 'Note color'),
+          if (activeTool != CanvasTool.text) ...[
+            _sectionLabel(
+              context,
+              tokens,
+              activeTool == CanvasTool.stickyNote ||
+                      activeTool == CanvasTool.stickyStack
+                  ? 'Note color'
+                  : 'Surface color',
+            ),
             const SizedBox(height: AppSpacing.xs),
             _colorRow(
               context,
               tokens,
               colors: _fillSwatches,
-              selected: defaults.stickyBackground,
+              selected:
+                  activeTool == CanvasTool.stickyNote ||
+                      activeTool == CanvasTool.stickyStack
+                  ? defaults.stickyBackground
+                  : defaults.fillColor,
               allowTransparent: false,
-              onPick: (c) =>
-                  notifier.state = defaults.copyWith(stickyBackground: c),
-            ),
-            _sectionDivider(tokens),
-          ] else ...[
-            _sectionLabel(context, tokens, 'Text color'),
-            const SizedBox(height: AppSpacing.xs),
-            _colorRow(
-              context,
-              tokens,
-              colors: _strokeSwatches,
-              selected: defaults.strokeColor,
-              allowTransparent: false,
-              onPick: (c) => notifier.state = defaults.copyWith(strokeColor: c),
+              onPick: (c) => notifier.state =
+                  activeTool == CanvasTool.stickyNote ||
+                      activeTool == CanvasTool.stickyStack
+                  ? defaults.copyWith(stickyBackground: c)
+                  : defaults.copyWith(fillColor: c),
             ),
             _sectionDivider(tokens),
           ],
+          _sectionLabel(context, tokens, 'Text color'),
+          const SizedBox(height: AppSpacing.xs),
+          _colorRow(
+            context,
+            tokens,
+            colors: _strokeSwatches,
+            selected: defaults.strokeColor,
+            allowTransparent: false,
+            onPick: (c) => notifier.state = defaults.copyWith(strokeColor: c),
+          ),
+          _sectionDivider(tokens),
           _sectionLabel(context, tokens, 'Font'),
           const SizedBox(height: AppSpacing.xs),
           _fontGrid(
@@ -1695,6 +1917,21 @@ class CanvasRightStylePanel extends ConsumerWidget {
             selected: defaults.textAlign,
             onPick: (a) => notifier.state = defaults.copyWith(textAlign: a),
           ),
+          if (activeTool != CanvasTool.text) ...[
+            _sectionDivider(tokens),
+            _sectionLabel(
+              context,
+              tokens,
+              'Opacity',
+              trailing: '${(defaults.opacity * 100).round()}%',
+            ),
+            UiSlider(
+              value: defaults.opacity.clamp(0.1, 1.0),
+              min: 0.1,
+              max: 1.0,
+              onChanged: (v) => notifier.state = defaults.copyWith(opacity: v),
+            ),
+          ],
         ],
       );
     }
@@ -1722,15 +1959,112 @@ class CanvasRightStylePanel extends ConsumerWidget {
                 ),
             ],
           ),
+          _sectionDivider(tokens),
+          _sectionLabel(context, tokens, 'Accent / Stroke'),
+          const SizedBox(height: AppSpacing.xs),
+          _colorRow(
+            context,
+            tokens,
+            colors: _strokeSwatches,
+            selected: defaults.strokeColor,
+            allowTransparent: false,
+            onPick: (c) => notifier.state = defaults.copyWith(strokeColor: c),
+          ),
+          _sectionDivider(tokens),
+          _sectionLabel(context, tokens, 'Background'),
+          const SizedBox(height: AppSpacing.xs),
+          _colorRow(
+            context,
+            tokens,
+            colors: _fillSwatches,
+            selected: defaults.fillColor,
+            allowTransparent: true,
+            onPick: (c) => notifier.state = defaults.copyWith(fillColor: c),
+          ),
+          _sectionDivider(tokens),
+          _sectionLabel(
+            context,
+            tokens,
+            'Opacity',
+            trailing: '${(defaults.opacity * 100).round()}%',
+          ),
+          UiSlider(
+            value: defaults.opacity.clamp(0.1, 1.0),
+            min: 0.1,
+            max: 1.0,
+            onChanged: (v) => notifier.state = defaults.copyWith(opacity: v),
+          ),
         ],
       );
     }
 
-    // Default for shapes / frame / diagramShape creation tools
+    final activeDiagramShape = activeTool == CanvasTool.diagramShape
+        ? ref.watch(activeDiagramShapeProvider)
+        : null;
+
+    // Default for shapes, frames, diagram shapes, diagrams, media, and widgets
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (activeDiagramShape != null) ...[
+          _sectionLabel(context, tokens, 'Shape'),
+          const SizedBox(height: AppSpacing.xs),
+          FloatingPopoverTrigger(
+            selectionKey: 'tool-default-diagram-shape',
+            builder: (ctx, isOpen, toggle) => UiPressable(
+              key: const ValueKey('right-style-tool-diagram-shape-trigger'),
+              onTap: toggle,
+              borderRadius: BorderRadius.circular(AppRadius.control),
+              child: Container(
+                height: 30,
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+                decoration: BoxDecoration(
+                  color: isOpen ? tokens.accentSoft : tokens.panel,
+                  borderRadius: BorderRadius.circular(AppRadius.control),
+                  border: Border.all(
+                    color: isOpen
+                        ? tokens.accent.withValues(alpha: 0.45)
+                        : tokens.panelBorder,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    ShapeDefinitionPreviewGlyph(
+                      shape: activeDiagramShape,
+                      size: const Size(16, 12),
+                      strokeColor: isOpen ? tokens.accent : tokens.text,
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    Expanded(
+                      child: Text(
+                        activeDiagramShape.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(ctx).textTheme.labelSmall?.copyWith(
+                          color: isOpen ? tokens.accent : tokens.text,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    Icon(
+                      LucideIcons.chevronDown,
+                      size: 13,
+                      color: tokens.textMuted,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            popoverBuilder: (overlayCtx, close) => ShapePresetPopover(
+              activeShape: activeDiagramShape,
+              onSelectShape: (preset) =>
+                  ref.read(activeDiagramShapeProvider.notifier).state = preset,
+              onClose: close,
+            ),
+          ),
+          _sectionDivider(tokens),
+        ],
         _sectionLabel(context, tokens, 'Stroke'),
         const SizedBox(height: AppSpacing.xs),
         _colorRow(
@@ -1780,6 +2114,32 @@ class CanvasRightStylePanel extends ConsumerWidget {
           tokens,
           active: defaults.strokeStyle,
           onChanged: (s) => notifier.state = defaults.copyWith(strokeStyle: s),
+        ),
+        _sectionDivider(tokens),
+        _sectionLabel(
+          context,
+          tokens,
+          'Corner radius',
+          trailing: '${defaults.cornerRadius.round()} px',
+        ),
+        UiSlider(
+          value: defaults.cornerRadius.clamp(0.0, 32.0),
+          min: 0.0,
+          max: 32.0,
+          onChanged: (v) => notifier.state = defaults.copyWith(cornerRadius: v),
+        ),
+        _sectionDivider(tokens),
+        _sectionLabel(
+          context,
+          tokens,
+          'Opacity',
+          trailing: '${(defaults.opacity * 100).round()}%',
+        ),
+        UiSlider(
+          value: defaults.opacity.clamp(0.1, 1.0),
+          min: 0.1,
+          max: 1.0,
+          onChanged: (v) => notifier.state = defaults.copyWith(opacity: v),
         ),
         _sectionDivider(tokens),
         Wrap(
@@ -3584,8 +3944,52 @@ class CanvasRightStylePanel extends ConsumerWidget {
     required Color? selected,
     required bool allowTransparent,
     required ValueChanged<Color>? onPick,
+    String? swatchKeyPrefix,
+    Key? customColorKey,
+    String? customColorSemanticLabel,
   }) {
     final activeColor = selected ?? tokens.text;
+    final customPickerButton = Tooltip(
+      message: customColorSemanticLabel ?? 'Custom color',
+      waitDuration: const Duration(milliseconds: 350),
+      child: UiPressable(
+        key: customColorKey,
+        onTap: onPick == null
+            ? null
+            : () => showUiDialog<void>(
+                context: context,
+                builder: (dialogCtx) => ColorPickerDialog(
+                  dialogContext: dialogCtx,
+                  dialogLabel: customColorSemanticLabel ?? 'Pick color',
+                  title: customColorSemanticLabel ?? 'Pick color',
+                  currentColor: activeColor,
+                  onColorChanged: onPick,
+                ),
+              ),
+        borderRadius: BorderRadius.circular(AppRadius.control),
+        child: Container(
+          width: 22,
+          height: 22,
+          decoration: BoxDecoration(
+            color: activeColor.a < 0.02 ? tokens.panel : activeColor,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(
+              color: tokens.panelBorder,
+              width: AppBorder.thin,
+            ),
+          ),
+          child: Icon(
+            LucideIcons.pipette,
+            size: 11,
+            color: activeColor.a < 0.02
+                ? tokens.textMuted
+                : (activeColor.computeLuminance() > 0.55
+                      ? const Color(0xFF0F172A)
+                      : Colors.white),
+          ),
+        ),
+      ),
+    );
     return Wrap(
       spacing: 4,
       runSpacing: 4,
@@ -3600,57 +4004,28 @@ class CanvasRightStylePanel extends ConsumerWidget {
             selected: selected != null && selected.a < 0.02,
             onTap: onPick != null ? () => onPick(Colors.transparent) : null,
           ),
-        for (final c in colors)
+        for (var i = 0; i < colors.length; i++)
           _swatchButton(
             context,
             tokens,
-            color: c,
+            key: swatchKeyPrefix != null
+                ? ValueKey('$swatchKeyPrefix-$i')
+                : null,
+            color: colors[i],
             selected:
                 selected != null &&
                 selected.a >= 0.02 &&
-                selected.toARGB32() == c.toARGB32(),
-            onTap: onPick != null ? () => onPick(c) : null,
+                selected.toARGB32() == colors[i].toARGB32(),
+            onTap: onPick != null ? () => onPick(colors[i]) : null,
           ),
-        Tooltip(
-          message: 'Custom color',
-          waitDuration: const Duration(milliseconds: 350),
-          child: UiPressable(
-            onTap: onPick == null
-                ? null
-                : () => showUiDialog<void>(
-                    context: context,
-                    builder: (dialogCtx) => ColorPickerDialog(
-                      dialogContext: dialogCtx,
-                      dialogLabel: 'Pick color',
-                      title: 'Pick color',
-                      currentColor: activeColor,
-                      onColorChanged: onPick,
-                    ),
-                  ),
-            borderRadius: BorderRadius.circular(AppRadius.control),
-            child: Container(
-              width: 22,
-              height: 22,
-              decoration: BoxDecoration(
-                color: activeColor.a < 0.02 ? tokens.panel : activeColor,
-                borderRadius: BorderRadius.circular(6),
-                border: Border.all(
-                  color: tokens.panelBorder,
-                  width: AppBorder.thin,
-                ),
-              ),
-              child: Icon(
-                LucideIcons.pipette,
-                size: 11,
-                color: activeColor.a < 0.02
-                    ? tokens.textMuted
-                    : (activeColor.computeLuminance() > 0.55
-                          ? const Color(0xFF0F172A)
-                          : Colors.white),
-              ),
-            ),
-          ),
-        ),
+        if (customColorSemanticLabel != null)
+          Semantics(
+            button: true,
+            label: customColorSemanticLabel,
+            child: customPickerButton,
+          )
+        else
+          customPickerButton,
       ],
     );
   }
@@ -3658,12 +4033,14 @@ class CanvasRightStylePanel extends ConsumerWidget {
   Widget _swatchButton(
     BuildContext context,
     AppTokens tokens, {
+    Key? key,
     required Color color,
     required bool selected,
     bool isTransparent = false,
     VoidCallback? onTap,
   }) {
     return UiPressable(
+      key: key,
       onTap: onTap,
       borderRadius: BorderRadius.circular(6),
       child: Container(
@@ -4666,6 +5043,202 @@ class _RightStyleScrollBodyState extends State<_RightStyleScrollBody> {
         controller: _controller,
         padding: const EdgeInsets.all(AppSpacing.md),
         child: widget.child,
+      ),
+    );
+  }
+}
+
+class _RightBrushWidthField extends StatefulWidget {
+  final double value;
+  final ValueChanged<double> onChanged;
+
+  const _RightBrushWidthField({required this.value, required this.onChanged});
+
+  @override
+  State<_RightBrushWidthField> createState() => _RightBrushWidthFieldState();
+}
+
+class _RightBrushWidthFieldState extends State<_RightBrushWidthField> {
+  late final TextEditingController _controller;
+  late final FocusNode _focusNode;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: _format(widget.value));
+    _focusNode = FocusNode()..addListener(_handleFocusChange);
+  }
+
+  @override
+  void didUpdateWidget(covariant _RightBrushWidthField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncController();
+  }
+
+  @override
+  void dispose() {
+    _focusNode
+      ..removeListener(_handleFocusChange)
+      ..dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  static String _format(double value) {
+    final rounded = (value * 10).round() / 10;
+    return rounded % 1 == 0
+        ? rounded.toInt().toString()
+        : rounded.toStringAsFixed(1);
+  }
+
+  void _syncController({bool force = false}) {
+    if (_focusNode.hasFocus && !force) return;
+    final text = _format(widget.value);
+    if (_controller.text == text) return;
+    _controller.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+  }
+
+  void _handleFocusChange() {
+    if (mounted) setState(() {});
+    if (!_focusNode.hasFocus) _commit();
+  }
+
+  void _commit() {
+    final parsed = double.tryParse(_controller.text.trim());
+    if (parsed == null || !parsed.isFinite) {
+      _syncController(force: true);
+      return;
+    }
+    final next = parsed.clamp(minBrushWidth, maxBrushWidth).toDouble();
+    widget.onChanged(next);
+    final text = _format(next);
+    if (_controller.text == text) return;
+    _controller.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final hasFocus = _focusNode.hasFocus;
+    return SizedBox(
+      width: 64,
+      height: AppControlSize.minimumHitTarget,
+      child: Semantics(
+        textField: true,
+        label: 'Custom brush width',
+        hint: 'Enter a width from $minBrushWidth to $maxBrushWidth',
+        child: Stack(
+          alignment: Alignment.center,
+          children: [
+            AnimatedContainer(
+              key: const ValueKey('custom-brush-width-box'),
+              duration: AppMotion.short,
+              width: 64,
+              height: AppControlSize.compact,
+              decoration: BoxDecoration(
+                color: tokens.panel,
+                borderRadius: BorderRadius.circular(tokens.controlRadius),
+                border: Border.all(
+                  color: hasFocus ? tokens.accent : tokens.panelBorder,
+                  width: hasFocus ? AppBorder.focus : AppBorder.thin,
+                ),
+              ),
+            ),
+            Theme(
+              data: Theme.of(context).copyWith(
+                inputDecorationTheme: const InputDecorationTheme(
+                  border: OutlineInputBorder(
+                    borderSide: BorderSide.none,
+                    gapPadding: 0,
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderSide: BorderSide.none,
+                    gapPadding: 0,
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderSide: BorderSide.none,
+                    gapPadding: 0,
+                  ),
+                  disabledBorder: OutlineInputBorder(
+                    borderSide: BorderSide.none,
+                    gapPadding: 0,
+                  ),
+                  errorBorder: OutlineInputBorder(
+                    borderSide: BorderSide.none,
+                    gapPadding: 0,
+                  ),
+                  focusedErrorBorder: OutlineInputBorder(
+                    borderSide: BorderSide.none,
+                    gapPadding: 0,
+                  ),
+                  filled: false,
+                  isDense: true,
+                  contentPadding: EdgeInsets.zero,
+                ),
+              ),
+              child: TextField(
+                key: const ValueKey('custom-brush-width'),
+                controller: _controller,
+                focusNode: _focusNode,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
+                textInputAction: TextInputAction.done,
+                textAlign: TextAlign.center,
+                textAlignVertical: TextAlignVertical.center,
+                cursorColor: tokens.accent,
+                maxLines: 1,
+                inputFormatters: [
+                  FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+                ],
+                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                  color: tokens.text,
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  height: 1.0,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+                decoration: const InputDecoration(
+                  border: OutlineInputBorder(
+                    borderSide: BorderSide.none,
+                    gapPadding: 0,
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderSide: BorderSide.none,
+                    gapPadding: 0,
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderSide: BorderSide.none,
+                    gapPadding: 0,
+                  ),
+                  disabledBorder: OutlineInputBorder(
+                    borderSide: BorderSide.none,
+                    gapPadding: 0,
+                  ),
+                  errorBorder: OutlineInputBorder(
+                    borderSide: BorderSide.none,
+                    gapPadding: 0,
+                  ),
+                  focusedErrorBorder: OutlineInputBorder(
+                    borderSide: BorderSide.none,
+                    gapPadding: 0,
+                  ),
+                  filled: false,
+                  isDense: true,
+                  contentPadding: EdgeInsets.symmetric(vertical: 19.5),
+                ),
+                onSubmitted: (_) => _commit(),
+                onEditingComplete: _commit,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/domain/models/connector_edge.dart';
+import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/domain/models/drawing_payload.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/diagrams/domain/diagram_shape_catalog.dart';
@@ -250,6 +251,12 @@ final activeDiagramShapeProvider = StateProvider<DiagramShapeDefinition>(
 
 final activeChartTypeProvider = StateProvider<ChartType>(
   (ref) => ChartType.line,
+);
+
+/// Active Drawing Paper preset selected from the right-side tool panel
+/// and used when placing a new paper or opening Paper Studio.
+final activeDrawingPaperPresetProvider = StateProvider<PaperPresetSpec>(
+  (ref) => PaperPresetSpec.presets.first,
 );
 
 /// When enabled, finishing a freehand brush stroke automatically snaps

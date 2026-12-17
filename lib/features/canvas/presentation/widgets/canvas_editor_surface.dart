@@ -453,7 +453,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   Offset? _mouseWorldPos;
   String? _drawingOnSketchCardId;
   List<BezierPoint> _activePenPoints = [];
-  PaperPresetSpec _selectedDrawingPaperPreset = PaperPresetSpec.presets.first;
   bool _isDraggingPenHandle = false;
   final CanvasToolbarEditorDockController _dockController =
       CanvasToolbarEditorDockController();
@@ -9288,7 +9287,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       return;
     }
 
-    final preset = _selectedDrawingPaperPreset;
+    final preset = ref.read(activeDrawingPaperPresetProvider);
     final payload = DrawingPaperPayload(
       presetName: preset.name,
       dpi: preset.defaultDpi,
@@ -11806,9 +11805,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       onBulkStickyPressed: _collaborationReadOnly
                           ? null
                           : _openBulkStickyDialog,
-                      onDrawingPaperPresetChanged: (preset) {
-                        _selectedDrawingPaperPreset = preset;
-                      },
                       onOpenDrawingStudioPressed: _collaborationReadOnly
                           ? null
                           : _openOrCreateDrawingPaperStudio,
@@ -20079,7 +20075,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final defaults = _canvasObjectDefaults;
     switch (action) {
       case CanvasEmptyContextAction.addDrawingPaper:
-        final preset = _selectedDrawingPaperPreset;
+        final preset = ref.read(activeDrawingPaperPresetProvider);
         const targetWidth = 360.0;
         final targetHeight =
             (targetWidth * preset.pixelHeight / preset.pixelWidth).clamp(
@@ -29686,7 +29682,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     // Batch 12 round 4: combined predicate (see _pasteClipboard).
     if (!_canMutateCanvas) return;
 
-    final preset = _selectedDrawingPaperPreset;
+    final preset = ref.read(activeDrawingPaperPresetProvider);
     final payload = DrawingPaperPayload(
       presetName: preset.name,
       dpi: preset.defaultDpi,

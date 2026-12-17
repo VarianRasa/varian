@@ -24,6 +24,7 @@ import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/domain/models/drawing_payload.dart';
 import 'package:varian/features/canvas/presentation/canvas_screen.dart';
 import 'package:varian/features/canvas/presentation/guest_canvas_route_screen.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_right_style_panel.dart';
 import 'package:varian/features/canvas/presentation/widgets/desktop_document_tabs.dart';
 import 'package:varian/features/canvas/presentation/widgets/inspector_panel.dart';
 import 'package:varian/features/canvas/presentation/widgets/layers_panel.dart';
@@ -2943,8 +2944,21 @@ void main() {
     container.read(activeToolProvider.notifier).setTool(CanvasTool.brush);
     await tester.pumpAndSettle();
 
+    expect(find.byKey(const ValueKey('brush-settings-pill')), findsNothing);
+    expect(find.byKey(const ValueKey('drawing-paper-presets')), findsNothing);
+
+    final styleToggle = find.byKey(
+      const ValueKey('canvas-right-style-panel-toggle'),
+    );
+    if (find.byKey(const ValueKey('custom-brush-width')).evaluate().isEmpty &&
+        styleToggle.evaluate().isNotEmpty) {
+      await tester.tap(styleToggle);
+      await tester.pumpAndSettle();
+    }
+
     final field = find.byKey(const ValueKey('custom-brush-width'));
     await tester.ensureVisible(field);
+    await tester.pumpAndSettle();
     final fieldRect = tester.getRect(field);
     expect(fieldRect.left, greaterThanOrEqualTo(0));
     expect(fieldRect.right, lessThanOrEqualTo(390));
@@ -2961,30 +2975,52 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('brush settings pill opens the full brush color picker', (
+  testWidgets('right style panel opens the full brush color picker', (
     tester,
   ) async {
     final container = ProviderContainer();
     addTearDown(container.dispose);
+    container.read(workspaceStudioModeProvider.notifier).state =
+        WorkspaceStudioMode.drawing;
+    container.read(activeToolProvider.notifier).setTool(CanvasTool.brush);
 
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: testApp(const CanvasToolbar()),
+        child: testApp(
+          SizedBox(
+            width: 1280,
+            height: 800,
+            child: Stack(
+              children: [
+                Align(
+                  alignment: Alignment.topRight,
+                  child: CanvasRightStylePanel(
+                    activeTool: CanvasTool.brush,
+                    selectedNodes: const [],
+                    collapsed: false,
+                    onToggleCollapsed: () {},
+                    onUpdateNode: (_) {},
+                    onUpdateEdge: (_) {},
+                  ),
+                ),
+                const Align(
+                  alignment: Alignment.bottomCenter,
+                  child: CanvasToolbar(),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
     await tester.pumpAndSettle();
 
-    await openPaletteForTool(
-      tester,
-      modeId: 'draw',
-      modeLabel: 'Draw',
-      tool: CanvasTool.brush,
-    );
-
-    expect(find.byKey(const ValueKey('brush-settings-pill')), findsOneWidget);
+    expect(find.byKey(const ValueKey('brush-settings-pill')), findsNothing);
     expect(find.byKey(const ValueKey('custom-brush-width')), findsOneWidget);
-    await tester.tap(find.bySemanticsLabel('Pick brush color'));
+    final colorPickerBtn = find.bySemanticsLabel('Pick brush color');
+    await tester.ensureVisible(colorPickerBtn);
+    await tester.tap(colorPickerBtn);
     await tester.pumpAndSettle();
 
     expect(find.byType(InspectorColorPickerArea), findsOneWidget);
@@ -3006,90 +3042,110 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('brush settings controls meet the shared touch target', (
-    tester,
-  ) async {
-    final container = ProviderContainer();
-    addTearDown(container.dispose);
+  testWidgets(
+    'right style panel brush controls meet touch targets and switch modes',
+    (tester) async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      container.read(workspaceStudioModeProvider.notifier).state =
+          WorkspaceStudioMode.drawing;
+      container.read(activeToolProvider.notifier).setTool(CanvasTool.brush);
 
-    await tester.pumpWidget(
-      UncontrolledProviderScope(
-        container: container,
-        child: testApp(const CanvasToolbar()),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await openPaletteForTool(
-      tester,
-      modeId: 'draw',
-      modeLabel: 'Draw',
-      tool: CanvasTool.brush,
-    );
-
-    for (final target in [
-      find.byKey(const ValueKey('brush-color-swatch-target')),
-      find.byKey(const ValueKey('custom-brush-width')),
-      find.byKey(const ValueKey('brush-style-selector')),
-    ]) {
-      final targetHeight = tester.getSize(target).height;
-      expect(
-        targetHeight,
-        greaterThanOrEqualTo(44),
-        reason: '$target height is $targetHeight',
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: testApp(
+            SizedBox(
+              width: 1280,
+              height: 800,
+              child: Consumer(
+                builder: (context, ref, _) => Align(
+                  alignment: Alignment.topRight,
+                  child: CanvasRightStylePanel(
+                    activeTool: ref.watch(activeToolProvider),
+                    selectedNodes: const [],
+                    collapsed: false,
+                    onToggleCollapsed: () {},
+                    onUpdateNode: (_) {},
+                    onUpdateEdge: (_) {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
       );
-      await tester.ensureVisible(target);
       await tester.pumpAndSettle();
-      expect(target.hitTestable(), findsOneWidget);
-    }
-    final widthSlider = find.byKey(const ValueKey('brush-width-slider'));
-    expect(tester.getSize(widthSlider).height, greaterThanOrEqualTo(44));
 
-    await tester.tap(find.byKey(const ValueKey('brush-style-selector')));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Smooth: ON'));
-    await tester.pump();
-    expect(container.read(activeBrushConfigProvider).smoothCurves, isFalse);
+      final customWidth = find.byKey(const ValueKey('custom-brush-width'));
+      await tester.ensureVisible(customWidth);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(customWidth).height, greaterThanOrEqualTo(44));
+      expect(customWidth.hitTestable(), findsOneWidget);
 
-    final marker = find.bySemanticsLabel('Brush type marker');
-    await tester.ensureVisible(marker);
-    await tester.tap(marker);
-    await tester.pumpAndSettle();
-    expect(
-      container.read(activeBrushConfigProvider).brushType,
-      BrushType.marker,
-    );
+      final widthSlider = find.byKey(const ValueKey('brush-width-slider'));
+      await tester.ensureVisible(widthSlider);
+      expect(tester.getSize(widthSlider).height, greaterThanOrEqualTo(44));
 
-    final eraser = find.bySemanticsLabel('Brush type eraser');
-    await tester.ensureVisible(eraser);
-    await tester.tap(eraser);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Eraser: Stroke'));
-    await tester.pump();
-    expect(
-      container.read(activeBrushConfigProvider).eraserMode,
-      EraserMode.segment,
-    );
-    expect(tester.takeException(), isNull);
-  });
+      final smoothBtn = find.text('Smooth');
+      await tester.ensureVisible(smoothBtn);
+      await tester.tap(smoothBtn);
+      await tester.pump();
+      expect(container.read(activeBrushConfigProvider).smoothCurves, isFalse);
+
+      final markerTab = find.text('Marker & Air');
+      await tester.ensureVisible(markerTab);
+      await tester.tap(markerTab);
+      await tester.pumpAndSettle();
+
+      final marker = find.byKey(const ValueKey('canvas-brush-option-marker'));
+      await tester.ensureVisible(marker);
+      await tester.tap(marker);
+      await tester.pumpAndSettle();
+      expect(
+        container.read(activeBrushConfigProvider).brushType,
+        BrushType.marker,
+      );
+
+      container.read(activeToolProvider.notifier).setTool(CanvasTool.eraser);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Segment'));
+      await tester.pump();
+      expect(
+        container.read(activeBrushConfigProvider).eraserMode,
+        EraserMode.segment,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('brush preset accepts and clamps custom width', (tester) async {
     final container = ProviderContainer();
     addTearDown(container.dispose);
+    container.read(workspaceStudioModeProvider.notifier).state =
+        WorkspaceStudioMode.drawing;
+    container.read(activeToolProvider.notifier).setTool(CanvasTool.brush);
 
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: testApp(const CanvasToolbar()),
+        child: testApp(
+          SizedBox(
+            width: 1280,
+            height: 800,
+            child: CanvasRightStylePanel(
+              activeTool: CanvasTool.brush,
+              selectedNodes: const [],
+              collapsed: false,
+              onToggleCollapsed: () {},
+              onUpdateNode: (_) {},
+              onUpdateEdge: (_) {},
+            ),
+          ),
+        ),
       ),
     );
     await tester.pumpAndSettle();
-
-    await openPaletteForTool(
-      tester,
-      modeId: 'draw',
-      modeLabel: 'Draw',
-      tool: CanvasTool.brush,
-    );
 
     final customWidth = find.byKey(const ValueKey('custom-brush-width'));
     expect(customWidth, findsOneWidget);

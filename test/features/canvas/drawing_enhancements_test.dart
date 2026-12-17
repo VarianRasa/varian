@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/domain/models/drawing_payload.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
@@ -11,6 +12,7 @@ import 'package:varian/domain/models/vector_path_payload.dart';
 import 'package:varian/features/canvas/domain/draw_shape_recognizer.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_services.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_surface.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_right_style_panel.dart';
 import 'package:varian/features/canvas/presentation/widgets/object_context_toolbar.dart';
 import 'package:varian/features/canvas/presentation/widgets/toolbar.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
@@ -96,9 +98,9 @@ void main() {
     });
   });
 
-  group('Drawing mode toolbar pill & controls', () {
+  group('Right style panel tool controls (moved out of bottom toolbar)', () {
     testWidgets(
-      'displays quick swatches, opacity, snap, and Paper Studio button without overflow at desktop and compact widths',
+      'keeps bottom toolbar clean while right panel exposes swatches, opacity, snap, and Paper Studio button at desktop and compact widths',
       (tester) async {
         for (final size in const [Size(1280, 800), Size(390, 844)]) {
           tester.view.physicalSize = size;
@@ -117,8 +119,23 @@ void main() {
                 Scaffold(
                   body: Stack(
                     children: [
-                      CanvasToolbar(
-                        onOpenDrawingStudioPressed: () => paperStudioOpened++,
+                      Align(
+                        alignment: Alignment.topRight,
+                        child: CanvasRightStylePanel(
+                          activeTool: CanvasTool.brush,
+                          selectedNodes: const [],
+                          collapsed: false,
+                          onToggleCollapsed: () {},
+                          onUpdateNode: (_) {},
+                          onUpdateEdge: (_) {},
+                          onOpenDrawingStudio: () => paperStudioOpened++,
+                        ),
+                      ),
+                      Align(
+                        alignment: Alignment.bottomCenter,
+                        child: CanvasToolbar(
+                          onOpenDrawingStudioPressed: () => paperStudioOpened++,
+                        ),
                       ),
                     ],
                   ),
@@ -130,10 +147,14 @@ void main() {
 
           expect(
             find.byKey(const ValueKey('brush-settings-pill')),
-            findsOneWidget,
+            findsNothing,
           );
           expect(
-            find.byKey(const ValueKey('brush-quick-swatch-1')),
+            find.byKey(const ValueKey('drawing-paper-presets')),
+            findsNothing,
+          );
+          expect(
+            find.byKey(const ValueKey('brush-quick-swatch-2')),
             findsOneWidget,
           );
           final widthBoxRect = tester.getRect(
@@ -161,9 +182,9 @@ void main() {
           );
 
           await tester.ensureVisible(
-            find.byKey(const ValueKey('brush-quick-swatch-1')),
+            find.byKey(const ValueKey('brush-quick-swatch-2')),
           );
-          await tester.tap(find.byKey(const ValueKey('brush-quick-swatch-1')));
+          await tester.tap(find.byKey(const ValueKey('brush-quick-swatch-2')));
           await tester.pumpAndSettle();
           expect(
             container.read(activeBrushConfigProvider).color,
@@ -179,7 +200,7 @@ void main() {
             container.read(activeBrushConfigProvider).opacity,
             closeTo(0.75, 0.01),
           );
-          expect(find.text('75%'), findsOneWidget);
+          expect(find.text('75%'), findsWidgets);
 
           await tester.ensureVisible(
             find.byKey(const ValueKey('brush-shape-snap-toggle')),
@@ -203,6 +224,105 @@ void main() {
           container.dispose();
         }
         addTearDown(tester.view.reset);
+      },
+    );
+
+    testWidgets(
+      'right style panel provides settings for all creation tools and hides bottom settings pills',
+      (tester) async {
+        expect(
+          CanvasRightStylePanel.toolHasStyleSettings(CanvasTool.select),
+          isFalse,
+        );
+        expect(
+          CanvasRightStylePanel.toolHasStyleSettings(CanvasTool.hand),
+          isFalse,
+        );
+        expect(
+          CanvasRightStylePanel.toolHasStyleSettings(CanvasTool.zoom),
+          isFalse,
+        );
+        for (final tool in CanvasTool.values) {
+          if (tool == CanvasTool.select ||
+              tool == CanvasTool.hand ||
+              tool == CanvasTool.zoom) {
+            continue;
+          }
+          expect(
+            CanvasRightStylePanel.toolHasStyleSettings(tool),
+            isTrue,
+            reason: '${tool.name} should expose style settings in right panel',
+          );
+        }
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: testApp(
+              SizedBox(
+                width: 1280,
+                height: 800,
+                child: Consumer(
+                  builder: (context, ref, _) => Align(
+                    alignment: Alignment.topRight,
+                    child: CanvasRightStylePanel(
+                      activeTool: ref.watch(activeToolProvider),
+                      selectedNodes: const [],
+                      collapsed: false,
+                      onToggleCollapsed: () {},
+                      onUpdateNode: (_) {},
+                      onUpdateEdge: (_) {},
+                      onOpenDrawingStudio: () {},
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        container
+            .read(activeToolProvider.notifier)
+            .setTool(CanvasTool.drawingPaper);
+        await tester.pumpAndSettle();
+        final secondPreset = PaperPresetSpec.presets[1];
+        final presetBtn = find.byKey(
+          ValueKey('right-style-paper-preset-${secondPreset.name}'),
+        );
+        expect(presetBtn, findsOneWidget);
+        await tester.tap(presetBtn);
+        await tester.pumpAndSettle();
+        expect(
+          container.read(activeDrawingPaperPresetProvider).name,
+          secondPreset.name,
+        );
+
+        container
+            .read(activeToolProvider.notifier)
+            .setTool(CanvasTool.diagramShape);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('right-style-tool-diagram-shape-trigger')),
+          findsOneWidget,
+        );
+        expect(find.text('Corner radius'), findsOneWidget);
+
+        container.read(activeToolProvider.notifier).setTool(CanvasTool.chart);
+        await tester.pumpAndSettle();
+        expect(find.text('Chart Type'), findsOneWidget);
+        expect(find.text('Opacity'), findsOneWidget);
+
+        container
+            .read(activeToolProvider.notifier)
+            .setTool(CanvasTool.tableGrid);
+        await tester.pumpAndSettle();
+        expect(find.text('Stroke'), findsOneWidget);
+        expect(find.text('Background'), findsOneWidget);
+        expect(tester.takeException(), isNull);
       },
     );
   });
@@ -380,8 +500,13 @@ void main() {
         await tester.pumpAndSettle();
 
         expect(container.read(activeToolProvider), CanvasTool.brush);
+        expect(find.byKey(const ValueKey('brush-settings-pill')), findsNothing);
         expect(
-          find.byKey(const ValueKey('brush-settings-pill')),
+          find.byKey(const ValueKey('drawing-paper-presets')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('canvas-right-style-panel')),
           findsOneWidget,
         );
         expect(
@@ -389,8 +514,8 @@ void main() {
           findsOneWidget,
         );
 
-        // Switching away from Drawing Studio hides the brush settings panel
-        // across every other studio category.
+        // Switching away from Drawing Studio switches off brush controls
+        // and keeps toolbar floating settings pills absent across all modes.
         for (final tabKey in const [
           'workspace-studio-tab-canvas',
           'workspace-studio-tab-drawing',
@@ -404,10 +529,14 @@ void main() {
         ]) {
           await tester.tap(find.byKey(ValueKey(tabKey)));
           await tester.pumpAndSettle();
-          final expectBrushPanel = tabKey == 'workspace-studio-tab-drawing';
+          final expectBrushTools = tabKey == 'workspace-studio-tab-drawing';
           expect(
             find.byKey(const ValueKey('brush-settings-pill')),
-            expectBrushPanel ? findsOneWidget : findsNothing,
+            findsNothing,
+          );
+          expect(
+            find.byKey(const ValueKey('draw-open-paper-studio')),
+            expectBrushTools ? findsOneWidget : findsNothing,
           );
         }
       },

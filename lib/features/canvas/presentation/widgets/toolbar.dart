@@ -2,20 +2,16 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
-import 'package:varian/domain/models/drawing_paper_payload.dart';
-import 'package:varian/domain/models/drawing_payload.dart';
 import 'package:varian/domain/models/prototype_interaction.dart';
 import 'package:varian/features/canvas/domain/canvas_navigation.dart';
 import 'package:varian/features/canvas/domain/tool_registry.dart';
 import 'package:varian/features/canvas/presentation/widgets/atelier_dock_panels.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_bezel_chrome.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_tool_artwork.dart';
-import 'package:varian/features/canvas/presentation/widgets/color_picker_dialog.dart';
 import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
 import 'package:varian/features/canvas/state/pinned_tools_provider.dart';
 import 'package:varian/features/canvas/state/stacki_preview_provider.dart';
@@ -24,8 +20,6 @@ import 'package:varian/features/canvas/presentation/widgets/tool_launcher_popove
 import 'package:varian/features/canvas/presentation/widgets/workspace_studio_switcher.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
-import 'package:varian/features/drawing_paper/domain/models/krita_brush_catalog.dart';
-import 'package:varian/features/drawing_paper/presentation/widgets/krita_brush_picker.dart';
 
 class ToolItem {
   final CanvasTool tool;
@@ -232,202 +226,6 @@ class _ToolbarToolArtworkState extends State<_ToolbarToolArtwork> {
   }
 }
 
-class _BrushWidthField extends StatefulWidget {
-  final double value;
-  final ValueChanged<double> onChanged;
-
-  const _BrushWidthField({required this.value, required this.onChanged});
-
-  @override
-  State<_BrushWidthField> createState() => _BrushWidthFieldState();
-}
-
-class _BrushWidthFieldState extends State<_BrushWidthField> {
-  late final TextEditingController _controller;
-  late final FocusNode _focusNode;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = TextEditingController(text: _format(widget.value));
-    _focusNode = FocusNode()..addListener(_handleFocusChange);
-  }
-
-  @override
-  void didUpdateWidget(covariant _BrushWidthField oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _syncController();
-  }
-
-  @override
-  void dispose() {
-    _focusNode
-      ..removeListener(_handleFocusChange)
-      ..dispose();
-    _controller.dispose();
-    super.dispose();
-  }
-
-  static String _format(double value) {
-    final rounded = (value * 10).round() / 10;
-    return rounded % 1 == 0
-        ? rounded.toInt().toString()
-        : rounded.toStringAsFixed(1);
-  }
-
-  void _syncController({bool force = false}) {
-    if (_focusNode.hasFocus && !force) return;
-    final text = _format(widget.value);
-    if (_controller.text == text) return;
-    _controller.value = TextEditingValue(
-      text: text,
-      selection: TextSelection.collapsed(offset: text.length),
-    );
-  }
-
-  void _handleFocusChange() {
-    if (mounted) setState(() {});
-    if (!_focusNode.hasFocus) _commit();
-  }
-
-  void _commit() {
-    final parsed = double.tryParse(_controller.text.trim());
-    if (parsed == null || !parsed.isFinite) {
-      _syncController(force: true);
-      return;
-    }
-    final next = parsed.clamp(minBrushWidth, maxBrushWidth).toDouble();
-    widget.onChanged(next);
-    final text = _format(next);
-    if (_controller.text == text) return;
-    _controller.value = TextEditingValue(
-      text: text,
-      selection: TextSelection.collapsed(offset: text.length),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.appTokens;
-    final hasFocus = _focusNode.hasFocus;
-    return SizedBox(
-      width: 64,
-      height: AppControlSize.minimumHitTarget,
-      child: Semantics(
-        textField: true,
-        label: 'Custom brush width',
-        hint: 'Enter a width from $minBrushWidth to $maxBrushWidth',
-        child: Stack(
-          alignment: Alignment.center,
-          children: [
-            AnimatedContainer(
-              key: const ValueKey('custom-brush-width-box'),
-              duration: AppMotion.short,
-              width: 64,
-              height: AppControlSize.compact,
-              decoration: BoxDecoration(
-                color: tokens.panel,
-                borderRadius: BorderRadius.circular(tokens.controlRadius),
-                border: Border.all(
-                  color: hasFocus ? tokens.accent : tokens.panelBorder,
-                  width: hasFocus ? AppBorder.focus : AppBorder.thin,
-                ),
-              ),
-            ),
-            Theme(
-              data: Theme.of(context).copyWith(
-                inputDecorationTheme: const InputDecorationTheme(
-                  border: OutlineInputBorder(
-                    borderSide: BorderSide.none,
-                    gapPadding: 0,
-                  ),
-                  enabledBorder: OutlineInputBorder(
-                    borderSide: BorderSide.none,
-                    gapPadding: 0,
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderSide: BorderSide.none,
-                    gapPadding: 0,
-                  ),
-                  disabledBorder: OutlineInputBorder(
-                    borderSide: BorderSide.none,
-                    gapPadding: 0,
-                  ),
-                  errorBorder: OutlineInputBorder(
-                    borderSide: BorderSide.none,
-                    gapPadding: 0,
-                  ),
-                  focusedErrorBorder: OutlineInputBorder(
-                    borderSide: BorderSide.none,
-                    gapPadding: 0,
-                  ),
-                  filled: false,
-                  isDense: true,
-                  contentPadding: EdgeInsets.zero,
-                ),
-              ),
-              child: TextField(
-                key: const ValueKey('custom-brush-width'),
-                controller: _controller,
-                focusNode: _focusNode,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                textInputAction: TextInputAction.done,
-                textAlign: TextAlign.center,
-                textAlignVertical: TextAlignVertical.center,
-                cursorColor: tokens.accent,
-                maxLines: 1,
-                inputFormatters: [
-                  FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
-                ],
-                style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                  color: tokens.text,
-                  fontSize: 13,
-                  fontWeight: FontWeight.w600,
-                  height: 1.0,
-                  fontFeatures: const [FontFeature.tabularFigures()],
-                ),
-                decoration: const InputDecoration(
-                  border: OutlineInputBorder(
-                    borderSide: BorderSide.none,
-                    gapPadding: 0,
-                  ),
-                  enabledBorder: OutlineInputBorder(
-                    borderSide: BorderSide.none,
-                    gapPadding: 0,
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderSide: BorderSide.none,
-                    gapPadding: 0,
-                  ),
-                  disabledBorder: OutlineInputBorder(
-                    borderSide: BorderSide.none,
-                    gapPadding: 0,
-                  ),
-                  errorBorder: OutlineInputBorder(
-                    borderSide: BorderSide.none,
-                    gapPadding: 0,
-                  ),
-                  focusedErrorBorder: OutlineInputBorder(
-                    borderSide: BorderSide.none,
-                    gapPadding: 0,
-                  ),
-                  filled: false,
-                  isDense: true,
-                  contentPadding: EdgeInsets.symmetric(vertical: 19.5),
-                ),
-                onSubmitted: (_) => _commit(),
-                onEditingComplete: _commit,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 /// Returns true when [tool] creates a placeable canvas object and can be
 /// dragged directly from the toolbar onto the canvas.
 bool isDraggableCanvasTool(CanvasTool tool) {
@@ -454,7 +252,6 @@ class CanvasToolbar extends ConsumerStatefulWidget {
   final double panelTopInset;
   final VoidCallback? onModel3dPressed;
   final VoidCallback? onBulkStickyPressed;
-  final ValueChanged<PaperPresetSpec>? onDrawingPaperPresetChanged;
   final ValueChanged<WorkspaceStudioMode>? onStudioModeChanged;
   final VoidCallback? onOpenDrawingStudioPressed;
 
@@ -535,7 +332,6 @@ class CanvasToolbar extends ConsumerStatefulWidget {
     this.bezelBottomInset,
     this.onModel3dPressed,
     this.onBulkStickyPressed,
-    this.onDrawingPaperPresetChanged,
     this.onStudioModeChanged,
     this.onOpenDrawingStudioPressed,
     this.onAtelierVariablesPressed,
@@ -581,12 +377,9 @@ class CanvasToolbar extends ConsumerStatefulWidget {
 
 class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
   String? _expandedCategoryId;
-  bool _brushPickerOpen = false;
   bool _toolLauncherOpen = false;
   final Object _toolLauncherTapGroup = Object();
-  PaperPresetSpec _selectedPaperPreset = PaperPresetSpec.presets.first;
   final LayerLink _dockLink = LayerLink();
-  final LayerLink _brushToolLink = LayerLink();
   final Map<String, CanvasTool> _lastGroupTools = {};
   final ScrollController _toolsScrollController = ScrollController();
   bool _canScrollToolsLeft = false;
@@ -679,9 +472,6 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
     setState(() {
       _expandedCategoryId = null;
       _toolLauncherOpen = false;
-      if (studioMode != WorkspaceStudioMode.drawing) {
-        _brushPickerOpen = false;
-      }
     });
     _closeAtelierPanel();
     if (studioMode != WorkspaceStudioMode.drawing) {
@@ -710,7 +500,6 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
     }
     setState(() {
       _expandedCategoryId = null;
-      _brushPickerOpen = false;
       _toolLauncherOpen = !_toolLauncherOpen;
     });
     if (_toolLauncherOpen) _closeAtelierPanel();
@@ -1166,7 +955,6 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
   void _toggleAtelierPanel(AtelierPanel panel) {
     setState(() {
       _expandedCategoryId = null;
-      _brushPickerOpen = false;
       _toolLauncherOpen = false;
     });
     final current = ref.read(atelierPanelProvider);
@@ -1178,7 +966,6 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
   void _toggleAtelierNavigator() {
     setState(() {
       _expandedCategoryId = null;
-      _brushPickerOpen = false;
       _toolLauncherOpen = false;
     });
     _closeAtelierPanel();
@@ -1363,12 +1150,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
           child: UiPressable(
             borderRadius: BorderRadius.circular(AppRadius.pill),
             onTap: () => _activateTool(item),
-            child: item.tool == CanvasTool.brush
-                ? CompositedTransformTarget(
-                    link: _brushToolLink,
-                    child: toolButton,
-                  )
-                : toolButton,
+            child: toolButton,
           ),
         ),
       ),
@@ -1437,132 +1219,6 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
       ),
       childWhenDragging: Opacity(opacity: 0.45, child: interactiveButton),
       child: interactiveButton,
-    );
-  }
-
-  Widget _buildDrawingPaperPresetPanel({
-    required AppTokens tokens,
-    required double width,
-  }) {
-    final compactCardWidth = math.max(
-      128.0,
-      math.min(150.0, (width - AppSpacing.md - AppSpacing.xs) / 2),
-    );
-
-    return AppFloatingBar(
-      elevated: true,
-      padding: const EdgeInsets.all(AppSpacing.sm),
-      child: SizedBox(
-        width: width,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Icon(
-                  LucideIcons.files,
-                  size: AppIconSize.regular,
-                  color: tokens.accent,
-                ),
-                const SizedBox(width: AppSpacing.xs),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Drawing Paper',
-                        style: Theme.of(context).textTheme.labelLarge?.copyWith(
-                          color: tokens.text,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      Text(
-                        'Choose a preset, then click the canvas',
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                          color: tokens.textMuted,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                UiFollowerSafeTooltip(
-                  message: 'Close paper presets',
-                  child: UiButton(
-                    onPressed: () => ref
-                        .read(activeToolProvider.notifier)
-                        .setTool(CanvasTool.select),
-                    variant: UiButtonVariant.ghost,
-                    size: UiButtonSize.sm,
-                    semanticsLabel: 'Close paper presets',
-                    iconOnly: true,
-                    child: const Icon(LucideIcons.x, size: 16),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.sm),
-            Wrap(
-              spacing: AppSpacing.xs,
-              runSpacing: AppSpacing.xs,
-              children: [
-                for (final preset in PaperPresetSpec.presets)
-                  SizedBox(
-                    width: compactCardWidth,
-                    child: Semantics(
-                      button: true,
-                      selected: identical(preset, _selectedPaperPreset),
-                      label:
-                          '${preset.name}, ${preset.pixelWidth} by ${preset.pixelHeight} pixels, ${preset.defaultDpi.toInt()} DPI',
-                      child: UiButton(
-                        key: ValueKey(
-                          'canvas-toolbar-paper-preset-${preset.name}',
-                        ),
-                        onPressed: () {
-                          setState(() => _selectedPaperPreset = preset);
-                          widget.onDrawingPaperPresetChanged?.call(preset);
-                        },
-                        variant: identical(preset, _selectedPaperPreset)
-                            ? UiButtonVariant.primary
-                            : UiButtonVariant.outline,
-                        size: UiButtonSize.sm,
-                        mainAxisSize: MainAxisSize.max,
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                            vertical: AppSpacing.xxs,
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                preset.name,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context).textTheme.labelSmall
-                                    ?.copyWith(fontWeight: FontWeight.w600),
-                              ),
-                              Text(
-                                '${preset.pixelWidth} × ${preset.pixelHeight} px · ${preset.defaultDpi.toInt()} DPI',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: Theme.of(context).textTheme.labelSmall
-                                    ?.copyWith(
-                                      color: tokens.textMuted,
-                                      fontSize: AppTypography.metadataSize,
-                                    ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ],
-        ),
-      ),
     );
   }
 
@@ -1639,7 +1295,6 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
     final activeTool = ref.watch(activeToolProvider);
     final studioMode = ref.watch(workspaceStudioModeProvider);
     final pinnedTools = ref.watch(pinnedToolsProvider);
-    final brushConfig = ref.watch(activeBrushConfigProvider);
     final atelierPanel = ref.watch(atelierPanelProvider);
     final navigatorVisible = ref.watch(stackiNavigatorVisibleProvider);
     final tokens = context.appTokens;
@@ -1752,10 +1407,6 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
             0.0,
             maxPopoverHeight - (flyoutPadding * 2) - (AppBorder.thin * 2),
           );
-          final brushContentHeight = math.max(
-            0.0,
-            maxPopoverHeight - (AppSpacing.sm * 2) - (AppBorder.thin * 2),
-          );
           final hasFlyoutCategory =
               expandedCategory != null && expandedCategory.items.length > 1;
           final flyoutCategory = hasFlyoutCategory ? expandedCategory : null;
@@ -1763,25 +1414,6 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
           // Atelier dock panel (merge plan, batch 2): one follower branch
           // below launcher/flyout precedence; stays usable alongside docked AI.
           final showAtelierPanel = isAtelier && atelierPanel != null;
-          final isDrawTool =
-              studioMode == WorkspaceStudioMode.drawing &&
-              (activeTool == CanvasTool.brush ||
-                  activeTool == CanvasTool.pen ||
-                  activeTool == CanvasTool.highlight ||
-                  activeTool == CanvasTool.eraser);
-          final showBrushPanel =
-              !showLauncherPanel &&
-              !showAtelierPanel &&
-              isDrawTool &&
-              !widget.aiActive &&
-              expandedCategory == null;
-          final showDrawingPaperPanel =
-              studioMode == WorkspaceStudioMode.drawing &&
-              !showLauncherPanel &&
-              !showAtelierPanel &&
-              activeTool == CanvasTool.drawingPaper &&
-              !widget.aiActive &&
-              expandedCategory == null;
           final dockLeft = (constraints.maxWidth - dockWidth) / 2;
           final inserting =
               showAtelierPanel && atelierPanel == AtelierPanel.insert;
@@ -1804,9 +1436,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
               ? ValueKey<String>('category-${expandedCategory.id}')
               : showAtelierPanel
               ? ValueKey<String>('atelier-${atelierPanel.name}')
-              : showDrawingPaperPanel
-              ? const ValueKey<String>('drawing-paper-presets')
-              : const ValueKey<String>('brush-settings');
+              : const ValueKey<String>('canvas-toolbar-panel');
 
           final dockStack = Stack(
             clipBehavior: Clip.none,
@@ -1961,7 +1591,6 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                                                 onTap: () {
                                                   setState(() {
                                                     _expandedCategoryId = null;
-                                                    _brushPickerOpen = false;
                                                     _toolLauncherOpen = false;
                                                   });
                                                   _closeAtelierPanel();
@@ -2152,8 +1781,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                   forceExpanded:
                       showLauncherPanel ||
                       hasFlyoutCategory ||
-                      showAtelierPanel ||
-                      showDrawingPaperPanel,
+                      showAtelierPanel,
                   child: Padding(
                     padding: EdgeInsets.only(bottom: dockBottomInset),
                     child: dockStack,
@@ -2750,528 +2378,13 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                                   ),
                                 ),
                               ),
-                            // Contextual brush settings panel (Figma Draw minimalist pill + Brushes popover).
-                            if (showBrushPanel)
-                              Column(
-                                mainAxisSize: MainAxisSize.min,
-                                crossAxisAlignment: CrossAxisAlignment.end,
-                                children: [
-                                  if (_brushPickerOpen) ...[
-                                    UiSurface(
-                                      key: const ValueKey(
-                                        'brush-picker-popover',
-                                      ),
-                                      padding: const EdgeInsets.all(
-                                        AppSpacing.sm,
-                                      ),
-                                      color: tokens.panelElevated.withValues(
-                                        alpha: 0.98,
-                                      ),
-                                      borderRadius: BorderRadius.circular(
-                                        tokens.controlRadius + 2,
-                                      ),
-                                      child: SizedBox(
-                                        width: math.min(
-                                          296.0,
-                                          math.max(
-                                            220.0,
-                                            constraints.maxWidth -
-                                                (AppSpacing.md * 2),
-                                          ),
-                                        ),
-                                        child: ConstrainedBox(
-                                          constraints: BoxConstraints(
-                                            maxHeight: math.max(
-                                              160.0,
-                                              math.min(
-                                                380.0,
-                                                brushContentHeight - 64,
-                                              ),
-                                            ),
-                                          ),
-                                          child: Column(
-                                            mainAxisSize: MainAxisSize.min,
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.stretch,
-                                            children: [
-                                              Row(
-                                                children: [
-                                                  Text(
-                                                    'Krita Brushes',
-                                                    style: Theme.of(context)
-                                                        .textTheme
-                                                        .labelLarge!
-                                                        .copyWith(
-                                                          color: tokens.text,
-                                                          fontWeight:
-                                                              FontWeight.w600,
-                                                        ),
-                                                  ),
-                                                  const Spacer(),
-                                                  UiFollowerSafeTooltip(
-                                                    message: 'Close brushes',
-                                                    child: UiButton(
-                                                      onPressed: () => setState(
-                                                        () => _brushPickerOpen =
-                                                            false,
-                                                      ),
-                                                      size: UiButtonSize.sm,
-                                                      variant:
-                                                          UiButtonVariant.ghost,
-                                                      semanticsLabel:
-                                                          'Close brushes',
-                                                      iconOnly: true,
-                                                      child: const Padding(
-                                                        padding:
-                                                            EdgeInsets.symmetric(
-                                                              vertical:
-                                                                  AppSpacing.xs,
-                                                            ),
-                                                        child: Icon(
-                                                          LucideIcons.x,
-                                                          size: 16,
-                                                        ),
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ],
-                                              ),
-                                              const SizedBox(
-                                                height: AppSpacing.xxs,
-                                              ),
-                                              Row(
-                                                children: [
-                                                  if (brushConfig.brushType ==
-                                                      BrushType.eraser)
-                                                    Expanded(
-                                                      child: UiButton(
-                                                        variant: UiButtonVariant
-                                                            .outline,
-                                                        size: UiButtonSize.sm,
-                                                        onPressed: () {
-                                                          final nextMode =
-                                                              brushConfig
-                                                                      .eraserMode ==
-                                                                  EraserMode
-                                                                      .stroke
-                                                              ? EraserMode
-                                                                    .segment
-                                                              : EraserMode
-                                                                    .stroke;
-                                                          ref
-                                                              .read(
-                                                                activeBrushConfigProvider
-                                                                    .notifier,
-                                                              )
-                                                              .setEraserMode(
-                                                                nextMode,
-                                                              );
-                                                        },
-                                                        child: Text(
-                                                          brushConfig.eraserMode ==
-                                                                  EraserMode
-                                                                      .stroke
-                                                              ? 'Eraser: Stroke'
-                                                              : 'Eraser: Partial',
-                                                        ),
-                                                      ),
-                                                    )
-                                                  else
-                                                    Expanded(
-                                                      child: UiButton(
-                                                        variant:
-                                                            brushConfig
-                                                                .smoothCurves
-                                                            ? UiButtonVariant
-                                                                  .secondary
-                                                            : UiButtonVariant
-                                                                  .outline,
-                                                        size: UiButtonSize.sm,
-                                                        onPressed: () => ref
-                                                            .read(
-                                                              activeBrushConfigProvider
-                                                                  .notifier,
-                                                            )
-                                                            .setSmoothCurves(
-                                                              !brushConfig
-                                                                  .smoothCurves,
-                                                            ),
-                                                        child: Text(
-                                                          brushConfig
-                                                                  .smoothCurves
-                                                              ? 'Smooth: ON'
-                                                              : 'Smooth: OFF',
-                                                        ),
-                                                      ),
-                                                    ),
-                                                ],
-                                              ),
-                                              const SizedBox(
-                                                height: AppSpacing.xs,
-                                              ),
-                                              Flexible(
-                                                child: KritaBrushPicker(
-                                                  presets: [
-                                                    for (final p
-                                                        in KritaBrushCatalog
-                                                            .presets)
-                                                      if (p.canvasBrush != null)
-                                                        p,
-                                                  ],
-                                                  families: KritaBrushCatalog
-                                                      .canvasFamilies,
-                                                  activeBrush:
-                                                      KritaBrushCatalog.toStudioBrush(
-                                                        brushConfig.brushType,
-                                                      ),
-                                                  inkColor: brushConfig.color,
-                                                  surfaceColor:
-                                                      tokens.panelElevated,
-                                                  maxListHeight: 230,
-                                                  columns: 2,
-                                                  strokeWidth: 4.4,
-                                                  itemKeyName: (b) =>
-                                                      'canvas-brush-option-${b.name}',
-                                                  onSelected: (preset) {
-                                                    final canvasBrush =
-                                                        preset.canvasBrush;
-                                                    if (canvasBrush != null) {
-                                                      ref
-                                                          .read(
-                                                            activeBrushConfigProvider
-                                                                .notifier,
-                                                          )
-                                                          .setBrushType(
-                                                            canvasBrush,
-                                                          );
-                                                    }
-                                                  },
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                    const SizedBox(height: AppSpacing.xs),
-                                  ],
-                                  // Minimalist single-row Figma Draw pill.
-                                  ConstrainedBox(
-                                    constraints: BoxConstraints(
-                                      maxWidth: math.max(
-                                        0.0,
-                                        constraints.maxWidth -
-                                            (AppSpacing.md * 2),
-                                      ),
-                                    ),
-                                    child: UiSurface(
-                                      key: const ValueKey(
-                                        'brush-settings-pill',
-                                      ),
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: AppSpacing.xs + 2,
-                                        vertical: AppSpacing.xxs + 2,
-                                      ),
-                                      color: tokens.panelElevated.withValues(
-                                        alpha: 0.96,
-                                      ),
-                                      borderRadius: BorderRadius.circular(
-                                        tokens.controlRadius + 4,
-                                      ),
-                                      child: SingleChildScrollView(
-                                        scrollDirection: Axis.horizontal,
-                                        hitTestBehavior:
-                                            HitTestBehavior.deferToChild,
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            // 1. Color swatch square
-                                            UiFollowerSafeTooltip(
-                                              message:
-                                                  brushConfig.brushType ==
-                                                      BrushType.eraser
-                                                  ? 'Color disabled in Eraser mode'
-                                                  : 'Pick brush color',
-                                              child: Semantics(
-                                                button: true,
-                                                label: 'Pick brush color',
-                                                child: UiPressable(
-                                                  borderRadius:
-                                                      BorderRadius.circular(
-                                                        AppRadius.control,
-                                                      ),
-                                                  onTap:
-                                                      brushConfig.brushType ==
-                                                          BrushType.eraser
-                                                      ? null
-                                                      : () {
-                                                          showUiDialog<void>(
-                                                            context: context,
-                                                            builder: (dialogContext) => ColorPickerDialog(
-                                                              dialogContext:
-                                                                  dialogContext,
-                                                              dialogLabel:
-                                                                  'Pick brush color',
-                                                              title:
-                                                                  'Brush Color',
-                                                              currentColor:
-                                                                  brushConfig
-                                                                      .color,
-                                                              onColorChanged:
-                                                                  (color) => ref
-                                                                      .read(
-                                                                        activeBrushConfigProvider
-                                                                            .notifier,
-                                                                      )
-                                                                      .setColor(
-                                                                        color,
-                                                                      ),
-                                                            ),
-                                                          );
-                                                        },
-                                                  child: SizedBox(
-                                                    key: const ValueKey(
-                                                      'brush-color-swatch-target',
-                                                    ),
-                                                    width: AppControlSize
-                                                        .minimumHitTarget,
-                                                    height: AppControlSize
-                                                        .minimumHitTarget,
-                                                    child: Center(
-                                                      child: Opacity(
-                                                        opacity:
-                                                            brushConfig
-                                                                    .brushType ==
-                                                                BrushType.eraser
-                                                            ? 0.35
-                                                            : 1.0,
-                                                        child: Container(
-                                                          width: 28,
-                                                          height: 28,
-                                                          decoration: BoxDecoration(
-                                                            color: brushConfig
-                                                                .color,
-                                                            borderRadius:
-                                                                BorderRadius.circular(
-                                                                  AppRadius
-                                                                      .control,
-                                                                ),
-                                                            border: Border.all(
-                                                              color: tokens
-                                                                  .panelBorder,
-                                                              width: AppBorder
-                                                                  .thin,
-                                                            ),
-                                                          ),
-                                                        ),
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-                                            const SizedBox(
-                                              width: AppSpacing.xxs,
-                                            ),
-                                            // 2. Numeric stroke width input
-                                            _BrushWidthField(
-                                              value: brushConfig.strokeWidth,
-                                              onChanged: (width) => ref
-                                                  .read(
-                                                    activeBrushConfigProvider
-                                                        .notifier,
-                                                  )
-                                                  .setStrokeWidth(width),
-                                            ),
-                                            // 3. Compact horizontal width slider
-                                            SizedBox(
-                                              width: 112,
-                                              height: AppControlSize
-                                                  .minimumHitTarget,
-                                              child: UiSlider(
-                                                key: const ValueKey(
-                                                  'brush-width-slider',
-                                                ),
-                                                min: minBrushWidth,
-                                                max: maxBrushWidth,
-                                                value: brushConfig.strokeWidth
-                                                    .clamp(
-                                                      minBrushWidth,
-                                                      maxBrushWidth,
-                                                    )
-                                                    .toDouble(),
-                                                activeColor: tokens.accent,
-                                                onChanged: (value) => ref
-                                                    .read(
-                                                      activeBrushConfigProvider
-                                                          .notifier,
-                                                    )
-                                                    .setStrokeWidth(
-                                                      value.roundToDouble(),
-                                                    ),
-                                              ),
-                                            ),
-                                            const SizedBox(
-                                              width: AppSpacing.xxs,
-                                            ),
-                                            // 4. Brush style preview selector button
-                                            UiFollowerSafeTooltip(
-                                              message:
-                                                  'Brush style (${brushConfig.brushType.displayLabel})',
-                                              child: Semantics(
-                                                button: true,
-                                                label: 'Brush style selector',
-                                                child: UiPressable(
-                                                  key: const ValueKey(
-                                                    'brush-style-selector',
-                                                  ),
-                                                  borderRadius:
-                                                      BorderRadius.circular(
-                                                        tokens.controlRadius,
-                                                      ),
-                                                  onTap: () => setState(
-                                                    () => _brushPickerOpen =
-                                                        !_brushPickerOpen,
-                                                  ),
-                                                  child: Container(
-                                                    height: AppControlSize
-                                                        .minimumHitTarget,
-                                                    padding:
-                                                        const EdgeInsets.symmetric(
-                                                          horizontal:
-                                                              AppSpacing.xs + 2,
-                                                        ),
-                                                    decoration: BoxDecoration(
-                                                      color: _brushPickerOpen
-                                                          ? tokens.accentSoft
-                                                          : tokens.panel,
-                                                      borderRadius:
-                                                          BorderRadius.circular(
-                                                            tokens
-                                                                .controlRadius,
-                                                          ),
-                                                      border: Border.all(
-                                                        color: _brushPickerOpen
-                                                            ? tokens.accent
-                                                            : tokens
-                                                                  .panelBorder,
-                                                        width: AppBorder.thin,
-                                                      ),
-                                                    ),
-                                                    child: Row(
-                                                      mainAxisSize:
-                                                          MainAxisSize.min,
-                                                      children: [
-                                                        SizedBox(
-                                                          key: const ValueKey(
-                                                            'brush-stroke-preview',
-                                                          ),
-                                                          width: 92,
-                                                          height: 20,
-                                                          child: CustomPaint(
-                                                            painter: KritaBrushStrokePreviewPainter(
-                                                              brush: KritaBrushCatalog.toStudioBrush(
-                                                                brushConfig
-                                                                    .brushType,
-                                                              ),
-                                                              color:
-                                                                  brushConfig
-                                                                          .brushType ==
-                                                                      BrushType
-                                                                          .eraser
-                                                                  ? tokens
-                                                                        .danger
-                                                                  : brushConfig.color.withValues(
-                                                                      alpha: brushConfig
-                                                                          .opacity
-                                                                          .clamp(
-                                                                            0.3,
-                                                                            1.0,
-                                                                          ),
-                                                                    ),
-                                                              strokeWidth:
-                                                                  brushConfig
-                                                                      .strokeWidth
-                                                                      .clamp(
-                                                                        1.8,
-                                                                        7.5,
-                                                                      ),
-                                                            ),
-                                                          ),
-                                                        ),
-                                                        const SizedBox(
-                                                          width: AppSpacing.xxs,
-                                                        ),
-                                                        Icon(
-                                                          _brushPickerOpen
-                                                              ? LucideIcons
-                                                                    .chevronUp
-                                                              : Icons
-                                                                    .keyboard_arrow_down,
-                                                          size: 16,
-                                                          color:
-                                                              tokens.textMuted,
-                                                        ),
-                                                      ],
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
-                                            _buildSeparator(tokens),
-                                            // 5. Quick ink swatches
-                                            ..._buildQuickInkSwatches(
-                                              tokens: tokens,
-                                              brushConfig: brushConfig,
-                                            ),
-                                            _buildSeparator(tokens),
-                                            // 6. Opacity preset cycler
-                                            _buildDrawOpacityChip(
-                                              tokens: tokens,
-                                              brushConfig: brushConfig,
-                                            ),
-                                            const SizedBox(
-                                              width: AppSpacing.xxs,
-                                            ),
-                                            // 7. Auto-Shape Snap toggle
-                                            _buildDrawShapeSnapChip(tokens),
-                                            if (studioMode ==
-                                                    WorkspaceStudioMode
-                                                        .drawing &&
-                                                widget.onOpenDrawingStudioPressed !=
-                                                    null) ...[
-                                              const SizedBox(
-                                                width: AppSpacing.xxs,
-                                              ),
-                                              _buildOpenPaperStudioChip(tokens),
-                                            ],
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            if (showDrawingPaperPanel)
-                              _buildDrawingPaperPresetPanel(
-                                tokens: tokens,
-                                width: math.min(
-                                  760.0,
-                                  math.max(
-                                    0.0,
-                                    constraints.maxWidth - (AppSpacing.md * 2),
-                                  ),
-                                ),
-                              ),
                           ],
                         );
 
                         final panelContent =
                             showLauncherPanel ||
                                 hasFlyoutCategory ||
-                                showAtelierPanel ||
-                                showBrushPanel ||
-                                showDrawingPaperPanel
+                                showAtelierPanel
                             ? KeyedSubtree(key: panelKey, child: panels)
                             : const SizedBox.shrink(
                                 key: ValueKey('canvas-toolbar-flyout-empty'),
@@ -3317,9 +2430,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                           child: panelContent,
                         );
 
-                        if (constraints.maxWidth < 760 &&
-                            !showBrushPanel &&
-                            !showAtelierPanel) {
+                        if (constraints.maxWidth < 760 && !showAtelierPanel) {
                           final maxPanelWidth = math.max(
                             0.0,
                             constraints.maxWidth - (AppSpacing.md * 2),
@@ -3344,220 +2455,6 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
             ],
           );
         },
-      ),
-    );
-  }
-
-  List<Widget> _buildQuickInkSwatches({
-    required AppTokens tokens,
-    required BrushConfig brushConfig,
-  }) {
-    final swatches = <Color>[
-      tokens.text,
-      const Color(0xFF2563EB),
-      const Color(0xFF10B981),
-      const Color(0xFFF59E0B),
-      const Color(0xFFEF4444),
-    ];
-    final eraserActive = brushConfig.brushType == BrushType.eraser;
-    return [
-      for (var i = 0; i < swatches.length; i++) ...[
-        if (i > 0) const SizedBox(width: 4),
-        UiFollowerSafeTooltip(
-          message: eraserActive ? 'Disabled in Eraser mode' : 'Quick ink color',
-          child: Semantics(
-            button: true,
-            label: 'Quick ink swatch ${i + 1}',
-            selected:
-                !eraserActive &&
-                brushConfig.color.toARGB32() == swatches[i].toARGB32(),
-            child: UiPressable(
-              key: ValueKey('brush-quick-swatch-$i'),
-              borderRadius: BorderRadius.circular(AppRadius.pill),
-              onTap: eraserActive
-                  ? null
-                  : () => ref
-                        .read(activeBrushConfigProvider.notifier)
-                        .setColor(swatches[i]),
-              child: Padding(
-                padding: const EdgeInsets.all(3),
-                child: AnimatedContainer(
-                  duration: AppMotion.short,
-                  width: 16,
-                  height: 16,
-                  decoration: BoxDecoration(
-                    color: swatches[i].withValues(
-                      alpha: eraserActive ? 0.35 : 1.0,
-                    ),
-                    shape: BoxShape.circle,
-                    border: Border.all(
-                      color:
-                          !eraserActive &&
-                              brushConfig.color.toARGB32() ==
-                                  swatches[i].toARGB32()
-                          ? tokens.accent
-                          : tokens.panelBorder,
-                      width:
-                          !eraserActive &&
-                              brushConfig.color.toARGB32() ==
-                                  swatches[i].toARGB32()
-                          ? 2.0
-                          : AppBorder.thin,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ],
-    ];
-  }
-
-  Widget _buildDrawOpacityChip({
-    required AppTokens tokens,
-    required BrushConfig brushConfig,
-  }) {
-    const levels = <double>[1.0, 0.75, 0.45, 0.25];
-    final pct = (brushConfig.opacity * 100).round();
-    return UiFollowerSafeTooltip(
-      message: 'Cycle stroke opacity ($pct%)',
-      child: Semantics(
-        button: true,
-        label: 'Stroke opacity $pct percent',
-        child: UiPressable(
-          key: const ValueKey('brush-opacity-toggle'),
-          borderRadius: BorderRadius.circular(tokens.controlRadius),
-          onTap: () {
-            var idx = levels.indexWhere(
-              (v) => (v - brushConfig.opacity).abs() < 0.08,
-            );
-            if (idx < 0) idx = 0;
-            final next = levels[(idx + 1) % levels.length];
-            ref.read(activeBrushConfigProvider.notifier).setOpacity(next);
-          },
-          child: Container(
-            height: 28,
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: brushConfig.opacity < 0.99
-                  ? tokens.accentSoft
-                  : tokens.panel,
-              borderRadius: BorderRadius.circular(tokens.controlRadius),
-              border: Border.all(
-                color: brushConfig.opacity < 0.99
-                    ? tokens.accent
-                    : tokens.panelBorder,
-                width: AppBorder.thin,
-              ),
-            ),
-            child: Text(
-              '$pct%',
-              style: TextStyle(
-                color: brushConfig.opacity < 0.99
-                    ? tokens.accent
-                    : tokens.textMuted,
-                fontSize: AppTypography.metadataSize,
-                fontWeight: FontWeight.w600,
-                fontFeatures: const [FontFeature.tabularFigures()],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildDrawShapeSnapChip(AppTokens tokens) {
-    final autoSnap = ref.watch(drawAutoSnapShapeProvider);
-    return UiFollowerSafeTooltip(
-      message: autoSnap
-          ? 'Auto-Shape Snap ON (lines, circles, boxes)'
-          : 'Auto-Shape Snap OFF (raw freehand)',
-      child: Semantics(
-        button: true,
-        selected: autoSnap,
-        label: 'Auto-Shape Snap',
-        child: UiPressable(
-          key: const ValueKey('brush-shape-snap-toggle'),
-          borderRadius: BorderRadius.circular(tokens.controlRadius),
-          onTap: () =>
-              ref.read(drawAutoSnapShapeProvider.notifier).state = !autoSnap,
-          child: Container(
-            height: 28,
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
-            decoration: BoxDecoration(
-              color: autoSnap ? tokens.accentSoft : tokens.panel,
-              borderRadius: BorderRadius.circular(tokens.controlRadius),
-              border: Border.all(
-                color: autoSnap ? tokens.accent : tokens.panelBorder,
-                width: AppBorder.thin,
-              ),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  LucideIcons.wandSparkles,
-                  size: 13,
-                  color: autoSnap ? tokens.accent : tokens.textMuted,
-                ),
-                const SizedBox(width: 4),
-                Text(
-                  'Snap',
-                  style: TextStyle(
-                    color: autoSnap ? tokens.text : tokens.textMuted,
-                    fontSize: AppTypography.metadataSize,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _buildOpenPaperStudioChip(AppTokens tokens) {
-    return UiFollowerSafeTooltip(
-      message: 'Open layered raster Paper Studio',
-      child: Semantics(
-        button: true,
-        label: 'Open Paper Studio',
-        child: UiPressable(
-          key: const ValueKey('draw-open-paper-studio'),
-          borderRadius: BorderRadius.circular(tokens.controlRadius),
-          onTap: widget.onOpenDrawingStudioPressed,
-          child: Container(
-            height: 28,
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs + 2),
-            decoration: BoxDecoration(
-              color: tokens.panel,
-              borderRadius: BorderRadius.circular(tokens.controlRadius),
-              border: Border.all(
-                color: tokens.panelBorder,
-                width: AppBorder.thin,
-              ),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(LucideIcons.penLine, size: 13, color: tokens.accent),
-                const SizedBox(width: 4),
-                Text(
-                  'Paper Studio',
-                  style: TextStyle(
-                    color: tokens.text,
-                    fontSize: AppTypography.metadataSize,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
       ),
     );
   }
