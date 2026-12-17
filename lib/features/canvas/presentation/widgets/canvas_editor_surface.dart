@@ -465,6 +465,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   int _dockedEditorSequence = 0;
   bool _isDraggingNodes = false;
   bool _isMotionExporting = false;
+  double? _leftStudioWidth;
+  double? _leftStudioDragWidth;
+  bool _isResizingLeftStudio = false;
   bool _rightStylePanelCollapsed = false;
   bool _rightStyleEmptyOpen = false;
   Map<String, CanvasNode>? _motionRecordDragOrigins;
@@ -11662,9 +11665,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       ? _panelController.leftTab
                       : null;
                   final studioVisible = selectedTab != null && !stackiSheetOpen;
-                  final studioWidth = widget.services.showProjectHeader
+                  final defaultStudioWidth = widget.services.showProjectHeader
                       ? 340.0
                       : 250.0;
+                  final minStudioWidth = widget.services.showProjectHeader
+                      ? 260.0
+                      : 220.0;
                   const navigatorWidth = 260.0;
                   const devRailWidth = 280.0;
                   const stackiRailWidth = 322.0;
@@ -11674,7 +11680,25 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       (showStackiRightRail ? stackiRailWidth : 0.0);
                   final useStudioSheet =
                       editorConstraints.maxWidth <
-                      studioWidth + otherRailWidth + 420;
+                      defaultStudioWidth + otherRailWidth + 420;
+                  final bezelSidePocketWidth = bezelActive
+                      ? CanvasBezelMetrics.sidePocketWidth
+                      : 0.0;
+                  final viewportMaxStudioWidth =
+                      editorConstraints.maxWidth -
+                      bezelSidePocketWidth -
+                      otherRailWidth -
+                      380.0;
+                  final maxStudioWidth = math.max(
+                    minStudioWidth,
+                    math.min(
+                      math.min(580.0, editorConstraints.maxWidth * 0.52),
+                      viewportMaxStudioWidth,
+                    ),
+                  );
+                  final studioWidth = (_leftStudioWidth ?? defaultStudioWidth)
+                      .clamp(minStudioWidth, maxStudioWidth)
+                      .toDouble();
                   final compactPanels =
                       stackiSheetOpen || (studioVisible && useStudioSheet);
                   final aiInCompactPanel =
@@ -12165,74 +12189,138 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                     collapseImmediately: compactPanels,
                                     width: leftPanelRailWidth,
                                     alignment: AlignmentDirectional.centerStart,
-                                    child: Container(
-                                      decoration: bezelPalette == null
-                                          ? null
-                                          : BoxDecoration(
-                                              color: bezelPalette.bezelFill,
-                                              border: Border(
-                                                left: BorderSide(
+                                    child: Stack(
+                                      clipBehavior: Clip.none,
+                                      children: [
+                                        Container(
+                                          decoration: bezelPalette == null
+                                              ? null
+                                              : BoxDecoration(
                                                   color: bezelPalette.bezelFill,
-                                                  width: CanvasBezelMetrics
-                                                      .thickness,
+                                                  border: Border(
+                                                    left: BorderSide(
+                                                      color: bezelPalette
+                                                          .bezelFill,
+                                                      width: CanvasBezelMetrics
+                                                          .thickness,
+                                                    ),
+                                                    bottom: hasBottomModeStrip
+                                                        ? BorderSide.none
+                                                        : BorderSide(
+                                                            color: bezelPalette
+                                                                .bezelFill,
+                                                            width:
+                                                                CanvasBezelMetrics
+                                                                    .thickness,
+                                                          ),
+                                                  ),
                                                 ),
-                                                bottom: hasBottomModeStrip
-                                                    ? BorderSide.none
-                                                    : BorderSide(
-                                                        color: bezelPalette
-                                                            .bezelFill,
-                                                        width:
-                                                            CanvasBezelMetrics
-                                                                .thickness,
-                                                      ),
-                                              ),
-                                            ),
-                                      padding: EdgeInsets.only(
-                                        top: leftPanelContentTopInset,
-                                      ),
-                                      child: bezelPalette == null
-                                          ? Theme(
-                                              data: blueprintChromeTheme,
-                                              child: buildStudioPanel(
-                                                compact: false,
-                                              ),
-                                            )
-                                          : Row(
-                                              key: _mergedLeftBezelKey,
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.stretch,
-                                              children: [
-                                                _buildMergedLeftBezelRail(
-                                                  context,
-                                                  selectedTab: selectedTab,
-                                                  tabs: tabs,
-                                                  precision: precision,
-                                                  palette: bezelPalette,
-                                                  stackiSheetOpen:
-                                                      stackiSheetOpen,
-                                                ),
-                                                Expanded(
-                                                  child: ClipRRect(
-                                                    borderRadius:
-                                                        const BorderRadius.horizontal(
-                                                          right:
-                                                              Radius.circular(
+                                          padding: EdgeInsets.only(
+                                            top: leftPanelContentTopInset,
+                                          ),
+                                          child: bezelPalette == null
+                                              ? Theme(
+                                                  data: blueprintChromeTheme,
+                                                  child: buildStudioPanel(
+                                                    compact: false,
+                                                  ),
+                                                )
+                                              : Row(
+                                                  key: _mergedLeftBezelKey,
+                                                  crossAxisAlignment:
+                                                      CrossAxisAlignment
+                                                          .stretch,
+                                                  children: [
+                                                    _buildMergedLeftBezelRail(
+                                                      context,
+                                                      selectedTab: selectedTab,
+                                                      tabs: tabs,
+                                                      precision: precision,
+                                                      palette: bezelPalette,
+                                                      stackiSheetOpen:
+                                                          stackiSheetOpen,
+                                                    ),
+                                                    Expanded(
+                                                      child: ClipRRect(
+                                                        borderRadius:
+                                                            const BorderRadius.horizontal(
+                                                              right: Radius.circular(
                                                                 AppRadius
                                                                         .panel -
                                                                     2,
                                                               ),
+                                                            ),
+                                                        child: Theme(
+                                                          data:
+                                                              blueprintChromeTheme,
+                                                          child:
+                                                              buildStudioPanel(
+                                                                compact: false,
+                                                              ),
                                                         ),
-                                                    child: Theme(
-                                                      data:
-                                                          blueprintChromeTheme,
-                                                      child: buildStudioPanel(
-                                                        compact: false,
                                                       ),
                                                     ),
-                                                  ),
+                                                  ],
                                                 ),
-                                              ],
+                                        ),
+                                        if (studioVisible && !compactPanels)
+                                          Positioned(
+                                            top: leftPanelContentTopInset,
+                                            bottom:
+                                                bezelPalette != null &&
+                                                    !hasBottomModeStrip
+                                                ? CanvasBezelMetrics.thickness
+                                                : 0.0,
+                                            right: 0.0,
+                                            width: 10.0,
+                                            child: _LeftStudioResizeHandle(
+                                              key: const ValueKey(
+                                                'canvas-left-studio-resize-handle',
+                                              ),
+                                              currentWidth: studioWidth,
+                                              minWidth: minStudioWidth,
+                                              maxWidth: maxStudioWidth,
+                                              tokens: tokens,
+                                              dragging: _isResizingLeftStudio,
+                                              onDragStart: () => setState(() {
+                                                _isResizingLeftStudio = true;
+                                                _leftStudioDragWidth =
+                                                    studioWidth;
+                                              }),
+                                              onDragDelta: (dx) => setState(() {
+                                                final next =
+                                                    ((_leftStudioDragWidth ??
+                                                                studioWidth) +
+                                                            dx)
+                                                        .clamp(
+                                                          minStudioWidth,
+                                                          maxStudioWidth,
+                                                        )
+                                                        .toDouble();
+                                                _leftStudioDragWidth = next;
+                                                _leftStudioWidth = next;
+                                              }),
+                                              onDragEnd: () => setState(() {
+                                                _isResizingLeftStudio = false;
+                                                _leftStudioDragWidth = null;
+                                              }),
+                                              onReset: () => setState(() {
+                                                _isResizingLeftStudio = false;
+                                                _leftStudioDragWidth = null;
+                                                _leftStudioWidth = null;
+                                              }),
+                                              onStepWidth: (next) =>
+                                                  setState(() {
+                                                    _leftStudioWidth = next
+                                                        .clamp(
+                                                          minStudioWidth,
+                                                          maxStudioWidth,
+                                                        )
+                                                        .toDouble();
+                                                  }),
                                             ),
+                                          ),
+                                      ],
                                     ),
                                   ),
                                   _AnimatedEditorPanelRail(
@@ -34408,6 +34496,122 @@ class _AnimatedEditorPanelRailState extends State<_AnimatedEditorPanelRail> {
             child: IgnorePointer(
               ignoring: !widget.visible,
               child: Opacity(opacity: progress, child: child),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LeftStudioResizeHandle extends StatefulWidget {
+  final double currentWidth;
+  final double minWidth;
+  final double maxWidth;
+  final AppTokens tokens;
+  final bool dragging;
+  final VoidCallback onDragStart;
+  final ValueChanged<double> onDragDelta;
+  final VoidCallback onDragEnd;
+  final VoidCallback onReset;
+  final ValueChanged<double> onStepWidth;
+
+  const _LeftStudioResizeHandle({
+    super.key,
+    required this.currentWidth,
+    required this.minWidth,
+    required this.maxWidth,
+    required this.tokens,
+    required this.dragging,
+    required this.onDragStart,
+    required this.onDragDelta,
+    required this.onDragEnd,
+    required this.onReset,
+    required this.onStepWidth,
+  });
+
+  @override
+  State<_LeftStudioResizeHandle> createState() =>
+      _LeftStudioResizeHandleState();
+}
+
+class _LeftStudioResizeHandleState extends State<_LeftStudioResizeHandle> {
+  bool _hovered = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final active = _hovered || widget.dragging;
+    final tokens = widget.tokens;
+    const step = 24.0;
+    final nextIncrease = (widget.currentWidth + step).clamp(
+      widget.minWidth,
+      widget.maxWidth,
+    );
+    final nextDecrease = (widget.currentWidth - step).clamp(
+      widget.minWidth,
+      widget.maxWidth,
+    );
+    return Semantics(
+      label: 'Resize left studio panel',
+      value: '${widget.currentWidth.round()} px',
+      increasedValue: '${nextIncrease.round()} px',
+      decreasedValue: '${nextDecrease.round()} px',
+      hint: 'Drag horizontally or double-tap to reset width',
+      onIncrease: widget.currentWidth < widget.maxWidth
+          ? () => widget.onStepWidth(nextIncrease)
+          : null,
+      onDecrease: widget.currentWidth > widget.minWidth
+          ? () => widget.onStepWidth(nextDecrease)
+          : null,
+      child: Tooltip(
+        message: 'Drag to resize panel (double-click to reset)',
+        waitDuration: const Duration(milliseconds: 500),
+        child: MouseRegion(
+          cursor: SystemMouseCursors.resizeLeftRight,
+          onEnter: (_) => setState(() => _hovered = true),
+          onExit: (_) => setState(() => _hovered = false),
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onHorizontalDragStart: (_) => widget.onDragStart(),
+            onHorizontalDragUpdate: (details) =>
+                widget.onDragDelta(details.delta.dx),
+            onHorizontalDragEnd: (_) => widget.onDragEnd(),
+            onHorizontalDragCancel: widget.onDragEnd,
+            onDoubleTap: widget.onReset,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: AnimatedContainer(
+                    duration: AppMotion.durationFor(context, AppMotion.hover),
+                    curve: AppMotion.smoothCurve,
+                    width: active ? 2.5 : 0.0,
+                    height: double.infinity,
+                    color: active
+                        ? tokens.accent.withValues(
+                            alpha: widget.dragging ? 0.92 : 0.6,
+                          )
+                        : Colors.transparent,
+                  ),
+                ),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: AnimatedOpacity(
+                    duration: AppMotion.durationFor(context, AppMotion.hover),
+                    opacity: active ? 1.0 : 0.0,
+                    child: Container(
+                      width: 4.0,
+                      height: 28.0,
+                      margin: const EdgeInsets.only(right: 2.0),
+                      decoration: BoxDecoration(
+                        color: tokens.accent,
+                        borderRadius: BorderRadius.circular(AppRadius.pill),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ),

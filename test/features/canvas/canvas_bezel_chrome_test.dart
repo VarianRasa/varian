@@ -628,4 +628,107 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'left studio panel supports drag resize with safe min/max bounds and double-tap reset',
+    (tester) async {
+      await pumpBezelCanvas(tester, size: const Size(1440, 900));
+
+      await tester.tap(find.byKey(const ValueKey('canvas-bezel-tab-layers')));
+      await tester.pumpAndSettle();
+
+      final layersFinder = find.byType(LayersPanel);
+      final handleFinder = find.byKey(
+        const ValueKey('canvas-left-studio-resize-handle'),
+      );
+      const bezelInset = CanvasBezelMetrics.thickness;
+      expect(layersFinder, findsOneWidget);
+      expect(handleFinder, findsOneWidget);
+      expect(
+        tester.getSize(layersFinder).width,
+        closeTo(340.0 - bezelInset, 1.0),
+      );
+
+      // Drag right to widen the panel cleanly.
+      await tester.drag(handleFinder, const Offset(140, 0));
+      await tester.pumpAndSettle();
+      final widenedWidth = tester.getSize(layersFinder).width;
+      expect(widenedWidth, greaterThan(420.0));
+      expect(widenedWidth, lessThan(574.0));
+
+      // Drag further right beyond viewport max bound: clamped safely to 580 px (574 inside bezel).
+      await tester.drag(handleFinder, const Offset(400, 0));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(layersFinder).width,
+        closeTo(580.0 - bezelInset, 1.0),
+      );
+
+      // Resized width persists across studio tabs (Workspace & AI).
+      await tester.tap(find.byKey(const ValueKey('studio-tab-workspace')));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .getSize(find.byKey(const ValueKey('canvas-workspace-panel')))
+            .width,
+        closeTo(580.0 - bezelInset, 1.0),
+      );
+      await tester.tap(find.byKey(const ValueKey('studio-tab-ai')));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(find.byKey(const ValueKey('ai-panel-shell'))).width,
+        closeTo(580.0 - bezelInset, 1.0),
+      );
+      await tester.tap(find.byKey(const ValueKey('studio-tab-layers')));
+      await tester.pumpAndSettle();
+
+      // Drag left past minimum bound: clamped safely to 260 px (254 inside bezel) with zero overflow.
+      await tester.drag(handleFinder, const Offset(-500, 0));
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(layersFinder).width,
+        closeTo(260.0 - bezelInset, 1.0),
+      );
+
+      // Verify Workspace and AI tabs render cleanly at minimum width too.
+      await tester.tap(find.byKey(const ValueKey('studio-tab-workspace')));
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .getSize(find.byKey(const ValueKey('canvas-workspace-panel')))
+            .width,
+        closeTo(260.0 - bezelInset, 1.0),
+      );
+      await tester.tap(find.byKey(const ValueKey('studio-tab-layers')));
+      await tester.pumpAndSettle();
+
+      // Double-tap resets back to the default 340 px width (334 inside bezel).
+      final resetCenter = tester.getCenter(handleFinder);
+      await tester.tapAt(resetCenter);
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tapAt(resetCenter);
+      await tester.pumpAndSettle();
+      expect(
+        tester.getSize(layersFinder).width,
+        closeTo(340.0 - bezelInset, 1.0),
+      );
+
+      // Widen to max and then shrink viewport to 820x700: width re-clamps safely to preserve canvas space.
+      await tester.drag(handleFinder, const Offset(300, 0));
+      await tester.pumpAndSettle();
+      expect(tester.getSize(layersFinder).width, greaterThan(500.0));
+
+      tester.view.physicalSize = const Size(820, 700);
+      await tester.pumpAndSettle();
+      final clampedWidth = tester.getSize(layersFinder).width;
+      expect(
+        clampedWidth,
+        lessThanOrEqualTo(
+          820.0 - CanvasBezelMetrics.sidePocketWidth - 380.0 - bezelInset + 1.0,
+        ),
+      );
+      expect(clampedWidth, greaterThanOrEqualTo(260.0 - bezelInset - 1.0));
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
