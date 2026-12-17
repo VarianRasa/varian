@@ -152,6 +152,7 @@ void main() {
       expect(index, contains('height: 48px;'));
       expect(shellJs, contains('isExhibitBuffer'));
       expect(shellJs, contains('uBuffer'));
+      expect(shellJs, contains('vec3(0.0,0.09,3.65)'));
     },
   );
 }

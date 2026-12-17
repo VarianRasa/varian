@@ -208,7 +208,7 @@
       '  float s=min(uSize.x,uSize.y);' +
       '  vec2 uv=(vec2(gl_FragCoord.x,uSize.y-gl_FragCoord.y)-0.5*uSize)/s;' +
       '  vec2 suv=uv*vec2(1.0,-1.0);' +
-      '  vec3 ro=mix(vec3(0.0,0.06,3.25),vec3(0.0,0.0,2.55),uBuffer);' +
+      '  vec3 ro=mix(vec3(0.0,0.06,3.25),vec3(0.0,0.09,3.65),uBuffer);' +
       '  vec3 rd=normalize(vec3(suv*1.45,-1.85));' +
       '  vec3 col=uBuffer>0.5?vec3(0.0):backdrop(uv,ro,rd);' +
       '  float outAlpha=uBuffer>0.5?0.0:1.0;' +
@@ -216,14 +216,15 @@
       '  float c=dot(ro,ro)-2.75;' +
       '  if(b*b-c>0.0){' +
       '    float t=max(0.4,-b-sqrt(b*b-c));' +
-      '    float tmax=min(5.4,-b+sqrt(b*b-c));' +
+      '    float tmax=min(6.4,-b+sqrt(b*b-c));' +
       '    vec2 res=vec2(1.0,0.0);' +
       '    for(int i=0;i<44;i++){' +
       '      res=mapScene(ro+rd*t);' +
       '      if(res.x<0.001 || t>tmax) break;' +
       '      t+=0.84*res.x;' +
       '    }' +
-      '    if(res.x<0.006 && t<=tmax){' +
+      '    float edgeMax=mix(0.006,0.014,uBuffer);' +
+      '    if(res.x<edgeMax && t<=tmax){' +
       '      vec3 p=ro+rd*t;' +
       '      vec2 e=vec2(0.0014,0.0);' +
       '      vec3 n=normalize(vec3(' +
@@ -244,7 +245,7 @@
       '      }else{' +
       '        objCol=mix(vec3(0.07,0.21,0.94),vec3(0.45,0.68,1.0),pow(1.0-max(0.0,dot(n,-rd)),2.0));' +
       '      }' +
-      '      float edgeAlpha=1.0-smoothstep(0.001,0.006,res.x);' +
+      '      float edgeAlpha=1.0-smoothstep(0.001,edgeMax,res.x);' +
       '      if(uBuffer>0.5){' +
       '        col=objCol*edgeAlpha;' +
       '        outAlpha=edgeAlpha;' +
