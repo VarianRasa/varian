@@ -551,4 +551,81 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'always maximize panels setting keeps all bezel panels expanded even after empty canvas tap',
+    (tester) async {
+      await pumpBezelCanvas(
+        tester,
+        size: const Size(1440, 900),
+        theme: AppColorTheme.slate,
+      );
+
+      const revealKeys = <ValueKey<String>>[
+        ValueKey('canvas-bezel-reveal-top-left'),
+        ValueKey('canvas-bezel-reveal-top-right'),
+        ValueKey('canvas-bezel-reveal-left'),
+        ValueKey('canvas-bezel-reveal-right'),
+        ValueKey('canvas-bezel-reveal-bottom-left'),
+        ValueKey('canvas-bezel-reveal-bottom-center'),
+        ValueKey('canvas-bezel-reveal-bottom-right'),
+      ];
+
+      for (final key in revealKeys) {
+        final state = tester.state<CanvasBezelLiquidRevealState>(
+          find.byKey(key),
+        );
+        expect(state.progress, equals(0.0));
+      }
+
+      // Open settings menu and enable always maximize panels.
+      await tester.tap(find.byKey(const Key('canvas-settings-menu')));
+      await tester.pumpAndSettle();
+
+      final toggle = find.byKey(
+        const ValueKey('panel-visibility-always-maximize-panels'),
+      );
+      expect(toggle, findsOneWidget);
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+
+      for (final key in revealKeys) {
+        final state = tester.state<CanvasBezelLiquidRevealState>(
+          find.byKey(key),
+        );
+        expect(state.progress, equals(1.0));
+      }
+
+      // Tapping empty canvas closes the menu but keeps all bezel panels maximized.
+      await tester.tapAt(const Offset(720, 450));
+      await tester.pumpAndSettle();
+
+      for (final key in revealKeys) {
+        final state = tester.state<CanvasBezelLiquidRevealState>(
+          find.byKey(key),
+        );
+        expect(state.progress, equals(1.0));
+      }
+
+      // Switching back to minimize default retracts bezel panels on collapse.
+      await tester.tap(find.byKey(const Key('canvas-settings-menu')));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(toggle);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+
+      await tester.tapAt(const Offset(720, 450));
+      await tester.pumpAndSettle();
+
+      for (final key in revealKeys) {
+        final state = tester.state<CanvasBezelLiquidRevealState>(
+          find.byKey(key),
+        );
+        expect(state.progress, equals(0.0));
+      }
+
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

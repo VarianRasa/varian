@@ -9,6 +9,7 @@ import 'package:varian/app/theme_mode_provider.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 
 import '../../../app/localization/app_localizations.dart';
+import '../../canvas/state/canvas_panel_preferences_provider.dart';
 import '../../governance/state/accessibility_settings_provider.dart';
 import '../../notes/domain/notes_settings.dart';
 import '../../notes/state/notes_preferences_provider.dart';
@@ -583,6 +584,9 @@ class _AppearanceSettingsPanel extends ConsumerWidget {
     final themeMode = ref.watch(themeModeProvider);
     final radius = ref.watch(appThemeRadiusProvider);
     final scaling = ref.watch(appThemeScalingProvider);
+    final keepPanelsMaximized = ref.watch(
+      canvasPanelPreferencesProvider.select((p) => p.keepBezelPanelsMaximized),
+    );
     final tokens = context.appTokens;
     final activeBrightness = switch (themeMode) {
       ThemeMode.dark => Brightness.dark,
@@ -609,12 +613,24 @@ class _AppearanceSettingsPanel extends ConsumerWidget {
             subtitle: copy.settingsThemeModeDescription,
           ),
           const SizedBox(height: AppSpacing.md),
-          _ThemeModeSegmentedControl(
-            copy: copy,
-            selectedMode: themeMode,
+          _AppearanceSegmentedControl<ThemeMode>(
+            selected: themeMode,
             activeScheme: activeScheme,
             onChanged: (mode) =>
                 ref.read(themeModeProvider.notifier).setMode(mode),
+            options: [
+              for (final mode in ThemeMode.values)
+                (
+                  value: mode,
+                  key: ValueKey('settings-theme-mode-${mode.name}'),
+                  label: _localizedThemeModeLabel(copy, mode),
+                  icon: switch (mode) {
+                    ThemeMode.system => shadcn.LucideIcons.monitor,
+                    ThemeMode.light => shadcn.LucideIcons.sun,
+                    ThemeMode.dark => shadcn.LucideIcons.moon,
+                  },
+                ),
+            ],
           ),
           const AppDivider(
             padding: EdgeInsets.symmetric(vertical: AppSpacing.lg),
@@ -715,6 +731,35 @@ class _AppearanceSettingsPanel extends ConsumerWidget {
                       .read(appThemeScalingProvider.notifier)
                       .setScaling(value),
                 ),
+            ],
+          ),
+          const AppDivider(
+            padding: EdgeInsets.symmetric(vertical: AppSpacing.lg),
+          ),
+          _AppearanceSectionHeading(
+            title: copy.settingsCanvasPanels,
+            subtitle: copy.settingsCanvasPanelsDescription,
+          ),
+          const SizedBox(height: AppSpacing.md),
+          _AppearanceSegmentedControl<bool>(
+            selected: keepPanelsMaximized,
+            activeScheme: activeScheme,
+            onChanged: (maximize) => ref
+                .read(canvasPanelPreferencesProvider.notifier)
+                .setKeepBezelPanelsMaximized(maximize),
+            options: [
+              (
+                value: false,
+                key: const ValueKey('settings-canvas-panels-minimize'),
+                label: copy.settingsCanvasPanelsMinimize,
+                icon: shadcn.LucideIcons.minimize2,
+              ),
+              (
+                value: true,
+                key: const ValueKey('settings-canvas-panels-maximize'),
+                label: copy.settingsCanvasPanelsMaximize,
+                icon: shadcn.LucideIcons.maximize2,
+              ),
             ],
           ),
           const AppDivider(
@@ -903,40 +948,22 @@ class _AppearanceChoiceSurfaceState extends State<_AppearanceChoiceSurface> {
   }
 }
 
-class _ThemeModeSegmentedControl extends StatelessWidget {
-  final CreativeStudioLocalizations copy;
-  final ThemeMode selectedMode;
+class _AppearanceSegmentedControl<T> extends StatelessWidget {
+  final T selected;
   final shadcn.ColorScheme activeScheme;
-  final ValueChanged<ThemeMode> onChanged;
+  final ValueChanged<T> onChanged;
+  final List<({T value, Key key, String label, IconData icon})> options;
 
-  const _ThemeModeSegmentedControl({
-    required this.copy,
-    required this.selectedMode,
+  const _AppearanceSegmentedControl({
+    required this.selected,
     required this.activeScheme,
     required this.onChanged,
+    required this.options,
   });
 
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
-    final options = <(ThemeMode, String, IconData)>[
-      (
-        ThemeMode.system,
-        _localizedThemeModeLabel(copy, ThemeMode.system),
-        shadcn.LucideIcons.monitor,
-      ),
-      (
-        ThemeMode.light,
-        _localizedThemeModeLabel(copy, ThemeMode.light),
-        shadcn.LucideIcons.sun,
-      ),
-      (
-        ThemeMode.dark,
-        _localizedThemeModeLabel(copy, ThemeMode.dark),
-        shadcn.LucideIcons.moon,
-      ),
-    ];
-
     return LayoutBuilder(
       builder: (context, constraints) {
         final scaledText = MediaQuery.textScalerOf(context).scale(14);
@@ -958,13 +985,13 @@ class _ThemeModeSegmentedControl extends StatelessWidget {
                     for (var i = 0; i < options.length; i++) ...[
                       if (i > 0) const SizedBox(width: AppSpacing.xs),
                       Expanded(
-                        child: _ThemeModePill(
-                          mode: options[i].$1,
-                          label: options[i].$2,
-                          icon: options[i].$3,
-                          selected: options[i].$1 == selectedMode,
+                        child: _AppearanceSegmentPill(
+                          controlKey: options[i].key,
+                          label: options[i].label,
+                          icon: options[i].icon,
+                          selected: options[i].value == selected,
                           activeScheme: activeScheme,
-                          onTap: () => onChanged(options[i].$1),
+                          onTap: () => onChanged(options[i].value),
                         ),
                       ),
                     ],
@@ -975,13 +1002,13 @@ class _ThemeModeSegmentedControl extends StatelessWidget {
                   runSpacing: AppSpacing.xs,
                   children: [
                     for (final option in options)
-                      _ThemeModePill(
-                        mode: option.$1,
-                        label: option.$2,
-                        icon: option.$3,
-                        selected: option.$1 == selectedMode,
+                      _AppearanceSegmentPill(
+                        controlKey: option.key,
+                        label: option.label,
+                        icon: option.icon,
+                        selected: option.value == selected,
                         activeScheme: activeScheme,
-                        onTap: () => onChanged(option.$1),
+                        onTap: () => onChanged(option.value),
                       ),
                   ],
                 ),
@@ -991,16 +1018,16 @@ class _ThemeModeSegmentedControl extends StatelessWidget {
   }
 }
 
-class _ThemeModePill extends StatelessWidget {
-  final ThemeMode mode;
+class _AppearanceSegmentPill extends StatelessWidget {
+  final Key controlKey;
   final String label;
   final IconData icon;
   final bool selected;
   final shadcn.ColorScheme activeScheme;
   final VoidCallback onTap;
 
-  const _ThemeModePill({
-    required this.mode,
+  const _AppearanceSegmentPill({
+    required this.controlKey,
     required this.label,
     required this.icon,
     required this.selected,
@@ -1012,7 +1039,7 @@ class _ThemeModePill extends StatelessWidget {
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
     return _AppearanceChoiceSurface(
-      controlKey: ValueKey('settings-theme-mode-${mode.name}'),
+      controlKey: controlKey,
       semanticsLabel: label,
       selected: selected,
       onTap: onTap,

@@ -2,18 +2,20 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Controls which panel buttons are available in the canvas top bar.
+/// Controls which panel buttons and bezel reveal behavior are active on canvas.
 class CanvasPanelPreferences {
   final bool showLayersButton;
   final bool showInspectorButton;
   final bool showAiStudioButton;
   final bool showWorkspaceButton;
+  final bool keepBezelPanelsMaximized;
 
   const CanvasPanelPreferences({
     this.showLayersButton = true,
     this.showInspectorButton = true,
     this.showAiStudioButton = true,
     this.showWorkspaceButton = true,
+    this.keepBezelPanelsMaximized = false,
   });
 
   CanvasPanelPreferences copyWith({
@@ -21,11 +23,14 @@ class CanvasPanelPreferences {
     bool? showInspectorButton,
     bool? showAiStudioButton,
     bool? showWorkspaceButton,
+    bool? keepBezelPanelsMaximized,
   }) => CanvasPanelPreferences(
     showLayersButton: showLayersButton ?? this.showLayersButton,
     showInspectorButton: showInspectorButton ?? this.showInspectorButton,
     showAiStudioButton: showAiStudioButton ?? this.showAiStudioButton,
     showWorkspaceButton: showWorkspaceButton ?? this.showWorkspaceButton,
+    keepBezelPanelsMaximized:
+        keepBezelPanelsMaximized ?? this.keepBezelPanelsMaximized,
   );
 }
 
@@ -45,6 +50,7 @@ class CanvasPanelPreferencesNotifier
   static const _inspectorKey = 'canvas_show_inspector_button';
   static const _aiStudioKey = 'canvas_show_ai_studio_button';
   static const _workspaceKey = 'canvas_show_workspace_button';
+  static const _alwaysMaximizePanelsKey = 'canvas_always_maximize_bezel_panels';
 
   Future<void> _load() async {
     try {
@@ -54,6 +60,8 @@ class CanvasPanelPreferencesNotifier
         showInspectorButton: prefs.getBool(_inspectorKey) ?? true,
         showAiStudioButton: prefs.getBool(_aiStudioKey) ?? true,
         showWorkspaceButton: prefs.getBool(_workspaceKey) ?? true,
+        keepBezelPanelsMaximized:
+            prefs.getBool(_alwaysMaximizePanelsKey) ?? false,
       );
     } catch (error) {
       debugPrint('[CanvasPanelPreferences] Could not load preferences: $error');
@@ -75,6 +83,12 @@ class CanvasPanelPreferencesNotifier
   Future<void> setWorkspaceButtonEnabled(bool enabled) => _set(
     state.copyWith(showWorkspaceButton: enabled),
     _workspaceKey,
+    enabled,
+  );
+
+  Future<void> setKeepBezelPanelsMaximized(bool enabled) => _set(
+    state.copyWith(keepBezelPanelsMaximized: enabled),
+    _alwaysMaximizePanelsKey,
     enabled,
   );
 

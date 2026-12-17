@@ -676,6 +676,17 @@ class CreativeStudioLocalizations {
       isIndonesian ? 'Skala antarmuka $label' : 'Interface scaling $label';
   String get settingsLivePreview =>
       isIndonesian ? 'Pratinjau langsung' : 'Live preview';
+  String get settingsCanvasPanels =>
+      isIndonesian ? 'Panel kanvas' : 'Canvas panels';
+  String get settingsCanvasPanelsDescription => isIndonesian
+      ? 'Pilih apakah panel bezel di kanvas otomatis terminimize (default) atau selalu maximize.'
+      : 'Keep bezel panels minimized until hover (default) or keep them always maximized.';
+  String get settingsCanvasPanelsMinimize =>
+      isIndonesian ? 'Minimize (Default)' : 'Minimize (Default)';
+  String get settingsCanvasPanelsMaximize =>
+      isIndonesian ? 'Selalu maximize' : 'Always maximize';
+  String get canvasSettingsAlwaysMaximizePanels =>
+      isIndonesian ? 'Selalu maximize panel' : 'Always maximize panels';
   String get settingsLivePreviewDescription => isIndonesian
       ? 'Pratinjau langsung token tema aktif Anda.'
       : 'Real-time preview of your active theme tokens.';

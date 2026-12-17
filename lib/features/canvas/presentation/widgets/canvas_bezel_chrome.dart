@@ -588,10 +588,20 @@ enum CanvasBezelEdgeAnchor { top, left, right, bottom }
 /// them when the user taps on empty canvas.
 class CanvasBezelLatchController extends ChangeNotifier {
   int _collapseGeneration = 0;
+  bool _alwaysMaximize = false;
   final Map<UiDialogDockEdge, CanvasBezelLiquidRevealState> _reveals = {};
 
   /// Incremented every time empty-canvas tap requests all bezel bars to hide.
   int get collapseGeneration => _collapseGeneration;
+
+  /// When true, all canvas bezel panels stay maximized instead of minimizing.
+  bool get alwaysMaximize => _alwaysMaximize;
+
+  void setAlwaysMaximize(bool value) {
+    if (_alwaysMaximize == value) return;
+    _alwaysMaximize = value;
+    notifyListeners();
+  }
 
   void _registerReveal(
     UiDialogDockEdge edge,
@@ -699,7 +709,11 @@ class CanvasBezelLiquidRevealState extends State<CanvasBezelLiquidReveal>
 
   /// Whether the reveal is currently targeting the expanded state.
   bool get isTargetExpanded =>
-      widget.forceExpanded || _hovered || _focused || _pinned;
+      widget.forceExpanded ||
+      (_latchController?.alwaysMaximize ?? false) ||
+      _hovered ||
+      _focused ||
+      _pinned;
 
   @override
   void initState() {
@@ -752,9 +766,9 @@ class CanvasBezelLiquidRevealState extends State<CanvasBezelLiquidReveal>
       _lastCollapseGeneration = controller.collapseGeneration;
       if (_pinned) {
         _pinned = false;
-        _syncTarget();
       }
     }
+    _syncTarget();
   }
 
   void _pinFromInteraction() {

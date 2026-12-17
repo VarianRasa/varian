@@ -1351,11 +1351,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       },
       fireImmediately: false,
     );
-    ref.listenManual<CanvasPanelPreferences>(
-      canvasPanelPreferencesProvider,
-      (_, next) => _closeDisabledPanels(next),
-      fireImmediately: true,
-    );
+    ref.listenManual<CanvasPanelPreferences>(canvasPanelPreferencesProvider, (
+      _,
+      next,
+    ) {
+      _closeDisabledPanels(next);
+      _bezelLatchController.setAlwaysMaximize(next.keepBezelPanelsMaximized);
+    }, fireImmediately: true);
     ref.listenManual<List<CanvasNode>>(documentNodesProvider, (previous, next) {
       if (previous != null && !identical(previous, next)) {
         _canvasMutationGeneration++;
@@ -3304,6 +3306,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     persist: ref
         .read(canvasPanelPreferencesProvider.notifier)
         .setWorkspaceButtonEnabled,
+  );
+
+  void _setKeepBezelPanelsMaximized(bool enabled) => unawaited(
+    ref
+        .read(canvasPanelPreferencesProvider.notifier)
+        .setKeepBezelPanelsMaximized(enabled),
   );
 
   void _selectStudioTab(StudioPanelTab tab) {
@@ -7120,6 +7128,25 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         label: 'Layers',
         enabled: panelPreferences.showLayersButton,
         onChanged: _setLayersButtonEnabled,
+      ),
+      rowInteractive: false,
+    ),
+    UiMenuAction(
+      value: 'always_maximize_panels',
+      icon: LucideIcons.panelTop,
+      label: CreativeStudioLocalizations.of(
+        context,
+      ).canvasSettingsAlwaysMaximizePanels,
+      suffix: PanelVisibilityToggle(
+        id: 'always-maximize-panels',
+        label: CreativeStudioLocalizations.of(
+          context,
+        ).canvasSettingsAlwaysMaximizePanels,
+        semanticsLabel: CreativeStudioLocalizations.of(
+          context,
+        ).canvasSettingsAlwaysMaximizePanels,
+        enabled: panelPreferences.keepBezelPanelsMaximized,
+        onChanged: _setKeepBezelPanelsMaximized,
       ),
       rowInteractive: false,
     ),

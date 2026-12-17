@@ -12,6 +12,7 @@ import 'package:varian/app/localization/app_localizations.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/theme_mode_provider.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
+import 'package:varian/features/canvas/state/canvas_panel_preferences_provider.dart';
 import 'package:varian/features/notes/data/local_notes_vault_repository.dart';
 import 'package:varian/features/notes/domain/notes_settings.dart';
 import 'package:varian/features/settings/domain/settings_models.dart';
@@ -96,6 +97,36 @@ void main() {
       await tester.tap(compactScaling);
       await tester.pumpAndSettle();
       expect(container.read(appThemeScalingProvider), 0.9);
+
+      // Canvas panels minimize vs always maximize preference
+      expect(
+        container.read(canvasPanelPreferencesProvider).keepBezelPanelsMaximized,
+        isFalse,
+      );
+      final minimizePanels = find.byKey(
+        const ValueKey('settings-canvas-panels-minimize'),
+      );
+      final maximizePanels = find.byKey(
+        const ValueKey('settings-canvas-panels-maximize'),
+      );
+      expect(minimizePanels, findsOneWidget);
+      expect(maximizePanels, findsOneWidget);
+
+      await tester.ensureVisible(maximizePanels);
+      await tester.tap(maximizePanels);
+      await tester.pumpAndSettle();
+      expect(
+        container.read(canvasPanelPreferencesProvider).keepBezelPanelsMaximized,
+        isTrue,
+      );
+
+      await tester.ensureVisible(minimizePanels);
+      await tester.tap(minimizePanels);
+      await tester.pumpAndSettle();
+      expect(
+        container.read(canvasPanelPreferencesProvider).keepBezelPanelsMaximized,
+        isFalse,
+      );
 
       expect(tester.takeException(), isNull);
     },

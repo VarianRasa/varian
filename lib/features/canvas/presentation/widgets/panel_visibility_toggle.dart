@@ -6,6 +6,7 @@ import '../../../../app/widgets/ui_primitives.dart';
 class PanelVisibilityToggle extends StatefulWidget {
   final String id;
   final String label;
+  final String? semanticsLabel;
   final bool enabled;
   final ValueChanged<bool> onChanged;
 
@@ -14,6 +15,7 @@ class PanelVisibilityToggle extends StatefulWidget {
     required this.label,
     required this.enabled,
     required this.onChanged,
+    this.semanticsLabel,
     super.key,
   });
 
@@ -45,7 +47,8 @@ class _PanelVisibilityToggleState extends State<PanelVisibilityToggle> {
         key: ValueKey('panel-visibility-${widget.id}'),
         value: _enabled,
         onChange: _setEnabled,
-        semanticsLabel: 'Show ${widget.label} panel button',
+        semanticsLabel:
+            widget.semanticsLabel ?? 'Show ${widget.label} panel button',
       ),
     );
   }
