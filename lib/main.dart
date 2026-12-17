@@ -652,8 +652,9 @@ class _CreativeCanvasAppState extends ConsumerState<CreativeCanvasApp> {
       ...FlutterQuillLocalizations.supportedLocales,
       ...CreativeStudioLocalizations.supportedLocales,
     }.toList(growable: false);
+    final appTitle = isPlusWebHost ? plusDocumentTitle : defaultDocumentTitle;
     return shadcn.ShadcnApp.router(
-      title: defaultDocumentTitle,
+      title: appTitle,
       debugShowCheckedModeBanner: false,
       theme: lightShadcnTheme,
       darkTheme: darkShadcnTheme,
@@ -674,6 +675,7 @@ class _CreativeCanvasAppState extends ConsumerState<CreativeCanvasApp> {
         projectNamesById: projectNamesById,
         activeNoteName: activeTab?.isNote == true ? activeTab!.name : null,
         activeWorkspaceName: activeWorkspace?.title,
+        isPlusHost: isPlusWebHost,
       ),
       builder: (context, child) {
         final brightness = _resolveActiveBrightness(

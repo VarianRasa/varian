@@ -26,11 +26,13 @@ void main() {
       String location, {
       String? activeNoteName,
       String? activeWorkspaceName,
+      bool isPlusHost = false,
     }) => documentTitleFor(
       uri: Uri.parse(location),
       projectNamesById: names,
       activeNoteName: activeNoteName,
       activeWorkspaceName: activeWorkspaceName,
+      isPlusHost: isPlusHost,
     );
 
     test('non-workspace routes fall back to the app name', () {
@@ -120,6 +122,49 @@ void main() {
     test('unicode and emoji names are preserved intact', () {
       expect(titleFor('/project/emoji'), '🚀 Rilis Sprint — Varian');
     });
+
+    test(
+      'plus host uses distinct app title and skips guest canvas title at /',
+      () {
+        expect(
+          titleFor(
+            '/',
+            activeWorkspaceName: 'Untitled Project',
+            isPlusHost: true,
+          ),
+          plusDocumentTitle,
+        );
+        expect(
+          titleFor(
+            '/library',
+            activeWorkspaceName: 'Untitled Project',
+            isPlusHost: true,
+          ),
+          plusDocumentTitle,
+        );
+        expect(titleFor('/docs', isPlusHost: true), plusDocumentTitle);
+        expect(
+          titleFor('/project/known', isPlusHost: true),
+          'Audit Sample Canvas — $plusDocumentTitle',
+        );
+        expect(
+          titleFor(
+            '/notes/note-1',
+            activeNoteName: 'Sprint Notes',
+            isPlusHost: true,
+          ),
+          'Sprint Notes — $plusDocumentTitle',
+        );
+        expect(
+          documentTitleFor(
+            uri: Uri.parse('/project/self-plus'),
+            projectNamesById: const {'self-plus': plusDocumentTitle},
+            isPlusHost: true,
+          ),
+          plusDocumentTitle,
+        );
+      },
+    );
   });
 
   group('CreativeCanvasApp document title', () {

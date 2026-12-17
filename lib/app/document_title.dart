@@ -6,8 +6,12 @@
 /// *what* that title should be for the current route.
 library;
 
-/// Title shown when no workspace/project name applies.
+/// Title shown when no workspace/project name applies on the apex host.
 const String defaultDocumentTitle = 'Varian';
+
+/// Title shown when serving from the Plus landing host (`plus-varian.web.app`
+/// or `plus.*`) so its browser tab never collides with the apex canvas host.
+const String plusDocumentTitle = 'Varian Plus';
 
 /// Separator between the workspace name and the app name.
 const String documentTitleSeparator = ' — ';
@@ -19,39 +23,50 @@ const int maxDocumentTitleNameLength = 120;
 /// Resolves the document title for [uri].
 ///
 /// Name resolution by path segments:
-/// - `/` and `/canvas/save` (guest workspace canvas) -> [activeWorkspaceName].
+/// - `/` on the apex host and `/canvas/save` (guest workspace canvas) ->
+///   [activeWorkspaceName]. `/` on [isPlusHost] renders the landing surface,
+///   so it resolves directly to [plusDocumentTitle].
 /// - `/project/:id` and `/share/:id` -> `projectNamesById[id]` with fallback
 ///   to [activeWorkspaceName].
 /// - `/meeting/...` and `/notes/canvas` -> the `projectId` query parameter
 ///   looked up in [projectNamesById] (both routes carry it as a query).
 /// - other `/notes` routes -> [activeNoteName] (the active notes tab).
 /// - everything else (`/plus`, `/library`, `/docs`, `/auth`, ...) has no
-///   workspace name and falls back to [defaultDocumentTitle].
+///   workspace name and falls back to the host app title
+///   ([plusDocumentTitle] when [isPlusHost] is true, otherwise
+///   [defaultDocumentTitle]).
 String documentTitleFor({
   required Uri uri,
   required Map<String, String> projectNamesById,
   String? activeNoteName,
   String? activeWorkspaceName,
+  bool isPlusHost = false,
 }) {
+  final appTitle = isPlusHost ? plusDocumentTitle : defaultDocumentTitle;
   final sanitized = _sanitizeName(
-    _resolveName(uri, projectNamesById, activeNoteName, activeWorkspaceName),
+    _resolveName(
+      uri,
+      projectNamesById,
+      activeNoteName,
+      activeWorkspaceName,
+      isPlusHost: isPlusHost,
+    ),
   );
-  if (sanitized == null ||
-      sanitized.isEmpty ||
-      sanitized == defaultDocumentTitle) {
-    return defaultDocumentTitle;
+  if (sanitized == null || sanitized.isEmpty || sanitized == appTitle) {
+    return appTitle;
   }
-  return '$sanitized$documentTitleSeparator$defaultDocumentTitle';
+  return '$sanitized$documentTitleSeparator$appTitle';
 }
 
 String? _resolveName(
   Uri uri,
   Map<String, String> projectNamesById,
   String? activeNoteName,
-  String? activeWorkspaceName,
-) {
+  String? activeWorkspaceName, {
+  required bool isPlusHost,
+}) {
   final segments = uri.pathSegments;
-  if (segments.isEmpty) return activeWorkspaceName;
+  if (segments.isEmpty) return isPlusHost ? null : activeWorkspaceName;
   return switch (segments.first) {
     'canvas' =>
       segments.length > 1 && segments[1] == 'save' ? activeWorkspaceName : null,

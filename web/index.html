@@ -155,8 +155,16 @@
           .toLowerCase()
           .split(':')[0];
         var path = (window.location.pathname || '').toLowerCase();
-        if (host.indexOf('plus.') === 0 || host === 'plus-varian.web.app' || path.indexOf('/plus') === 0) {
+        var isPlusHost = host.indexOf('plus.') === 0 || host === 'plus-varian.web.app';
+        if (isPlusHost || path.indexOf('/plus') === 0) {
           document.documentElement.classList.add('is-exhibit');
+        }
+        if (isPlusHost) {
+          document.title = 'Varian Plus';
+          var ogTitle = document.querySelector('meta[property="og:title"]');
+          if (ogTitle) ogTitle.setAttribute('content', 'Varian Plus');
+          var appleTitle = document.querySelector('meta[name="apple-mobile-web-app-title"]');
+          if (appleTitle) appleTitle.setAttribute('content', 'Varian Plus');
         }
         if (host === 'varian.web.app') {
           document.documentElement.classList.add('no-boot-splash');
