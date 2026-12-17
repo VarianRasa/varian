@@ -5,34 +5,39 @@ import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:varian/app/theme.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
 
-/// Editorial architectural ink-and-paper tool illustration rendered across
-/// canvas docks, quick launchers, and drag previews.
+/// Physical drafting-instrument and technical plate artwork for canvas tools.
 ///
-/// Every [CanvasTool] renders as a crisp vector instrument or drafting plate
-/// on a normalized 24x24 grid while preserving [iconFor] for legacy metadata.
+/// Pointer navigation tools (`select`, `hand`) preserve classic Lucide icons,
+/// while creation, drawing, structure, diagram, and media tools render in an
+/// upright architectural ink-and-paper style anchored to the bottom dock.
 class CanvasToolArtwork extends StatelessWidget {
   final CanvasTool tool;
   final double size;
+  final double? height;
   final Color? iconColor;
   final Color? accentColor;
   final Color? surfaceColor;
   final bool isSelected;
+  final bool dockAnchored;
 
   const CanvasToolArtwork({
     required this.tool,
     required this.size,
+    this.height,
     this.iconColor,
     this.accentColor,
     this.surfaceColor,
     this.isSelected = false,
+    this.dockAnchored = false,
     super.key,
   });
 
-  /// Returns false now that all canvas tools use illustrated instrument artwork.
-  static bool isTallTactileTool(CanvasTool tool) => true;
+  /// Returns true when the tool stays tall like a tactile drafting instrument.
+  static bool isTallTactileTool(CanvasTool tool) => !usesClassicIcon(tool);
 
-  /// Returns false so pointer and drafting tools share cohesive instrument motion.
-  static bool usesClassicIcon(CanvasTool tool) => false;
+  /// Pointer tools (`select` and `hand`) retain their classic Lucide icons.
+  static bool usesClassicIcon(CanvasTool tool) =>
+      tool == CanvasTool.select || tool == CanvasTool.hand;
 
   /// Maps every [CanvasTool] to a unique, function-accurate Lucide icon metadata.
   static IconData iconFor(CanvasTool tool) => switch (tool) {
@@ -112,15 +117,24 @@ class CanvasToolArtwork extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
+    if (usesClassicIcon(tool)) {
+      final effectiveColor =
+          iconColor ?? IconTheme.of(context).color ?? tokens.textMuted;
+      return Icon(iconFor(tool), size: size, color: effectiveColor);
+    }
+
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final ink = (iconColor ?? tokens.text).withValues(alpha: 1.0);
+    final ink = (iconColor ?? (isDark ? tokens.text : const Color(0xFF14171F)))
+        .withValues(alpha: 1.0);
     final paper =
         surfaceColor ??
         (isDark ? tokens.panelElevated : const Color(0xFFFFFFFF));
     final tipAccent = accentColor ?? (isSelected ? tokens.accent : ink);
+    final targetHeight = height ?? size;
+
     return SizedBox(
       width: size,
-      height: size,
+      height: targetHeight,
       child: CustomPaint(
         painter: _CanvasToolIllustrationPainter(
           tool: tool,
@@ -128,6 +142,7 @@ class CanvasToolArtwork extends StatelessWidget {
           paperColor: paper,
           tipAccentColor: tipAccent,
           isSelected: isSelected,
+          dockAnchored: dockAnchored || targetHeight > size * 1.12,
         ),
       ),
     );
@@ -140,6 +155,7 @@ class _CanvasToolIllustrationPainter extends CustomPainter {
   final Color paperColor;
   final Color tipAccentColor;
   final bool isSelected;
+  final bool dockAnchored;
 
   const _CanvasToolIllustrationPainter({
     required this.tool,
@@ -147,29 +163,28 @@ class _CanvasToolIllustrationPainter extends CustomPainter {
     required this.paperColor,
     required this.tipAccentColor,
     required this.isSelected,
+    required this.dockAnchored,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
-    final scale = math.min(size.width, size.height) / 24.0;
+    final scale = size.width / 24.0;
+    final viewH = size.height / scale;
+
     canvas.save();
-    canvas.translate(
-      (size.width - 24.0 * scale) / 2,
-      (size.height - 24.0 * scale) / 2,
-    );
     canvas.scale(scale, scale);
 
     final stroke = Paint()
       ..color = inkColor
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.35
+      ..strokeWidth = dockAnchored ? 1.18 : 1.35
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
 
     final fineStroke = Paint()
       ..color = inkColor.withValues(alpha: 0.78)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.0
+      ..strokeWidth = dockAnchored ? 0.88 : 1.0
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
 
@@ -177,123 +192,997 @@ class _CanvasToolIllustrationPainter extends CustomPainter {
       ..color = paperColor
       ..style = PaintingStyle.fill;
 
-    final inkFill = Paint()
+    final solidInk = Paint()
       ..color = inkColor
       ..style = PaintingStyle.fill;
 
     final accentFill = Paint()
-      ..color = tipAccentColor
+      ..color = isSelected ? tipAccentColor : inkColor
       ..style = PaintingStyle.fill;
+
+    final bottomY = dockAnchored ? viewH : 22.8;
 
     switch (tool) {
       case CanvasTool.select:
-        _paintDashedLasso(canvas, stroke, fineStroke, accentFill);
       case CanvasTool.hand:
-        _paintDraftingHand(canvas, paper, stroke, fineStroke);
-      case CanvasTool.zoom:
-        _paintLoupe(canvas, paper, stroke, fineStroke, accentFill);
+        break;
       case CanvasTool.pen:
-        _paintFountainPen(canvas, paper, stroke, fineStroke, accentFill);
+        _paintReferenceMarkerPen(
+          canvas,
+          paper,
+          stroke,
+          solidInk,
+          bottomY,
+          dockAnchored: dockAnchored,
+        );
       case CanvasTool.highlight:
-        _paintChiselHighlighter(canvas, paper, stroke, fineStroke, accentFill);
+        _paintReferenceHighlighter(
+          canvas,
+          paper,
+          stroke,
+          fineStroke,
+          solidInk,
+          bottomY,
+          dockAnchored: dockAnchored,
+        );
       case CanvasTool.brush:
-        _paintDraftingPencil(canvas, paper, stroke, fineStroke, accentFill);
+        _paintReferencePencil50(
+          canvas,
+          paper,
+          stroke,
+          fineStroke,
+          solidInk,
+          bottomY,
+          dockAnchored: dockAnchored,
+        );
       case CanvasTool.eraser:
-        _paintBlockEraser(canvas, paper, stroke, fineStroke, accentFill);
+        _paintReferenceEraser(
+          canvas,
+          paper,
+          stroke,
+          fineStroke,
+          bottomY,
+          dockAnchored: dockAnchored,
+        );
       case CanvasTool.laser:
-        _paintOpticalWell(canvas, paper, stroke, accentFill);
-      case CanvasTool.sketchCard:
-        _paintSketchPad(canvas, paper, stroke, fineStroke, accentFill);
-      case CanvasTool.drawingPaper:
-        _paintDraftingPad(canvas, paper, stroke, fineStroke);
+        _paintReferenceOpticalWell(
+          canvas,
+          paper,
+          stroke,
+          solidInk,
+          bottomY,
+          dockAnchored: dockAnchored,
+        );
       case CanvasTool.annotate:
-        _paintPushPin(canvas, paper, stroke, accentFill);
+        _paintStemPinTool(canvas, paper, stroke, solidInk, bottomY);
+      case CanvasTool.zoom:
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          c.drawLine(
+            const Offset(13.8, 13.8),
+            const Offset(17.5, 17.5),
+            stroke,
+          );
+          c.drawCircle(const Offset(10.6, 10.6), 4.4, paper);
+          c.drawCircle(const Offset(10.6, 10.6), 4.4, stroke);
+          c.drawLine(
+            const Offset(9.0, 10.6),
+            const Offset(12.2, 10.6),
+            fineStroke,
+          );
+          c.drawLine(
+            const Offset(10.6, 9.0),
+            const Offset(10.6, 12.2),
+            fineStroke,
+          );
+        });
+      case CanvasTool.sketchCard:
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          _drawCardSheet(
+            c,
+            const Rect.fromLTRB(5.2, 4.5, 18.8, 19.0),
+            paper,
+            stroke,
+          );
+          for (final x in [8.5, 12.0, 15.5]) {
+            c.drawLine(Offset(x, 3.2), Offset(x, 5.4), stroke);
+          }
+          final curve = Path()
+            ..moveTo(7.8, 14.8)
+            ..quadraticBezierTo(10.0, 9.5, 12.0, 12.5)
+            ..quadraticBezierTo(14.0, 15.2, 16.2, 9.8);
+          c.drawPath(curve, stroke);
+          c.drawCircle(const Offset(16.2, 9.8), 1.0, solidInk);
+        });
+      case CanvasTool.drawingPaper:
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          _drawCardSheet(
+            c,
+            const Rect.fromLTRB(4.6, 5.2, 19.4, 18.6),
+            paper,
+            stroke,
+          );
+          c.drawLine(
+            const Offset(12.0, 5.2),
+            const Offset(12.0, 18.6),
+            fineStroke,
+          );
+          c.drawLine(
+            const Offset(6.8, 9.4),
+            const Offset(10.0, 9.4),
+            fineStroke,
+          );
+          c.drawLine(
+            const Offset(6.8, 12.8),
+            const Offset(10.0, 12.8),
+            fineStroke,
+          );
+          c.drawLine(
+            const Offset(14.0, 9.4),
+            const Offset(17.2, 9.4),
+            fineStroke,
+          );
+          c.drawLine(
+            const Offset(14.0, 12.8),
+            const Offset(17.2, 12.8),
+            fineStroke,
+          );
+        });
       case CanvasTool.frame:
-        _paintFrameSheet(canvas, paper, stroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          c.drawRect(const Rect.fromLTRB(7.2, 6.8, 16.8, 16.4), paper);
+          c.drawRect(const Rect.fromLTRB(7.2, 6.8, 16.8, 16.4), stroke);
+          for (final seg in [
+            (const Offset(7.2, 4.2), const Offset(7.2, 6.8)),
+            (const Offset(16.8, 4.2), const Offset(16.8, 6.8)),
+            (const Offset(7.2, 16.4), const Offset(7.2, 19.0)),
+            (const Offset(16.8, 16.4), const Offset(16.8, 19.0)),
+            (const Offset(4.6, 6.8), const Offset(7.2, 6.8)),
+            (const Offset(16.8, 6.8), const Offset(19.4, 6.8)),
+            (const Offset(4.6, 16.4), const Offset(7.2, 16.4)),
+            (const Offset(16.8, 16.4), const Offset(19.4, 16.4)),
+          ]) {
+            c.drawLine(seg.$1, seg.$2, stroke);
+          }
+          c.drawCircle(const Offset(9.4, 9.0), 1.0, accentFill);
+        });
       case CanvasTool.rectangle:
-        _paintDraftingBox(canvas, paper, stroke, fineStroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          c.drawRect(const Rect.fromLTRB(5.8, 5.6, 18.2, 18.0), paper);
+          c.drawRect(const Rect.fromLTRB(5.8, 5.6, 18.2, 18.0), stroke);
+          for (final pt in [
+            const Offset(5.8, 5.6),
+            const Offset(18.2, 5.6),
+            const Offset(5.8, 18.0),
+            const Offset(18.2, 18.0),
+          ]) {
+            c.drawCircle(pt, 1.25, solidInk);
+          }
+        });
       case CanvasTool.ellipse:
-        _paintCompassCircle(canvas, paper, stroke, fineStroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          c.drawCircle(const Offset(12.0, 11.8), 6.2, paper);
+          c.drawCircle(const Offset(12.0, 11.8), 6.2, stroke);
+          c.drawLine(
+            const Offset(12.0, 4.4),
+            const Offset(12.0, 19.2),
+            fineStroke,
+          );
+          c.drawLine(
+            const Offset(4.6, 11.8),
+            const Offset(19.4, 11.8),
+            fineStroke,
+          );
+          c.drawCircle(const Offset(12.0, 11.8), 1.35, solidInk);
+        });
       case CanvasTool.diamond:
-        _paintDiamondNode(canvas, paper, stroke, fineStroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          final p = Path()
+            ..moveTo(12.0, 4.4)
+            ..lineTo(19.2, 11.8)
+            ..lineTo(12.0, 19.2)
+            ..lineTo(4.8, 11.8)
+            ..close();
+          c.drawPath(p, paper);
+          c.drawPath(p, stroke);
+          c.drawLine(
+            const Offset(12.0, 7.6),
+            const Offset(12.0, 16.0),
+            fineStroke,
+          );
+          c.drawCircle(const Offset(12.0, 4.4), 1.2, solidInk);
+        });
       case CanvasTool.cylinder:
-        _paintCylinderStack(canvas, paper, stroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          final body = Path()
+            ..moveTo(6.2, 7.4)
+            ..lineTo(6.2, 16.4)
+            ..arcToPoint(
+              const Offset(17.8, 16.4),
+              radius: const Radius.elliptical(5.8, 2.5),
+              clockwise: false,
+            )
+            ..lineTo(17.8, 7.4)
+            ..close();
+          c.drawPath(body, paper);
+          c.drawPath(body, stroke);
+          const oval = Rect.fromLTRB(6.2, 5.0, 17.8, 9.8);
+          c.drawOval(oval, paper);
+          c.drawOval(oval, stroke);
+          c.drawOval(const Rect.fromLTRB(8.4, 6.4, 15.6, 8.2), solidInk);
+        });
       case CanvasTool.parallelogram:
-        _paintParallelogramSlab(canvas, paper, stroke, fineStroke);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          final slab = Path()
+            ..moveTo(7.8, 6.4)
+            ..lineTo(19.6, 6.4)
+            ..lineTo(16.2, 17.2)
+            ..lineTo(4.4, 17.2)
+            ..close();
+          c.drawPath(slab, paper);
+          c.drawPath(slab, stroke);
+          c.drawLine(
+            const Offset(7.6, 14.5),
+            const Offset(14.8, 14.5),
+            fineStroke,
+          );
+        });
       case CanvasTool.line:
-        _paintVectorSegment(canvas, stroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          c.drawLine(const Offset(5.6, 18.0), const Offset(18.4, 5.4), stroke);
+          c.drawCircle(const Offset(5.6, 18.0), 1.75, solidInk);
+          c.drawCircle(const Offset(18.4, 5.4), 1.75, solidInk);
+        });
       case CanvasTool.arrow:
-        _paintDraftingArrow(canvas, stroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          c.drawLine(const Offset(5.8, 17.8), const Offset(17.0, 6.6), stroke);
+          final head = Path()
+            ..moveTo(18.8, 4.8)
+            ..lineTo(12.2, 5.8)
+            ..lineTo(17.8, 11.4)
+            ..close();
+          c.drawPath(head, solidInk);
+          c.drawCircle(const Offset(5.8, 17.8), 1.4, stroke);
+        });
       case CanvasTool.connector:
-        _paintElbowConnector(canvas, stroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          final pipe = Path()
+            ..moveTo(5.8, 7.0)
+            ..lineTo(12.0, 7.0)
+            ..lineTo(12.0, 16.5)
+            ..lineTo(17.4, 16.5);
+          c.drawPath(pipe, stroke);
+          c.drawCircle(const Offset(5.8, 7.0), 1.6, solidInk);
+          final head = Path()
+            ..moveTo(19.0, 16.5)
+            ..lineTo(15.8, 14.5)
+            ..lineTo(15.8, 18.5)
+            ..close();
+          c.drawPath(head, solidInk);
+        });
       case CanvasTool.diagramShape:
-        _paintGeometricTriad(canvas, paper, stroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          c.drawCircle(const Offset(15.2, 8.8), 3.8, paper);
+          c.drawCircle(const Offset(15.2, 8.8), 3.8, stroke);
+          c.drawRect(const Rect.fromLTRB(5.2, 10.8, 12.6, 18.2), paper);
+          c.drawRect(const Rect.fromLTRB(5.2, 10.8, 12.6, 18.2), stroke);
+          final tri = Path()
+            ..moveTo(14.5, 11.2)
+            ..lineTo(19.2, 18.6)
+            ..lineTo(9.8, 18.6)
+            ..close();
+          c.drawPath(tri, paper);
+          c.drawPath(tri, stroke);
+          c.drawCircle(const Offset(14.5, 15.8), 1.0, solidInk);
+        });
       case CanvasTool.mindMap:
-        _paintMindMap(canvas, paper, stroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          c.drawLine(const Offset(9.0, 11.8), const Offset(16.2, 6.8), stroke);
+          c.drawLine(const Offset(9.0, 11.8), const Offset(17.2, 11.8), stroke);
+          c.drawLine(const Offset(9.0, 11.8), const Offset(16.2, 16.8), stroke);
+          c.drawCircle(const Offset(7.4, 11.8), 2.7, paper);
+          c.drawCircle(const Offset(7.4, 11.8), 2.7, stroke);
+          c.drawCircle(const Offset(7.4, 11.8), 1.2, solidInk);
+          for (final pt in [
+            const Offset(17.0, 6.8),
+            const Offset(17.8, 11.8),
+            const Offset(17.0, 16.8),
+          ]) {
+            c.drawCircle(pt, 1.9, paper);
+            c.drawCircle(pt, 1.9, stroke);
+          }
+        });
       case CanvasTool.mermaid:
-        _paintFlowchart(canvas, paper, stroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          c.drawLine(const Offset(12.0, 8.2), const Offset(12.0, 11.2), stroke);
+          c.drawLine(const Offset(7.8, 11.2), const Offset(16.2, 11.2), stroke);
+          c.drawLine(const Offset(7.8, 11.2), const Offset(7.8, 14.0), stroke);
+          c.drawLine(
+            const Offset(16.2, 11.2),
+            const Offset(16.2, 14.0),
+            stroke,
+          );
+          _drawCardSheet(
+            c,
+            const Rect.fromLTRB(8.8, 4.2, 15.2, 8.2),
+            paper,
+            stroke,
+            radius: 1.2,
+          );
+          _drawCardSheet(
+            c,
+            const Rect.fromLTRB(5.0, 14.0, 10.6, 18.4),
+            paper,
+            stroke,
+            radius: 1.2,
+          );
+          _drawCardSheet(
+            c,
+            const Rect.fromLTRB(13.4, 14.0, 19.0, 18.4),
+            paper,
+            stroke,
+            radius: 1.2,
+          );
+          c.drawCircle(const Offset(12.0, 6.2), 1.0, solidInk);
+        });
       case CanvasTool.aiFlowNode:
-        _paintAiPipelineNode(canvas, paper, stroke, fineStroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          _drawCardSheet(
+            c,
+            const Rect.fromLTRB(5.0, 6.2, 19.0, 17.4),
+            paper,
+            stroke,
+            radius: 2.2,
+          );
+          c.drawCircle(const Offset(3.4, 11.8), 1.0, solidInk);
+          c.drawCircle(const Offset(20.6, 11.8), 1.0, solidInk);
+          final star = Path()
+            ..moveTo(12.0, 8.2)
+            ..lineTo(13.2, 10.8)
+            ..lineTo(15.8, 11.8)
+            ..lineTo(13.2, 12.8)
+            ..lineTo(12.0, 15.4)
+            ..lineTo(10.8, 12.8)
+            ..lineTo(8.2, 11.8)
+            ..lineTo(10.8, 10.8)
+            ..close();
+          c.drawPath(star, fineStroke);
+        });
       case CanvasTool.mathNode:
-        _paintMathPlate(canvas, paper, stroke, fineStroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          _drawCardSheet(
+            c,
+            const Rect.fromLTRB(4.8, 5.2, 19.2, 18.4),
+            paper,
+            stroke,
+          );
+          final sigma = Path()
+            ..moveTo(14.8, 8.0)
+            ..lineTo(9.2, 8.0)
+            ..lineTo(12.8, 11.8)
+            ..lineTo(9.2, 15.6)
+            ..lineTo(14.8, 15.6);
+          c.drawPath(sigma, stroke);
+          c.drawCircle(const Offset(16.4, 15.6), 0.9, solidInk);
+        });
       case CanvasTool.chart:
-        _paintColumnChart(canvas, paper, stroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          c.drawLine(const Offset(5.2, 5.0), const Offset(5.2, 18.6), stroke);
+          c.drawLine(const Offset(5.2, 18.6), const Offset(19.2, 18.6), stroke);
+          c.drawRect(const Rect.fromLTRB(7.4, 13.0, 10.4, 18.6), paper);
+          c.drawRect(const Rect.fromLTRB(7.4, 13.0, 10.4, 18.6), stroke);
+          c.drawRect(const Rect.fromLTRB(11.6, 7.2, 14.6, 18.6), solidInk);
+          c.drawRect(const Rect.fromLTRB(15.8, 10.4, 18.8, 18.6), paper);
+          c.drawRect(const Rect.fromLTRB(15.8, 10.4, 18.8, 18.6), stroke);
+        });
       case CanvasTool.text:
-        _paintTypographyPlate(canvas, paper, stroke, fineStroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          _drawCardSheet(
+            c,
+            const Rect.fromLTRB(5.0, 4.8, 19.0, 18.8),
+            paper,
+            stroke,
+          );
+          c.drawLine(const Offset(8.4, 16.0), const Offset(12.0, 7.6), stroke);
+          c.drawLine(const Offset(12.0, 7.6), const Offset(15.6, 16.0), stroke);
+          c.drawLine(
+            const Offset(9.6, 13.4),
+            const Offset(14.4, 13.4),
+            fineStroke,
+          );
+          c.drawCircle(const Offset(12.0, 7.6), 1.0, solidInk);
+        });
       case CanvasTool.stickyNote:
-        _paintStickyCard(canvas, paper, stroke, fineStroke);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          final note = Path()
+            ..moveTo(5.4, 5.2)
+            ..lineTo(18.6, 5.2)
+            ..lineTo(18.6, 14.2)
+            ..lineTo(14.2, 18.6)
+            ..lineTo(5.4, 18.6)
+            ..close();
+          c.drawPath(note, paper);
+          c.drawPath(note, stroke);
+          final fold = Path()
+            ..moveTo(14.2, 18.6)
+            ..lineTo(14.2, 14.2)
+            ..lineTo(18.6, 14.2);
+          c.drawPath(fold, stroke);
+          c.drawLine(
+            const Offset(8.0, 9.4),
+            const Offset(15.2, 9.4),
+            fineStroke,
+          );
+          c.drawLine(
+            const Offset(8.0, 12.6),
+            const Offset(12.8, 12.6),
+            fineStroke,
+          );
+        });
       case CanvasTool.stickyStack:
-        _paintStickyStack(canvas, paper, stroke, fineStroke);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          _drawCardSheet(
+            c,
+            const Rect.fromLTRB(7.2, 4.4, 19.0, 16.0),
+            paper,
+            fineStroke,
+            radius: 1.6,
+          );
+          _drawCardSheet(
+            c,
+            const Rect.fromLTRB(5.8, 6.0, 17.6, 17.6),
+            paper,
+            fineStroke,
+            radius: 1.6,
+          );
+          _drawCardSheet(
+            c,
+            const Rect.fromLTRB(4.4, 7.6, 16.2, 19.2),
+            paper,
+            stroke,
+            radius: 1.6,
+          );
+          c.drawLine(
+            const Offset(7.0, 11.6),
+            const Offset(13.4, 11.6),
+            fineStroke,
+          );
+        });
       case CanvasTool.document:
-        _paintSpecDocument(canvas, paper, stroke, fineStroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          _drawCardSheet(
+            c,
+            const Rect.fromLTRB(5.8, 4.2, 18.2, 19.4),
+            paper,
+            stroke,
+          );
+          c.drawRect(const Rect.fromLTRB(8.0, 7.0, 12.8, 8.4), solidInk);
+          c.drawLine(
+            const Offset(8.0, 11.0),
+            const Offset(15.8, 11.0),
+            fineStroke,
+          );
+          c.drawLine(
+            const Offset(8.0, 13.6),
+            const Offset(15.8, 13.6),
+            fineStroke,
+          );
+          c.drawLine(
+            const Offset(8.0, 16.2),
+            const Offset(13.2, 16.2),
+            fineStroke,
+          );
+        });
       case CanvasTool.colorSwatch:
-        _paintSwatchDeck(canvas, paper, stroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          c.save();
+          c.translate(8.8, 17.6);
+          c.rotate(0.42);
+          _drawCardSheet(
+            c,
+            const Rect.fromLTRB(-2.3, -12.4, 3.3, 1.4),
+            paper,
+            stroke,
+            radius: 1.2,
+          );
+          c.restore();
+          c.save();
+          c.translate(8.8, 17.6);
+          c.rotate(0.18);
+          _drawCardSheet(
+            c,
+            const Rect.fromLTRB(-2.3, -12.4, 3.3, 1.4),
+            paper,
+            stroke,
+            radius: 1.2,
+          );
+          c.restore();
+          _drawCardSheet(
+            c,
+            const Rect.fromLTRB(6.2, 5.2, 11.8, 19.0),
+            paper,
+            stroke,
+            radius: 1.2,
+          );
+          c.drawRect(const Rect.fromLTRB(7.5, 6.6, 10.5, 11.2), solidInk);
+        });
       case CanvasTool.codeBlock:
-        _paintCodePlate(canvas, paper, stroke, fineStroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          _drawCardSheet(
+            c,
+            const Rect.fromLTRB(4.6, 5.4, 19.4, 18.2),
+            paper,
+            stroke,
+          );
+          c.drawLine(
+            const Offset(4.6, 8.6),
+            const Offset(19.4, 8.6),
+            fineStroke,
+          );
+          c.drawPath(
+            Path()
+              ..moveTo(9.4, 11.0)
+              ..lineTo(7.2, 13.4)
+              ..lineTo(9.4, 15.8),
+            stroke,
+          );
+          c.drawPath(
+            Path()
+              ..moveTo(14.6, 11.0)
+              ..lineTo(16.8, 13.4)
+              ..lineTo(14.6, 15.8),
+            stroke,
+          );
+          c.drawLine(
+            const Offset(12.8, 10.6),
+            const Offset(11.2, 16.0),
+            stroke,
+          );
+        });
       case CanvasTool.flipCard:
-        _paintFlipCard(canvas, paper, stroke, fineStroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          _drawCardSheet(
+            c,
+            const Rect.fromLTRB(7.2, 5.0, 19.0, 15.8),
+            paper,
+            fineStroke,
+          );
+          _drawCardSheet(
+            c,
+            const Rect.fromLTRB(5.0, 7.6, 16.8, 18.4),
+            paper,
+            stroke,
+          );
+          c.drawArc(
+            const Rect.fromLTRB(7.8, 10.4, 13.8, 15.4),
+            math.pi * 0.2,
+            math.pi * 1.4,
+            false,
+            stroke,
+          );
+          c.drawCircle(const Offset(13.2, 11.4), 0.95, solidInk);
+        });
       case CanvasTool.todoList:
-        _paintChecklistPlate(canvas, paper, stroke, fineStroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          _drawCardSheet(
+            c,
+            const Rect.fromLTRB(5.4, 4.6, 18.6, 19.0),
+            paper,
+            stroke,
+          );
+          c.drawRect(const Rect.fromLTRB(7.6, 7.6, 10.2, 10.2), solidInk);
+          c.drawLine(
+            const Offset(11.6, 8.8),
+            const Offset(16.2, 8.8),
+            fineStroke,
+          );
+          c.drawRect(const Rect.fromLTRB(7.6, 12.0, 10.2, 14.6), fineStroke);
+          c.drawLine(
+            const Offset(11.6, 13.3),
+            const Offset(16.2, 13.3),
+            fineStroke,
+          );
+        });
       case CanvasTool.tableGrid:
-        _paintScheduleGrid(canvas, paper, stroke, fineStroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          _drawCardSheet(
+            c,
+            const Rect.fromLTRB(4.6, 5.2, 19.4, 18.4),
+            paper,
+            stroke,
+          );
+          c.drawRect(const Rect.fromLTRB(4.6, 5.2, 19.4, 8.4), solidInk);
+          c.drawLine(
+            const Offset(4.6, 13.4),
+            const Offset(19.4, 13.4),
+            fineStroke,
+          );
+          c.drawLine(
+            const Offset(9.6, 8.4),
+            const Offset(9.6, 18.4),
+            fineStroke,
+          );
+          c.drawLine(
+            const Offset(14.4, 8.4),
+            const Offset(14.4, 18.4),
+            fineStroke,
+          );
+        });
       case CanvasTool.columnContainer:
-        _paintColumnBays(canvas, paper, stroke, fineStroke);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          _drawCardSheet(
+            c,
+            const Rect.fromLTRB(4.6, 5.4, 19.4, 18.2),
+            paper,
+            stroke,
+          );
+          c.drawLine(const Offset(9.5, 5.4), const Offset(9.5, 18.2), stroke);
+          c.drawLine(const Offset(14.5, 5.4), const Offset(14.5, 18.2), stroke);
+          c.drawLine(
+            const Offset(6.2, 9.0),
+            const Offset(7.9, 9.0),
+            fineStroke,
+          );
+          c.drawLine(
+            const Offset(11.1, 9.0),
+            const Offset(12.9, 9.0),
+            fineStroke,
+          );
+          c.drawLine(
+            const Offset(16.1, 9.0),
+            const Offset(17.8, 9.0),
+            fineStroke,
+          );
+        });
       case CanvasTool.moodboard:
-        _paintMoodboardSheet(canvas, paper, stroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          _drawCardSheet(
+            c,
+            const Rect.fromLTRB(4.6, 4.8, 11.2, 18.8),
+            paper,
+            stroke,
+            radius: 1.6,
+          );
+          _drawCardSheet(
+            c,
+            const Rect.fromLTRB(12.8, 4.8, 19.4, 11.0),
+            paper,
+            stroke,
+            radius: 1.6,
+          );
+          _drawCardSheet(
+            c,
+            const Rect.fromLTRB(12.8, 12.6, 19.4, 18.8),
+            paper,
+            stroke,
+            radius: 1.6,
+          );
+          c.drawCircle(const Offset(16.1, 7.9), 1.2, solidInk);
+        });
       case CanvasTool.nestedBoard:
-        _paintNestedBoards(canvas, paper, stroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          _drawCardSheet(
+            c,
+            const Rect.fromLTRB(4.6, 5.0, 19.4, 18.6),
+            paper,
+            stroke,
+          );
+          c.drawLine(const Offset(4.6, 8.8), const Offset(19.4, 8.8), stroke);
+          c.drawRect(const Rect.fromLTRB(6.8, 10.8, 13.4, 16.2), stroke);
+          c.drawRect(const Rect.fromLTRB(15.0, 10.8, 17.2, 16.2), solidInk);
+        });
       case CanvasTool.component:
-        _paintComponentCluster(canvas, paper, stroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          for (final pt in [
+            const Offset(12.0, 6.4),
+            const Offset(17.4, 11.8),
+            const Offset(12.0, 17.2),
+            const Offset(6.6, 11.8),
+          ]) {
+            final d = Path()
+              ..moveTo(pt.dx, pt.dy - 2.6)
+              ..lineTo(pt.dx + 2.6, pt.dy)
+              ..lineTo(pt.dx, pt.dy + 2.6)
+              ..lineTo(pt.dx - 2.6, pt.dy)
+              ..close();
+            c.drawPath(d, paper);
+            c.drawPath(d, stroke);
+          }
+          c.drawCircle(const Offset(12.0, 11.8), 1.6, solidInk);
+        });
       case CanvasTool.actionButton:
-        _paintActionKey(canvas, paper, stroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          _drawCardSheet(
+            c,
+            const Rect.fromLTRB(5.0, 7.4, 19.0, 16.2),
+            paper,
+            stroke,
+            radius: 3.2,
+          );
+          c.drawCircle(const Offset(9.2, 11.8), 1.8, solidInk);
+          c.drawLine(
+            const Offset(12.4, 11.8),
+            const Offset(16.4, 11.8),
+            stroke,
+          );
+        });
       case CanvasTool.matrix2x2:
-        _paintQuadrantMatrix(canvas, paper, stroke, fineStroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          _drawCardSheet(
+            c,
+            const Rect.fromLTRB(5.0, 4.8, 19.0, 18.8),
+            paper,
+            stroke,
+          );
+          c.drawLine(
+            const Offset(12.0, 4.8),
+            const Offset(12.0, 18.8),
+            fineStroke,
+          );
+          c.drawLine(
+            const Offset(5.0, 11.8),
+            const Offset(19.0, 11.8),
+            fineStroke,
+          );
+          c.drawCircle(const Offset(8.5, 8.3), 1.3, solidInk);
+          c.drawCircle(const Offset(15.5, 15.3), 1.3, stroke);
+        });
       case CanvasTool.timeline:
-        _paintTimelineTrack(canvas, paper, stroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          c.drawLine(const Offset(4.6, 12.6), const Offset(19.4, 12.6), stroke);
+          for (final flag in [
+            (7.4, 6.8, 12.6, false),
+            (12.0, 12.6, 17.8, true),
+            (16.6, 6.8, 12.6, false),
+          ]) {
+            c.drawLine(
+              Offset(flag.$1, flag.$2),
+              Offset(flag.$1, flag.$3),
+              stroke,
+            );
+            c.drawCircle(
+              Offset(flag.$1, flag.$4 ? 17.8 : 6.8),
+              1.8,
+              flag.$4 ? solidInk : paper,
+            );
+            if (!flag.$4) c.drawCircle(Offset(flag.$1, 6.8), 1.8, stroke);
+          }
+        });
       case CanvasTool.image:
-        _paintPictureFrame(canvas, paper, stroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          _drawCardSheet(
+            c,
+            const Rect.fromLTRB(5.0, 5.2, 19.0, 18.4),
+            paper,
+            stroke,
+          );
+          c.drawPath(
+            Path()
+              ..moveTo(6.2, 17.2)
+              ..lineTo(10.0, 12.2)
+              ..lineTo(13.0, 15.0)
+              ..lineTo(15.8, 11.0)
+              ..lineTo(18.0, 17.2),
+            stroke,
+          );
+          c.drawCircle(const Offset(9.2, 8.8), 1.3, solidInk);
+        });
       case CanvasTool.fileCard:
-        _paintFolioFile(canvas, paper, stroke, fineStroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          final doc = Path()
+            ..moveTo(6.4, 4.4)
+            ..lineTo(14.2, 4.4)
+            ..lineTo(17.6, 7.8)
+            ..lineTo(17.6, 19.2)
+            ..lineTo(6.4, 19.2)
+            ..close();
+          c.drawPath(doc, paper);
+          c.drawPath(doc, stroke);
+          c.drawLine(
+            const Offset(14.2, 4.4),
+            const Offset(14.2, 7.8),
+            fineStroke,
+          );
+          c.drawLine(
+            const Offset(14.2, 7.8),
+            const Offset(17.6, 7.8),
+            fineStroke,
+          );
+          c.drawLine(
+            const Offset(8.6, 11.4),
+            const Offset(15.2, 11.4),
+            fineStroke,
+          );
+          c.drawLine(
+            const Offset(8.6, 14.6),
+            const Offset(13.6, 14.6),
+            fineStroke,
+          );
+        });
       case CanvasTool.model3d:
-        _paintIsometricCube(canvas, paper, stroke, fineStroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          final hex = Path()
+            ..moveTo(12.0, 4.2)
+            ..lineTo(18.6, 8.0)
+            ..lineTo(18.6, 15.6)
+            ..lineTo(12.0, 19.4)
+            ..lineTo(5.4, 15.6)
+            ..lineTo(5.4, 8.0)
+            ..close();
+          c.drawPath(hex, paper);
+          c.drawPath(hex, stroke);
+          c.drawLine(
+            const Offset(12.0, 11.8),
+            const Offset(12.0, 19.4),
+            stroke,
+          );
+          c.drawLine(
+            const Offset(12.0, 11.8),
+            const Offset(5.4, 8.0),
+            fineStroke,
+          );
+          c.drawLine(
+            const Offset(12.0, 11.8),
+            const Offset(18.6, 8.0),
+            fineStroke,
+          );
+          c.drawCircle(const Offset(12.0, 11.8), 1.35, solidInk);
+        });
       case CanvasTool.linkCard:
-        _paintChainLink(canvas, paper, stroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          c.save();
+          c.translate(12.0, 11.8);
+          c.rotate(-math.pi / 4);
+          final left = RRect.fromRectAndRadius(
+            const Rect.fromLTRB(-7.4, -3.0, 1.4, 3.0),
+            const Radius.circular(3.0),
+          );
+          final right = RRect.fromRectAndRadius(
+            const Rect.fromLTRB(-1.4, -3.0, 7.4, 3.0),
+            const Radius.circular(3.0),
+          );
+          c.drawRRect(left, paper);
+          c.drawRRect(left, stroke);
+          c.drawRRect(right, paper);
+          c.drawRRect(right, stroke);
+          c.drawCircle(Offset.zero, 1.2, solidInk);
+          c.restore();
+        });
       case CanvasTool.videoCard:
-        _paintVideoFrame(canvas, paper, stroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          _drawCardSheet(
+            c,
+            const Rect.fromLTRB(4.6, 5.8, 19.4, 17.8),
+            paper,
+            stroke,
+          );
+          c.drawPath(
+            Path()
+              ..moveTo(10.0, 8.8)
+              ..lineTo(15.4, 11.8)
+              ..lineTo(10.0, 14.8)
+              ..close(),
+            solidInk,
+          );
+        });
       case CanvasTool.audioCard:
-        _paintAudioMeter(canvas, paper, stroke, inkFill, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          _drawCardSheet(
+            c,
+            const Rect.fromLTRB(4.6, 6.4, 19.4, 17.2),
+            paper,
+            stroke,
+          );
+          for (final bar in [
+            (7.8, 10.0, 13.6),
+            (10.6, 8.2, 15.4),
+            (13.4, 9.2, 14.4),
+            (16.2, 10.4, 13.2),
+          ]) {
+            c.drawLine(Offset(bar.$1, bar.$2), Offset(bar.$1, bar.$3), stroke);
+          }
+        });
       case CanvasTool.mapCard:
-        _paintFoldedMap(canvas, paper, stroke, fineStroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          final mapShape = Path()
+            ..moveTo(4.6, 6.6)
+            ..lineTo(9.4, 5.0)
+            ..lineTo(14.6, 6.8)
+            ..lineTo(19.4, 5.2)
+            ..lineTo(19.4, 17.2)
+            ..lineTo(14.6, 18.8)
+            ..lineTo(9.4, 17.0)
+            ..lineTo(4.6, 18.6)
+            ..close();
+          c.drawPath(mapShape, paper);
+          c.drawPath(mapShape, stroke);
+          c.drawLine(
+            const Offset(9.4, 5.0),
+            const Offset(9.4, 17.0),
+            fineStroke,
+          );
+          c.drawLine(
+            const Offset(14.6, 6.8),
+            const Offset(14.6, 18.8),
+            fineStroke,
+          );
+          c.drawCircle(const Offset(14.6, 11.0), 1.5, solidInk);
+        });
       case CanvasTool.embed:
-        _paintEmbedWindow(canvas, paper, stroke, fineStroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          _drawCardSheet(
+            c,
+            const Rect.fromLTRB(4.6, 5.2, 19.4, 18.4),
+            paper,
+            stroke,
+          );
+          c.drawLine(
+            const Offset(4.6, 8.8),
+            const Offset(19.4, 8.8),
+            fineStroke,
+          );
+          c.drawCircle(const Offset(7.0, 7.0), 0.85, solidInk);
+          c.drawRect(const Rect.fromLTRB(7.6, 11.2, 16.4, 15.8), fineStroke);
+        });
       case CanvasTool.comment:
-        _paintCalloutBubble(canvas, paper, stroke, fineStroke);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          final bubble = Path()
+            ..moveTo(5.4, 5.6)
+            ..lineTo(18.6, 5.6)
+            ..lineTo(18.6, 15.6)
+            ..lineTo(10.6, 15.6)
+            ..lineTo(7.0, 18.8)
+            ..lineTo(7.0, 15.6)
+            ..lineTo(5.4, 15.6)
+            ..close();
+          c.drawPath(bubble, paper);
+          c.drawPath(bubble, stroke);
+          c.drawLine(
+            const Offset(8.2, 9.4),
+            const Offset(15.6, 9.4),
+            fineStroke,
+          );
+          c.drawLine(
+            const Offset(8.2, 12.2),
+            const Offset(13.2, 12.2),
+            fineStroke,
+          );
+        });
       case CanvasTool.poll:
-        _paintPollBars(canvas, paper, stroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          _drawCardSheet(
+            c,
+            const Rect.fromLTRB(5.0, 5.2, 19.0, 18.4),
+            paper,
+            stroke,
+          );
+          c.drawRect(const Rect.fromLTRB(7.4, 8.0, 15.6, 10.0), solidInk);
+          c.drawRect(const Rect.fromLTRB(7.4, 11.4, 12.2, 13.4), stroke);
+          c.drawRect(const Rect.fromLTRB(7.4, 14.8, 13.8, 16.8), stroke);
+        });
       case CanvasTool.alignmentScale:
-        _paintCalibratedScale(canvas, paper, stroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          c.drawLine(const Offset(5.0, 11.8), const Offset(19.0, 11.8), stroke);
+          for (final x in [6.2, 9.2, 12.0, 14.8, 17.8]) {
+            c.drawLine(Offset(x, 9.6), Offset(x, 14.0), stroke);
+          }
+          c.drawCircle(const Offset(12.0, 11.8), 2.1, solidInk);
+        });
       case CanvasTool.spinnerWheel:
-        _paintCompassWheel(canvas, paper, stroke, accentFill);
+        _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+          c.drawCircle(const Offset(12.0, 11.8), 6.8, paper);
+          c.drawCircle(const Offset(12.0, 11.8), 6.8, stroke);
+          final wedge = Path()
+            ..moveTo(12.0, 11.8)
+            ..lineTo(12.0, 5.4)
+            ..arcToPoint(
+              const Offset(17.5, 8.6),
+              radius: const Radius.circular(6.4),
+            )
+            ..close();
+          c.drawPath(wedge, solidInk);
+          c.drawCircle(const Offset(12.0, 11.8), 1.5, paper);
+          c.drawCircle(const Offset(12.0, 11.8), 1.5, stroke);
+        });
     }
 
     canvas.restore();
@@ -304,1418 +1193,275 @@ class _CanvasToolIllustrationPainter extends CustomPainter {
     Rect rect,
     Paint paper,
     Paint stroke, {
-    double radius = 2.6,
+    double radius = 2.4,
   }) {
     final rr = RRect.fromRectAndRadius(rect, Radius.circular(radius));
     canvas.drawRRect(rr, paper);
     canvas.drawRRect(rr, stroke);
   }
 
-  void _drawDashedPath(
+  // Draws an open-bottom technical instrument holder stem up into the tool head
+  // when anchored flush along the dock bezel, or the clean head directly in compact chips.
+  void _paintPaddleTool(
     Canvas canvas,
-    Path path,
-    Paint paint, {
-    double dash = 2.1,
-    double gap = 1.8,
-  }) {
-    for (final metric in path.computeMetrics()) {
-      for (var d = 0.0; d < metric.length; d += dash + gap) {
-        final end = math.min(d + dash, metric.length);
-        canvas.drawPath(metric.extractPath(d, end), paint);
-      }
+    Paint paper,
+    Paint stroke,
+    double bottomY,
+    void Function(Canvas) drawHead,
+  ) {
+    if (dockAnchored) {
+      final stem = Path()
+        ..moveTo(8.0, bottomY)
+        ..lineTo(8.0, 18.0)
+        ..lineTo(16.0, 18.0)
+        ..lineTo(16.0, bottomY);
+      final fillStem = Path.from(stem)..close();
+      canvas.drawPath(fillStem, paper);
+      canvas.drawPath(stem, stroke);
     }
+    drawHead(canvas);
   }
 
-  // Selection lasso marquee matching reference tool #5.
-  void _paintDashedLasso(
-    Canvas canvas,
-    Paint stroke,
-    Paint fineStroke,
-    Paint accentFill,
-  ) {
-    final loop = Path()..addOval(const Rect.fromLTRB(4.5, 4.0, 17.5, 16.0));
-    _drawDashedPath(canvas, loop, stroke, dash: 2.0, gap: 1.7);
-
-    final tail = Path()
-      ..moveTo(11.0, 16.0)
-      ..quadraticBezierTo(11.0, 20.5, 16.0, 20.5)
-      ..quadraticBezierTo(19.0, 20.5, 19.5, 17.8);
-    _drawDashedPath(canvas, tail, fineStroke, dash: 1.8, gap: 1.5);
-    canvas.drawCircle(const Offset(11.0, 16.0), 1.8, accentFill);
-  }
-
-  void _paintDraftingHand(
+  // Reference tool #1: curved fountain/marker pen emerging from the bottom bezel edge.
+  void _paintReferenceMarkerPen(
     Canvas canvas,
     Paint paper,
     Paint stroke,
-    Paint fineStroke,
-  ) {
-    final palm = Path()
-      ..moveTo(7.2, 20.5)
-      ..lineTo(7.2, 13.5)
-      ..lineTo(5.6, 11.6)
-      ..arcToPoint(const Offset(7.8, 10.1), radius: const Radius.circular(1.3))
-      ..lineTo(8.8, 11.4)
-      ..lineTo(8.8, 5.8)
-      ..arcToPoint(const Offset(11.0, 5.8), radius: const Radius.circular(1.1))
-      ..lineTo(11.0, 10.2)
-      ..lineTo(11.2, 4.6)
-      ..arcToPoint(const Offset(13.4, 4.6), radius: const Radius.circular(1.1))
-      ..lineTo(13.4, 10.2)
-      ..lineTo(13.6, 5.8)
-      ..arcToPoint(const Offset(15.8, 5.8), radius: const Radius.circular(1.1))
-      ..lineTo(15.8, 10.8)
-      ..lineTo(16.2, 8.2)
-      ..arcToPoint(const Offset(18.2, 8.6), radius: const Radius.circular(1.0))
-      ..lineTo(17.6, 16.2)
-      ..quadraticBezierTo(17.3, 19.4, 15.2, 20.5)
-      ..close();
-    canvas.drawPath(palm, paper);
-    canvas.drawPath(palm, stroke);
-    canvas.drawLine(
-      const Offset(8.5, 18.0),
-      const Offset(15.0, 18.0),
-      fineStroke,
-    );
-  }
-
-  void _paintLoupe(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint fineStroke,
-    Paint accentFill,
-  ) {
-    canvas.drawLine(const Offset(14.5, 14.5), const Offset(20.0, 20.0), stroke);
-    canvas.drawCircle(const Offset(10.2, 10.2), 5.6, paper);
-    canvas.drawCircle(const Offset(10.2, 10.2), 5.6, stroke);
-    canvas.drawLine(
-      const Offset(8.2, 10.2),
-      const Offset(12.2, 10.2),
-      fineStroke,
-    );
-    canvas.drawLine(
-      const Offset(10.2, 8.2),
-      const Offset(10.2, 12.2),
-      fineStroke,
-    );
-    canvas.drawCircle(const Offset(19.8, 19.8), 1.3, accentFill);
-  }
-
-  // Upright fountain nib marker matching reference tool #1.
-  void _paintFountainPen(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint fineStroke,
-    Paint accentFill,
-  ) {
-    final body = Path()
-      ..moveTo(7.4, 21.8)
-      ..quadraticBezierTo(7.8, 13.0, 10.5, 6.2)
-      ..lineTo(12.0, 3.2)
-      ..lineTo(13.5, 6.2)
-      ..quadraticBezierTo(16.2, 13.0, 16.6, 21.8)
-      ..close();
-    canvas.drawPath(body, paper);
-    canvas.drawPath(body, stroke);
+    Paint solidInk,
+    double bottomY, {
+    required bool dockAnchored,
+  }) {
+    final neckY = dockAnchored ? 8.2 : 6.4;
+    final tipY = dockAnchored ? 4.4 : 2.8;
+    final midY = dockAnchored ? 16.5 : 14.2;
+    final silhouette = Path()
+      ..moveTo(6.2, bottomY)
+      ..quadraticBezierTo(6.7, midY, 10.3, neckY)
+      ..lineTo(12.0, tipY)
+      ..lineTo(13.7, neckY)
+      ..quadraticBezierTo(17.3, midY, 17.8, bottomY);
+    final fillPath = Path.from(silhouette)..close();
+    canvas.drawPath(fillPath, paper);
+    canvas.drawPath(silhouette, stroke);
+    if (!dockAnchored) {
+      canvas.drawLine(Offset(6.2, bottomY), Offset(17.8, bottomY), stroke);
+    }
 
     final nib = Path()
-      ..moveTo(10.4, 6.4)
-      ..lineTo(12.0, 2.8)
-      ..lineTo(13.6, 6.4)
+      ..moveTo(10.3, neckY)
+      ..lineTo(12.0, tipY)
+      ..lineTo(13.7, neckY)
       ..close();
-    canvas.drawPath(nib, accentFill);
-    canvas.drawLine(
-      const Offset(12.0, 6.4),
-      const Offset(12.0, 12.4),
-      fineStroke,
-    );
-    canvas.drawCircle(const Offset(12.0, 12.8), 0.9, accentFill);
+    canvas.drawPath(nib, solidInk);
   }
 
-  // Broad chisel highlighter matching reference tool #2.
-  void _paintChiselHighlighter(
+  // Reference tool #2: broad chiseled highlighter emerging from the bottom bezel edge.
+  void _paintReferenceHighlighter(
     Canvas canvas,
     Paint paper,
     Paint stroke,
     Paint fineStroke,
-    Paint accentFill,
-  ) {
+    Paint solidInk,
+    double bottomY, {
+    required bool dockAnchored,
+  }) {
+    final bodyTopY = dockAnchored ? 15.2 : 12.2;
+    final collarY = dockAnchored ? 9.8 : 7.6;
+    final tipLeftY = dockAnchored ? 6.4 : 4.4;
+    final tipRightY = dockAnchored ? 4.6 : 2.6;
+
     final barrel = Path()
-      ..moveTo(7.0, 21.8)
-      ..lineTo(7.0, 13.4)
-      ..quadraticBezierTo(7.0, 11.2, 9.0, 10.2)
-      ..lineTo(9.0, 7.6)
-      ..lineTo(15.0, 7.6)
-      ..lineTo(15.0, 10.2)
-      ..quadraticBezierTo(17.0, 11.2, 17.0, 13.4)
-      ..lineTo(17.0, 21.8)
-      ..close();
-    canvas.drawPath(barrel, paper);
+      ..moveTo(5.6, bottomY)
+      ..lineTo(5.6, bodyTopY + 2.4)
+      ..quadraticBezierTo(5.6, bodyTopY, 8.6, bodyTopY - 1.4)
+      ..lineTo(8.6, collarY)
+      ..lineTo(15.4, collarY)
+      ..lineTo(15.4, bodyTopY - 1.4)
+      ..quadraticBezierTo(18.4, bodyTopY, 18.4, bodyTopY + 2.4)
+      ..lineTo(18.4, bottomY);
+    final fillBarrel = Path.from(barrel)..close();
+    canvas.drawPath(fillBarrel, paper);
     canvas.drawPath(barrel, stroke);
+    if (!dockAnchored) {
+      canvas.drawLine(Offset(5.6, bottomY), Offset(18.4, bottomY), stroke);
+    }
 
     final chiselTip = Path()
-      ..moveTo(9.5, 7.6)
-      ..lineTo(9.5, 4.6)
-      ..lineTo(14.5, 2.8)
-      ..lineTo(14.5, 7.6)
+      ..moveTo(9.2, collarY)
+      ..lineTo(9.2, tipLeftY)
+      ..lineTo(14.8, tipRightY)
+      ..lineTo(14.8, collarY)
       ..close();
-    canvas.drawPath(chiselTip, accentFill);
+    canvas.drawPath(chiselTip, solidInk);
     canvas.drawLine(
-      const Offset(8.6, 10.6),
-      const Offset(15.4, 10.6),
+      Offset(8.4, bodyTopY - 1.0),
+      Offset(15.6, bodyTopY - 1.0),
       fineStroke,
     );
   }
 
-  // Sharpened architectural drafting pencil matching reference tool #3.
-  void _paintDraftingPencil(
+  // Reference tool #3: sharpened `.50` mechanical pencil emerging from the bottom bezel edge.
+  void _paintReferencePencil50(
     Canvas canvas,
     Paint paper,
     Paint stroke,
     Paint fineStroke,
-    Paint accentFill,
-  ) {
-    final pencil = Path()
-      ..moveTo(7.6, 21.8)
-      ..lineTo(7.6, 9.8)
-      ..lineTo(12.0, 2.5)
-      ..lineTo(16.4, 9.8)
-      ..lineTo(16.4, 21.8)
-      ..close();
-    canvas.drawPath(pencil, paper);
-    canvas.drawPath(pencil, stroke);
+    Paint solidInk,
+    double bottomY, {
+    required bool dockAnchored,
+  }) {
+    final collarY = dockAnchored ? 12.8 : 9.8;
+    final tipY = dockAnchored ? 2.2 : 1.8;
+    final leadY = dockAnchored ? 5.8 : 4.8;
 
-    final graphiteTip = Path()
-      ..moveTo(10.1, 5.7)
-      ..lineTo(12.0, 2.5)
-      ..lineTo(13.9, 5.7)
-      ..close();
-    canvas.drawPath(graphiteTip, accentFill);
+    final barrel = Path()
+      ..moveTo(6.6, bottomY)
+      ..lineTo(6.6, collarY)
+      ..lineTo(12.0, tipY)
+      ..lineTo(17.4, collarY)
+      ..lineTo(17.4, bottomY);
+    final fillBarrel = Path.from(barrel)..close();
+    canvas.drawPath(fillBarrel, paper);
+    canvas.drawPath(barrel, stroke);
+    if (!dockAnchored) {
+      canvas.drawLine(Offset(6.6, bottomY), Offset(17.4, bottomY), stroke);
+    }
 
-    // Fluted wood collar scallops + precision band lines
+    final leadCone = Path()
+      ..moveTo(10.1, leadY)
+      ..lineTo(12.0, tipY)
+      ..lineTo(13.9, leadY)
+      ..close();
+    canvas.drawPath(leadCone, solidInk);
+
+    // Classic M-shaped fluted wood collar from photo reference
     final collar = Path()
-      ..moveTo(7.6, 10.4)
-      ..quadraticBezierTo(9.1, 9.2, 10.5, 10.4)
-      ..quadraticBezierTo(12.0, 9.2, 13.5, 10.4)
-      ..quadraticBezierTo(14.9, 9.2, 16.4, 10.4);
+      ..moveTo(6.6, collarY)
+      ..quadraticBezierTo(8.4, collarY - 1.8, 10.2, collarY)
+      ..quadraticBezierTo(12.0, collarY - 1.8, 13.8, collarY)
+      ..quadraticBezierTo(15.6, collarY - 1.8, 17.4, collarY);
     canvas.drawPath(collar, fineStroke);
-    canvas.drawLine(
-      const Offset(7.8, 18.8),
-      const Offset(16.2, 18.8),
-      fineStroke,
-    );
-    canvas.drawCircle(const Offset(12.0, 15.2), 1.0, accentFill);
-  }
 
-  // Striped sleeved block eraser matching reference tool #4.
-  void _paintBlockEraser(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint fineStroke,
-    Paint accentFill,
-  ) {
-    final eraser = Path()
-      ..moveTo(7.5, 21.8)
-      ..lineTo(7.5, 5.6)
-      ..lineTo(16.5, 3.8)
-      ..lineTo(16.5, 21.8)
-      ..close();
-    canvas.drawPath(eraser, paper);
-    canvas.drawPath(eraser, stroke);
-
-    // Sleeve division bands & crisp corner x mark
-    canvas.drawLine(
-      const Offset(7.5, 9.2),
-      const Offset(16.5, 7.6),
-      fineStroke,
-    );
-    canvas.drawLine(const Offset(7.5, 12.6), const Offset(16.5, 11.2), stroke);
-    canvas.drawLine(
-      const Offset(7.5, 15.4),
-      const Offset(16.5, 14.0),
-      fineStroke,
-    );
-    canvas.drawLine(
-      const Offset(7.5, 18.2),
-      const Offset(16.5, 16.8),
-      fineStroke,
-    );
-    canvas.drawLine(
-      const Offset(11.0, 5.8),
-      const Offset(13.0, 7.3),
-      accentFill,
-    );
-    canvas.drawLine(
-      const Offset(13.0, 5.5),
-      const Offset(11.0, 7.6),
-      fineStroke,
-    );
-  }
-
-  // Solid ink optical core dot ringed symmetrically matching reference tool #6.
-  void _paintOpticalWell(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint accentFill,
-  ) {
-    canvas.drawCircle(const Offset(12, 12), 7.4, paper);
-    canvas.drawCircle(const Offset(12, 12), 7.4, stroke);
-    canvas.drawCircle(const Offset(12, 12), 4.8, accentFill);
-  }
-
-  void _paintSketchPad(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint fineStroke,
-    Paint accentFill,
-  ) {
-    _drawCardSheet(
-      canvas,
-      const Rect.fromLTRB(4.5, 4.5, 19.5, 20.5),
-      paper,
-      stroke,
-    );
-    for (final x in [8.0, 12.0, 16.0]) {
-      canvas.drawLine(Offset(x, 3.2), Offset(x, 5.8), stroke);
+    if (dockAnchored) {
+      final label = TextPainter(
+        text: TextSpan(
+          text: '.50',
+          style: TextStyle(
+            color: inkColor,
+            fontSize: 5.2,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.2,
+          ),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      canvas.save();
+      canvas.translate(9.4, math.min(bottomY - 3.0, collarY + 14.0));
+      canvas.rotate(-math.pi / 2);
+      label.paint(canvas, Offset.zero);
+      canvas.restore();
     }
-    final squiggle = Path()
-      ..moveTo(7.5, 15.5)
-      ..quadraticBezierTo(10.0, 9.5, 12.2, 13.0)
-      ..quadraticBezierTo(14.5, 16.5, 16.8, 10.5);
-    canvas.drawPath(squiggle, stroke);
-    canvas.drawCircle(const Offset(16.8, 10.5), 1.2, accentFill);
-    canvas.drawLine(
-      const Offset(7.5, 18.0),
-      const Offset(14.5, 18.0),
-      fineStroke,
-    );
   }
 
-  void _paintDraftingPad(
+  // Reference tool #4: sleeved architectural block eraser with bands & `x` mark.
+  void _paintReferenceEraser(
     Canvas canvas,
     Paint paper,
     Paint stroke,
     Paint fineStroke,
-  ) {
-    _drawCardSheet(
-      canvas,
-      const Rect.fromLTRB(4.0, 5.0, 20.0, 19.5),
-      paper,
-      stroke,
-    );
-    canvas.drawLine(
-      const Offset(12.0, 5.0),
-      const Offset(12.0, 19.5),
-      fineStroke,
-    );
-    canvas.drawLine(
-      const Offset(6.5, 9.5),
-      const Offset(10.0, 9.5),
-      fineStroke,
-    );
-    canvas.drawLine(
-      const Offset(6.5, 13.0),
-      const Offset(10.0, 13.0),
-      fineStroke,
-    );
-    canvas.drawLine(
-      const Offset(14.0, 9.5),
-      const Offset(17.5, 9.5),
-      fineStroke,
-    );
-    canvas.drawLine(
-      const Offset(14.0, 13.0),
-      const Offset(17.5, 13.0),
-      fineStroke,
-    );
-  }
+    double bottomY, {
+    required bool dockAnchored,
+  }) {
+    final topLeftY = dockAnchored ? 6.6 : 5.0;
+    final topRightY = dockAnchored ? 5.2 : 3.6;
 
-  void _paintPushPin(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint accentFill,
-  ) {
-    final head = Path()
-      ..moveTo(8.5, 4.5)
-      ..lineTo(15.5, 4.5)
-      ..lineTo(14.5, 9.5)
-      ..lineTo(16.8, 13.0)
-      ..lineTo(7.2, 13.0)
-      ..lineTo(9.5, 9.5)
-      ..close();
-    canvas.drawPath(head, paper);
-    canvas.drawPath(head, stroke);
-    canvas.drawLine(const Offset(12.0, 13.0), const Offset(12.0, 20.5), stroke);
-    canvas.drawCircle(const Offset(12.0, 20.2), 1.3, accentFill);
-  }
-
-  void _paintFrameSheet(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint accentFill,
-  ) {
-    canvas.drawRect(const Rect.fromLTRB(6.5, 6.5, 17.5, 17.5), paper);
-    canvas.drawRect(const Rect.fromLTRB(6.5, 6.5, 17.5, 17.5), stroke);
-    for (final line in [
-      (const Offset(6.5, 3.8), const Offset(6.5, 6.5)),
-      (const Offset(17.5, 3.8), const Offset(17.5, 6.5)),
-      (const Offset(6.5, 17.5), const Offset(6.5, 20.2)),
-      (const Offset(17.5, 17.5), const Offset(17.5, 20.2)),
-      (const Offset(3.8, 6.5), const Offset(6.5, 6.5)),
-      (const Offset(17.5, 6.5), const Offset(20.2, 6.5)),
-      (const Offset(3.8, 17.5), const Offset(6.5, 17.5)),
-      (const Offset(17.5, 17.5), const Offset(20.2, 17.5)),
-    ]) {
-      canvas.drawLine(line.$1, line.$2, stroke);
-    }
-    canvas.drawCircle(const Offset(9.2, 9.2), 1.1, accentFill);
-  }
-
-  void _paintDraftingBox(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint fineStroke,
-    Paint accentFill,
-  ) {
-    canvas.drawRect(const Rect.fromLTRB(5.2, 5.2, 18.8, 18.8), paper);
-    canvas.drawRect(const Rect.fromLTRB(5.2, 5.2, 18.8, 18.8), stroke);
-    for (final pt in [
-      const Offset(5.2, 5.2),
-      const Offset(18.8, 5.2),
-      const Offset(5.2, 18.8),
-      const Offset(18.8, 18.8),
-    ]) {
-      canvas.drawCircle(pt, 1.35, accentFill);
-    }
-    canvas.drawLine(
-      const Offset(8.5, 12.0),
-      const Offset(15.5, 12.0),
-      fineStroke,
-    );
-  }
-
-  void _paintCompassCircle(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint fineStroke,
-    Paint accentFill,
-  ) {
-    canvas.drawCircle(const Offset(12, 12), 7.0, paper);
-    canvas.drawCircle(const Offset(12, 12), 7.0, stroke);
-    canvas.drawLine(const Offset(12, 3.6), const Offset(12, 20.4), fineStroke);
-    canvas.drawLine(const Offset(3.6, 12), const Offset(20.4, 12), fineStroke);
-    canvas.drawCircle(const Offset(12, 12), 1.5, accentFill);
-  }
-
-  void _paintDiamondNode(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint fineStroke,
-    Paint accentFill,
-  ) {
-    final p = Path()
-      ..moveTo(12, 4.2)
-      ..lineTo(19.8, 12)
-      ..lineTo(12, 19.8)
-      ..lineTo(4.2, 12)
-      ..close();
-    canvas.drawPath(p, paper);
-    canvas.drawPath(p, stroke);
-    canvas.drawLine(const Offset(12, 7.6), const Offset(12, 16.4), fineStroke);
-    canvas.drawCircle(const Offset(12, 4.2), 1.3, accentFill);
-  }
-
-  void _paintCylinderStack(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint accentFill,
-  ) {
     final body = Path()
-      ..moveTo(5.5, 7.0)
-      ..lineTo(5.5, 17.0)
-      ..arcToPoint(
-        const Offset(18.5, 17.0),
-        radius: const Radius.elliptical(6.5, 2.8),
-        clockwise: false,
-      )
-      ..lineTo(18.5, 7.0)
-      ..close();
-    canvas.drawPath(body, paper);
+      ..moveTo(6.4, bottomY)
+      ..lineTo(6.4, topLeftY)
+      ..lineTo(17.6, topRightY)
+      ..lineTo(17.6, bottomY);
+    final fillBody = Path.from(body)..close();
+    canvas.drawPath(fillBody, paper);
     canvas.drawPath(body, stroke);
-    const topOval = Rect.fromLTRB(5.5, 4.5, 18.5, 9.5);
-    canvas.drawOval(topOval, paper);
-    canvas.drawOval(topOval, stroke);
-    canvas.drawOval(const Rect.fromLTRB(8.0, 6.0, 16.0, 8.0), accentFill);
-  }
-
-  void _paintParallelogramSlab(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint fineStroke,
-  ) {
-    final slab = Path()
-      ..moveTo(7.2, 6.0)
-      ..lineTo(20.2, 6.0)
-      ..lineTo(16.8, 18.0)
-      ..lineTo(3.8, 18.0)
-      ..close();
-    canvas.drawPath(slab, paper);
-    canvas.drawPath(slab, stroke);
-    canvas.drawLine(
-      const Offset(7.2, 15.0),
-      const Offset(15.2, 15.0),
-      fineStroke,
-    );
-  }
-
-  void _paintVectorSegment(Canvas canvas, Paint stroke, Paint accentFill) {
-    canvas.drawLine(const Offset(5.0, 19.0), const Offset(19.0, 5.0), stroke);
-    canvas.drawCircle(const Offset(5.0, 19.0), 1.9, accentFill);
-    canvas.drawCircle(const Offset(19.0, 5.0), 1.9, accentFill);
-  }
-
-  void _paintDraftingArrow(Canvas canvas, Paint stroke, Paint accentFill) {
-    canvas.drawLine(const Offset(5.0, 19.0), const Offset(17.5, 6.5), stroke);
-    final head = Path()
-      ..moveTo(19.2, 4.8)
-      ..lineTo(11.8, 6.0)
-      ..lineTo(18.0, 12.2)
-      ..close();
-    canvas.drawPath(head, accentFill);
-    canvas.drawCircle(const Offset(5.0, 19.0), 1.5, stroke);
-  }
-
-  void _paintElbowConnector(Canvas canvas, Paint stroke, Paint accentFill) {
-    final pipe = Path()
-      ..moveTo(5.0, 7.0)
-      ..lineTo(12.0, 7.0)
-      ..lineTo(12.0, 17.0)
-      ..lineTo(18.2, 17.0);
-    canvas.drawPath(pipe, stroke);
-    canvas.drawCircle(const Offset(5.0, 7.0), 1.8, accentFill);
-    final head = Path()
-      ..moveTo(19.8, 17.0)
-      ..lineTo(16.4, 14.8)
-      ..lineTo(16.4, 19.2)
-      ..close();
-    canvas.drawPath(head, accentFill);
-  }
-
-  void _paintGeometricTriad(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint accentFill,
-  ) {
-    canvas.drawCircle(const Offset(15.5, 9.0), 4.2, paper);
-    canvas.drawCircle(const Offset(15.5, 9.0), 4.2, stroke);
-    canvas.drawRect(const Rect.fromLTRB(4.5, 11.0, 12.5, 19.0), paper);
-    canvas.drawRect(const Rect.fromLTRB(4.5, 11.0, 12.5, 19.0), stroke);
-    final tri = Path()
-      ..moveTo(14.5, 11.5)
-      ..lineTo(19.8, 19.5)
-      ..lineTo(9.2, 19.5)
-      ..close();
-    canvas.drawPath(tri, paper);
-    canvas.drawPath(tri, stroke);
-    canvas.drawCircle(const Offset(14.5, 16.5), 1.1, accentFill);
-  }
-
-  void _paintMindMap(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint accentFill,
-  ) {
-    canvas.drawLine(const Offset(9.0, 12.0), const Offset(16.5, 6.5), stroke);
-    canvas.drawLine(const Offset(9.0, 12.0), const Offset(17.5, 12.0), stroke);
-    canvas.drawLine(const Offset(9.0, 12.0), const Offset(16.5, 17.5), stroke);
-    canvas.drawCircle(const Offset(7.2, 12.0), 3.0, paper);
-    canvas.drawCircle(const Offset(7.2, 12.0), 3.0, stroke);
-    canvas.drawCircle(const Offset(7.2, 12.0), 1.3, accentFill);
-    for (final pt in [
-      const Offset(17.5, 6.5),
-      const Offset(18.2, 12.0),
-      const Offset(17.5, 17.5),
-    ]) {
-      canvas.drawCircle(pt, 2.1, paper);
-      canvas.drawCircle(pt, 2.1, stroke);
+    if (!dockAnchored) {
+      canvas.drawLine(Offset(6.4, bottomY), Offset(17.6, bottomY), stroke);
     }
-  }
 
-  void _paintFlowchart(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint accentFill,
-  ) {
-    canvas.drawLine(const Offset(12.0, 8.5), const Offset(12.0, 11.5), stroke);
-    canvas.drawLine(const Offset(7.5, 11.5), const Offset(16.5, 11.5), stroke);
-    canvas.drawLine(const Offset(7.5, 11.5), const Offset(7.5, 14.5), stroke);
-    canvas.drawLine(const Offset(16.5, 11.5), const Offset(16.5, 14.5), stroke);
-    _drawCardSheet(
-      canvas,
-      const Rect.fromLTRB(8.5, 4.0, 15.5, 8.5),
-      paper,
-      stroke,
-      radius: 1.4,
-    );
-    _drawCardSheet(
-      canvas,
-      const Rect.fromLTRB(4.5, 14.5, 10.5, 19.2),
-      paper,
-      stroke,
-      radius: 1.4,
-    );
-    _drawCardSheet(
-      canvas,
-      const Rect.fromLTRB(13.5, 14.5, 19.5, 19.2),
-      paper,
-      stroke,
-      radius: 1.4,
-    );
-    canvas.drawCircle(const Offset(12.0, 6.25), 1.0, accentFill);
-  }
-
-  void _paintAiPipelineNode(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint fineStroke,
-    Paint accentFill,
-  ) {
-    _drawCardSheet(
-      canvas,
-      const Rect.fromLTRB(4.5, 6.0, 19.5, 18.0),
-      paper,
-      stroke,
-      radius: 2.5,
-    );
-    canvas.drawLine(const Offset(2.8, 12.0), const Offset(4.5, 12.0), stroke);
-    canvas.drawLine(const Offset(19.5, 12.0), const Offset(21.2, 12.0), stroke);
-    canvas.drawCircle(const Offset(2.8, 12.0), 1.1, accentFill);
-    canvas.drawCircle(const Offset(21.2, 12.0), 1.1, accentFill);
-    final star = Path()
-      ..moveTo(12.0, 8.2)
-      ..lineTo(13.4, 11.0)
-      ..lineTo(16.2, 12.0)
-      ..lineTo(13.4, 13.0)
-      ..lineTo(12.0, 15.8)
-      ..lineTo(10.6, 13.0)
-      ..lineTo(7.8, 12.0)
-      ..lineTo(10.6, 11.0)
-      ..close();
-    canvas.drawPath(star, fineStroke);
-  }
-
-  void _paintMathPlate(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint fineStroke,
-    Paint accentFill,
-  ) {
-    _drawCardSheet(
-      canvas,
-      const Rect.fromLTRB(4.2, 4.8, 19.8, 19.2),
-      paper,
-      stroke,
-    );
-    final sigma = Path()
-      ..moveTo(15.2, 8.0)
-      ..lineTo(8.8, 8.0)
-      ..lineTo(12.8, 12.0)
-      ..lineTo(8.8, 16.0)
-      ..lineTo(15.2, 16.0);
-    canvas.drawPath(sigma, stroke);
+    // Horizontal sleeve bands
+    final band1Y = topLeftY + 4.4;
+    final band2Y = topLeftY + 8.6;
+    final band3Y = topLeftY + 12.2;
     canvas.drawLine(
-      const Offset(15.2, 8.0),
-      const Offset(15.2, 9.2),
+      Offset(6.4, band1Y),
+      Offset(17.6, band1Y - 1.2),
       fineStroke,
     );
-    canvas.drawCircle(const Offset(16.8, 16.0), 1.0, accentFill);
-  }
-
-  void _paintColumnChart(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint accentFill,
-  ) {
-    canvas.drawLine(const Offset(4.5, 4.5), const Offset(4.5, 19.5), stroke);
-    canvas.drawLine(const Offset(4.5, 19.5), const Offset(20.0, 19.5), stroke);
-    canvas.drawRect(const Rect.fromLTRB(7.0, 13.5, 10.2, 19.5), paper);
-    canvas.drawRect(const Rect.fromLTRB(7.0, 13.5, 10.2, 19.5), stroke);
-    canvas.drawRect(const Rect.fromLTRB(11.6, 7.0, 14.8, 19.5), accentFill);
-    canvas.drawRect(const Rect.fromLTRB(16.2, 10.5, 19.4, 19.5), paper);
-    canvas.drawRect(const Rect.fromLTRB(16.2, 10.5, 19.4, 19.5), stroke);
-  }
-
-  void _paintTypographyPlate(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint fineStroke,
-    Paint accentFill,
-  ) {
-    _drawCardSheet(
-      canvas,
-      const Rect.fromLTRB(4.5, 4.5, 19.5, 19.5),
-      paper,
-      stroke,
-    );
-    canvas.drawLine(const Offset(8.0, 16.5), const Offset(12.0, 7.5), stroke);
-    canvas.drawLine(const Offset(12.0, 7.5), const Offset(16.0, 16.5), stroke);
+    canvas.drawLine(Offset(6.4, band2Y), Offset(17.6, band2Y - 1.2), stroke);
     canvas.drawLine(
-      const Offset(9.4, 13.6),
-      const Offset(14.6, 13.6),
+      Offset(6.4, band2Y + 2.2),
+      Offset(17.6, band2Y + 1.0),
       fineStroke,
     );
-    canvas.drawCircle(const Offset(12.0, 7.5), 1.1, accentFill);
-  }
+    if (band3Y < bottomY - 2) {
+      canvas.drawLine(
+        Offset(6.4, band3Y),
+        Offset(17.6, band3Y - 1.2),
+        fineStroke,
+      );
+    }
 
-  void _paintStickyCard(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint fineStroke,
-  ) {
-    final note = Path()
-      ..moveTo(5.0, 5.0)
-      ..lineTo(19.0, 5.0)
-      ..lineTo(19.0, 14.5)
-      ..lineTo(14.5, 19.0)
-      ..lineTo(5.0, 19.0)
-      ..close();
-    canvas.drawPath(note, paper);
-    canvas.drawPath(note, stroke);
-    final fold = Path()
-      ..moveTo(14.5, 19.0)
-      ..lineTo(14.5, 14.5)
-      ..lineTo(19.0, 14.5);
-    canvas.drawPath(fold, stroke);
+    // Signature 'x' mark inside the exposed rubber top cap
+    final cx = 12.0;
+    final cy = (topLeftY + topRightY) / 2 + 1.6;
     canvas.drawLine(
-      const Offset(8.0, 9.5),
-      const Offset(15.5, 9.5),
-      fineStroke,
-    );
-    canvas.drawLine(
-      const Offset(8.0, 12.8),
-      const Offset(13.0, 12.8),
-      fineStroke,
-    );
-  }
-
-  void _paintStickyStack(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint fineStroke,
-  ) {
-    _drawCardSheet(
-      canvas,
-      const Rect.fromLTRB(7.0, 4.0, 19.5, 16.5),
-      paper,
-      fineStroke,
-      radius: 1.8,
-    );
-    _drawCardSheet(
-      canvas,
-      const Rect.fromLTRB(5.5, 5.8, 18.0, 18.2),
-      paper,
-      fineStroke,
-      radius: 1.8,
-    );
-    _drawCardSheet(
-      canvas,
-      const Rect.fromLTRB(4.0, 7.5, 16.5, 20.0),
-      paper,
-      stroke,
-      radius: 1.8,
-    );
-    canvas.drawLine(
-      const Offset(6.8, 11.8),
-      const Offset(13.5, 11.8),
-      fineStroke,
-    );
-  }
-
-  void _paintSpecDocument(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint fineStroke,
-    Paint accentFill,
-  ) {
-    _drawCardSheet(
-      canvas,
-      const Rect.fromLTRB(5.5, 3.8, 18.5, 20.2),
-      paper,
-      stroke,
-    );
-    canvas.drawRect(const Rect.fromLTRB(8.0, 6.8, 13.0, 8.3), accentFill);
-    canvas.drawLine(
-      const Offset(8.0, 11.2),
-      const Offset(16.0, 11.2),
-      fineStroke,
-    );
-    canvas.drawLine(
-      const Offset(8.0, 14.0),
-      const Offset(16.0, 14.0),
-      fineStroke,
-    );
-    canvas.drawLine(
-      const Offset(8.0, 16.8),
-      const Offset(13.5, 16.8),
-      fineStroke,
-    );
-  }
-
-  void _paintSwatchDeck(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint accentFill,
-  ) {
-    canvas.save();
-    canvas.translate(8.5, 18.0);
-    canvas.rotate(0.45);
-    _drawCardSheet(
-      canvas,
-      const Rect.fromLTRB(-2.5, -13.0, 3.5, 1.5),
-      paper,
-      stroke,
-      radius: 1.4,
-    );
-    canvas.restore();
-
-    canvas.save();
-    canvas.translate(8.5, 18.0);
-    canvas.rotate(0.2);
-    _drawCardSheet(
-      canvas,
-      const Rect.fromLTRB(-2.5, -13.0, 3.5, 1.5),
-      paper,
-      stroke,
-      radius: 1.4,
-    );
-    canvas.restore();
-
-    _drawCardSheet(
-      canvas,
-      const Rect.fromLTRB(5.8, 5.0, 11.8, 19.5),
-      paper,
-      stroke,
-      radius: 1.4,
-    );
-    canvas.drawRect(const Rect.fromLTRB(7.2, 6.5, 10.4, 11.5), accentFill);
-    canvas.drawCircle(const Offset(8.8, 16.8), 1.0, stroke);
-  }
-
-  void _paintCodePlate(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint fineStroke,
-    Paint accentFill,
-  ) {
-    _drawCardSheet(
-      canvas,
-      const Rect.fromLTRB(4.0, 5.0, 20.0, 19.0),
-      paper,
+      Offset(cx - 1.2, cy - 1.1),
+      Offset(cx + 1.2, cy + 1.3),
       stroke,
     );
     canvas.drawLine(
-      const Offset(4.0, 8.6),
-      const Offset(20.0, 8.6),
-      fineStroke,
-    );
-    final leftAngle = Path()
-      ..moveTo(9.5, 11.4)
-      ..lineTo(7.0, 13.8)
-      ..lineTo(9.5, 16.2);
-    final rightAngle = Path()
-      ..moveTo(14.5, 11.4)
-      ..lineTo(17.0, 13.8)
-      ..lineTo(14.5, 16.2);
-    canvas.drawPath(leftAngle, stroke);
-    canvas.drawPath(rightAngle, stroke);
-    canvas.drawLine(const Offset(12.8, 11.0), const Offset(11.2, 16.6), stroke);
-    canvas.drawCircle(const Offset(6.6, 6.8), 0.9, accentFill);
-  }
-
-  void _paintFlipCard(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint fineStroke,
-    Paint accentFill,
-  ) {
-    _drawCardSheet(
-      canvas,
-      const Rect.fromLTRB(7.0, 5.0, 19.5, 16.5),
-      paper,
-      fineStroke,
-    );
-    _drawCardSheet(
-      canvas,
-      const Rect.fromLTRB(4.5, 7.5, 17.0, 19.0),
-      paper,
+      Offset(cx + 1.2, cy - 1.1),
+      Offset(cx - 1.2, cy + 1.3),
       stroke,
-    );
-    canvas.drawArc(
-      const Rect.fromLTRB(7.5, 10.5, 14.0, 16.0),
-      math.pi * 0.2,
-      math.pi * 1.4,
-      false,
-      stroke,
-    );
-    canvas.drawCircle(const Offset(13.2, 11.5), 1.0, accentFill);
-  }
-
-  void _paintChecklistPlate(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint fineStroke,
-    Paint accentFill,
-  ) {
-    _drawCardSheet(
-      canvas,
-      const Rect.fromLTRB(5.0, 4.2, 19.0, 19.8),
-      paper,
-      stroke,
-    );
-    canvas.drawRect(const Rect.fromLTRB(7.5, 7.5, 10.2, 10.2), accentFill);
-    canvas.drawLine(
-      const Offset(11.8, 8.8),
-      const Offset(16.5, 8.8),
-      fineStroke,
-    );
-    canvas.drawRect(const Rect.fromLTRB(7.5, 12.2, 10.2, 14.9), fineStroke);
-    canvas.drawLine(
-      const Offset(11.8, 13.5),
-      const Offset(16.5, 13.5),
-      fineStroke,
-    );
-    canvas.drawLine(
-      const Offset(7.5, 17.2),
-      const Offset(15.0, 17.2),
-      fineStroke,
     );
   }
 
-  void _paintScheduleGrid(
+  // Reference tool #6: concentric ink dot core mounted above dock bezel stem.
+  void _paintReferenceOpticalWell(
     Canvas canvas,
     Paint paper,
     Paint stroke,
-    Paint fineStroke,
-    Paint accentFill,
-  ) {
-    _drawCardSheet(
-      canvas,
-      const Rect.fromLTRB(4.2, 5.0, 19.8, 19.0),
-      paper,
-      stroke,
-    );
-    canvas.drawRect(const Rect.fromLTRB(4.2, 5.0, 19.8, 8.4), accentFill);
-    canvas.drawLine(
-      const Offset(4.2, 13.5),
-      const Offset(19.8, 13.5),
-      fineStroke,
-    );
-    canvas.drawLine(
-      const Offset(9.5, 8.4),
-      const Offset(9.5, 19.0),
-      fineStroke,
-    );
-    canvas.drawLine(
-      const Offset(14.6, 8.4),
-      const Offset(14.6, 19.0),
-      fineStroke,
-    );
+    Paint solidInk,
+    double bottomY, {
+    required bool dockAnchored,
+  }) {
+    _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+      c.drawCircle(const Offset(12.0, 11.8), 7.0, paper);
+      c.drawCircle(const Offset(12.0, 11.8), 7.0, stroke);
+      c.drawCircle(const Offset(12.0, 11.8), 4.4, solidInk);
+    });
   }
 
-  void _paintColumnBays(
+  void _paintStemPinTool(
     Canvas canvas,
     Paint paper,
     Paint stroke,
-    Paint fineStroke,
+    Paint solidInk,
+    double bottomY,
   ) {
-    _drawCardSheet(
-      canvas,
-      const Rect.fromLTRB(4.0, 5.2, 20.0, 18.8),
-      paper,
-      stroke,
-    );
-    canvas.drawLine(const Offset(9.3, 5.2), const Offset(9.3, 18.8), stroke);
-    canvas.drawLine(const Offset(14.7, 5.2), const Offset(14.7, 18.8), stroke);
-    canvas.drawLine(const Offset(5.8, 9.0), const Offset(7.6, 9.0), fineStroke);
-    canvas.drawLine(
-      const Offset(11.1, 9.0),
-      const Offset(12.9, 9.0),
-      fineStroke,
-    );
-    canvas.drawLine(
-      const Offset(16.4, 9.0),
-      const Offset(18.2, 9.0),
-      fineStroke,
-    );
-  }
-
-  void _paintMoodboardSheet(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint accentFill,
-  ) {
-    _drawCardSheet(
-      canvas,
-      const Rect.fromLTRB(4.2, 4.5, 11.2, 19.5),
-      paper,
-      stroke,
-      radius: 1.8,
-    );
-    _drawCardSheet(
-      canvas,
-      const Rect.fromLTRB(12.8, 4.5, 19.8, 11.2),
-      paper,
-      stroke,
-      radius: 1.8,
-    );
-    _drawCardSheet(
-      canvas,
-      const Rect.fromLTRB(12.8, 12.8, 19.8, 19.5),
-      paper,
-      stroke,
-      radius: 1.8,
-    );
-    canvas.drawCircle(const Offset(16.3, 7.8), 1.3, accentFill);
-  }
-
-  void _paintNestedBoards(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint accentFill,
-  ) {
-    _drawCardSheet(
-      canvas,
-      const Rect.fromLTRB(4.2, 4.8, 19.8, 19.2),
-      paper,
-      stroke,
-    );
-    canvas.drawLine(const Offset(4.2, 8.8), const Offset(19.8, 8.8), stroke);
-    canvas.drawRect(const Rect.fromLTRB(6.5, 11.0, 13.5, 16.8), stroke);
-    canvas.drawRect(const Rect.fromLTRB(15.2, 11.0, 17.6, 16.8), accentFill);
-  }
-
-  void _paintComponentCluster(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint accentFill,
-  ) {
-    for (final c in [
-      const Offset(12.0, 6.2),
-      const Offset(17.8, 12.0),
-      const Offset(12.0, 17.8),
-      const Offset(6.2, 12.0),
-    ]) {
-      final d = Path()
-        ..moveTo(c.dx, c.dy - 2.8)
-        ..lineTo(c.dx + 2.8, c.dy)
-        ..lineTo(c.dx, c.dy + 2.8)
-        ..lineTo(c.dx - 2.8, c.dy)
+    _paintPaddleTool(canvas, paper, stroke, bottomY, (c) {
+      final head = Path()
+        ..moveTo(8.5, 4.6)
+        ..lineTo(15.5, 4.6)
+        ..lineTo(14.5, 9.4)
+        ..lineTo(16.6, 12.6)
+        ..lineTo(7.4, 12.6)
+        ..lineTo(9.5, 9.4)
         ..close();
-      canvas.drawPath(d, paper);
-      canvas.drawPath(d, stroke);
-    }
-    canvas.drawCircle(const Offset(12.0, 12.0), 1.8, accentFill);
-  }
-
-  void _paintActionKey(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint accentFill,
-  ) {
-    _drawCardSheet(
-      canvas,
-      const Rect.fromLTRB(4.5, 7.2, 19.5, 16.8),
-      paper,
-      stroke,
-      radius: 3.5,
-    );
-    canvas.drawCircle(const Offset(9.0, 12.0), 2.0, accentFill);
-    canvas.drawLine(const Offset(12.5, 12.0), const Offset(16.8, 12.0), stroke);
-  }
-
-  void _paintQuadrantMatrix(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint fineStroke,
-    Paint accentFill,
-  ) {
-    _drawCardSheet(
-      canvas,
-      const Rect.fromLTRB(4.5, 4.5, 19.5, 19.5),
-      paper,
-      stroke,
-    );
-    canvas.drawLine(
-      const Offset(12.0, 4.5),
-      const Offset(12.0, 19.5),
-      fineStroke,
-    );
-    canvas.drawLine(
-      const Offset(4.5, 12.0),
-      const Offset(19.5, 12.0),
-      fineStroke,
-    );
-    canvas.drawCircle(const Offset(8.2, 8.2), 1.4, accentFill);
-    canvas.drawCircle(const Offset(15.8, 15.8), 1.4, stroke);
-  }
-
-  void _paintTimelineTrack(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint accentFill,
-  ) {
-    canvas.drawLine(const Offset(4.0, 13.0), const Offset(20.0, 13.0), stroke);
-    for (final flag in [
-      (7.0, 6.5, 13.0, false),
-      (12.0, 13.0, 18.5, true),
-      (17.0, 6.5, 13.0, false),
-    ]) {
-      canvas.drawLine(
-        Offset(flag.$1, flag.$2),
-        Offset(flag.$1, flag.$3),
-        stroke,
-      );
-      canvas.drawCircle(
-        Offset(flag.$1, flag.$4 ? 18.5 : 6.5),
-        2.0,
-        flag.$4 ? accentFill : paper,
-      );
-      if (!flag.$4) {
-        canvas.drawCircle(Offset(flag.$1, 6.5), 2.0, stroke);
-      }
-    }
-  }
-
-  void _paintPictureFrame(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint accentFill,
-  ) {
-    _drawCardSheet(
-      canvas,
-      const Rect.fromLTRB(4.5, 5.0, 19.5, 19.0),
-      paper,
-      stroke,
-    );
-    final mountain = Path()
-      ..moveTo(5.8, 17.8)
-      ..lineTo(10.0, 12.5)
-      ..lineTo(13.2, 15.5)
-      ..lineTo(16.0, 11.2)
-      ..lineTo(18.5, 17.8);
-    canvas.drawPath(mountain, stroke);
-    canvas.drawCircle(const Offset(9.2, 8.8), 1.4, accentFill);
-  }
-
-  void _paintFolioFile(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint fineStroke,
-    Paint accentFill,
-  ) {
-    final doc = Path()
-      ..moveTo(6.0, 4.0)
-      ..lineTo(14.5, 4.0)
-      ..lineTo(18.0, 7.5)
-      ..lineTo(18.0, 20.0)
-      ..lineTo(6.0, 20.0)
-      ..close();
-    canvas.drawPath(doc, paper);
-    canvas.drawPath(doc, stroke);
-    canvas.drawLine(
-      const Offset(14.5, 4.0),
-      const Offset(14.5, 7.5),
-      fineStroke,
-    );
-    canvas.drawLine(
-      const Offset(14.5, 7.5),
-      const Offset(18.0, 7.5),
-      fineStroke,
-    );
-    canvas.drawLine(
-      const Offset(8.5, 11.5),
-      const Offset(15.5, 11.5),
-      fineStroke,
-    );
-    canvas.drawLine(
-      const Offset(8.5, 14.8),
-      const Offset(13.8, 14.8),
-      fineStroke,
-    );
-    canvas.drawCircle(const Offset(9.0, 8.0), 1.0, accentFill);
-  }
-
-  void _paintIsometricCube(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint fineStroke,
-    Paint accentFill,
-  ) {
-    final hex = Path()
-      ..moveTo(12.0, 3.8)
-      ..lineTo(19.2, 8.0)
-      ..lineTo(19.2, 16.0)
-      ..lineTo(12.0, 20.2)
-      ..lineTo(4.8, 16.0)
-      ..lineTo(4.8, 8.0)
-      ..close();
-    canvas.drawPath(hex, paper);
-    canvas.drawPath(hex, stroke);
-    canvas.drawLine(const Offset(12.0, 12.0), const Offset(12.0, 20.2), stroke);
-    canvas.drawLine(
-      const Offset(12.0, 12.0),
-      const Offset(4.8, 8.0),
-      fineStroke,
-    );
-    canvas.drawLine(
-      const Offset(12.0, 12.0),
-      const Offset(19.2, 8.0),
-      fineStroke,
-    );
-    canvas.drawCircle(const Offset(12.0, 12.0), 1.5, accentFill);
-  }
-
-  void _paintChainLink(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint accentFill,
-  ) {
-    canvas.save();
-    canvas.translate(12, 12);
-    canvas.rotate(-math.pi / 4);
-    final left = RRect.fromRectAndRadius(
-      const Rect.fromLTRB(-8.0, -3.2, 1.5, 3.2),
-      const Radius.circular(3.2),
-    );
-    final right = RRect.fromRectAndRadius(
-      const Rect.fromLTRB(-1.5, -3.2, 8.0, 3.2),
-      const Radius.circular(3.2),
-    );
-    canvas.drawRRect(left, paper);
-    canvas.drawRRect(left, stroke);
-    canvas.drawRRect(right, paper);
-    canvas.drawRRect(right, stroke);
-    canvas.drawCircle(Offset.zero, 1.3, accentFill);
-    canvas.restore();
-  }
-
-  void _paintVideoFrame(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint accentFill,
-  ) {
-    _drawCardSheet(
-      canvas,
-      const Rect.fromLTRB(4.0, 5.5, 20.0, 18.5),
-      paper,
-      stroke,
-    );
-    final play = Path()
-      ..moveTo(10.0, 8.8)
-      ..lineTo(15.8, 12.0)
-      ..lineTo(10.0, 15.2)
-      ..close();
-    canvas.drawPath(play, accentFill);
-  }
-
-  void _paintAudioMeter(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint inkFill,
-    Paint accentFill,
-  ) {
-    _drawCardSheet(
-      canvas,
-      const Rect.fromLTRB(4.0, 6.2, 20.0, 17.8),
-      paper,
-      stroke,
-    );
-    final accentBar = Paint()
-      ..color = tipAccentColor
-      ..strokeWidth = 1.6
-      ..strokeCap = StrokeCap.round
-      ..style = PaintingStyle.stroke;
-    for (final bar in [
-      (7.4, 10.2, 13.8, false),
-      (10.4, 8.2, 15.8, true),
-      (13.6, 9.2, 14.8, false),
-      (16.6, 10.6, 13.4, false),
-    ]) {
-      canvas.drawLine(
-        Offset(bar.$1, bar.$2),
-        Offset(bar.$1, bar.$3),
-        bar.$4 ? accentBar : stroke,
-      );
-    }
-  }
-
-  void _paintFoldedMap(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint fineStroke,
-    Paint accentFill,
-  ) {
-    final mapShape = Path()
-      ..moveTo(4.0, 6.5)
-      ..lineTo(9.2, 4.8)
-      ..lineTo(14.8, 6.8)
-      ..lineTo(20.0, 5.0)
-      ..lineTo(20.0, 17.8)
-      ..lineTo(14.8, 19.6)
-      ..lineTo(9.2, 17.6)
-      ..lineTo(4.0, 19.4)
-      ..close();
-    canvas.drawPath(mapShape, paper);
-    canvas.drawPath(mapShape, stroke);
-    canvas.drawLine(
-      const Offset(9.2, 4.8),
-      const Offset(9.2, 17.6),
-      fineStroke,
-    );
-    canvas.drawLine(
-      const Offset(14.8, 6.8),
-      const Offset(14.8, 19.6),
-      fineStroke,
-    );
-    canvas.drawCircle(const Offset(14.8, 11.2), 1.6, accentFill);
-  }
-
-  void _paintEmbedWindow(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint fineStroke,
-    Paint accentFill,
-  ) {
-    _drawCardSheet(
-      canvas,
-      const Rect.fromLTRB(4.0, 5.0, 20.0, 19.0),
-      paper,
-      stroke,
-    );
-    canvas.drawLine(
-      const Offset(4.0, 8.8),
-      const Offset(20.0, 8.8),
-      fineStroke,
-    );
-    canvas.drawCircle(const Offset(6.5, 6.9), 0.9, accentFill);
-    canvas.drawRect(const Rect.fromLTRB(7.2, 11.4, 16.8, 16.4), fineStroke);
-  }
-
-  void _paintCalloutBubble(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint fineStroke,
-  ) {
-    final bubble = Path()
-      ..moveTo(5.0, 5.5)
-      ..lineTo(19.0, 5.5)
-      ..lineTo(19.0, 16.2)
-      ..lineTo(10.5, 16.2)
-      ..lineTo(6.5, 19.5)
-      ..lineTo(6.5, 16.2)
-      ..lineTo(5.0, 16.2)
-      ..close();
-    canvas.drawPath(bubble, paper);
-    canvas.drawPath(bubble, stroke);
-    canvas.drawLine(
-      const Offset(8.0, 9.6),
-      const Offset(15.8, 9.6),
-      fineStroke,
-    );
-    canvas.drawLine(
-      const Offset(8.0, 12.6),
-      const Offset(13.2, 12.6),
-      fineStroke,
-    );
-  }
-
-  void _paintPollBars(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint accentFill,
-  ) {
-    _drawCardSheet(
-      canvas,
-      const Rect.fromLTRB(4.5, 5.0, 19.5, 19.0),
-      paper,
-      stroke,
-    );
-    canvas.drawRect(const Rect.fromLTRB(7.0, 8.0, 15.8, 10.2), accentFill);
-    canvas.drawRect(const Rect.fromLTRB(7.0, 11.8, 12.2, 13.8), stroke);
-    canvas.drawRect(const Rect.fromLTRB(7.0, 15.2, 14.0, 17.2), stroke);
-  }
-
-  void _paintCalibratedScale(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint accentFill,
-  ) {
-    canvas.drawLine(const Offset(4.5, 12.0), const Offset(19.5, 12.0), stroke);
-    for (final x in [5.5, 9.0, 12.5, 16.0, 18.5]) {
-      canvas.drawLine(Offset(x, 9.6), Offset(x, 14.4), stroke);
-    }
-    canvas.drawCircle(const Offset(12.5, 12.0), 2.3, paper);
-    canvas.drawCircle(const Offset(12.5, 12.0), 2.3, accentFill);
-  }
-
-  void _paintCompassWheel(
-    Canvas canvas,
-    Paint paper,
-    Paint stroke,
-    Paint accentFill,
-  ) {
-    canvas.drawCircle(const Offset(12.0, 12.0), 7.5, paper);
-    canvas.drawCircle(const Offset(12.0, 12.0), 7.5, stroke);
-    final wedge = Path()
-      ..moveTo(12.0, 12.0)
-      ..lineTo(12.0, 5.0)
-      ..arcToPoint(const Offset(18.0, 8.5), radius: const Radius.circular(7.0))
-      ..close();
-    canvas.drawPath(wedge, accentFill);
-    canvas.drawCircle(const Offset(12.0, 12.0), 1.6, stroke);
+      c.drawPath(head, paper);
+      c.drawPath(head, stroke);
+      c.drawLine(const Offset(12.0, 12.6), const Offset(12.0, 18.2), stroke);
+      c.drawCircle(const Offset(12.0, 18.2), 1.2, solidInk);
+    });
   }
 
   @override
@@ -1724,6 +1470,7 @@ class _CanvasToolIllustrationPainter extends CustomPainter {
         oldDelegate.inkColor != inkColor ||
         oldDelegate.paperColor != paperColor ||
         oldDelegate.tipAccentColor != tipAccentColor ||
-        oldDelegate.isSelected != isSelected;
+        oldDelegate.isSelected != isSelected ||
+        oldDelegate.dockAnchored != dockAnchored;
   }
 }

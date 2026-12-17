@@ -23,7 +23,6 @@ import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/domain/models/drawing_payload.dart';
 import 'package:varian/features/canvas/presentation/canvas_screen.dart';
-import 'package:varian/features/canvas/presentation/widgets/canvas_tool_artwork.dart';
 import 'package:varian/features/canvas/presentation/guest_canvas_route_screen.dart';
 import 'package:varian/features/canvas/presentation/widgets/desktop_document_tabs.dart';
 import 'package:varian/features/canvas/presentation/widgets/inspector_panel.dart';
@@ -2301,16 +2300,9 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final artwork = tester.widget<CanvasToolArtwork>(
-        find.descendant(
-          of: find.byKey(const ValueKey('canvas-toolbar-tool-select')),
-          matching: find.byType(CanvasToolArtwork),
-        ),
-      );
+      final icon = tester.widget<Icon>(find.byIcon(LucideIcons.navigation));
       final tokens = data.extension<AppTokens>()!;
-      expect(artwork.isSelected, isTrue);
-      expect(artwork.iconColor, tokens.text);
-      expect(artwork.accentColor, tokens.accent);
+      expect(icon.color, tokens.accentForeground);
       expect(find.byIcon(LucideIcons.sparkles), findsNothing);
     }
 

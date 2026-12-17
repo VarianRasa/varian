@@ -127,20 +127,21 @@ class _ToolbarToolArtworkState extends State<_ToolbarToolArtwork> {
     final duration = AppMotion.durationFor(context, AppMotion.hover);
     final tokens = context.appTokens;
     final shadowColor = Theme.of(context).shadowColor;
-    const artworkSize = 26.0;
-    final inkColor = widget.isSelected || _isHovered
-        ? tokens.text
-        : tokens.text.withValues(alpha: 0.88);
-    // Selected tool sits at the highest position; hovered tool lifts above resting.
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    const artworkWidth = 34.0;
+    const artworkHeight = 50.0;
+    final inkColor = isDark ? tokens.text : const Color(0xFF14171F);
+    // Instruments stand tucked against the bottom bezel edge; hovering previews
+    // a modest rise and selecting elevates the active tool cleanly above peers.
     final lift = widget.isSelected
-        ? (_isHovered ? -0.42 : -0.36)
+        ? (_isHovered ? -0.30 : -0.24)
         : _isHovered
-        ? -0.20
-        : 0.0;
+        ? -0.08
+        : 0.08;
     final scale = widget.isSelected
-        ? (_isHovered ? 1.18 : 1.14)
+        ? (_isHovered ? 1.06 : 1.04)
         : _isHovered
-        ? 1.08
+        ? 1.02
         : 1.0;
 
     return MouseRegion(
@@ -148,11 +149,11 @@ class _ToolbarToolArtworkState extends State<_ToolbarToolArtwork> {
       onExit: (_) => _setHovered(false),
       child: SizedBox.expand(
         child: Stack(
-          alignment: Alignment.center,
+          alignment: Alignment.bottomCenter,
           clipBehavior: Clip.none,
           children: [
             Positioned(
-              bottom: AppSpacing.xxs,
+              bottom: -2,
               child: AnimatedContainer(
                 duration: duration,
                 curve: Curves.easeOutCubic,
@@ -160,7 +161,7 @@ class _ToolbarToolArtworkState extends State<_ToolbarToolArtwork> {
                     ? 24
                     : _isHovered
                     ? 18
-                    : 8,
+                    : 10,
                 height: widget.isSelected
                     ? 4
                     : _isHovered
@@ -169,53 +170,52 @@ class _ToolbarToolArtworkState extends State<_ToolbarToolArtwork> {
                 decoration: BoxDecoration(
                   color: shadowColor.withValues(
                     alpha: widget.isSelected
-                        ? 0.24
+                        ? 0.22
                         : _isHovered
-                        ? 0.16
-                        : 0,
+                        ? 0.14
+                        : 0.04,
                   ),
                   borderRadius: BorderRadius.circular(AppRadius.pill),
                   boxShadow: [
                     BoxShadow(
                       color: shadowColor.withValues(
                         alpha: widget.isSelected
-                            ? 0.22
+                            ? 0.20
                             : _isHovered
-                            ? 0.14
+                            ? 0.12
                             : 0,
                       ),
                       blurRadius: widget.isSelected
-                          ? 7.0
+                          ? 6.0
                           : _isHovered
-                          ? 5.0
+                          ? 4.0
                           : 1.0,
-                      offset: Offset(
-                        0,
-                        widget.isSelected
-                            ? 2
-                            : _isHovered
-                            ? 1.5
-                            : 0,
-                      ),
+                      offset: const Offset(0, 1),
                     ),
                   ],
                 ),
               ),
             ),
-            AnimatedSlide(
-              offset: Offset(0, lift),
-              duration: duration,
-              curve: AppMotion.snappyCurve,
-              child: AnimatedScale(
-                scale: scale,
+            Positioned(
+              bottom: -5.0,
+              child: AnimatedSlide(
+                offset: Offset(0, lift),
                 duration: duration,
                 curve: AppMotion.snappyCurve,
-                child: CanvasToolArtwork(
-                  tool: widget.tool,
-                  size: artworkSize,
-                  iconColor: inkColor,
-                  accentColor: tokens.accent,
-                  isSelected: widget.isSelected,
+                child: AnimatedScale(
+                  scale: scale,
+                  alignment: Alignment.bottomCenter,
+                  duration: duration,
+                  curve: AppMotion.snappyCurve,
+                  child: CanvasToolArtwork(
+                    tool: widget.tool,
+                    size: artworkWidth,
+                    height: artworkHeight,
+                    iconColor: inkColor,
+                    accentColor: tokens.accent,
+                    isSelected: widget.isSelected,
+                    dockAnchored: true,
+                  ),
                 ),
               ),
             ),
@@ -1284,6 +1284,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
     );
     final isExpanded =
         paletteCategoryId != null && _expandedCategoryId == paletteCategoryId;
+    final usesClassicIcon = CanvasToolArtwork.usesClassicIcon(item.tool);
     final toolButton = SizedBox(
       key: ValueKey('canvas-toolbar-tool-${item.tool.name}'),
       width: AppControlSize.minimumHitTarget,
@@ -1292,14 +1293,20 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
         child: AnimatedContainer(
           duration: AppMotion.durationFor(context, AppMotion.hover),
           curve: AppMotion.snappyCurve,
-          width: AppControlSize.regular,
-          height: AppControlSize.regular,
+          width: usesClassicIcon
+              ? AppControlSize.regular
+              : AppControlSize.minimumHitTarget,
+          height: usesClassicIcon
+              ? AppControlSize.regular
+              : AppControlSize.minimumHitTarget,
           decoration: BoxDecoration(
-            color: isActive ? tokens.accentSoft : Colors.transparent,
+            color: usesClassicIcon && isActive
+                ? tokens.accent
+                : Colors.transparent,
             borderRadius: BorderRadius.circular(AppRadius.pill),
-            border: isActive
+            border: usesClassicIcon && isActive
                 ? Border.all(
-                    color: tokens.accent.withValues(alpha: 0.48),
+                    color: tokens.accentForeground.withValues(alpha: 0.16),
                     width: AppBorder.thin,
                   )
                 : null,
@@ -1308,15 +1315,26 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
             alignment: Alignment.center,
             clipBehavior: Clip.none,
             children: [
-              _ToolbarToolArtwork(tool: item.tool, isSelected: isActive),
+              if (usesClassicIcon)
+                CanvasToolArtwork(
+                  tool: item.tool,
+                  size: AppIconSize.regular,
+                  iconColor: isActive
+                      ? tokens.accentForeground
+                      : tokens.textMuted,
+                )
+              else
+                _ToolbarToolArtwork(tool: item.tool, isSelected: isActive),
               if (paletteCategoryId != null)
                 Positioned(
-                  right: 0,
-                  bottom: -1,
+                  right: 2,
+                  bottom: 0,
                   child: Icon(
                     LucideIcons.chevronDown,
-                    size: 12,
-                    color: isActive ? tokens.accent : tokens.textMuted,
+                    size: 11,
+                    color: usesClassicIcon && isActive
+                        ? tokens.accentForeground
+                        : (isActive ? tokens.accent : tokens.textMuted),
                   ),
                 ),
             ],
@@ -1853,7 +1871,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                           height: AppControlSize.minimumHitTarget,
                           child: ClipRect(
                             clipper: const _HorizontalToolbarClipper(
-                              topOverflow: 28.0,
+                              topOverflow: 36.0,
                             ),
                             child: NotificationListener<ScrollMetricsNotification>(
                               onNotification: (_) {

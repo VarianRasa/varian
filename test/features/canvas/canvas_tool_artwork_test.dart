@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:varian/features/canvas/presentation/widgets/canvas_tool_artwork.dart';
 import 'package:varian/features/canvas/presentation/widgets/toolbar.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
@@ -11,7 +12,7 @@ import '../../test_app.dart';
 
 void main() {
   testWidgets(
-    'CanvasToolArtwork renders custom ink illustration CustomPaint for every CanvasTool without SVG logos',
+    'CanvasToolArtwork keeps classic Lucide icons for select/hand and custom illustrations for all other tools',
     (tester) async {
       await tester.pumpWidget(
         testApp(
@@ -29,19 +30,25 @@ void main() {
           .widgetList<CanvasToolArtwork>(find.byType(CanvasToolArtwork))
           .toList();
       expect(artworks.length, CanvasTool.values.length);
-      expect(
-        find.descendant(
-          of: find.byType(CanvasToolArtwork),
-          matching: find.byType(CustomPaint),
-        ),
-        findsNWidgets(CanvasTool.values.length),
-      );
+
+      // Select & Hand stay classic Lucide icons.
       expect(
         find.descendant(
           of: find.byType(CanvasToolArtwork),
           matching: find.byType(Icon),
         ),
-        findsNothing,
+        findsNWidgets(2),
+      );
+      expect(find.byIcon(LucideIcons.navigation), findsOneWidget);
+      expect(find.byIcon(LucideIcons.hand), findsOneWidget);
+
+      // All remaining tools render procedural CustomPaint instrument illustrations.
+      expect(
+        find.descendant(
+          of: find.byType(CanvasToolArtwork),
+          matching: find.byType(CustomPaint),
+        ),
+        findsNWidgets(CanvasTool.values.length - 2),
       );
 
       final mappedCodePoints = {
@@ -57,7 +64,7 @@ void main() {
   );
 
   testWidgets(
-    'CanvasToolbar applies upward hover-lift and scale animation on illustrated tool instruments',
+    'CanvasToolbar elevates selected instruments higher without a circular background pill while keeping classic select/hand',
     (tester) async {
       tester.view.physicalSize = const Size(1280, 800);
       tester.view.devicePixelRatio = 1.0;
@@ -91,34 +98,58 @@ void main() {
       AnimatedSlide readSlide(Finder finder) => tester.widget<AnimatedSlide>(
         find.descendant(of: finder, matching: find.byType(AnimatedSlide)),
       );
-      AnimatedScale readScale(Finder finder) => tester.widget<AnimatedScale>(
-        find.descendant(of: finder, matching: find.byType(AnimatedScale)),
-      );
+      AnimatedContainer readContainer(Finder finder) =>
+          tester.widget<AnimatedContainer>(
+            find
+                .descendant(
+                  of: finder,
+                  matching: find.byType(AnimatedContainer),
+                )
+                .first,
+          );
 
-      // Resting state: no lift, scale 1.0
-      expect(readSlide(rectToolFinder).offset, Offset.zero);
-      expect(readScale(rectToolFinder).scale, 1.0);
+      final restingDy = readSlide(rectToolFinder).offset.dy;
 
-      // Hover over the tool button: lifts upward (negative dy) and scales up.
+      // Hover lifts upward above resting dy.
       final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await mouse.addPointer(location: Offset.zero);
       addTearDown(mouse.removePointer);
       await mouse.moveTo(tester.getCenter(rectToolFinder));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
+      expect(readSlide(rectToolFinder).offset.dy, lessThan(restingDy));
 
-      expect(readSlide(rectToolFinder).offset.dy, lessThan(0));
-      expect(readScale(rectToolFinder).scale, greaterThan(1.0));
+      // Tapping selects rectangle: rises cleanly higher without a circular pill highlight behind it.
+      await tester.tap(rectToolFinder);
+      await tester.pumpAndSettle();
+      final selectedDy = readSlide(rectToolFinder).offset.dy;
+      expect(selectedDy, lessThan(restingDy));
+      final rectDecor =
+          readContainer(rectToolFinder).decoration as BoxDecoration;
+      expect(rectDecor.color, Colors.transparent);
+      expect(rectDecor.border, isNull);
 
-      // Select (default active) and Hand also use the illustrated instrument tray with AnimatedSlide.
+      // Select and Hand stay classic static icons (no hover-lift AnimatedSlide).
       final selectToolFinder = find.byKey(
         const ValueKey('canvas-toolbar-tool-select'),
       );
       final handToolFinder = find.byKey(
         const ValueKey('canvas-toolbar-tool-hand'),
       );
-      expect(readSlide(selectToolFinder).offset.dy, lessThan(0));
-      expect(readSlide(handToolFinder).offset, Offset.zero);
+      expect(
+        find.descendant(
+          of: selectToolFinder,
+          matching: find.byType(AnimatedSlide),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: handToolFinder,
+          matching: find.byType(AnimatedSlide),
+        ),
+        findsNothing,
+      );
     },
   );
 
