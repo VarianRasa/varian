@@ -211,6 +211,7 @@ class GridPainter extends CustomPainter {
   final CanvasGridPreset gridPreset;
   final double gridSpacing;
   final int gridSubdivisions;
+  final bool paintBackground;
 
   GridPainter({
     required this.panX,
@@ -222,6 +223,7 @@ class GridPainter extends CustomPainter {
     this.gridPreset = CanvasGridPreset.square,
     this.gridSpacing = CanvasPrecisionState.defaultGridSpacing,
     this.gridSubdivisions = 4,
+    this.paintBackground = true,
   });
 
   Color _resolveGridColor(CanvasRenderTokens palette, bool darkSurface) {
@@ -252,10 +254,9 @@ class GridPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final palette =
         tokens ?? (isDark ? CanvasRenderTokens.dark : CanvasRenderTokens.light);
-    canvas.drawRect(Offset.zero & size, Paint()..color = palette.canvas);
-
-    if (!gridVisible || gridPreset == CanvasGridPreset.none) return;
-    if (size.width <= 0 || size.height <= 0) return;
+    if (paintBackground) {
+      canvas.drawRect(Offset.zero & size, Paint()..color = palette.canvas);
+    }
 
     final darkSurface = tokens == null
         ? isDark
@@ -263,30 +264,58 @@ class GridPainter extends CustomPainter {
     final highContrastGrid =
         darkSurface && palette.canvasGrid.computeLuminance() > 0.7;
 
-    if (gridPreset == CanvasGridPreset.pixel) {
+    if (size.width <= 0 || size.height <= 0) return;
+
+    // Native canvas pixel grid: invisible at 100% zoom, reveals smoothly from
+    // 800% to 25600% regardless of whether a visual reference overlay is on.
+    if (zoom >= CanvasPrecisionState.pixelGridMinZoom &&
+        gridPreset != CanvasGridPreset.none) {
       final baseOpacity = CanvasPrecisionMath.pixelGridOpacity(
         zoom,
         isDark: darkSurface,
       );
-      if (baseOpacity <= 0) return;
-      final opacity = highContrastGrid ? baseOpacity * 0.36 : baseOpacity;
-      final pixelPaint = Paint()
-        ..color = palette.canvasGrid.withValues(alpha: opacity)
-        ..strokeWidth = 0.75;
-      final firstCol = (-panX / zoom).floor();
-      for (var col = firstCol; ; col++) {
-        final x = col * zoom + panX;
-        if (x >= size.width) break;
-        if (x < 0) continue;
-        canvas.drawLine(Offset(x, 0), Offset(x, size.height), pixelPaint);
+      if (baseOpacity > 0) {
+        final opacity = highContrastGrid ? baseOpacity * 0.36 : baseOpacity;
+        final pixelPaint = Paint()
+          ..color = palette.canvasGrid.withValues(alpha: opacity)
+          ..strokeWidth = 0.75;
+        final firstCol = (-panX / zoom).floor();
+        final lastCol = ((size.width - panX) / zoom).ceil();
+        final firstRow = (-panY / zoom).floor();
+        final lastRow = ((size.height - panY) / zoom).ceil();
+        final colCount = (lastCol - firstCol + 1).clamp(0, 2000);
+        final rowCount = (lastRow - firstRow + 1).clamp(0, 2000);
+        final segments = Float32List((colCount + rowCount) * 4);
+        var idx = 0;
+        for (var i = 0; i < colCount; i++) {
+          final x = (firstCol + i) * zoom + panX;
+          if (x < 0 || x >= size.width) continue;
+          segments[idx++] = x;
+          segments[idx++] = 0;
+          segments[idx++] = x;
+          segments[idx++] = size.height;
+        }
+        for (var i = 0; i < rowCount; i++) {
+          final y = (firstRow + i) * zoom + panY;
+          if (y < 0 || y >= size.height) continue;
+          segments[idx++] = 0;
+          segments[idx++] = y;
+          segments[idx++] = size.width;
+          segments[idx++] = y;
+        }
+        if (idx > 0) {
+          canvas.drawRawPoints(
+            ui.PointMode.lines,
+            Float32List.sublistView(segments, 0, idx),
+            pixelPaint,
+          );
+        }
       }
-      final firstRow = (-panY / zoom).floor();
-      for (var row = firstRow; ; row++) {
-        final y = row * zoom + panY;
-        if (y >= size.height) break;
-        if (y < 0) continue;
-        canvas.drawLine(Offset(0, y), Offset(size.width, y), pixelPaint);
-      }
+    }
+
+    if (!gridVisible ||
+        gridPreset == CanvasGridPreset.none ||
+        gridPreset == CanvasGridPreset.pixel) {
       return;
     }
 
@@ -354,11 +383,24 @@ class GridPainter extends CustomPainter {
         ..color = gridColor
         ..strokeWidth = (0.95 * zoom.clamp(0.8, 1.25)).toDouble();
       final firstRow = (-panY / baseSpacing).floor();
-      for (var row = firstRow; ; row++) {
-        final y = row * baseSpacing + panY;
-        if (y >= size.height) break;
-        if (y < 0) continue;
-        canvas.drawLine(Offset(0, y), Offset(size.width, y), linePaint);
+      final lastRow = ((size.height - panY) / baseSpacing).ceil();
+      final rowCount = (lastRow - firstRow + 1).clamp(0, 2000);
+      final segments = Float32List(rowCount * 4);
+      var idx = 0;
+      for (var i = 0; i < rowCount; i++) {
+        final y = (firstRow + i) * baseSpacing + panY;
+        if (y < 0 || y >= size.height) continue;
+        segments[idx++] = 0;
+        segments[idx++] = y;
+        segments[idx++] = size.width;
+        segments[idx++] = y;
+      }
+      if (idx > 0) {
+        canvas.drawRawPoints(
+          ui.PointMode.lines,
+          Float32List.sublistView(segments, 0, idx),
+          linePaint,
+        );
       }
     } else if (gridPreset == CanvasGridPreset.isometric) {
       final diagonalPaint = Paint()
@@ -366,27 +408,38 @@ class GridPainter extends CustomPainter {
           alpha: (gridColor.a * 0.88).clamp(0.0, 1.0),
         )
         ..strokeWidth = (0.9 * zoom.clamp(0.75, 1.25)).toDouble();
+      final span = size.width + size.height * 2 + baseSpacing * 2;
+      final lineCount = (span / baseSpacing).ceil().clamp(0, 1500) * 2;
+      final segments = Float32List(lineCount * 4 + 16);
+      var idx = 0;
       final isoShift = (panX - panY) % baseSpacing;
       for (
         double x = isoShift - size.height - baseSpacing;
-        x < size.width + size.height + baseSpacing;
+        x < size.width + size.height + baseSpacing &&
+            idx + 4 <= segments.length;
         x += baseSpacing
       ) {
-        canvas.drawLine(
-          Offset(x, 0),
-          Offset(x + size.height, size.height),
-          diagonalPaint,
-        );
+        segments[idx++] = x;
+        segments[idx++] = 0;
+        segments[idx++] = x + size.height;
+        segments[idx++] = size.height;
       }
       final reverseShift = (panX + panY) % baseSpacing;
       for (
         double x = reverseShift - size.height - baseSpacing;
-        x < size.width + size.height + baseSpacing;
+        x < size.width + size.height + baseSpacing &&
+            idx + 4 <= segments.length;
         x += baseSpacing
       ) {
-        canvas.drawLine(
-          Offset(x, size.height),
-          Offset(x + size.height, 0),
+        segments[idx++] = x;
+        segments[idx++] = size.height;
+        segments[idx++] = x + size.height;
+        segments[idx++] = 0;
+      }
+      if (idx > 0) {
+        canvas.drawRawPoints(
+          ui.PointMode.lines,
+          Float32List.sublistView(segments, 0, idx),
           diagonalPaint,
         );
       }
@@ -405,20 +458,60 @@ class GridPainter extends CustomPainter {
         ..color = gridColor.withValues(alpha: gridColor.a * 0.48)
         ..strokeWidth = (0.65 * zoom.clamp(0.8, 1.25)).toDouble();
       final firstCol = (-panX / baseSpacing).floor();
-      for (var col = firstCol; ; col++) {
-        final x = col * baseSpacing + panX;
-        if (x >= size.width) break;
-        if (x < 0) continue;
-        final paint = col % subdivisions == 0 ? majorPaint : minorPaint;
-        canvas.drawLine(Offset(x, 0), Offset(x, size.height), paint);
-      }
+      final lastCol = ((size.width - panX) / baseSpacing).ceil();
       final firstRow = (-panY / baseSpacing).floor();
-      for (var row = firstRow; ; row++) {
+      final lastRow = ((size.height - panY) / baseSpacing).ceil();
+      final colCount = (lastCol - firstCol + 1).clamp(0, 2000);
+      final rowCount = (lastRow - firstRow + 1).clamp(0, 2000);
+      final majorSegs = Float32List((colCount + rowCount) * 4);
+      final minorSegs = Float32List((colCount + rowCount) * 4);
+      var majorIdx = 0;
+      var minorIdx = 0;
+      for (var i = 0; i < colCount; i++) {
+        final col = firstCol + i;
+        final x = col * baseSpacing + panX;
+        if (x < 0 || x >= size.width) continue;
+        if (col % subdivisions == 0) {
+          majorSegs[majorIdx++] = x;
+          majorSegs[majorIdx++] = 0;
+          majorSegs[majorIdx++] = x;
+          majorSegs[majorIdx++] = size.height;
+        } else {
+          minorSegs[minorIdx++] = x;
+          minorSegs[minorIdx++] = 0;
+          minorSegs[minorIdx++] = x;
+          minorSegs[minorIdx++] = size.height;
+        }
+      }
+      for (var i = 0; i < rowCount; i++) {
+        final row = firstRow + i;
         final y = row * baseSpacing + panY;
-        if (y >= size.height) break;
-        if (y < 0) continue;
-        final paint = row % subdivisions == 0 ? majorPaint : minorPaint;
-        canvas.drawLine(Offset(0, y), Offset(size.width, y), paint);
+        if (y < 0 || y >= size.height) continue;
+        if (row % subdivisions == 0) {
+          majorSegs[majorIdx++] = 0;
+          majorSegs[majorIdx++] = y;
+          majorSegs[majorIdx++] = size.width;
+          majorSegs[majorIdx++] = y;
+        } else {
+          minorSegs[minorIdx++] = 0;
+          minorSegs[minorIdx++] = y;
+          minorSegs[minorIdx++] = size.width;
+          minorSegs[minorIdx++] = y;
+        }
+      }
+      if (minorIdx > 0) {
+        canvas.drawRawPoints(
+          ui.PointMode.lines,
+          Float32List.sublistView(minorSegs, 0, minorIdx),
+          minorPaint,
+        );
+      }
+      if (majorIdx > 0) {
+        canvas.drawRawPoints(
+          ui.PointMode.lines,
+          Float32List.sublistView(majorSegs, 0, majorIdx),
+          majorPaint,
+        );
       }
     }
   }
@@ -433,7 +526,8 @@ class GridPainter extends CustomPainter {
         oldDelegate.gridVisible != gridVisible ||
         oldDelegate.gridPreset != gridPreset ||
         oldDelegate.gridSpacing != gridSpacing ||
-        oldDelegate.gridSubdivisions != gridSubdivisions;
+        oldDelegate.gridSubdivisions != gridSubdivisions ||
+        oldDelegate.paintBackground != paintBackground;
   }
 }
 

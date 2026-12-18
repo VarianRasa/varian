@@ -205,7 +205,6 @@ import 'package:varian/features/export/data/export_file_saver.dart';
 import 'package:varian/features/export/domain/portable_asset_collector.dart';
 import 'package:varian/features/export/export_presets.dart';
 import 'package:varian/features/export/export_queue.dart';
-import 'package:varian/features/export/export_service.dart';
 import 'package:varian/features/export/presentation/canvas_export_surface.dart';
 import 'package:varian/features/export/presentation/export_center_dialog.dart';
 import 'package:varian/features/export/presentation/export_queue_dialog.dart';
@@ -13573,35 +13572,40 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                               clipBehavior:
                                                                   Clip.hardEdge,
                                                               children: [
-                                                                CustomPaint(
-                                                                  painter: GridPainter(
-                                                                    panX:
-                                                                        viewport
-                                                                            .x,
-                                                                    panY:
-                                                                        viewport
-                                                                            .y,
-                                                                    zoom: viewport
-                                                                        .zoom,
-                                                                    gridVisible:
-                                                                        precision
-                                                                            .gridVisible,
-                                                                    gridPreset:
-                                                                        precision
-                                                                            .gridPreset,
-                                                                    gridSpacing:
-                                                                        precision
-                                                                            .gridSpacing,
-                                                                    gridSubdivisions:
-                                                                        precision
-                                                                            .gridSubdivisions,
-                                                                    tokens:
-                                                                        CanvasRenderTokens.fromAppTokens(
-                                                                          tokens,
-                                                                        ),
+                                                                RepaintBoundary(
+                                                                  key: const ValueKey(
+                                                                    'canvas-grid-repaint-boundary',
                                                                   ),
-                                                                  size: Size
-                                                                      .infinite,
+                                                                  child: CustomPaint(
+                                                                    painter: GridPainter(
+                                                                      panX:
+                                                                          viewport
+                                                                              .x,
+                                                                      panY:
+                                                                          viewport
+                                                                              .y,
+                                                                      zoom: viewport
+                                                                          .zoom,
+                                                                      gridVisible:
+                                                                          precision
+                                                                              .gridVisible,
+                                                                      gridPreset:
+                                                                          precision
+                                                                              .gridPreset,
+                                                                      gridSpacing:
+                                                                          precision
+                                                                              .gridSpacing,
+                                                                      gridSubdivisions:
+                                                                          precision
+                                                                              .gridSubdivisions,
+                                                                      tokens:
+                                                                          CanvasRenderTokens.fromAppTokens(
+                                                                            tokens,
+                                                                          ),
+                                                                    ),
+                                                                    size: Size
+                                                                        .infinite,
+                                                                  ),
                                                                 ),
                                                                 CustomPaint(
                                                                   painter: buildCanvasPainter(
@@ -26748,25 +26752,53 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     UiDialogDockEdge dockEdge = UiDialogDockEdge.topRight,
   }) {
     if (!widget.services.enableExport) return;
-    final nodes = ref.read(documentNodesProvider);
-    final selectedIds = ref
+    final doc = _currentCanvasDocument();
+    final nodes = doc.nodes;
+    final selectedSet = ref
         .read(selectionProvider)
-        .where((id) => nodes.any((node) => node.id == id));
-    final hasSelectedFrame = selectedIds.any(
-      (id) => nodes.firstWhere((node) => node.id == id).type == NodeType.frame,
-    );
+        .where((id) => nodes.any((node) => node.id == id))
+        .toSet();
+    final selectedNodes = nodes
+        .where((node) => selectedSet.contains(node.id))
+        .toList(growable: false);
+    final selectedFrame = selectedNodes
+        .where((node) => node.type == NodeType.frame)
+        .firstOrNull;
+    final precision = ref.read(canvasPrecisionProvider(widget.projectId));
+    final studioMode = ref.read(workspaceStudioModeProvider);
+    final showAllFrameGuides =
+        studioMode == WorkspaceStudioMode.atelier &&
+        ref.read(stackiGuidesVisibleProvider);
+    final framedIds = studioMode == WorkspaceStudioMode.atelier
+        ? _stackiFramedNodeIds(nodes, selectedSet)
+        : const <String>{};
 
     showUiDialog(
       context: context,
       dockEdge: dockEdge,
       builder: (_) => ExportCenterDialog(
         initialPreset: initialPreset ?? ExportPresetRegistry.png,
-        initialTarget: selectedIds.isNotEmpty
+        initialTarget: selectedNodes.isNotEmpty
             ? ExportTarget.selection
             : ExportTarget.currentCanvas,
-        hasSelection: selectedIds.isNotEmpty,
-        hasSelectedFrame: hasSelectedFrame,
-        onExport: _runExport,
+        hasSelection: selectedNodes.isNotEmpty,
+        hasSelectedFrame: selectedFrame != null,
+        previewDocument: doc,
+        currentViewport: ref.read(viewportProvider),
+        viewportSize: MediaQuery.sizeOf(context),
+        precision: precision,
+        renderTokens: CanvasRenderTokens.fromAppTokens(context.appTokens),
+        designTokens: ref.read(designTokenSetProvider),
+        imageCache: _imageCache,
+        stackiFramedNodeIds: framedIds,
+        showAllFrameGuides: showAllFrameGuides,
+        selectionBounds: selectedNodes.isEmpty
+            ? null
+            : CanvasExportGeometry.computeContentBounds(selectedNodes),
+        selectedFrameBounds: selectedFrame?.bounds,
+        onExport: (target, preset) => _runExport(target, preset),
+        onExportConfigured: (options, preset) =>
+            _runExport(options.target, preset, exportOptions: options),
       ),
     );
   }
@@ -26817,21 +26849,58 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   Future<ExportSaveOutcome> _runExport(
     ExportTarget target,
-    ExportPreset preset,
-  ) async {
+    ExportPreset preset, {
+    CanvasExportOptions? exportOptions,
+  }) async {
     if (!widget.services.enableExport) return ExportSaveOutcome.failed;
+    final precision = ref.read(canvasPrecisionProvider(widget.projectId));
+    final renderTokens = CanvasRenderTokens.fromAppTokens(context.appTokens);
+    final designTokens = ref.read(designTokenSetProvider);
+    final studioMode = ref.read(workspaceStudioModeProvider);
+    final showAllFrameGuides =
+        studioMode == WorkspaceStudioMode.atelier &&
+        ref.read(stackiGuidesVisibleProvider);
+    final selectedSet = ref.read(selectionProvider);
+    final nodesSnapshot = ref.read(documentNodesProvider);
+    final framedIds = studioMode == WorkspaceStudioMode.atelier
+        ? _stackiFramedNodeIds(nodesSnapshot, selectedSet)
+        : const <String>{};
+
     try {
       final jobId = _exportQueue.enqueue(
         preset: preset,
         task: () async {
-          final document = _documentForExportTarget(
+          final scopedDoc = _documentForExportTarget(
             target,
             includeMermaidSources: preset.format == ExportPresetFormat.mermaid,
           );
-          return preset.requiresRenderBoundary
-              ? await _exportWithCleanBoundary(document, preset)
+          final document = exportOptions != null
+              ? CanvasExportGeometry.filterDocumentToRegion(
+                  scopedDoc,
+                  exportOptions.region,
+                  includeMermaidSources:
+                      preset.format == ExportPresetFormat.mermaid,
+                )
+              : scopedDoc;
+          final useBoundary =
+              preset.requiresRenderBoundary ||
+              (exportOptions != null && preset.supportsRenderBoundary);
+          return useBoundary
+              ? await _exportWithCleanBoundary(
+                  document,
+                  preset,
+                  exportOptions: exportOptions,
+                  precision: precision,
+                  renderTokens: renderTokens,
+                  designTokens: designTokens,
+                  stackiFramedNodeIds: framedIds,
+                  showAllFrameGuides: showAllFrameGuides,
+                )
               : await preset.export(
                   document,
+                  exportOptions: exportOptions,
+                  precision: precision,
+                  renderTokens: renderTokens,
                   portableAssetCollector:
                       preset.format == ExportPresetFormat.portablePackage
                       ? _portableAssetCollector
@@ -26958,18 +27027,36 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   Future<ExportPresetResult?> _exportWithCleanBoundary(
     CanvasDocument document,
-    ExportPreset preset,
-  ) async {
-    final bounds = _exportBounds(document.nodes, document.edges);
-    const padding = 40.0;
+    ExportPreset preset, {
+    CanvasExportOptions? exportOptions,
+    CanvasPrecisionState? precision,
+    CanvasRenderTokens? renderTokens,
+    DesignTokenSet? designTokens,
+    Set<String> stackiFramedNodeIds = const {},
+    bool showAllFrameGuides = false,
+  }) async {
+    final Rect bounds;
+    final double padding;
+    final double targetScale;
+    if (exportOptions != null) {
+      bounds = CanvasExportGeometry.sanitizeRect(exportOptions.region);
+      padding = 0.0;
+      targetScale = exportOptions.scale;
+    } else {
+      bounds = _exportBounds(document.nodes, document.edges);
+      padding = 40.0;
+      targetScale = 1.0;
+    }
     const maxDimension = 4096.0;
     final rawWidth = math.max(1.0, bounds.width + padding * 2);
     final rawHeight = math.max(1.0, bounds.height + padding * 2);
     final zoom = math.min(
-      1.0,
+      targetScale,
       math.min(maxDimension / rawWidth, maxDimension / rawHeight),
     );
     final size = Size(rawWidth * zoom, rawHeight * zoom);
+    final effectiveTokens =
+        renderTokens ?? CanvasRenderTokens.fromAppTokens(context.appTokens);
     final boundaryKey = GlobalKey();
     final overlay = OverlayEntry(
       builder: (_) => Positioned(
@@ -26986,8 +27073,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               zoom: zoom,
             ),
             size: size,
-            renderTokens: CanvasRenderTokens.fromAppTokens(context.appTokens),
+            renderTokens: effectiveTokens,
+            designTokens: designTokens,
             imageCache: _imageCache,
+            precision: precision,
+            options: exportOptions,
+            forceOpaqueBackground: preset.format == ExportPresetFormat.jpeg,
+            stackiFramedNodeIds: stackiFramedNodeIds,
+            showAllFrameGuides: showAllFrameGuides,
           ),
         ),
       ),
@@ -26999,8 +27092,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           boundaryKey.currentContext?.findRenderObject()
               as RenderRepaintBoundary?;
       if (boundary == null) return null;
-      final bytes = await ExportService.capturePng(boundary);
-      return bytes == null ? null : ExportPresetResult.bytes(preset, bytes);
+      return await preset.export(
+        document,
+        boundary: boundary,
+        exportOptions: exportOptions,
+        precision: precision,
+        renderTokens: effectiveTokens,
+      );
     } finally {
       overlay.remove();
     }

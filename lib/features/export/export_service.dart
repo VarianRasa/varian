@@ -23,17 +23,26 @@ import '../../domain/models/rich_text.dart';
 import '../../domain/models/vector_path_payload.dart';
 import '../canvas/utils/connector_router.dart';
 import '../canvas/domain/canvas_node_hit_geometry.dart';
+import '../canvas/domain/canvas_precision.dart';
+import '../canvas/presentation/painters/grid_painter.dart';
 import '../diagrams/data/drawio_xml_codec.dart';
 import '../canvas/commands/command_replay.dart';
 import 'domain/asset_export_policy.dart';
+import 'domain/canvas_export_options.dart';
 import 'domain/portable_asset_collector.dart';
 import 'presentation_export_contract.dart';
 
 class ExportService {
-  static String exportNativeJson(CanvasDocument document) {
-    return const JsonEncoder.withIndent(
-      '  ',
-    ).convert(document.toPersistenceJson());
+  static String exportNativeJson(
+    CanvasDocument document, {
+    CanvasExportOptions? options,
+    CanvasPrecisionState? precision,
+  }) {
+    final jsonMap = Map<String, dynamic>.from(document.toPersistenceJson());
+    if (options != null) {
+      jsonMap['exportMetadata'] = options.toMetadataJson(precision: precision);
+    }
+    return const JsonEncoder.withIndent('  ').convert(jsonMap);
   }
 
   static String exportCommandReplay(CommandReplayLog replay) => replay.encode();
@@ -575,6 +584,9 @@ class ExportService {
   static String exportVectorSvg(
     CanvasDocument document, {
     List<CanvasNode>? sourceNodes,
+    CanvasExportOptions? options,
+    CanvasPrecisionState? precision,
+    CanvasRenderTokens? renderTokens,
   }) {
     final nodes = document.nodes.where((n) => n.visible).toList();
     final nodeMap = {for (final node in nodes) node.id: node};
@@ -589,7 +601,7 @@ class ExportService {
       }
     }
 
-    if (nodes.isEmpty && edgeRoutes.isEmpty) {
+    if (options == null && nodes.isEmpty && edgeRoutes.isEmpty) {
       return '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="600" viewBox="0 0 800 600"></svg>';
     }
 
@@ -598,36 +610,56 @@ class ExportService {
     double maxX = -double.infinity;
     double maxY = -double.infinity;
 
-    void includePoint(Offset point) {
-      if (point.dx < minX) minX = point.dx;
-      if (point.dy < minY) minY = point.dy;
-      if (point.dx > maxX) maxX = point.dx;
-      if (point.dy > maxY) maxY = point.dy;
-    }
-
-    for (final node in nodes) {
-      includePoint(Offset(node.x, node.y));
-      includePoint(Offset(node.x + node.width, node.y + node.height));
-    }
-    for (final points in edgeRoutes.values) {
-      for (final point in points) {
-        includePoint(point);
+    if (options != null) {
+      final region = CanvasExportGeometry.sanitizeRect(options.region);
+      minX = region.left;
+      minY = region.top;
+      maxX = region.right;
+      maxY = region.bottom;
+    } else {
+      void includePoint(Offset point) {
+        if (point.dx < minX) minX = point.dx;
+        if (point.dy < minY) minY = point.dy;
+        if (point.dx > maxX) maxX = point.dx;
+        if (point.dy > maxY) maxY = point.dy;
       }
+
+      for (final node in nodes) {
+        includePoint(Offset(node.x, node.y));
+        includePoint(Offset(node.x + node.width, node.y + node.height));
+      }
+      for (final points in edgeRoutes.values) {
+        for (final point in points) {
+          includePoint(point);
+        }
+      }
+
+      const padding = 40.0;
+      minX -= padding;
+      minY -= padding;
+      maxX += padding;
+      maxY += padding;
     }
 
-    const padding = 40.0;
-    minX -= padding;
-    minY -= padding;
-    maxX += padding;
-    maxY += padding;
+    final viewWidth = (maxX - minX).clamp(32.0, 16384.0);
+    final viewHeight = (maxY - minY).clamp(32.0, 16384.0);
+    final outputScale = (options?.scale ?? 1.0).clamp(0.25, 4.0);
+    final outWidth = (viewWidth * outputScale).round().clamp(1, 16384);
+    final outHeight = (viewHeight * outputScale).round().clamp(1, 16384);
 
-    final width = (maxX - minX).clamp(100.0, 10000.0);
-    final height = (maxY - minY).clamp(100.0, 10000.0);
+    final includeBackground = options?.includeBackground ?? true;
+    final palette = renderTokens ?? CanvasRenderTokens.dark;
+    final bgColorHex = _colorToHex(
+      renderTokens != null ? palette.canvas : const Color(0xFF191A1E),
+    );
+    final isDarkSurface = renderTokens != null
+        ? palette.canvas.computeLuminance() < 0.5
+        : true;
 
     final sb = StringBuffer();
     sb.writeln('<?xml version="1.0" encoding="UTF-8"?>');
     sb.writeln(
-      '<svg xmlns="http://www.w3.org/2000/svg" width="${width.toStringAsFixed(0)}" height="${height.toStringAsFixed(0)}" viewBox="${minX.toStringAsFixed(1)} ${minY.toStringAsFixed(1)} ${width.toStringAsFixed(1)} ${height.toStringAsFixed(1)}">',
+      '<svg xmlns="http://www.w3.org/2000/svg" width="$outWidth" height="$outHeight" viewBox="${minX.toStringAsFixed(1)} ${minY.toStringAsFixed(1)} ${viewWidth.toStringAsFixed(1)} ${viewHeight.toStringAsFixed(1)}">',
     );
     sb.writeln('  <defs>');
     sb.writeln(
@@ -635,10 +667,29 @@ class ExportService {
     );
     sb.writeln('      <path d="M 0 0 L 10 5 L 0 10 z" fill="#94A3B8" />');
     sb.writeln('    </marker>');
-    sb.writeln('  </defs>');
     sb.writeln(
-      '  <rect x="${minX.toStringAsFixed(1)}" y="${minY.toStringAsFixed(1)}" width="${width.toStringAsFixed(1)}" height="${height.toStringAsFixed(1)}" fill="#191A1E" />',
+      '    <clipPath id="export-region-clip"><rect x="${minX.toStringAsFixed(1)}" y="${minY.toStringAsFixed(1)}" width="${viewWidth.toStringAsFixed(1)}" height="${viewHeight.toStringAsFixed(1)}" /></clipPath>',
     );
+    sb.writeln('  </defs>');
+    sb.writeln('  <g clip-path="url(#export-region-clip)">');
+    if (includeBackground) {
+      sb.writeln(
+        '  <rect x="${minX.toStringAsFixed(1)}" y="${minY.toStringAsFixed(1)}" width="${viewWidth.toStringAsFixed(1)}" height="${viewHeight.toStringAsFixed(1)}" fill="$bgColorHex" />',
+      );
+    }
+
+    if ((options?.includeGrid ?? false) &&
+        precision != null &&
+        precision.gridVisible &&
+        precision.gridPreset != CanvasGridPreset.none) {
+      _appendSvgGridLayer(
+        sb,
+        region: Rect.fromLTWH(minX, minY, viewWidth, viewHeight),
+        precision: precision,
+        palette: palette,
+        darkSurface: isDarkSurface,
+      );
+    }
 
     for (final node in nodes) {
       sb.writeln(_nodeToSvg(node, sourceNodes: chartSourceMap));
@@ -670,14 +721,297 @@ class ExportService {
           points,
           edge.normalizedLabelPosition,
         );
+        final labelHex = _colorToHex(palette.text);
         sb.writeln(
-          '  <text x="${labelPoint.dx}" y="${labelPoint.dy - 8}" fill="#E2E8F0" font-size="11" text-anchor="middle" font-family="sans-serif">${_escapeXml(edge.label!)}</text>',
+          '  <text x="${labelPoint.dx}" y="${labelPoint.dy - 8}" fill="$labelHex" font-size="11" text-anchor="middle" font-family="sans-serif">${_escapeXml(edge.label!)}</text>',
         );
       }
     }
 
+    if ((options?.includeGuides ?? false) &&
+        precision != null &&
+        precision.guidesVisible &&
+        precision.guides.isNotEmpty) {
+      _appendSvgGuidesLayer(
+        sb,
+        region: Rect.fromLTWH(minX, minY, viewWidth, viewHeight),
+        guides: precision.guides,
+        colorHex: _colorToHex(palette.accent),
+      );
+    }
+
+    if ((options?.includeRulers ?? false) && precision != null) {
+      _appendSvgRulersLayer(
+        sb,
+        region: Rect.fromLTWH(minX, minY, viewWidth, viewHeight),
+        precision: precision,
+        palette: palette,
+      );
+    }
+
+    sb.writeln('  </g>');
     sb.writeln('</svg>');
     return sb.toString();
+  }
+
+  static void _appendSvgGridLayer(
+    StringBuffer sb, {
+    required Rect region,
+    required CanvasPrecisionState precision,
+    required CanvasRenderTokens palette,
+    required bool darkSurface,
+  }) {
+    final preset = precision.gridPreset;
+    final spacing = CanvasPrecisionMath.effectiveGridSpacing(
+      preset,
+      precision.gridSpacing,
+    );
+    if (spacing <= 0) return;
+
+    final gridColor = darkSurface
+        ? palette.text.withValues(alpha: 0.22)
+        : palette.text.withValues(alpha: 0.16);
+    final hex = _colorToHex(gridColor);
+    final opacity = gridColor.a.toStringAsFixed(2);
+    sb.writeln(
+      '  <g id="canvas-grid" stroke="$hex" stroke-opacity="$opacity" fill="none">',
+    );
+
+    const maxLinesPerAxis = 360;
+    const maxPoints = 4000;
+
+    if (preset == CanvasGridPreset.lines) {
+      final firstRow = (region.top / spacing).floor();
+      final lastRow = (region.bottom / spacing).ceil();
+      final step = math.max(1, ((lastRow - firstRow) / maxLinesPerAxis).ceil());
+      for (var row = firstRow; row <= lastRow; row += step) {
+        final y = row * spacing;
+        sb.writeln(
+          '    <line x1="${region.left.toStringAsFixed(1)}" y1="${y.toStringAsFixed(1)}" x2="${region.right.toStringAsFixed(1)}" y2="${y.toStringAsFixed(1)}" stroke-width="1" />',
+        );
+      }
+    } else if (preset == CanvasGridPreset.dots) {
+      final firstCol = (region.left / spacing).floor();
+      final lastCol = (region.right / spacing).ceil();
+      final firstRow = (region.top / spacing).floor();
+      final lastRow = (region.bottom / spacing).ceil();
+      var step = 1;
+      while (((lastCol - firstCol) / step).ceil() *
+              ((lastRow - firstRow) / step).ceil() >
+          maxPoints) {
+        step++;
+      }
+      sb.writeln('    <g fill="$hex" fill-opacity="$opacity" stroke="none">');
+      for (var col = firstCol; col <= lastCol; col += step) {
+        final x = col * spacing;
+        for (var row = firstRow; row <= lastRow; row += step) {
+          final y = row * spacing;
+          sb.writeln(
+            '      <circle cx="${x.toStringAsFixed(1)}" cy="${y.toStringAsFixed(1)}" r="1.1" />',
+          );
+        }
+      }
+      sb.writeln('    </g>');
+    } else if (preset == CanvasGridPreset.crosshair) {
+      final firstCol = (region.left / spacing).floor();
+      final lastCol = (region.right / spacing).ceil();
+      final firstRow = (region.top / spacing).floor();
+      final lastRow = (region.bottom / spacing).ceil();
+      var step = 1;
+      while (((lastCol - firstCol) / step).ceil() *
+              ((lastRow - firstRow) / step).ceil() >
+          maxPoints) {
+        step++;
+      }
+      for (var col = firstCol; col <= lastCol; col += step) {
+        final x = col * spacing;
+        for (var row = firstRow; row <= lastRow; row += step) {
+          final y = row * spacing;
+          sb.writeln(
+            '    <path d="M ${(x - 3.5).toStringAsFixed(1)} ${y.toStringAsFixed(1)} h 7 M ${x.toStringAsFixed(1)} ${(y - 3.5).toStringAsFixed(1)} v 7" stroke-width="1" />',
+          );
+        }
+      }
+    } else if (preset == CanvasGridPreset.isometric) {
+      final h = region.height;
+      final minShift =
+          ((region.left - region.bottom) / spacing).floor() * spacing;
+      final maxShift = ((region.right - region.top) / spacing).ceil() * spacing;
+      final count = ((maxShift - minShift) / spacing).ceil();
+      final step = math.max(1, (count / maxLinesPerAxis).ceil()) * spacing;
+      for (var shift = minShift; shift <= maxShift; shift += step) {
+        final xTop = shift + region.top;
+        final xBottom = xTop + h;
+        sb.writeln(
+          '    <line x1="${xTop.toStringAsFixed(1)}" y1="${region.top.toStringAsFixed(1)}" x2="${xBottom.toStringAsFixed(1)}" y2="${region.bottom.toStringAsFixed(1)}" stroke-width="0.9" />',
+        );
+      }
+      final minRev = ((region.left + region.top) / spacing).floor() * spacing;
+      final maxRev =
+          ((region.right + region.bottom) / spacing).ceil() * spacing;
+      for (var shift = minRev; shift <= maxRev; shift += step) {
+        final xBottom = shift - region.bottom;
+        final xTop = shift - region.top;
+        sb.writeln(
+          '    <line x1="${xBottom.toStringAsFixed(1)}" y1="${region.bottom.toStringAsFixed(1)}" x2="${xTop.toStringAsFixed(1)}" y2="${region.top.toStringAsFixed(1)}" stroke-width="0.9" />',
+        );
+      }
+    } else {
+      final subdivisions = preset == CanvasGridPreset.majorMinor
+          ? precision.gridSubdivisions.clamp(1, 16)
+          : 1;
+      final effectiveSpacing = spacing / subdivisions;
+      final firstCol = (region.left / effectiveSpacing).floor();
+      final lastCol = (region.right / effectiveSpacing).ceil();
+      final firstRow = (region.top / effectiveSpacing).floor();
+      final lastRow = (region.bottom / effectiveSpacing).ceil();
+      final colStep = math.max(
+        1,
+        ((lastCol - firstCol) / maxLinesPerAxis).ceil(),
+      );
+      final rowStep = math.max(
+        1,
+        ((lastRow - firstRow) / maxLinesPerAxis).ceil(),
+      );
+      for (var col = firstCol; col <= lastCol; col += colStep) {
+        final x = col * effectiveSpacing;
+        final isMajor = col % subdivisions == 0;
+        final sw = isMajor ? '1' : '0.6';
+        final opAttr = isMajor ? '' : ' stroke-opacity="0.10"';
+        sb.writeln(
+          '    <line x1="${x.toStringAsFixed(1)}" y1="${region.top.toStringAsFixed(1)}" x2="${x.toStringAsFixed(1)}" y2="${region.bottom.toStringAsFixed(1)}" stroke-width="$sw"$opAttr />',
+        );
+      }
+      for (var row = firstRow; row <= lastRow; row += rowStep) {
+        final y = row * effectiveSpacing;
+        final isMajor = row % subdivisions == 0;
+        final sw = isMajor ? '1' : '0.6';
+        final opAttr = isMajor ? '' : ' stroke-opacity="0.10"';
+        sb.writeln(
+          '    <line x1="${region.left.toStringAsFixed(1)}" y1="${y.toStringAsFixed(1)}" x2="${region.right.toStringAsFixed(1)}" y2="${y.toStringAsFixed(1)}" stroke-width="$sw"$opAttr />',
+        );
+      }
+    }
+    sb.writeln('  </g>');
+  }
+
+  static void _appendSvgGuidesLayer(
+    StringBuffer sb, {
+    required Rect region,
+    required List<CanvasGuide> guides,
+    required String colorHex,
+  }) {
+    sb.writeln(
+      '  <g id="canvas-guides" stroke="$colorHex" stroke-width="1" stroke-dasharray="6,4">',
+    );
+    for (final guide in guides) {
+      if (guide.axis == CanvasGuideAxis.vertical) {
+        if (guide.position < region.left || guide.position > region.right) {
+          continue;
+        }
+        sb.writeln(
+          '    <line x1="${guide.position.toStringAsFixed(1)}" y1="${region.top.toStringAsFixed(1)}" x2="${guide.position.toStringAsFixed(1)}" y2="${region.bottom.toStringAsFixed(1)}" />',
+        );
+      } else {
+        if (guide.position < region.top || guide.position > region.bottom) {
+          continue;
+        }
+        sb.writeln(
+          '    <line x1="${region.left.toStringAsFixed(1)}" y1="${guide.position.toStringAsFixed(1)}" x2="${region.right.toStringAsFixed(1)}" y2="${guide.position.toStringAsFixed(1)}" />',
+        );
+      }
+    }
+    sb.writeln('  </g>');
+  }
+
+  static void _appendSvgRulersLayer(
+    StringBuffer sb, {
+    required Rect region,
+    required CanvasPrecisionState precision,
+    required CanvasRenderTokens palette,
+  }) {
+    const rulerSize = 22.0;
+    final bgHex = _colorToHex(palette.panelElevated);
+    final fgHex = _colorToHex(palette.textMuted);
+    final borderHex = _colorToHex(palette.panelBorder);
+    sb.writeln('  <g id="canvas-rulers">');
+    sb.writeln(
+      '    <rect x="${region.left.toStringAsFixed(1)}" y="${region.top.toStringAsFixed(1)}" width="${region.width.toStringAsFixed(1)}" height="$rulerSize" fill="$bgHex" fill-opacity="0.94" stroke="$borderHex" stroke-width="0.8" />',
+    );
+    sb.writeln(
+      '    <rect x="${region.left.toStringAsFixed(1)}" y="${(region.top + rulerSize).toStringAsFixed(1)}" width="$rulerSize" height="${math.max(0.0, region.height - rulerSize).toStringAsFixed(1)}" fill="$bgHex" fill-opacity="0.94" stroke="$borderHex" stroke-width="0.8" />',
+    );
+    final hTicks = CanvasPrecisionMath.rulerTicks(
+      start: region.left + rulerSize,
+      end: region.right,
+      zoom: 1.0,
+      originWorld: precision.rulerOriginX,
+      unit: precision.measurementUnit,
+      scaleDenominator: precision.drawingScaleDenominator,
+    );
+    for (final tick in hTicks) {
+      final tickLen = tick.major ? 10.0 : 5.0;
+      final x = tick.worldPosition.toStringAsFixed(1);
+      final yBottom = (region.top + rulerSize).toStringAsFixed(1);
+      final yTop = (region.top + rulerSize - tickLen).toStringAsFixed(1);
+      sb.writeln(
+        '    <line x1="$x" y1="$yTop" x2="$x" y2="$yBottom" stroke="$fgHex" stroke-width="0.7" />',
+      );
+      if (tick.label.isNotEmpty) {
+        sb.writeln(
+          '    <text x="${(tick.worldPosition + 3).toStringAsFixed(1)}" y="${(region.top + 10).toStringAsFixed(1)}" fill="$fgHex" font-size="8" font-family="sans-serif">${_escapeXml(tick.label)}</text>',
+        );
+      }
+    }
+    final vTicks = CanvasPrecisionMath.rulerTicks(
+      start: region.top + rulerSize,
+      end: region.bottom,
+      zoom: 1.0,
+      originWorld: precision.rulerOriginY,
+      unit: precision.measurementUnit,
+      scaleDenominator: precision.drawingScaleDenominator,
+    );
+    for (final tick in vTicks) {
+      final tickLen = tick.major ? 10.0 : 5.0;
+      final y = tick.worldPosition.toStringAsFixed(1);
+      final xRight = (region.left + rulerSize).toStringAsFixed(1);
+      final xLeft = (region.left + rulerSize - tickLen).toStringAsFixed(1);
+      sb.writeln(
+        '    <line x1="$xLeft" y1="$y" x2="$xRight" y2="$y" stroke="$fgHex" stroke-width="0.7" />',
+      );
+      if (tick.label.isNotEmpty) {
+        sb.writeln(
+          '    <text x="${(region.left + 2).toStringAsFixed(1)}" y="${(tick.worldPosition + 9).toStringAsFixed(1)}" fill="$fgHex" font-size="8" font-family="sans-serif">${_escapeXml(tick.label)}</text>',
+        );
+      }
+    }
+    sb.writeln('  </g>');
+  }
+
+  /// Creates a single print-faithful PDF document from a rendered canvas image.
+  static Future<Uint8List> exportPdfFromPngBytes(
+    Uint8List pngBytes, {
+    required Size pageSizePt,
+  }) async {
+    final safeW = pageSizePt.width.isFinite
+        ? pageSizePt.width.clamp(144.0, 4000.0).toDouble()
+        : 794.0;
+    final safeH = pageSizePt.height.isFinite
+        ? pageSizePt.height.clamp(144.0, 4000.0).toDouble()
+        : 1123.0;
+    final pdf = pw.Document();
+    final imageProvider = pw.MemoryImage(pngBytes);
+    pdf.addPage(
+      pw.Page(
+        pageFormat: PdfPageFormat(safeW, safeH),
+        margin: pw.EdgeInsets.zero,
+        build: (_) => pw.FullPage(
+          ignoreMargins: true,
+          child: pw.Image(imageProvider, fit: pw.BoxFit.contain),
+        ),
+      ),
+    );
+    return pdf.save();
   }
 
   static String? _svgPathData(CanvasEdge edge, List<Offset> points) {

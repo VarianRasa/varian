@@ -98,7 +98,7 @@ void main() {
   test('precision notifier persists project-scoped settings', () async {
     final notifier = CanvasPrecisionNotifier('project-a');
     await notifier.ready;
-    notifier.setGridVisible(false);
+    notifier.setGridVisible(true);
     notifier.addGuide(
       const CanvasGuide(
         id: 'guide-a',
@@ -111,16 +111,17 @@ void main() {
     final restored = CanvasPrecisionNotifier('project-a');
     await restored.ready;
 
-    expect(restored.state.gridVisible, isFalse);
+    expect(restored.state.gridVisible, isTrue);
     expect(restored.state.guides.single.position, 120);
   });
 
   test(
-    'default square grid is visible at 100% zoom and pixel grid scales smoothly from 800% to 25600%',
-    () {
+    'default precision hides visual grid at 100%, reveals native pixel grid at 800%-25600%, and keeps object motion smooth',
+    () async {
       const defaults = CanvasPrecisionState();
-      expect(defaults.gridVisible, isTrue);
-      expect(defaults.gridPreset, CanvasGridPreset.square);
+      expect(defaults.gridVisible, isFalse);
+      expect(defaults.gridPreset, CanvasGridPreset.pixel);
+      expect(defaults.snapMode, CanvasSnapMode.objects);
       expect(defaults.gridSpacing, CanvasPrecisionState.defaultGridSpacing);
       expect(
         CanvasPrecisionMath.effectiveGridSpacing(
@@ -139,6 +140,49 @@ void main() {
         CanvasPrecisionMath.pixelGridOpacity(256.0, isDark: true),
         greaterThan(CanvasPrecisionMath.pixelGridOpacity(8.0, isDark: true)),
       );
+
+      // Even with a visual grid enabled, default CanvasPrecisionState never
+      // snaps objects into coarse grid increments unless SnapMode asks for it.
+      final withVisualSquare = defaults.copyWith(
+        gridVisible: true,
+        gridPreset: CanvasGridPreset.square,
+      );
+      expect(
+        CanvasPrecisionMath.snapPoint(
+          const Offset(79, 41),
+          state: withVisualSquare,
+        ),
+        const Offset(79, 41),
+      );
+
+      // Native 1px pixel grid still paints at >= 800% zoom even with visual grid off.
+      final pixelRecorder = ui.PictureRecorder();
+      final pixelCanvas = Canvas(pixelRecorder);
+      GridPainter(
+        panX: 0,
+        panY: 0,
+        zoom: 16.0,
+        gridVisible: false,
+        gridPreset: CanvasGridPreset.pixel,
+        tokens: CanvasRenderTokens.light,
+      ).paint(pixelCanvas, const Size(64, 64));
+      final pixelImg = await pixelRecorder.endRecording().toImage(64, 64);
+      final pixelBytes = await pixelImg.toByteData(
+        format: ui.ImageByteFormat.rawRgba,
+      );
+      expect(pixelBytes, isNotNull);
+      final bg = CanvasRenderTokens.light.canvas.toARGB32();
+      var painted = 0;
+      final raw = pixelBytes!.buffer.asUint32List();
+      for (var i = 0; i < raw.length; i++) {
+        final argb =
+            pixelBytes.getUint8(i * 4 + 3) << 24 |
+            pixelBytes.getUint8(i * 4) << 16 |
+            pixelBytes.getUint8(i * 4 + 1) << 8 |
+            pixelBytes.getUint8(i * 4 + 2);
+        if (argb != bg) painted++;
+      }
+      expect(painted, greaterThan(50));
 
       expect(const Viewport().copyWith(zoom: 256.0).zoom, 256.0);
       expect(const Viewport().copyWith(zoom: 500.0).zoom, Viewport.maxZoom);

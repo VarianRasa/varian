@@ -4,8 +4,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
-import 'package:varian/features/export/presentation/export_center_dialog.dart';
+import 'package:varian/domain/models/document.dart';
+import 'package:varian/domain/models/node.dart';
+import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/features/canvas/domain/canvas_precision.dart';
 import 'package:varian/features/export/export_presets.dart';
+import 'package:varian/features/export/presentation/export_center_dialog.dart';
 
 import '../../test_app.dart';
 
@@ -222,6 +226,118 @@ void main() {
     expect(find.bySemanticsLabel('Save export'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'shows live print preview, applies size/position templates, customizes region, and passes active canvas features',
+    (tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      CanvasExportOptions? capturedOptions;
+      ExportPreset? capturedPreset;
+
+      final doc = CanvasDocument(
+        projectId: 'p1',
+        canvasId: 'c1',
+        updatedAt: DateTime(2026),
+        nodes: [
+          CanvasNode(
+            id: 'box-1',
+            type: NodeType.rectangle,
+            x: 100,
+            y: 120,
+            width: 300,
+            height: 200,
+            payload: ShapePayload(label: 'Preview Card'),
+          ),
+        ],
+        edges: const [],
+      );
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: testApp(
+            _DialogLauncher(
+              dialog: ExportCenterDialog(
+                previewDocument: doc,
+                precision: const CanvasPrecisionState(
+                  gridVisible: true,
+                  gridPreset: CanvasGridPreset.lines,
+                  gridSpacing: 24,
+                  rulersVisible: true,
+                ),
+                onExport: (_, _) async => ExportSaveOutcome.saved,
+                onExportConfigured: (options, preset) async {
+                  capturedOptions = options;
+                  capturedPreset = preset;
+                  return ExportSaveOutcome.saved;
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Open export center'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('export-preview-surface')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('export-preview-crop-box')),
+        findsOneWidget,
+      );
+      expect(find.text('Grid (Lines · 24 px)'), findsOneWidget);
+
+      // Select A4 Landscape size template.
+      final sizeSelect = find.byKey(
+        const ValueKey('export-size-template-select'),
+      );
+      await tester.ensureVisible(sizeSelect);
+      await tester.tap(sizeSelect);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('A4 Landscape (297 × 210 mm)').last);
+      await tester.pumpAndSettle();
+
+      // Select Canvas origin (0, 0) position preset.
+      final posSelect = find.byKey(
+        const ValueKey('export-position-template-select'),
+      );
+      await tester.ensureVisible(posSelect);
+      await tester.tap(posSelect);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Canvas origin (0, 0)').last);
+      await tester.pumpAndSettle();
+
+      // Customize scale to 2x and toggle off background for transparency.
+      final scale2x = find.byKey(const ValueKey('export-scale-2.0'));
+      await tester.ensureVisible(scale2x);
+      await tester.tap(scale2x);
+      await tester.pumpAndSettle();
+
+      final bgSwitch = find.byKey(
+        const ValueKey('export-include-background-switch'),
+      );
+      await tester.ensureVisible(bgSwitch);
+      await tester.tap(bgSwitch);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.bySemanticsLabel('Save export'));
+      await tester.pumpAndSettle();
+
+      expect(capturedPreset, same(ExportPresetRegistry.png));
+      expect(capturedOptions, isNotNull);
+      expect(capturedOptions!.region, const Rect.fromLTWH(0, 0, 1123, 794));
+      expect(capturedOptions!.scale, 2.0);
+      expect(capturedOptions!.includeGrid, isTrue);
+      expect(capturedOptions!.includeRulers, isTrue);
+      expect(capturedOptions!.includeBackground, isFalse);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 class _DialogLauncher extends StatelessWidget {

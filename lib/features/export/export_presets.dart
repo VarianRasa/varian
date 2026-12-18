@@ -5,9 +5,12 @@ import 'package:flutter/rendering.dart';
 import 'package:image/image.dart' as image;
 
 import '../../domain/models/document.dart';
-import 'export_service.dart';
-import 'export_capabilities.dart';
+import '../canvas/domain/canvas_precision.dart';
+import '../canvas/presentation/painters/grid_painter.dart';
+import 'domain/canvas_export_options.dart';
 import 'domain/portable_asset_collector.dart';
+import 'export_capabilities.dart';
+import 'export_service.dart';
 
 enum ExportPresetFormat {
   json,
@@ -91,23 +94,35 @@ class ExportPreset {
       format == ExportPresetFormat.jpeg ||
       format == ExportPresetFormat.webp;
 
+  /// True when an active render boundary produces a richer or WYSIWYG export
+  /// (raster images and print-faithful PDFs).
+  bool get supportsRenderBoundary =>
+      requiresRenderBoundary || format == ExportPresetFormat.pdf;
+
   /// Runs the existing exporter selected by this preset.
   ///
   /// PNG capture retains [ExportService.capturePng]'s nullable failure result.
-  /// A render boundary is required only for PNG; all other formats use the
-  /// document-only exporters.
+  /// A render boundary is required for raster formats; PDF uses the boundary
+  /// when provided for WYSIWYG print fidelity, or falls back to document PDF.
   Future<ExportPresetResult?> export(
     CanvasDocument document, {
     RenderRepaintBoundary? boundary,
     Map<String, Uint8List> assetBytes = const {},
     PortableAssetCollector? portableAssetCollector,
     String? password,
+    CanvasExportOptions? exportOptions,
+    CanvasPrecisionState? precision,
+    CanvasRenderTokens? renderTokens,
   }) async {
     switch (format) {
       case ExportPresetFormat.json:
         return ExportPresetResult.text(
           this,
-          ExportService.exportNativeJson(document),
+          ExportService.exportNativeJson(
+            document,
+            options: exportOptions,
+            precision: precision,
+          ),
         );
       case ExportPresetFormat.projectPackage:
         return ExportPresetResult.text(
@@ -150,7 +165,12 @@ class ExportPreset {
       case ExportPresetFormat.svg:
         return ExportPresetResult.text(
           this,
-          ExportService.exportVectorSvg(document),
+          ExportService.exportVectorSvg(
+            document,
+            options: exportOptions,
+            precision: precision,
+            renderTokens: renderTokens,
+          ),
         );
       case ExportPresetFormat.png:
       case ExportPresetFormat.jpeg:
@@ -192,6 +212,19 @@ class ExportPreset {
           ExportService.exportDrawioXml(document),
         );
       case ExportPresetFormat.pdf:
+        if (boundary != null) {
+          final pngBytes = await ExportService.capturePng(boundary);
+          if (pngBytes == null) return null;
+          final pageSize =
+              exportOptions?.region.size ?? const Size(794.0, 1123.0);
+          return ExportPresetResult.bytes(
+            this,
+            await ExportService.exportPdfFromPngBytes(
+              pngBytes,
+              pageSizePt: pageSize,
+            ),
+          );
+        }
         return ExportPresetResult.bytes(
           this,
           ExportService.exportMultiPagePdf(document),

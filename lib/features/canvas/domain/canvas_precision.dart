@@ -271,7 +271,7 @@ class CanvasGuide {
 }
 
 class CanvasPrecisionState {
-  static const int schemaVersion = 1;
+  static const int schemaVersion = 2;
   static const double defaultGridSpacing = 24;
   static const double pixelGridMinZoom = 8.0;
 
@@ -297,15 +297,15 @@ class CanvasPrecisionState {
   final double rulerOriginY;
 
   const CanvasPrecisionState({
-    this.gridVisible = true,
+    this.gridVisible = false,
     this.rulersVisible = false,
     this.guidesVisible = true,
     this.smartGuidesEnabled = true,
     this.measurementsVisible = true,
-    this.gridPreset = CanvasGridPreset.square,
+    this.gridPreset = CanvasGridPreset.pixel,
     this.gridSpacing = defaultGridSpacing,
     this.gridSubdivisions = 4,
-    this.snapMode = CanvasSnapMode.all,
+    this.snapMode = CanvasSnapMode.objects,
     this.layoutPreset = CanvasLayoutPreset.freeform,
     this.guides = const [],
     this.navigationMode = CanvasNavigationMode.auto,
@@ -401,14 +401,26 @@ class CanvasPrecisionState {
         'Canvas precision schema $sourceVersion is newer than supported schema $schemaVersion.',
       );
     }
-    final gridPreset = CanvasGridPreset.values.firstWhere(
+    var gridPreset = CanvasGridPreset.values.firstWhere(
       (value) => value.name == raw['gridPreset']?.toString(),
-      orElse: () => CanvasGridPreset.square,
+      orElse: () => CanvasGridPreset.pixel,
     );
-    final snapMode = CanvasSnapMode.values.firstWhere(
+    var gridVisible = raw['gridVisible'] as bool? ?? false;
+    var snapMode = CanvasSnapMode.values.firstWhere(
       (value) => value.name == raw['snapMode']?.toString(),
-      orElse: () => CanvasSnapMode.all,
+      orElse: () => CanvasSnapMode.objects,
     );
+    if (sourceVersion < 2) {
+      // Migrate earlier defaults that locked coarse square grid + 24px snapping
+      // so the native canvas stays smooth and the left grid stays visual-only.
+      if (snapMode == CanvasSnapMode.all) {
+        snapMode = CanvasSnapMode.objects;
+      }
+      if (gridPreset == CanvasGridPreset.square && gridVisible) {
+        gridVisible = false;
+        gridPreset = CanvasGridPreset.pixel;
+      }
+    }
     final layoutPreset = CanvasLayoutPreset.values.firstWhere(
       (value) => value.name == raw['layoutPreset']?.toString(),
       orElse: () => CanvasLayoutPreset.freeform,
@@ -431,7 +443,7 @@ class CanvasPrecisionState {
       }
     }
     return CanvasPrecisionState(
-      gridVisible: raw['gridVisible'] as bool? ?? true,
+      gridVisible: gridVisible,
       rulersVisible: raw['rulersVisible'] as bool? ?? false,
       guidesVisible: raw['guidesVisible'] as bool? ?? true,
       smartGuidesEnabled: raw['smartGuidesEnabled'] as bool? ?? true,

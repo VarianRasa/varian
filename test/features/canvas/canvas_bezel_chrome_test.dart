@@ -950,9 +950,11 @@ void main() {
       );
 
       // Opening Precision settings docks it right beside Canvas grid inside the same left bezel panel.
-      await tester.tap(
-        find.byKey(const ValueKey('grid-options-open-precision')),
+      final openPrecisionBtn = find.byKey(
+        const ValueKey('grid-options-open-precision'),
       );
+      await tester.ensureVisible(openPrecisionBtn);
+      await tester.tap(openPrecisionBtn);
       await tester.pumpAndSettle();
       final embeddedPrecision = find.byKey(
         const ValueKey('canvas-grid-embedded-precision'),

@@ -682,7 +682,7 @@ class _CanvasGridOptionsDialogState
     final spacingEnabled =
         state.gridPreset != CanvasGridPreset.pixel &&
         state.gridPreset != CanvasGridPreset.none;
-    final maxHeight = AppResponsive.dialogHeight(context, preferred: 520);
+    final maxHeight = AppResponsive.dialogHeight(context, preferred: 580);
     final viewportWidth = MediaQuery.sizeOf(context).width;
     final sideBySide = _showPrecision && viewportWidth >= 760;
 
@@ -710,6 +710,14 @@ class _CanvasGridOptionsDialogState
                     label: const Text('Show grid'),
                     value: state.gridVisible,
                     onChange: notifier.setGridVisible,
+                  ),
+                  const SizedBox(height: AppSpacing.xxs),
+                  Text(
+                    'Visual guide only · movement stays smooth.',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      fontSize: AppTypography.metadataSize,
+                      color: tokens.textMuted,
+                    ),
                   ),
                   const AppDivider(
                     padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
