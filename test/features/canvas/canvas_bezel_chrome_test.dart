@@ -949,27 +949,38 @@ void main() {
         isFalse,
       );
 
-      // Opening Precision settings keeps the Canvas grid panel open alongside it.
+      // Opening Precision settings docks it right beside Canvas grid inside the same left bezel panel.
       await tester.tap(
         find.byKey(const ValueKey('grid-options-open-precision')),
       );
       await tester.pumpAndSettle();
+      final embeddedPrecision = find.byKey(
+        const ValueKey('canvas-grid-embedded-precision'),
+      );
+      expect(embeddedPrecision, findsOneWidget);
       expect(find.text('Precision settings'), findsOneWidget);
-      expect(dialog, findsOneWidget);
+      expect(find.text('Canvas grid'), findsOneWidget);
       expect(
-        tester.getRect(dialog).right,
-        lessThanOrEqualTo(
-          tester
-              .getRect(find.widgetWithText(UiDialog, 'Precision settings').last)
-              .left,
-        ),
+        tester.getRect(find.text('Canvas grid')).right,
+        lessThan(tester.getRect(find.text('Precision settings')).left),
+      );
+      // Both panels sit side-by-side in the left docked frame (left < 800 on 1440px screen).
+      expect(tester.getRect(embeddedPrecision).left, lessThan(450.0));
+
+      // Clicking a spacing chip on the left updates Grid spacing live while Precision settings stays open.
+      await tester.tap(find.byKey(const ValueKey('grid-spacing-chip-24')));
+      await tester.pumpAndSettle();
+      expect(
+        container
+            .read(canvasPrecisionProvider('bezel-chrome-test'))
+            .gridSpacing,
+        24,
       );
 
       await tester.tap(find.text('Done'));
       await tester.pumpAndSettle();
-      expect(find.text('Precision settings'), findsNothing);
-      expect(dialog, findsOneWidget);
-      expect(tester.takeException(), isNull);
+      expect(embeddedPrecision, findsNothing);
+      expect(find.text('Canvas grid'), findsOneWidget);
     },
   );
 }
