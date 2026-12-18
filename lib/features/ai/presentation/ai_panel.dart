@@ -208,6 +208,7 @@ class _AIPanelState extends ConsumerState<AIPanel> {
   String? _agentProgressStatus;
   bool _useCanvasImageForPrompt = false;
   bool _showOptions = false;
+  _AIAssistantSkill _selectedAssistantSkill = _AIAssistantSkill.general;
 
   @override
   void initState() {
@@ -634,7 +635,6 @@ class _AIPanelState extends ConsumerState<AIPanel> {
   Widget _buildAgentWorkspaceStrip(AICreativeEngineState state) {
     final tokens = context.appTokens;
     final agentState = ref.watch(aiAgentSettingsProvider);
-    final definition = aiAgentDefinitionById(agentState.selectedProviderId);
     final localAgent = agentState.selectedProviderId != openAICompatibleAgentId;
     final connected = localAgent
         ? agentState.isConnected
@@ -1383,6 +1383,27 @@ class _AIPanelState extends ConsumerState<AIPanel> {
           value: _AIComposerAction.summarizeNotes,
           label: 'Summarize notes',
           icon: LucideIcons.alignLeft,
+        ),
+        const UiMenuAction(
+          value: _AIComposerAction.skillGeneral,
+          label: 'Skill: General assistant',
+          icon: LucideIcons.sparkles,
+          separatorBefore: true,
+        ),
+        const UiMenuAction(
+          value: _AIComposerAction.skillDesignCritic,
+          label: 'Skill: Design critic',
+          icon: LucideIcons.scanSearch,
+        ),
+        const UiMenuAction(
+          value: _AIComposerAction.skillPlanner,
+          label: 'Skill: Implementation planner',
+          icon: LucideIcons.listChecks,
+        ),
+        const UiMenuAction(
+          value: _AIComposerAction.skillCopyEditor,
+          label: 'Skill: Copy editor',
+          icon: LucideIcons.pencilLine,
         ),
         const UiMenuAction(
           value: _AIComposerAction.assistantContext,
@@ -2223,6 +2244,14 @@ class _AIPanelState extends ConsumerState<AIPanel> {
           AICapability.summarizeNotes,
           'Summarize the notes in this project.',
         );
+      case _AIComposerAction.skillGeneral:
+        _applyAssistantSkill(_AIAssistantSkill.general, notifier);
+      case _AIComposerAction.skillDesignCritic:
+        _applyAssistantSkill(_AIAssistantSkill.designCritic, notifier);
+      case _AIComposerAction.skillPlanner:
+        _applyAssistantSkill(_AIAssistantSkill.planner, notifier);
+      case _AIComposerAction.skillCopyEditor:
+        _applyAssistantSkill(_AIAssistantSkill.copyEditor, notifier);
       case _AIComposerAction.assistantContext:
         setState(() => _showOptions = true);
       case _AIComposerAction.uploadImage:
@@ -2247,6 +2276,20 @@ class _AIPanelState extends ConsumerState<AIPanel> {
           _useCanvasImageForPrompt = false;
         });
     }
+  }
+
+  void _applyAssistantSkill(
+    _AIAssistantSkill skill,
+    AICreativeEngineNotifier notifier,
+  ) {
+    setState(() => _selectedAssistantSkill = skill);
+    final prompt = skill.prompt;
+    _promptController.value = TextEditingValue(
+      text: prompt,
+      selection: TextSelection.collapsed(offset: prompt.length),
+    );
+    notifier.setPrompt(prompt);
+    widget.promptFocusNode?.requestFocus();
   }
 
   void _setAssistantCommand(
@@ -5991,6 +6034,34 @@ enum _AIComposerAction {
   uploadImage,
   useCanvasImage,
   removeAttachment,
+  skillGeneral,
+  skillDesignCritic,
+  skillPlanner,
+  skillCopyEditor,
+}
+
+enum _AIAssistantSkill {
+  general,
+  designCritic,
+  planner,
+  copyEditor;
+
+  String get label => switch (this) {
+    general => 'General assistant',
+    designCritic => 'Design critic',
+    planner => 'Implementation planner',
+    copyEditor => 'Copy editor',
+  };
+
+  String get prompt => switch (this) {
+    general => 'Help me with the next task on this canvas.',
+    designCritic =>
+      'Review this canvas as a design critic. Identify hierarchy, alignment, spacing, and clarity issues, then suggest concrete fixes.',
+    planner =>
+      'Create an implementation plan for the requested canvas change. Break it into ordered, actionable steps with risks and validation checks.',
+    copyEditor =>
+      'Review the text on this canvas as a copy editor. Suggest concise, clear, and consistent wording while preserving the intended meaning.',
+  };
 }
 
 class _AIImageAttachment {
