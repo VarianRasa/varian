@@ -511,6 +511,8 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
                 const SizedBox(height: AppSpacing.lg),
                 _buildAgentRuntimeSummary(tokens),
                 const SizedBox(height: AppSpacing.lg),
+                _buildProviderDirectory(tokens),
+                const SizedBox(height: AppSpacing.lg),
                 _buildSectionHeader('COLLABORATION USER IDENTITY'),
                 const SizedBox(height: AppSpacing.sm),
                 _buildField(
@@ -1115,6 +1117,108 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildProviderDirectory(AppTokens tokens) {
+    final config = ref.watch(backendConfigProvider);
+    final agentState = ref.watch(aiAgentSettingsProvider);
+    final localReady = canUseLocalAIAgentRuntime() && agentState.isConnected;
+    final remoteReady = config.isOpenAiConfigured;
+    final entries = <({String name, String detail, bool ready, IconData icon})>[
+      (
+        name: 'OpenAI-compatible',
+        detail: config.openAiBaseUrl,
+        ready: remoteReady,
+        icon: LucideIcons.cloud,
+      ),
+      (
+        name: 'Local ACP agents',
+        detail: localReady ? 'Desktop runtime connected' : 'Desktop runtime',
+        ready: localReady,
+        icon: LucideIcons.hexagon,
+      ),
+      (
+        name: 'Video provider',
+        detail: config.videoProviderMode.name,
+        ready: config.isVideoConfigured,
+        icon: LucideIcons.film,
+      ),
+      (
+        name: '3D worker',
+        detail: config.threeDBaseUrl,
+        ready: config.threeDEnabled,
+        icon: LucideIcons.box,
+      ),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        _buildSectionHeader('PROVIDER DIRECTORY'),
+        const SizedBox(height: AppSpacing.sm),
+        Text(
+          'Capabilities currently available to the AI runtime. Configure or test each provider in its section below.',
+          style: Theme.of(
+            context,
+          ).textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        Wrap(
+          spacing: AppSpacing.sm,
+          runSpacing: AppSpacing.sm,
+          children: [
+            for (final entry in entries)
+              SizedBox(
+                width: 210,
+                child: UiSurface(
+                  padding: const EdgeInsets.all(AppSpacing.sm),
+                  color: tokens.panelElevated,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Icon(
+                        entry.icon,
+                        size: 16,
+                        color: entry.ready ? tokens.success : tokens.textMuted,
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              entry.name,
+                              style: Theme.of(context).textTheme.labelLarge,
+                            ),
+                            const SizedBox(height: AppSpacing.xxs),
+                            Text(
+                              entry.detail,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.labelSmall
+                                  ?.copyWith(color: tokens.textMuted),
+                            ),
+                            const SizedBox(height: AppSpacing.xxs),
+                            Text(
+                              entry.ready ? 'READY' : 'SETUP NEEDED',
+                              style: Theme.of(context).textTheme.labelSmall
+                                  ?.copyWith(
+                                    color: entry.ready
+                                        ? tokens.success
+                                        : tokens.warning,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ],
     );
   }
 

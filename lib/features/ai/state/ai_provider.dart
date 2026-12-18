@@ -145,6 +145,7 @@ class AICreativeEngineNotifier extends StateNotifier<AICreativeEngineState> {
   final Map<String, Future<void>> _jobHistoryRestores = {};
   final Set<String> _cancelledJobs = {};
   int _runGeneration = 0;
+  int _activeExecutionCount = 0;
 
   void invalidatePendingRuns() {
     _runGeneration++;
@@ -380,6 +381,43 @@ class AICreativeEngineNotifier extends StateNotifier<AICreativeEngineState> {
     return executeSequence(projectId: projectId);
   }
 
+  /// Runs a bounded set of independent AI jobs concurrently. Each job keeps
+  /// its own history entry and result, so callers can render progress from
+  /// [AICreativeEngineState.jobs] while the group is running.
+  Future<List<AIJob>> runParallelJobs({
+    required String projectId,
+    required AICapability capability,
+    required List<String> prompts,
+    int maxConcurrency = 2,
+  }) async {
+    final queue = prompts
+        .map((prompt) => prompt.trim())
+        .where((prompt) => prompt.isNotEmpty)
+        .toList(growable: false);
+    if (queue.isEmpty) return const <AIJob>[];
+    final workerCount = maxConcurrency.clamp(1, 4);
+    var nextIndex = 0;
+    final results = <AIJob>[];
+
+    Future<void> worker() async {
+      while (true) {
+        final index = nextIndex++;
+        if (index >= queue.length) return;
+        final result = await executeSequence(
+          projectId: projectId,
+          requestedCapability: capability,
+          requestedPrompt: queue[index],
+          allowDuringActiveAgentRun: true,
+        );
+        results.add(result);
+      }
+    }
+
+    await Future.wait([for (var i = 0; i < workerCount; i++) worker()]);
+    results.sort((a, b) => a.createdAt.compareTo(b.createdAt));
+    return results;
+  }
+
   Future<AIJob> executeSequence({
     required String projectId,
     String? sourceImageBase64,
@@ -526,6 +564,7 @@ class AICreativeEngineNotifier extends StateNotifier<AICreativeEngineState> {
       updatedAt: DateTime.now(),
     );
 
+    _activeExecutionCount++;
     state = state.copyWith(
       isProcessing: true,
       activeJob: newJob,
@@ -630,6 +669,8 @@ class AICreativeEngineNotifier extends StateNotifier<AICreativeEngineState> {
       return failedJob;
     } finally {
       _cancelledJobs.remove(newJob.id);
+      _activeExecutionCount = (_activeExecutionCount - 1).clamp(0, 1000);
+      state = state.copyWith(isProcessing: _activeExecutionCount > 0);
       aiService.completeJob(newJob.id);
     }
   }
