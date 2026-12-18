@@ -102,6 +102,12 @@ or deleting connectors. It also supports tidy layouts, note reading, title
 suggestions, and direct media generation tools (`generate_image`, `generate_3d`,
 and `generate_video`).
 
+When the connected tool policy exposes them, use `get_ai_settings` when the
+user asks about the agent's current access or design mode. Use
+`set_ai_settings` only when the user explicitly asks to change one of those
+modes. It never changes providers, API endpoints, or credentials. In Ask or
+Read-only mode the app will refuse that mutation.
+
 Supported `create_canvas_objects` types include: `text`, `sticky_note`,
 `rectangle`, `ellipse`, `diamond`, `frame`, `flip_card` (`backText`),
 `code_block` (`language`), `action_button`, `matrix_2x2` (`options` for 4

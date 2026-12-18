@@ -69,7 +69,39 @@ const _selectionSchema = <String, dynamic>{
   'additionalProperties': false,
 };
 
+const _emptySettingsSchema = <String, dynamic>{
+  'type': 'object',
+  'properties': <String, dynamic>{},
+  'additionalProperties': false,
+};
+
 const aiCanvasAgentTools = <AICanvasAgentToolDefinition>[
+  AICanvasAgentToolDefinition(
+    name: 'get_ai_settings',
+    description:
+        'Read the active Varian AI agent, access mode, design mode, and capability status. Secrets and credentials are never returned.',
+    inputSchema: _emptySettingsSchema,
+  ),
+  AICanvasAgentToolDefinition(
+    name: 'set_ai_settings',
+    description:
+        'Change the Varian AI access mode or design mode. This is allowed only in Edit automatically mode and never changes providers or credentials.',
+    inputSchema: {
+      'type': 'object',
+      'properties': {
+        'toolAccessMode': {
+          'type': 'string',
+          'enum': ['ask', 'editAutomatically', 'readOnly'],
+        },
+        'designMode': {
+          'type': 'string',
+          'enum': ['general', 'layout', 'style', 'creative'],
+        },
+      },
+      'minProperties': 1,
+      'additionalProperties': false,
+    },
+  ),
   AICanvasAgentToolDefinition(
     name: 'get_context',
     description:

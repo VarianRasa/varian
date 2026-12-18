@@ -11,6 +11,8 @@ import 'package:varian/features/ai/presentation/ai_panel.dart';
 void main() {
   group('AI canvas agent tools', () {
     const expectedNames = {
+      'get_ai_settings',
+      'set_ai_settings',
       'get_context',
       'search_canvas_nodes',
       'search_canvas_connectors',
@@ -36,7 +38,13 @@ void main() {
       'generate_3d',
       'generate_video',
     };
-    const expectedOpenCodeNames = expectedNames;
+    // OpenCode keeps a frozen explicit permission allowlist. Settings tools
+    // are available through MCP and the OpenAI-compatible executor first,
+    // and will be added to the ACP policy in a separate adapter update.
+    final expectedOpenCodeNames = {...expectedNames}
+      ..removeWhere(
+        (name) => name == 'get_ai_settings' || name == 'set_ai_settings',
+      );
 
     test('exposes the same bounded allowlist to MCP and API providers', () {
       expect(

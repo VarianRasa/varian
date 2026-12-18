@@ -999,8 +999,9 @@ class _AIPanelState extends ConsumerState<AIPanel> {
             runSpacing: AppSpacing.xxs,
             children: [
               for (final option in agentState.sessionConfigOptions)
-                if (!(option.category == 'mode' &&
-                    definition.requiredSafeModeId != null))
+                if (option.category != 'model' &&
+                    !(option.category == 'mode' &&
+                        definition.requiredSafeModeId != null))
                   _buildAgentSessionConfigControl(option, notifier, agentState),
             ],
           ),
@@ -1366,6 +1367,57 @@ class _AIPanelState extends ConsumerState<AIPanel> {
     );
   }
 
+  Widget _buildAssistantModelPicker() {
+    final tokens = context.appTokens;
+    final agentState = ref.watch(aiAgentSettingsProvider);
+    final definition = aiAgentDefinitionById(agentState.selectedProviderId);
+    final isCompatibleProvider =
+        agentState.selectedProviderId == openAICompatibleAgentId;
+    final modelOption = agentState.sessionConfigOptions
+        .where((option) => option.category == 'model')
+        .firstOrNull;
+    if (isCompatibleProvider || modelOption == null) {
+      return const SizedBox.shrink();
+    }
+    final notifier = ref.read(aiAgentSettingsProvider.notifier);
+    final isReady =
+        agentState.isConnected &&
+        agentState.sessionConfigProjectId == widget.projectId;
+    final items = [
+      for (final choice in modelOption.choices)
+        UiMenuAction<String>(
+          value: choice.value,
+          label: choice.name,
+          icon: LucideIcons.cpu,
+          selected: choice.value == modelOption.currentValue,
+        ),
+    ];
+    return UiMenuButton<String>(
+      key: const ValueKey('ai-agent-config-model'),
+      enabled: isReady && !agentState.isLoadingSessionConfiguration,
+      tooltip: isReady
+          ? 'Choose a model from ${definition?.name ?? 'the connected agent'}.'
+          : 'Connect the agent to load its available models.',
+      onSelected: (value) => unawaited(
+        notifier.setSessionConfigurationOption(
+          projectId: widget.projectId,
+          configId: modelOption.id,
+          value: value,
+          canvasToolHandler: agentState.supportsCanvasTools
+              ? _canvasToolHandler(ref.read(aiCreativeEngineProvider))
+              : null,
+        ),
+      ),
+      items: items,
+      trigger: _assistantComposerMenuControl(
+        tokens,
+        icon: LucideIcons.cpu,
+        label: 'Model: ${modelOption.currentLabel}',
+        maxWidth: 168,
+      ),
+    );
+  }
+
   Widget _buildAssistantCanvasAccess() {
     final agentState = ref.watch(aiAgentSettingsProvider);
     final mode = agentState.toolAccessMode;
@@ -1404,32 +1456,54 @@ class _AIPanelState extends ConsumerState<AIPanel> {
     final isLocalAgent =
         agentState.selectedProviderId != openAICompatibleAgentId;
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Row(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compactHeader = constraints.maxWidth < 440;
+        final usageButton = Tooltip(
+          message: _usageTooltip(),
+          child: UiIconButton(
+            icon: LucideIcons.chartPie,
+            tooltip: 'Provider usage',
+            size: UiButtonSize.xs,
+            onPressed: () => showUiToast(context, _usageTooltip()),
+          ),
+        );
+        final compactControls = Wrap(
+          spacing: AppSpacing.xxs,
+          runSpacing: AppSpacing.xxs,
           children: [
-            Expanded(child: _buildAssistantProviderPicker()),
-            const SizedBox(width: AppSpacing.xxs),
+            _buildAssistantModelPicker(),
             _buildAssistantDesignModePicker(),
-            Tooltip(
-              message: _usageTooltip(),
-              child: UiIconButton(
-                icon: LucideIcons.chartPie,
-                tooltip: 'Provider usage',
-                size: UiButtonSize.xs,
-                onPressed: () => showUiToast(context, _usageTooltip()),
-              ),
-            ),
+            usageButton,
           ],
-        ),
-        const SizedBox(height: AppSpacing.xxs),
-        _buildAssistantCanvasAccess(),
-        if (isLocalAgent) ...[
-          const SizedBox(height: AppSpacing.xs),
-          _buildAssistantQuickConnection(),
-        ],
-      ],
+        );
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (compactHeader) ...[
+              _buildAssistantProviderPicker(),
+              const SizedBox(height: AppSpacing.xxs),
+              compactControls,
+            ] else
+              Row(
+                children: [
+                  Expanded(child: _buildAssistantProviderPicker()),
+                  const SizedBox(width: AppSpacing.xxs),
+                  _buildAssistantModelPicker(),
+                  const SizedBox(width: AppSpacing.xxs),
+                  _buildAssistantDesignModePicker(),
+                  usageButton,
+                ],
+              ),
+            const SizedBox(height: AppSpacing.xxs),
+            _buildAssistantCanvasAccess(),
+            if (isLocalAgent) ...[
+              const SizedBox(height: AppSpacing.xs),
+              _buildAssistantQuickConnection(),
+            ],
+          ],
+        );
+      },
     );
   }
 
@@ -2563,6 +2637,81 @@ class _AIPanelState extends ConsumerState<AIPanel> {
 
     try {
       switch (toolName) {
+        case 'get_ai_settings':
+          _validateToolKeys(arguments, const <String>{});
+          final agentState = ref.read(aiAgentSettingsProvider);
+          final definition = aiAgentDefinitionById(
+            agentState.selectedProviderId,
+          );
+          final backend = ref.read(backendConfigProvider);
+          return {
+            'ok': true,
+            'settings': {
+              'providerId': agentState.selectedProviderId,
+              'providerName': definition?.name ?? agentState.selectedProviderId,
+              'connected': agentState.isConnected,
+              'canvasTools': agentState.supportsCanvasTools,
+              'imagePrompts': agentState.supportsImagePrompts,
+              'toolAccessMode': agentState.toolAccessMode.name,
+              'designMode': agentState.designMode.name,
+              'chatProviderConfigured': backend.isOpenAiConfigured,
+              'videoProviderConfigured': backend.isVideoConfigured,
+              'threeDProviderConfigured': backend.isThreeDConfigured,
+            },
+          };
+        case 'set_ai_settings':
+          _validateToolKeys(arguments, const {'toolAccessMode', 'designMode'});
+          if (accessMode != AIAgentToolAccessMode.editAutomatically) {
+            return {
+              'ok': false,
+              'error': 'confirmation_required',
+              'message':
+                  'Change the AI access or design mode in Edit automatically mode, then try again.',
+            };
+          }
+          final rawAccessMode = arguments['toolAccessMode'];
+          final rawDesignMode = arguments['designMode'];
+          if (rawAccessMode == null && rawDesignMode == null) {
+            return {
+              'ok': false,
+              'error': 'invalid_settings',
+              'message': 'Provide at least one setting to change.',
+            };
+          }
+          final nextAccessMode = rawAccessMode == null
+              ? null
+              : aiAgentToolAccessModeFromName(rawAccessMode);
+          final nextDesignMode = rawDesignMode == null
+              ? null
+              : aiAgentDesignModeFromName(rawDesignMode);
+          final validDesignMode =
+              rawDesignMode is String &&
+              AIAgentDesignMode.values.any(
+                (mode) => mode.name == rawDesignMode,
+              );
+          if ((rawAccessMode != null && nextAccessMode == null) ||
+              (rawDesignMode != null && !validDesignMode)) {
+            return {
+              'ok': false,
+              'error': 'invalid_settings',
+              'message': 'Use one of the advertised access or design modes.',
+            };
+          }
+          final settingsNotifier = ref.read(aiAgentSettingsProvider.notifier);
+          if (nextAccessMode != null) {
+            await settingsNotifier.setToolAccessMode(nextAccessMode);
+          }
+          if (rawDesignMode != null) {
+            await settingsNotifier.setDesignMode(nextDesignMode!);
+          }
+          final updated = ref.read(aiAgentSettingsProvider);
+          return {
+            'ok': true,
+            'settings': {
+              'toolAccessMode': updated.toolAccessMode.name,
+              'designMode': updated.designMode.name,
+            },
+          };
         case 'get_context':
           _validateToolKeys(arguments, const {'offset', 'limit'});
           final offset = _toolInteger(
