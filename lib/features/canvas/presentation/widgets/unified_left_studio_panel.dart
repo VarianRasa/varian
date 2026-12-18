@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:varian/app/theme.dart';
 
 import 'canvas_editor_panel_controller.dart';
@@ -79,50 +80,48 @@ class UnifiedLeftStudioPanel extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final active = tab == selected;
     final duration = AppMotion.durationFor(context, AppMotion.standard);
-    final (label, flex) = switch (tab) {
-      StudioPanelTab.layers => ('Layers', 3),
-      StudioPanelTab.workspace => ('Workspace', 4),
-      StudioPanelTab.ai => ('AI', 2),
+    final (label, icon) = switch (tab) {
+      StudioPanelTab.layers => ('Layers', LucideIcons.layers),
+      StudioPanelTab.workspace => ('Workspace', LucideIcons.folderKanban),
+      StudioPanelTab.ai => ('AI', LucideIcons.sparkles),
     };
     return Expanded(
-      flex: flex,
-      child: Semantics(
-        button: true,
-        selected: active,
-        child: Material(
-          color: Colors.transparent,
-          child: InkWell(
-            key: ValueKey('studio-tab-${tab.name}'),
-            borderRadius: BorderRadius.circular(tokens.controlRadius),
-            onTap: () => onSelected(tab),
-            child: AnimatedContainer(
-              duration: duration,
-              curve: AppMotion.smoothCurve,
-              height: AppControlSize.compact,
-              alignment: Alignment.center,
-              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
-              decoration: BoxDecoration(
-                color: active ? tokens.panelElevated : Colors.transparent,
-                borderRadius: BorderRadius.circular(tokens.controlRadius),
-                border: active
-                    ? Border.all(
-                        color: tokens.panelBorder.withValues(alpha: 0.7),
-                        width: AppBorder.thin,
-                      )
-                    : null,
-                boxShadow: active
-                    ? AppShadows.secondaryControl(tokens, dark: isDark)
-                    : const [],
-              ),
-              child: FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Text(
-                  label,
-                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    color: active ? tokens.text : tokens.textMuted,
-                    fontWeight: active ? FontWeight.w600 : FontWeight.w500,
-                    letterSpacing: AppTypography.actionLabelTracking,
-                  ),
+      child: Tooltip(
+        message: label,
+        preferBelow: false,
+        child: Semantics(
+          button: true,
+          label: label,
+          selected: active,
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              key: ValueKey('studio-tab-${tab.name}'),
+              borderRadius: BorderRadius.circular(tokens.controlRadius),
+              onTap: () => onSelected(tab),
+              child: AnimatedContainer(
+                duration: duration,
+                curve: AppMotion.smoothCurve,
+                height: AppControlSize.compact,
+                alignment: Alignment.center,
+                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+                decoration: BoxDecoration(
+                  color: active ? tokens.panelElevated : Colors.transparent,
+                  borderRadius: BorderRadius.circular(tokens.controlRadius),
+                  border: active
+                      ? Border.all(
+                          color: tokens.panelBorder.withValues(alpha: 0.7),
+                          width: AppBorder.thin,
+                        )
+                      : null,
+                  boxShadow: active
+                      ? AppShadows.secondaryControl(tokens, dark: isDark)
+                      : const [],
+                ),
+                child: Icon(
+                  icon,
+                  size: AppIconSize.regular,
+                  color: active ? tokens.text : tokens.textMuted,
                 ),
               ),
             ),
