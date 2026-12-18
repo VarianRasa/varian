@@ -1404,6 +1404,13 @@ class _AIPanelState extends ConsumerState<AIPanel> {
           label: 'Skill: Copy editor',
           icon: LucideIcons.pencilLine,
         ),
+        UiMenuAction(
+          value: _AIComposerAction.parallelAgents,
+          label: 'Run parallel agents',
+          icon: LucideIcons.gitBranch,
+          separatorBefore: true,
+          enabled: !state.isProcessing,
+        ),
         const UiMenuAction(
           value: _AIComposerAction.assistantContext,
           label: 'Context settings',
@@ -2251,6 +2258,8 @@ class _AIPanelState extends ConsumerState<AIPanel> {
         _applyAssistantSkill(_AIAssistantSkill.planner, notifier);
       case _AIComposerAction.skillCopyEditor:
         _applyAssistantSkill(_AIAssistantSkill.copyEditor, notifier);
+      case _AIComposerAction.parallelAgents:
+        unawaited(_runParallelAgents(notifier));
       case _AIComposerAction.assistantContext:
         setState(() => _showOptions = true);
       case _AIComposerAction.uploadImage:
@@ -2288,6 +2297,41 @@ class _AIPanelState extends ConsumerState<AIPanel> {
     );
     notifier.setPrompt(prompt);
     widget.promptFocusNode?.requestFocus();
+  }
+
+  Future<void> _runParallelAgents(AICreativeEngineNotifier notifier) async {
+    final prompt = _promptController.text.trim();
+    if (prompt.isEmpty) {
+      showUiToast(context, 'Write a prompt before running parallel agents.');
+      return;
+    }
+    final request = await showUiDialog<_ParallelAgentRequest>(
+      context: context,
+      builder: (dialogContext) => const _ParallelAgentDialog(),
+    );
+    if (request == null || !mounted) return;
+    final prompts = request.buildPrompts(prompt);
+    final state = ref.read(aiCreativeEngineProvider);
+    try {
+      await notifier.runParallelJobs(
+        projectId: widget.projectId,
+        capability: state.activeCapability,
+        prompts: prompts,
+        maxConcurrency: request.agentCount,
+        copilotContext: _copilotContext(state),
+      );
+      if (mounted) {
+        showUiToast(
+          context,
+          'Completed ${prompts.length} parallel agent runs.',
+          variant: UiToastVariant.success,
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        showUiToast(context, error.toString(), variant: UiToastVariant.error);
+      }
+    }
   }
 
   void _setAssistantCommand(
@@ -6032,6 +6076,7 @@ enum _AIComposerAction {
   uploadImage,
   useCanvasImage,
   removeAttachment,
+  parallelAgents,
   skillGeneral,
   skillDesignCritic,
   skillPlanner,
@@ -6060,6 +6105,123 @@ enum _AIAssistantSkill {
     copyEditor =>
       'Review the text on this canvas as a copy editor. Suggest concise, clear, and consistent wording while preserving the intended meaning.',
   };
+}
+
+enum _ParallelAgentStrategy { independent, critique, alternatives }
+
+class _ParallelAgentRequest {
+  final int agentCount;
+  final _ParallelAgentStrategy strategy;
+
+  const _ParallelAgentRequest({
+    required this.agentCount,
+    required this.strategy,
+  });
+
+  List<String> buildPrompts(String prompt) {
+    switch (strategy) {
+      case _ParallelAgentStrategy.independent:
+        return [
+          for (var index = 0; index < agentCount; index++)
+            '$prompt\n\nProvide an independent solution. Label this response as run ${index + 1} of $agentCount and avoid assuming another agent has responded.',
+        ];
+      case _ParallelAgentStrategy.critique:
+        return [
+          for (var index = 0; index < agentCount; index++)
+            '$prompt\n\nAct as critique run ${index + 1} of $agentCount. Identify risks, edge cases, and concrete improvements before proposing your recommendation.',
+        ];
+      case _ParallelAgentStrategy.alternatives:
+        return [
+          for (var index = 0; index < agentCount; index++)
+            '$prompt\n\nDevelop alternative ${index + 1} of $agentCount. Choose a meaningfully different approach and explain its trade-offs.',
+        ];
+    }
+  }
+}
+
+class _ParallelAgentDialog extends StatefulWidget {
+  const _ParallelAgentDialog();
+
+  @override
+  State<_ParallelAgentDialog> createState() => _ParallelAgentDialogState();
+}
+
+class _ParallelAgentDialogState extends State<_ParallelAgentDialog> {
+  int _agentCount = 2;
+  _ParallelAgentStrategy _strategy = _ParallelAgentStrategy.independent;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return Padding(
+      padding: const EdgeInsets.all(AppSpacing.lg),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 440),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Run parallel agents',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            Text(
+              'The selected agent and model will run several independent jobs. Results stay in chat for review before any canvas change is applied.',
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            UiSelect<int>(
+              label: 'AGENT RUNS',
+              items: const {'2 runs': 2, '3 runs': 3, '4 runs': 4},
+              value: _agentCount,
+              onChanged: (value) {
+                if (value != null) setState(() => _agentCount = value);
+              },
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            UiSelect<_ParallelAgentStrategy>(
+              label: 'STRATEGY',
+              items: const {
+                'Independent solutions': _ParallelAgentStrategy.independent,
+                'Risk and critique passes': _ParallelAgentStrategy.critique,
+                'Distinct alternatives': _ParallelAgentStrategy.alternatives,
+              },
+              value: _strategy,
+              onChanged: (value) {
+                if (value != null) setState(() => _strategy = value);
+              },
+            ),
+            const SizedBox(height: AppSpacing.md),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: AppSpacing.xs,
+              children: [
+                UiButton(
+                  variant: UiButtonVariant.ghost,
+                  size: UiButtonSize.xs,
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('Cancel'),
+                ),
+                UiButton(
+                  size: UiButtonSize.xs,
+                  onPressed: () => Navigator.of(context).pop(
+                    _ParallelAgentRequest(
+                      agentCount: _agentCount,
+                      strategy: _strategy,
+                    ),
+                  ),
+                  child: const Text('Run agents'),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 class _AIImageAttachment {

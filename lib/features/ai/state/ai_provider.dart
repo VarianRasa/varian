@@ -389,6 +389,7 @@ class AICreativeEngineNotifier extends StateNotifier<AICreativeEngineState> {
     required AICapability capability,
     required List<String> prompts,
     int maxConcurrency = 2,
+    Map<String, dynamic>? copilotContext,
   }) async {
     final queue = prompts
         .map((prompt) => prompt.trim())
@@ -407,6 +408,7 @@ class AICreativeEngineNotifier extends StateNotifier<AICreativeEngineState> {
           projectId: projectId,
           requestedCapability: capability,
           requestedPrompt: queue[index],
+          copilotContext: copilotContext,
           allowDuringActiveAgentRun: true,
         );
         results.add(result);
