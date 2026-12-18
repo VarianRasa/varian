@@ -29,11 +29,11 @@ import '../../../data/remote/supabase_sync_provider.dart';
 import '../../../domain/models/node_payload.dart';
 import 'package:varian/features/ai/data/video_media_validation.dart';
 import '../state/ai_provider.dart';
+import '../state/ai_agent_provider.dart';
 import '../data/ai_service.dart';
 import '../domain/ai_workflow_contract.dart';
 import '../domain/ai_copilot_context.dart';
 import '../domain/ai_agent_registry.dart';
-import '../state/ai_agent_provider.dart';
 import '../state/ai_canvas_transaction_provider.dart';
 import 'ai_canvas_transaction_review.dart';
 import 'ai_workflow_dialogs.dart';
@@ -1282,6 +1282,12 @@ class _AIPanelState extends ConsumerState<AIPanel> {
               : 'API model'
         : selectedAgent?.name ?? 'Choose agent';
 
+    final availableDefinitions = canUseLocalAIAgentRuntime()
+        ? aiAgentDefinitions
+        : aiAgentDefinitions
+              .where((definition) => definition.id == openAICompatibleAgentId)
+              .toList(growable: false);
+
     return UiMenuButton<String>(
       key: const ValueKey('ai-assistant-provider-picker'),
       tooltip: '$displayName · Choose an AI agent or model',
@@ -1303,7 +1309,7 @@ class _AIPanelState extends ConsumerState<AIPanel> {
         setState(() => _showOptions = false);
       },
       items: [
-        for (final definition in aiAgentDefinitions)
+        for (final definition in availableDefinitions)
           UiMenuAction<String>(
             value: definition.id,
             label: definition.name,

@@ -561,14 +561,23 @@ class CollaborationSessionController
       final restoredRoom = await _restoreRoomMembership(
         generation: operationGeneration,
       );
-      if (!_cloudOperationIsCurrent(operationGeneration)) {
+      if (restoredRoom == null) {
+        // A solo local surface never gets a verified membership. Reset the
+        // start flag whenever this operation is still the live lifecycle so
+        // unauthenticated/guest sessions (where `_cloudOperationIsCurrent`
+        // is false because there is no account id) do not stay stuck as
+        // "started viewer" and render the editor read-only.
+        if (!_disposed &&
+            !_discardCloudStateOnDispose &&
+            operationGeneration == _lifecycleGeneration) {
+          _hasVerifiedMembership = false;
+          if (requireExistingRoom) {
+            _started = false;
+          }
+        }
         return _session?.document;
       }
-      if (restoredRoom == null) {
-        _hasVerifiedMembership = false;
-        if (requireExistingRoom) {
-          _started = false;
-        }
+      if (!_cloudOperationIsCurrent(operationGeneration)) {
         return _session?.document;
       }
       _hasVerifiedMembership = true;

@@ -184,6 +184,21 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
       imageEditApiMode: _imageEditApiMode,
     );
 
+    if (kIsWeb) {
+      final parsed = Uri.tryParse(tempConfig.openAiBaseUrl.trim());
+      final host = parsed?.host.toLowerCase();
+      if (host == 'localhost' || host == '127.0.0.1' || host == '::1') {
+        if (!mounted) return;
+        setState(() {
+          _isTestingOpenAi = false;
+          _openAiTestSuccess = false;
+          _openAiTestResult =
+              'This browser cannot use a local AI endpoint. Use an HTTPS remote provider or open Varian in the desktop app.';
+        });
+        return;
+      }
+    }
+
     final (ok, error) = await tempConfig.testOpenAiConnection();
     final chatModels = ok
         ? await tempConfig.discoverChatModels()
@@ -517,6 +532,26 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
                     ),
                   ),
                 ],
+                if (!kIsWeb &&
+                    (defaultTargetPlatform == TargetPlatform.android ||
+                        defaultTargetPlatform == TargetPlatform.iOS)) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  Semantics(
+                    container: true,
+                    liveRegion: true,
+                    child: UiSurface(
+                      key: const ValueKey('remote-provider-platform-notice'),
+                      padding: const EdgeInsets.all(AppSpacing.sm),
+                      color: tokens.info.withValues(alpha: 0.10),
+                      child: Text(
+                        'Mobile cannot start local AI processes. Use an HTTPS OpenAI-compatible endpoint or a hosted Varian gateway for chat, tools, and model access.',
+                        style: Theme.of(
+                          context,
+                        ).textTheme.bodySmall!.copyWith(color: tokens.text),
+                      ),
+                    ),
+                  ),
+                ],
                 _buildSectionHeaderWithAction(
                   'AI SYNTHESIS PROVIDER (OPENAI / OLLAMA)',
                   'Test AI API',
@@ -536,6 +571,15 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
                   _openAiBaseCtrl,
                   'https://api.openai.com/v1 or http://localhost:11434/v1',
                 ),
+                if (kIsWeb) ...[
+                  const SizedBox(height: AppSpacing.xs),
+                  Text(
+                    'Web requires HTTPS for remote providers. A localhost URL points to the browser user device and must be running there with CORS enabled.',
+                    style: Theme.of(
+                      context,
+                    ).textTheme.labelSmall!.copyWith(color: tokens.warning),
+                  ),
+                ],
                 const SizedBox(height: AppSpacing.sm),
                 _buildField(
                   'Chat Model Identifier',

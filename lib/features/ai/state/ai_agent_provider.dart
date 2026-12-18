@@ -11,6 +11,19 @@ import '../domain/ai_canvas_agent_tools.dart';
 import '../domain/ai_agent_registry.dart';
 import '../domain/ai_agent_system_prompt.dart';
 
+/// ACP agents are child processes. Flutter web and mobile builds cannot host
+/// those processes, so the API-backed agent is the portable option there.
+bool canUseLocalAIAgentRuntime() {
+  if (kIsWeb) return false;
+  return switch (defaultTargetPlatform) {
+    TargetPlatform.windows ||
+    TargetPlatform.macOS ||
+    TargetPlatform.linux ||
+    TargetPlatform.fuchsia => true,
+    TargetPlatform.android || TargetPlatform.iOS => false,
+  };
+}
+
 String _webClaudeAgentApiKey = '';
 
 final aiAgentRuntimeProvider = Provider<AIAgentRuntime>((ref) {
@@ -167,7 +180,8 @@ class AIAgentSettingsNotifier extends StateNotifier<AIAgentSettingsState> {
           : AIAgentDesignMode.general;
       if (!_selectionChanged &&
           aiAgentDefinitionById(savedAgent ?? '') != null &&
-          savedAgent != openAICompatibleAgentId) {
+          savedAgent != openAICompatibleAgentId &&
+          canUseLocalAIAgentRuntime()) {
         state = state.copyWith(
           selectedProviderId: savedAgent,
           customExecutable: prefs.getString(_customExecutableKey) ?? '',
