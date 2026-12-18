@@ -208,7 +208,6 @@ class _AIPanelState extends ConsumerState<AIPanel> {
   String? _agentProgressStatus;
   bool _useCanvasImageForPrompt = false;
   bool _showOptions = false;
-  _AIAssistantSkill _selectedAssistantSkill = _AIAssistantSkill.general;
 
   @override
   void initState() {
@@ -2282,7 +2281,6 @@ class _AIPanelState extends ConsumerState<AIPanel> {
     _AIAssistantSkill skill,
     AICreativeEngineNotifier notifier,
   ) {
-    setState(() => _selectedAssistantSkill = skill);
     final prompt = skill.prompt;
     _promptController.value = TextEditingValue(
       text: prompt,
