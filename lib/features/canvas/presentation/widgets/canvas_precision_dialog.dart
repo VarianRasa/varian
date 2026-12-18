@@ -37,7 +37,9 @@ class _CanvasPrecisionDialogState extends ConsumerState<CanvasPrecisionDialog> {
     super.initState();
     final initial = ref.read(canvasPrecisionProvider(widget.projectId));
     _gridSpacingController = TextEditingController(
-      text: initial.gridSpacing.toString(),
+      text: initial.gridSpacing == initial.gridSpacing.roundToDouble()
+          ? initial.gridSpacing.round().toString()
+          : initial.gridSpacing.toString(),
     );
     _originXController = TextEditingController(
       text: CanvasPrecisionMath.formatNumberForUnit(
@@ -741,10 +743,10 @@ class CanvasGridOptionsDialog extends ConsumerWidget {
                         size: AppIconSize.compact,
                       ),
                       onPressed: () {
-                        Navigator.of(dialogContext).pop();
                         unawaited(
                           showUiDialog<void>(
-                            context: context,
+                            context: dialogContext,
+                            useDock: false,
                             builder: (_) =>
                                 CanvasPrecisionDialog(projectId: projectId),
                           ),

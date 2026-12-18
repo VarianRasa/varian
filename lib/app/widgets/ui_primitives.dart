@@ -4144,6 +4144,7 @@ Future<T?> showUiDialog<T>({
   Color? barrierColor,
   BuildContext? anchorContext,
   UiDialogDockEdge? dockEdge,
+  bool useDock = true,
 }) {
   ProviderContainer? container;
   try {
@@ -4154,7 +4155,7 @@ Future<T?> showUiDialog<T>({
   final callerTheme = Theme.of(context);
   final tokens = callerTheme.appTokens;
   final duration = AppMotion.durationFor(context, AppMotion.snappy);
-  final dockDelegate = UiDialogDockScope.maybeOf(context);
+  final dockDelegate = useDock ? UiDialogDockScope.maybeOf(context) : null;
   final viewportSize = MediaQuery.maybeSizeOf(context) ?? Size.zero;
   final triggerRect = _resolveTriggerRenderRect(anchorContext ?? context);
   final resolvedEdge = dockDelegate == null

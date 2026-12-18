@@ -948,6 +948,27 @@ void main() {
             .gridVisible,
         isFalse,
       );
+
+      // Opening Precision settings keeps the Canvas grid panel open alongside it.
+      await tester.tap(
+        find.byKey(const ValueKey('grid-options-open-precision')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Precision settings'), findsOneWidget);
+      expect(dialog, findsOneWidget);
+      expect(
+        tester.getRect(dialog).right,
+        lessThanOrEqualTo(
+          tester
+              .getRect(find.widgetWithText(UiDialog, 'Precision settings').last)
+              .left,
+        ),
+      );
+
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+      expect(find.text('Precision settings'), findsNothing);
+      expect(dialog, findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
