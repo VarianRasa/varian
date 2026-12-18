@@ -1920,20 +1920,41 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
     required double dy,
   }) {
     if (dx == 0 && dy == 0) return;
-    final pinnedIds = state
-        .where((node) => node.isPinnedFileCard)
-        .map((node) => node.id)
-        .toSet();
-    final movableIds = nodeIds
-        .where((id) => !pinnedIds.contains(id))
-        .toList(growable: false);
-    final edgeIdSet = _ref
-        .read(documentEdgesProvider)
-        .map((edge) => edge.id)
-        .toSet();
-    final movableEdgeIds = edgeIds
-        .where(edgeIdSet.contains)
-        .toList(growable: false);
+    final List<String> movableIds;
+    if (nodeIds.isEmpty) {
+      movableIds = const <String>[];
+    } else {
+      var hasPinned = false;
+      for (final node in state) {
+        if (node.isPinnedFileCard) {
+          hasPinned = true;
+          break;
+        }
+      }
+      if (!hasPinned) {
+        movableIds = nodeIds;
+      } else {
+        final pinnedIds = state
+            .where((node) => node.isPinnedFileCard)
+            .map((node) => node.id)
+            .toSet();
+        movableIds = nodeIds
+            .where((id) => !pinnedIds.contains(id))
+            .toList(growable: false);
+      }
+    }
+    final List<String> movableEdgeIds;
+    if (edgeIds.isEmpty) {
+      movableEdgeIds = const <String>[];
+    } else {
+      final edgeIdSet = _ref
+          .read(documentEdgesProvider)
+          .map((edge) => edge.id)
+          .toSet();
+      movableEdgeIds = edgeIds
+          .where(edgeIdSet.contains)
+          .toList(growable: false);
+    }
     if (movableIds.isEmpty && movableEdgeIds.isEmpty) return;
     final idsWithChildren = movableIds.isEmpty
         ? const <String>[]

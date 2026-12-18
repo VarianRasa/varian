@@ -36,6 +36,25 @@ import 'edge_painter.dart';
 import 'node_painter.dart';
 import 'stacki_style_painter.dart';
 
+/// Lightweight mutable state for 60/120fps ephemeral canvas interactions
+/// (freehand strokes, hover cursor rings, marquee selection, creation previews,
+/// zoom marquee, and eraser trails) without rebuilding the widget tree.
+class CanvasLiveInteractionState extends ChangeNotifier {
+  Rect? selectionMarquee;
+  List<Offset> activeBrushStroke = [];
+  Rect? creationPreviewRect;
+  (Offset, Offset)? creationPreviewLine;
+  Offset? brushCursorPosition;
+  Offset? penHoverPosition;
+  Offset? arrowHoverPosition;
+  (Offset, Offset)? connectorPreview;
+  Rect? zoomMarquee;
+  List<Offset> eraserTrail = [];
+  List<Rect> eraserMarkedRects = [];
+
+  void notify() => notifyListeners();
+}
+
 class CanvasPainter extends CustomPainter {
   final List<CanvasNode> nodes;
   final List<CanvasEdge> edges;
@@ -118,6 +137,7 @@ class CanvasPainter extends CustomPainter {
   /// hover/active pseudo-state, token bindings).
   final Map<String, StackiStyle>? styleOverrides;
   final ValueListenable<MoodboardPeekState>? moodboardPeekState;
+  final CanvasLiveInteractionState? liveInteraction;
 
   const CanvasPainter({
     required this.nodes,
@@ -173,7 +193,25 @@ class CanvasPainter extends CustomPainter {
     this.atelierTextZoomScale = 1.0,
     this.styleOverrides,
     this.moodboardPeekState,
-  }) : super(repaint: moodboardPeekState);
+    this.liveInteraction,
+  }) : super(repaint: liveInteraction ?? moodboardPeekState);
+
+  Rect? get _liveSelectionMarquee =>
+      liveInteraction?.selectionMarquee ?? selectionMarquee;
+  List<Offset> get _liveBrushStroke =>
+      liveInteraction?.activeBrushStroke ?? activeBrushStroke;
+  Rect? get _liveCreationPreviewRect =>
+      liveInteraction?.creationPreviewRect ?? creationPreviewRect;
+  (Offset, Offset)? get _liveCreationPreviewLine =>
+      liveInteraction?.creationPreviewLine ?? creationPreviewLine;
+  Offset? get _liveBrushCursorPosition =>
+      liveInteraction?.brushCursorPosition ?? brushCursorPosition;
+  Offset? get _livePenHoverPosition =>
+      liveInteraction?.penHoverPosition ?? penHoverPosition;
+  Offset? get _liveArrowHoverPosition =>
+      liveInteraction?.arrowHoverPosition ?? arrowHoverPosition;
+  (Offset, Offset)? get _liveConnectorPreview =>
+      liveInteraction?.connectorPreview ?? connectorPreview;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -461,7 +499,8 @@ class CanvasPainter extends CustomPainter {
       final safeMarqueeZoom = viewport.zoom.isFinite && viewport.zoom > 0
           ? viewport.zoom
           : 1.0;
-      if (selectionMarquee != null) {
+      final activeMarquee = _liveSelectionMarquee;
+      if (activeMarquee != null) {
         final marqueeFill = Paint()
           ..color = palette.selection.withValues(alpha: 0.12)
           ..style = PaintingStyle.fill;
@@ -472,8 +511,8 @@ class CanvasPainter extends CustomPainter {
               CanvasSelectionGeometry.selectionOutlineStrokeWidth /
               safeMarqueeZoom;
 
-        canvas.drawRect(selectionMarquee!, marqueeFill);
-        canvas.drawRect(selectionMarquee!, marqueeStroke);
+        canvas.drawRect(activeMarquee, marqueeFill);
+        canvas.drawRect(activeMarquee, marqueeStroke);
       }
     }
 
@@ -900,7 +939,8 @@ class CanvasPainter extends CustomPainter {
   }
 
   void _paintActiveBrushStroke(Canvas canvas) {
-    if (activeBrushStroke.isEmpty) return;
+    final points = _liveBrushStroke;
+    if (points.isEmpty) return;
     if (activeBrushType == BrushType.eraser) return;
 
     final safeScale = viewport.zoom.isFinite && viewport.zoom > 0
@@ -913,7 +953,7 @@ class CanvasPainter extends CustomPainter {
     }
     NodePainter.paintBrushStroke(
       canvas,
-      points: activeBrushStroke,
+      points: points,
       brushType: activeBrushType,
       strokeColor: activeBrushColor,
       strokeWidth: activeBrushWidth,
@@ -926,7 +966,7 @@ class CanvasPainter extends CustomPainter {
 
   void _paintBrushCursor(Canvas canvas) {
     final palette = renderTokens ?? CanvasRenderTokens.dark;
-    final pos = brushCursorPosition;
+    final pos = _liveBrushCursorPosition;
     if (pos == null) return;
 
     final double radius = switch (activeBrushType) {
@@ -1048,12 +1088,13 @@ class CanvasPainter extends CustomPainter {
 
   void _paintCreationPreview(Canvas canvas) {
     final palette = renderTokens ?? CanvasRenderTokens.dark;
+    final arrowHover = _liveArrowHoverPosition;
     if (arrowDraftPoints.isNotEmpty) {
       final previewPoints = <Offset>[
         ...arrowDraftPoints,
-        if (arrowHoverPosition != null &&
-            (arrowHoverPosition! - arrowDraftPoints.last).distance > 0.5)
-          arrowHoverPosition!,
+        if (arrowHover != null &&
+            (arrowHover - arrowDraftPoints.last).distance > 0.5)
+          arrowHover,
       ];
       final strokePaint = Paint()
         ..color = palette.accent
@@ -1105,8 +1146,9 @@ class CanvasPainter extends CustomPainter {
       return;
     }
 
-    if (creationPreviewLine != null) {
-      final (p1, p2) = creationPreviewLine!;
+    final linePreview = _liveCreationPreviewLine;
+    if (linePreview != null) {
+      final (p1, p2) = linePreview;
       final strokePaint = Paint()
         ..color = palette.accent
         ..style = PaintingStyle.stroke
@@ -1127,8 +1169,9 @@ class CanvasPainter extends CustomPainter {
       return;
     }
 
-    if (creationPreviewRect == null || activeCreationTool == null) return;
-    final rect = creationPreviewRect!;
+    final rectPreview = _liveCreationPreviewRect;
+    if (rectPreview == null || activeCreationTool == null) return;
+    final rect = rectPreview;
 
     final previewFill = Paint()
       ..color = palette.text.withValues(alpha: 0.14)
@@ -1351,8 +1394,9 @@ class CanvasPainter extends CustomPainter {
 
   void _paintConnectorPreview(Canvas canvas) {
     final palette = renderTokens ?? CanvasRenderTokens.dark;
-    if (connectorPreview == null) return;
-    final (start, end) = connectorPreview!;
+    final preview = _liveConnectorPreview;
+    if (preview == null) return;
+    final (start, end) = preview;
 
     final linePaint = Paint()
       ..color = palette.accent
@@ -1393,16 +1437,17 @@ class CanvasPainter extends CustomPainter {
       path.cubicTo(cp1.dx, cp1.dy, cp2.dx, cp2.dy, p2.point.dx, p2.point.dy);
     }
 
-    if (penHoverPosition != null && activePenPoints.isNotEmpty) {
+    final penHover = _livePenHoverPosition;
+    if (penHover != null && activePenPoints.isNotEmpty) {
       final last = activePenPoints.last;
       final cp1 = last.point + last.handleOut;
       path.cubicTo(
         cp1.dx,
         cp1.dy,
-        penHoverPosition!.dx,
-        penHoverPosition!.dy,
-        penHoverPosition!.dx,
-        penHoverPosition!.dy,
+        penHover.dx,
+        penHover.dy,
+        penHover.dx,
+        penHover.dy,
       );
     }
 
@@ -1427,9 +1472,9 @@ class CanvasPainter extends CustomPainter {
       final isFirst = i == 0;
       final isHoveringFirst =
           isFirst &&
-          penHoverPosition != null &&
+          penHover != null &&
           activePenPoints.length >= 2 &&
-          (penHoverPosition! - bp.point).distance < 14.0;
+          (penHover - bp.point).distance < 14.0;
 
       if (isHoveringFirst) {
         final closeGlow = Paint()
@@ -2825,6 +2870,7 @@ class CanvasPainter extends CustomPainter {
         oldDelegate.atelierTextZoomScale != atelierTextZoomScale ||
         !mapEquals(oldDelegate.styleOverrides, styleOverrides) ||
         oldDelegate.moodboardPeekState != moodboardPeekState ||
+        oldDelegate.liveInteraction != liveInteraction ||
         oldDelegate.spinnerAngleOverrides != spinnerAngleOverrides;
   }
 }
