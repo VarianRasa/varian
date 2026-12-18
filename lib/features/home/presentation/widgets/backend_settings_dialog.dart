@@ -487,10 +487,10 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
     }
     _bindConfig(ref.read(backendConfigProvider));
     final tokens = context.appTokens;
-    final width = AppResponsive.dialogWidth(context, preferred: 540);
+    final width = AppResponsive.dialogWidth(context, preferred: 720);
     return UiDialog(
       semanticsLabel: 'Backend and live integrations',
-      constraints: AppResponsive.dialogConstraints(context, maxWidth: 540),
+      constraints: AppResponsive.dialogConstraints(context, maxWidth: 720),
       builder: (context, style) => SizedBox(
         width: width,
         child: Padding(
@@ -1122,7 +1122,7 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
     final tokens = context.appTokens;
     return UiDialog(
       semanticsLabel: 'Backend settings readiness',
-      constraints: AppResponsive.dialogConstraints(context, maxWidth: 540),
+      constraints: AppResponsive.dialogConstraints(context, maxWidth: 720),
       builder: (context, style) => Padding(
         padding: AppResponsive.dialogPadding(context),
         child: Column(

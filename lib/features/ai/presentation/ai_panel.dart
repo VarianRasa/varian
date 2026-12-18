@@ -499,6 +499,10 @@ class _AIPanelState extends ConsumerState<AIPanel> {
                           ],
                         ),
                       ),
+                      if (aiState.activeCategory ==
+                              AICreativeCategory.aiAssistant &&
+                          media.size.height >= 960)
+                        _buildAgentWorkspaceStrip(aiState),
 
                       Expanded(
                         child: ListView(
@@ -623,6 +627,124 @@ class _AIPanelState extends ConsumerState<AIPanel> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildAgentWorkspaceStrip(AICreativeEngineState state) {
+    final tokens = context.appTokens;
+    final agentState = ref.watch(aiAgentSettingsProvider);
+    final definition = aiAgentDefinitionById(agentState.selectedProviderId);
+    final localAgent = agentState.selectedProviderId != openAICompatibleAgentId;
+    final connected = localAgent
+        ? agentState.isConnected
+        : ref.watch(backendConfigProvider).isOpenAiConfigured;
+    final statusLabel = connected
+        ? localAgent
+              ? 'Connected'
+              : 'Provider ready'
+        : localAgent
+        ? 'Desktop connection needed'
+        : 'Provider setup needed';
+    return Container(
+      key: const ValueKey('ai-agent-workspace-strip'),
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.md,
+        AppSpacing.sm,
+        AppSpacing.md,
+        AppSpacing.sm,
+      ),
+      decoration: BoxDecoration(
+        color: tokens.panelElevated,
+        border: Border(
+          bottom: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 30,
+                height: 30,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: connected
+                      ? tokens.success.withValues(alpha: 0.12)
+                      : tokens.accentSoft,
+                  borderRadius: BorderRadius.circular(tokens.controlRadius),
+                  border: Border.all(color: tokens.panelBorder),
+                ),
+                child: Icon(
+                  localAgent ? LucideIcons.hexagon : LucideIcons.cloud,
+                  size: 16,
+                  color: connected ? tokens.success : tokens.textMuted,
+                ),
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Workspace agent',
+                      style: Theme.of(
+                        context,
+                      ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
+                    ),
+                    const SizedBox(height: AppSpacing.xxs),
+                    Text(
+                      localAgent ? 'Local ACP runtime' : 'Remote API runtime',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                        color: tokens.text,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Flexible(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: UiBadge(
+                    statusLabel,
+                    variant: connected
+                        ? UiBadgeVariant.success
+                        : UiBadgeVariant.warning,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Row(
+            children: [
+              Icon(LucideIcons.layers, size: 13, color: tokens.textMuted),
+              const SizedBox(width: AppSpacing.xxs),
+              Expanded(
+                child: Text(
+                  '${state.selectedCopilotScope.label} context · ${agentState.toolAccessMode.label}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
+                ),
+              ),
+              UiButton(
+                key: const ValueKey('ai-agent-workspace-options'),
+                size: UiButtonSize.xs,
+                variant: UiButtonVariant.ghost,
+                prefix: const Icon(LucideIcons.slidersHorizontal, size: 13),
+                onPressed: () => setState(() => _showOptions = !_showOptions),
+                child: Text(_showOptions ? 'Hide options' : 'Options'),
+              ),
+            ],
+          ),
+        ],
       ),
     );
   }
