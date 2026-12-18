@@ -12,6 +12,8 @@ import 'package:varian/features/ai/data/comfy_ui_bridge_manager.dart';
 import 'package:varian/features/ai/data/comfy_ui_setup.dart';
 import 'package:varian/features/ai/data/three_d_generation_provider.dart';
 import 'package:varian/features/ai/data/video_provider.dart';
+import 'package:varian/features/ai/domain/ai_agent_registry.dart';
+import 'package:varian/features/ai/state/ai_agent_provider.dart';
 
 class BackendSettingsDialog extends ConsumerStatefulWidget {
   const BackendSettingsDialog({super.key});
@@ -506,6 +508,8 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
                   closeTooltip: 'Close backend settings',
                   onClose: () => Navigator.pop(context),
                 ),
+                const SizedBox(height: AppSpacing.lg),
+                _buildAgentRuntimeSummary(tokens),
                 const SizedBox(height: AppSpacing.lg),
                 _buildSectionHeader('COLLABORATION USER IDENTITY'),
                 const SizedBox(height: AppSpacing.sm),
@@ -1038,6 +1042,78 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildAgentRuntimeSummary(AppTokens tokens) {
+    final agentState = ref.watch(aiAgentSettingsProvider);
+    final definition = aiAgentDefinitionById(agentState.selectedProviderId);
+    final localAgent =
+        definition != null && definition.id != openAICompatibleAgentId;
+    final desktop = canUseLocalAIAgentRuntime();
+    final status = localAgent
+        ? agentState.isConnected
+              ? 'Connected on this desktop'
+              : desktop
+              ? 'Ready to connect from the AI panel'
+              : 'Desktop runtime required'
+        : 'Uses the configured API provider';
+    return UiSurface(
+      key: const ValueKey('backend-agent-runtime-summary'),
+      padding: const EdgeInsets.all(AppSpacing.sm),
+      color: tokens.panelElevated,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            localAgent ? LucideIcons.hexagon : LucideIcons.cloud,
+            size: 18,
+            color: localAgent && agentState.isConnected
+                ? tokens.success
+                : tokens.accent,
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'AI agent runtime',
+                  style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                    color: tokens.text,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.xxs),
+                Text(
+                  definition?.name ?? 'OpenAI-compatible provider',
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(color: tokens.text),
+                ),
+                const SizedBox(height: AppSpacing.xxs),
+                Text(
+                  status,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: localAgent && !desktop
+                        ? tokens.warning
+                        : tokens.textMuted,
+                  ),
+                ),
+                if (localAgent && !desktop) ...[
+                  const SizedBox(height: AppSpacing.xxs),
+                  Text(
+                    'Web and mobile use the remote provider configured below. Local ACP processes run on desktop only.',
+                    style: Theme.of(
+                      context,
+                    ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

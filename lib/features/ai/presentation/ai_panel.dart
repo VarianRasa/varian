@@ -865,194 +865,205 @@ class _AIPanelState extends ConsumerState<AIPanel> {
               .where((method) => method.type == 'terminal')
               .toList(growable: false)
         : const <AIAgentAuthMethod>[];
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Wrap(
-          spacing: AppSpacing.sm,
-          runSpacing: AppSpacing.xs,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 220),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    agentState.isConnected && agentState.supportsCanvasTools
-                        ? LucideIcons.circleCheck
-                        : LucideIcons.info,
-                    size: 13,
-                    color:
-                        agentState.isConnected && agentState.supportsCanvasTools
-                        ? tokens.success
-                        : tokens.textMuted,
-                  ),
-                  const SizedBox(width: AppSpacing.xxs),
-                  Flexible(
-                    child: Text(
-                      agentState.isConnected
-                          ? agentState.supportsCanvasTools
-                                ? 'Canvas tools ready'
-                                : 'Connected · chat only'
-                          : kIsWeb
-                          ? 'Connect in the desktop app'
-                          : definition.setupInstructions,
-                      style: Theme.of(
-                        context,
-                      ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            UiButton(
-              key: const ValueKey('ai-agent-quick-connect'),
-              size: UiButtonSize.xs,
-              variant: agentState.isConnected
-                  ? UiButtonVariant.secondary
-                  : UiButtonVariant.primary,
-              onPressed:
-                  kIsWeb ||
-                      agentState.isConnecting ||
-                      agentState.isDisconnecting
-                  ? null
-                  : agentState.isConnected
-                  ? () => unawaited(notifier.disconnectSelected())
-                  : () => unawaited(_connectAndPrepareAgent(notifier)),
-              prefix: agentState.isConnecting || agentState.isDisconnecting
-                  ? const SizedBox(
-                      width: 13,
-                      height: 13,
-                      child: UiProgressIndicator(),
-                    )
-                  : Icon(
-                      agentState.isConnected
-                          ? LucideIcons.link
-                          : LucideIcons.link,
+    return UiSurface(
+      key: const ValueKey('ai-agent-connection-card'),
+      padding: const EdgeInsets.all(AppSpacing.sm),
+      color: tokens.panelElevated,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: AppSpacing.sm,
+            runSpacing: AppSpacing.xs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 220),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      agentState.isConnected && agentState.supportsCanvasTools
+                          ? LucideIcons.circleCheck
+                          : LucideIcons.info,
                       size: 13,
+                      color:
+                          agentState.isConnected &&
+                              agentState.supportsCanvasTools
+                          ? tokens.success
+                          : tokens.textMuted,
                     ),
-              child: Text(
-                agentState.isConnecting
-                    ? 'Starting'
-                    : agentState.isDisconnecting
-                    ? 'Disconnecting'
+                    const SizedBox(width: AppSpacing.xxs),
+                    Flexible(
+                      child: Text(
+                        agentState.isConnected
+                            ? agentState.supportsCanvasTools
+                                  ? 'Canvas tools ready'
+                                  : 'Connected · chat only'
+                            : kIsWeb
+                            ? 'Connect in the desktop app'
+                            : definition.setupInstructions,
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: tokens.textMuted,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              UiButton(
+                key: const ValueKey('ai-agent-quick-connect'),
+                size: UiButtonSize.xs,
+                variant: agentState.isConnected
+                    ? UiButtonVariant.secondary
+                    : UiButtonVariant.primary,
+                onPressed:
+                    kIsWeb ||
+                        agentState.isConnecting ||
+                        agentState.isDisconnecting
+                    ? null
                     : agentState.isConnected
-                    ? 'Disconnect'
-                    : 'Connect',
+                    ? () => unawaited(notifier.disconnectSelected())
+                    : () => unawaited(_connectAndPrepareAgent(notifier)),
+                prefix: agentState.isConnecting || agentState.isDisconnecting
+                    ? const SizedBox(
+                        width: 13,
+                        height: 13,
+                        child: UiProgressIndicator(),
+                      )
+                    : Icon(
+                        agentState.isConnected
+                            ? LucideIcons.link
+                            : LucideIcons.link,
+                        size: 13,
+                      ),
+                child: Text(
+                  agentState.isConnecting
+                      ? 'Starting'
+                      : agentState.isDisconnecting
+                      ? 'Disconnecting'
+                      : agentState.isConnected
+                      ? 'Disconnect'
+                      : 'Connect',
+                ),
+              ),
+            ],
+          ),
+          if (isLocal &&
+              agentState.isConnected &&
+              (inAppAuthMethods.isNotEmpty ||
+                  terminalAuthMethods.isNotEmpty ||
+                  agentState.canLogout)) ...[
+            const SizedBox(height: AppSpacing.xxs),
+            Wrap(
+              spacing: AppSpacing.xxs,
+              runSpacing: AppSpacing.xxs,
+              children: [
+                for (final method in inAppAuthMethods)
+                  UiButton(
+                    key: ValueKey('ai-agent-auth-${method.id}'),
+                    variant: UiButtonVariant.secondary,
+                    size: UiButtonSize.xs,
+                    onPressed: () => unawaited(
+                      _authenticateAndPrepareAgent(method.id, notifier),
+                    ),
+                    prefix: const Icon(LucideIcons.zoomIn, size: 13),
+                    child: Text(method.name),
+                  ),
+                for (final method in terminalAuthMethods)
+                  UiButton(
+                    key: ValueKey('ai-agent-terminal-auth-${method.id}'),
+                    variant: UiButtonVariant.secondary,
+                    size: UiButtonSize.xs,
+                    onPressed: () => unawaited(
+                      _openTerminalAuthentication(method, notifier),
+                    ),
+                    prefix: const Icon(LucideIcons.code, size: 13),
+                    child: Text(method.name),
+                  ),
+                if (agentState.canLogout)
+                  UiButton(
+                    key: const ValueKey('ai-agent-logout'),
+                    variant: UiButtonVariant.ghost,
+                    size: UiButtonSize.xs,
+                    onPressed: () => unawaited(notifier.logoutSelected()),
+                    prefix: const Icon(LucideIcons.logOut, size: 13),
+                    child: const Text('Sign out'),
+                  ),
+              ],
+            ),
+          ],
+          if (isLocal &&
+              agentState.isConnected &&
+              !agentState.isLoadingSessionConfiguration &&
+              agentState.sessionConfigError == null &&
+              agentState.sessionConfigProjectId == widget.projectId &&
+              agentState.sessionConfigOptions.isNotEmpty) ...[
+            const SizedBox(height: AppSpacing.xxs),
+            Wrap(
+              spacing: AppSpacing.xxs,
+              runSpacing: AppSpacing.xxs,
+              children: [
+                for (final option in agentState.sessionConfigOptions)
+                  if (option.category != 'model' &&
+                      !(option.category == 'mode' &&
+                          definition.requiredSafeModeId != null))
+                    _buildAgentSessionConfigControl(
+                      option,
+                      notifier,
+                      agentState,
+                    ),
+              ],
+            ),
+          ],
+          if (isLocal &&
+              agentState.isConnected &&
+              agentState.isLoadingSessionConfiguration) ...[
+            const SizedBox(height: AppSpacing.xxs),
+            const UiLinearProgressIndicator(
+              semanticsLabel: 'Loading session configuration',
+            ),
+          ],
+          if (isLocal &&
+              agentState.isConnected &&
+              !agentState.isLoadingSessionConfiguration &&
+              agentState.sessionConfigError == null &&
+              agentState.sessionConfigProjectId == widget.projectId &&
+              !agentState.sessionConfigOptions.any(
+                (option) => option.category == 'model',
+              )) ...[
+            const SizedBox(height: AppSpacing.xxs),
+            Text(
+              'This agent did not advertise a model selector. Sign in or enable a provider/model in its setup, then reconnect.',
+              style: Theme.of(
+                context,
+              ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
+            ),
+          ],
+          if (isLocal &&
+              agentState.isConnected &&
+              agentState.sessionConfigError != null) ...[
+            const SizedBox(height: AppSpacing.xxs),
+            Text(
+              agentState.sessionConfigError!,
+              style: Theme.of(
+                context,
+              ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
+            ),
+          ],
+          if (agentState.message != null) ...[
+            const SizedBox(height: AppSpacing.xxs),
+            Text(
+              agentState.message!,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: agentState.messageIsError
+                    ? tokens.danger
+                    : tokens.textMuted,
               ),
             ),
           ],
-        ),
-        if (isLocal &&
-            agentState.isConnected &&
-            (inAppAuthMethods.isNotEmpty ||
-                terminalAuthMethods.isNotEmpty ||
-                agentState.canLogout)) ...[
-          const SizedBox(height: AppSpacing.xxs),
-          Wrap(
-            spacing: AppSpacing.xxs,
-            runSpacing: AppSpacing.xxs,
-            children: [
-              for (final method in inAppAuthMethods)
-                UiButton(
-                  key: ValueKey('ai-agent-auth-${method.id}'),
-                  variant: UiButtonVariant.secondary,
-                  size: UiButtonSize.xs,
-                  onPressed: () => unawaited(
-                    _authenticateAndPrepareAgent(method.id, notifier),
-                  ),
-                  prefix: const Icon(LucideIcons.zoomIn, size: 13),
-                  child: Text(method.name),
-                ),
-              for (final method in terminalAuthMethods)
-                UiButton(
-                  key: ValueKey('ai-agent-terminal-auth-${method.id}'),
-                  variant: UiButtonVariant.secondary,
-                  size: UiButtonSize.xs,
-                  onPressed: () =>
-                      unawaited(_openTerminalAuthentication(method, notifier)),
-                  prefix: const Icon(LucideIcons.code, size: 13),
-                  child: Text(method.name),
-                ),
-              if (agentState.canLogout)
-                UiButton(
-                  key: const ValueKey('ai-agent-logout'),
-                  variant: UiButtonVariant.ghost,
-                  size: UiButtonSize.xs,
-                  onPressed: () => unawaited(notifier.logoutSelected()),
-                  prefix: const Icon(LucideIcons.logOut, size: 13),
-                  child: const Text('Sign out'),
-                ),
-            ],
-          ),
         ],
-        if (isLocal &&
-            agentState.isConnected &&
-            !agentState.isLoadingSessionConfiguration &&
-            agentState.sessionConfigError == null &&
-            agentState.sessionConfigProjectId == widget.projectId &&
-            agentState.sessionConfigOptions.isNotEmpty) ...[
-          const SizedBox(height: AppSpacing.xxs),
-          Wrap(
-            spacing: AppSpacing.xxs,
-            runSpacing: AppSpacing.xxs,
-            children: [
-              for (final option in agentState.sessionConfigOptions)
-                if (option.category != 'model' &&
-                    !(option.category == 'mode' &&
-                        definition.requiredSafeModeId != null))
-                  _buildAgentSessionConfigControl(option, notifier, agentState),
-            ],
-          ),
-        ],
-        if (isLocal &&
-            agentState.isConnected &&
-            agentState.isLoadingSessionConfiguration) ...[
-          const SizedBox(height: AppSpacing.xxs),
-          const UiLinearProgressIndicator(
-            semanticsLabel: 'Loading session configuration',
-          ),
-        ],
-        if (isLocal &&
-            agentState.isConnected &&
-            !agentState.isLoadingSessionConfiguration &&
-            agentState.sessionConfigError == null &&
-            agentState.sessionConfigProjectId == widget.projectId &&
-            !agentState.sessionConfigOptions.any(
-              (option) => option.category == 'model',
-            )) ...[
-          const SizedBox(height: AppSpacing.xxs),
-          Text(
-            'This agent did not advertise a model selector. Sign in or enable a provider/model in its setup, then reconnect.',
-            style: Theme.of(
-              context,
-            ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
-          ),
-        ],
-        if (isLocal &&
-            agentState.isConnected &&
-            agentState.sessionConfigError != null) ...[
-          const SizedBox(height: AppSpacing.xxs),
-          Text(
-            agentState.sessionConfigError!,
-            style: Theme.of(
-              context,
-            ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
-          ),
-        ],
-        if (agentState.message != null) ...[
-          const SizedBox(height: AppSpacing.xxs),
-          Text(
-            agentState.message!,
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: agentState.messageIsError
-                  ? tokens.danger
-                  : tokens.textMuted,
-            ),
-          ),
-        ],
-      ],
+      ),
     );
   }
 
