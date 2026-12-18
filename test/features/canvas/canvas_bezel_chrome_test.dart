@@ -410,7 +410,9 @@ void main() {
 
       await tester.tap(find.byKey(const ValueKey('canvas-toolbar-tool-hand')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('canvas-bezel-toggle-grid')));
+      await tester.tap(
+        find.byKey(const ValueKey('canvas-bezel-toggle-rulers')),
+      );
       await tester.pumpAndSettle();
 
       await mouse.moveTo(const Offset(720, 450));
@@ -886,15 +888,17 @@ void main() {
   );
 
   testWidgets(
-    'left bezel grid options popover lets users switch grid types and spacing',
+    'left bezel grid button opens grid options popover to toggle visibility, switch grid types, and change spacing',
     (tester) async {
       await pumpBezelCanvas(tester, size: const Size(1440, 900));
 
-      final optionsBtn = find.byKey(
-        const ValueKey('canvas-bezel-grid-options'),
+      expect(
+        find.byKey(const ValueKey('canvas-bezel-grid-options')),
+        findsNothing,
       );
-      expect(optionsBtn, findsOneWidget);
-      await tester.tap(optionsBtn);
+      final gridBtn = find.byKey(const ValueKey('canvas-bezel-toggle-grid'));
+      expect(gridBtn, findsOneWidget);
+      await tester.tap(gridBtn);
       await tester.pumpAndSettle();
 
       final dialog = find.byKey(const ValueKey('canvas-grid-options-dialog'));
@@ -932,6 +936,17 @@ void main() {
       expect(
         container.read(canvasPrecisionProvider('bezel-chrome-test')).gridPreset,
         CanvasGridPreset.crosshair,
+      );
+
+      await tester.tap(
+        find.byKey(const ValueKey('grid-options-visible-switch')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        container
+            .read(canvasPrecisionProvider('bezel-chrome-test'))
+            .gridVisible,
+        isFalse,
       );
       expect(tester.takeException(), isNull);
     },

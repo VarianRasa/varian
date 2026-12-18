@@ -17731,29 +17731,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         key: const ValueKey('canvas-bezel-toggle-grid'),
         side: SidebarPanelSide.left,
         tooltip: precision.gridVisible
-            ? 'Hide grid (${precision.gridPreset.label})'
-            : 'Show grid',
-        semanticsLabel: 'Toggle canvas grid',
+            ? 'Grid (${precision.gridPreset.label})'
+            : 'Grid (Off)',
+        semanticsLabel: 'Open canvas grid options',
         selected: precision.gridVisible,
         icon: const Icon(LucideIcons.grid3x3),
         visualHeight: itemHeight,
-        onPressed: () => ref
-            .read(canvasPrecisionProvider(widget.projectId).notifier)
-            .setGridVisible(!precision.gridVisible),
-        onSecondaryTap: () =>
-            unawaited(_openLeftGridOptionsDialog(gridAnchorCtx)),
-      ),
-    ),
-    Builder(
-      builder: (optionsAnchorCtx) => CanvasBezelPocketButton(
-        key: const ValueKey('canvas-bezel-grid-options'),
-        side: SidebarPanelSide.left,
-        tooltip: 'Grid style & spacing (${precision.gridPreset.label})',
-        semanticsLabel: 'Open grid style and spacing options',
-        icon: const Icon(LucideIcons.slidersHorizontal),
-        visualHeight: itemHeight,
-        onPressed: () =>
-            unawaited(_openLeftGridOptionsDialog(optionsAnchorCtx)),
+        onPressed: () => unawaited(_openLeftGridOptionsDialog(gridAnchorCtx)),
       ),
     ),
   ];
