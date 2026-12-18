@@ -11,6 +11,7 @@ import 'package:varian/features/canvas/presentation/canvas_screen.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_bezel_chrome.dart';
 import 'package:varian/features/canvas/presentation/widgets/layers_panel.dart';
 import 'package:varian/features/canvas/presentation/widgets/made_with_varian_badge.dart';
+import 'package:varian/features/canvas/domain/canvas_precision.dart';
 import 'package:varian/features/canvas/state/canvas_precision_provider.dart';
 import 'package:varian/features/export/presentation/export_center_dialog.dart';
 import 'package:varian/features/search/presentation/search_dialog.dart';
@@ -880,6 +881,58 @@ void main() {
       await openNavPanel();
       expect(find.text('Page 2'), findsNothing);
       expect(find.text('Landing'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'left bezel grid options popover lets users switch grid types and spacing',
+    (tester) async {
+      await pumpBezelCanvas(tester, size: const Size(1440, 900));
+
+      final optionsBtn = find.byKey(
+        const ValueKey('canvas-bezel-grid-options'),
+      );
+      expect(optionsBtn, findsOneWidget);
+      await tester.tap(optionsBtn);
+      await tester.pumpAndSettle();
+
+      final dialog = find.byKey(const ValueKey('canvas-grid-options-dialog'));
+      expect(dialog, findsOneWidget);
+      expect(find.text('Canvas grid'), findsOneWidget);
+      expect(find.text('Square'), findsOneWidget);
+      expect(find.text('Lines'), findsOneWidget);
+      expect(find.text('Dots'), findsOneWidget);
+      expect(find.text('Crosshair'), findsOneWidget);
+      expect(find.text('Major / Minor'), findsOneWidget);
+      expect(find.text('Isometric'), findsOneWidget);
+      expect(find.text('Pixel (800%+)'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('grid-preset-tile-lines')));
+      await tester.pumpAndSettle();
+      final container = ProviderScope.containerOf(tester.element(dialog));
+      expect(
+        container.read(canvasPrecisionProvider('bezel-chrome-test')).gridPreset,
+        CanvasGridPreset.lines,
+      );
+
+      await tester.tap(find.byKey(const ValueKey('grid-spacing-chip-32')));
+      await tester.pumpAndSettle();
+      expect(
+        container
+            .read(canvasPrecisionProvider('bezel-chrome-test'))
+            .gridSpacing,
+        32,
+      );
+
+      await tester.tap(
+        find.byKey(const ValueKey('grid-preset-tile-crosshair')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        container.read(canvasPrecisionProvider('bezel-chrome-test')).gridPreset,
+        CanvasGridPreset.crosshair,
+      );
       expect(tester.takeException(), isNull);
     },
   );

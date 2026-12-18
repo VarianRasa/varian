@@ -26,8 +26,15 @@ class CanvasPrecisionNotifier extends StateNotifier<CanvasPrecisionState> {
     ready = _load();
   }
 
-  void setGridVisible(bool value) =>
-      _update(state.copyWith(gridVisible: value));
+  void setGridVisible(bool value) {
+    final nextPreset =
+        value &&
+            (state.gridPreset == CanvasGridPreset.none ||
+                state.gridPreset == CanvasGridPreset.pixel)
+        ? CanvasGridPreset.square
+        : state.gridPreset;
+    _update(state.copyWith(gridVisible: value, gridPreset: nextPreset));
+  }
 
   void setRulersVisible(bool value) =>
       _update(state.copyWith(rulersVisible: value));
@@ -44,8 +51,12 @@ class CanvasPrecisionNotifier extends StateNotifier<CanvasPrecisionState> {
   void setMeasurementsVisible(bool value) =>
       _update(state.copyWith(measurementsVisible: value));
 
-  void setGridPreset(CanvasGridPreset value) =>
-      _update(state.copyWith(gridPreset: value));
+  void setGridPreset(CanvasGridPreset value) => _update(
+    state.copyWith(
+      gridPreset: value,
+      gridVisible: value == CanvasGridPreset.none ? false : true,
+    ),
+  );
 
   void setGridSpacing(double value) => _update(
     state.copyWith(gridSpacing: CanvasPrecisionMath.clampGridSpacing(value)),

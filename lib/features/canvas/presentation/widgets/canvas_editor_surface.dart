@@ -15881,70 +15881,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                           ),
                                         if (editorConstraints.maxHeight >=
                                                 360 &&
-                                            bezelPalette != null) ...[
-                                          Container(
-                                            width: 14,
-                                            height: 2,
-                                            margin: const EdgeInsets.only(
-                                              left: 12,
-                                              top: 3,
-                                              bottom: 3,
-                                            ),
-                                            decoration: BoxDecoration(
-                                              color: bezelPalette.innerBorder,
-                                              borderRadius:
-                                                  BorderRadius.circular(
-                                                    AppRadius.pill,
-                                                  ),
-                                            ),
+                                            bezelPalette != null)
+                                          ..._buildLeftBezelPrecisionControls(
+                                            precision: precision,
+                                            palette: bezelPalette,
+                                            itemHeight: itemHeight,
                                           ),
-                                          CanvasBezelPocketButton(
-                                            key: const ValueKey(
-                                              'canvas-bezel-toggle-rulers',
-                                            ),
-                                            side: SidebarPanelSide.left,
-                                            tooltip: precision.rulersVisible
-                                                ? 'Hide rulers'
-                                                : 'Show rulers',
-                                            semanticsLabel:
-                                                'Toggle canvas rulers',
-                                            selected: precision.rulersVisible,
-                                            icon: const Icon(LucideIcons.ruler),
-                                            visualHeight: itemHeight,
-                                            onPressed: () => ref
-                                                .read(
-                                                  canvasPrecisionProvider(
-                                                    widget.projectId,
-                                                  ).notifier,
-                                                )
-                                                .toggleRulers(),
-                                          ),
-                                          CanvasBezelPocketButton(
-                                            key: const ValueKey(
-                                              'canvas-bezel-toggle-grid',
-                                            ),
-                                            side: SidebarPanelSide.left,
-                                            tooltip: precision.gridVisible
-                                                ? 'Hide grid'
-                                                : 'Show grid',
-                                            semanticsLabel:
-                                                'Toggle canvas grid',
-                                            selected: precision.gridVisible,
-                                            icon: const Icon(
-                                              LucideIcons.grid3x3,
-                                            ),
-                                            visualHeight: itemHeight,
-                                            onPressed: () => ref
-                                                .read(
-                                                  canvasPrecisionProvider(
-                                                    widget.projectId,
-                                                  ).notifier,
-                                                )
-                                                .setGridVisible(
-                                                  !precision.gridVisible,
-                                                ),
-                                          ),
-                                        ],
                                       ];
                                     }(),
                                   ),
@@ -17749,6 +17691,73 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             : lift);
   }
 
+  Future<void> _openLeftGridOptionsDialog(BuildContext anchorContext) async {
+    await showUiDialog<void>(
+      context: anchorContext,
+      anchorContext: anchorContext,
+      dockEdge: UiDialogDockEdge.left,
+      builder: (_) => CanvasGridOptionsDialog(projectId: widget.projectId),
+    );
+  }
+
+  List<Widget> _buildLeftBezelPrecisionControls({
+    required CanvasPrecisionState precision,
+    required CanvasBezelPalette palette,
+    required double itemHeight,
+  }) => [
+    Container(
+      width: 14,
+      height: 2,
+      margin: const EdgeInsets.only(left: 12, top: 3, bottom: 3),
+      decoration: BoxDecoration(
+        color: palette.innerBorder,
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+      ),
+    ),
+    CanvasBezelPocketButton(
+      key: const ValueKey('canvas-bezel-toggle-rulers'),
+      side: SidebarPanelSide.left,
+      tooltip: precision.rulersVisible ? 'Hide rulers' : 'Show rulers',
+      semanticsLabel: 'Toggle canvas rulers',
+      selected: precision.rulersVisible,
+      icon: const Icon(LucideIcons.ruler),
+      visualHeight: itemHeight,
+      onPressed: () => ref
+          .read(canvasPrecisionProvider(widget.projectId).notifier)
+          .toggleRulers(),
+    ),
+    Builder(
+      builder: (gridAnchorCtx) => CanvasBezelPocketButton(
+        key: const ValueKey('canvas-bezel-toggle-grid'),
+        side: SidebarPanelSide.left,
+        tooltip: precision.gridVisible
+            ? 'Hide grid (${precision.gridPreset.label})'
+            : 'Show grid',
+        semanticsLabel: 'Toggle canvas grid',
+        selected: precision.gridVisible,
+        icon: const Icon(LucideIcons.grid3x3),
+        visualHeight: itemHeight,
+        onPressed: () => ref
+            .read(canvasPrecisionProvider(widget.projectId).notifier)
+            .setGridVisible(!precision.gridVisible),
+        onSecondaryTap: () =>
+            unawaited(_openLeftGridOptionsDialog(gridAnchorCtx)),
+      ),
+    ),
+    Builder(
+      builder: (optionsAnchorCtx) => CanvasBezelPocketButton(
+        key: const ValueKey('canvas-bezel-grid-options'),
+        side: SidebarPanelSide.left,
+        tooltip: 'Grid style & spacing (${precision.gridPreset.label})',
+        semanticsLabel: 'Open grid style and spacing options',
+        icon: const Icon(LucideIcons.slidersHorizontal),
+        visualHeight: itemHeight,
+        onPressed: () =>
+            unawaited(_openLeftGridOptionsDialog(optionsAnchorCtx)),
+      ),
+    ),
+  ];
+
   Widget _buildMergedLeftBezelRail(
     BuildContext context, {
     required StudioPanelTab? selectedTab,
@@ -17841,38 +17850,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   }
                 },
               ),
-            Container(
-              width: 14,
-              height: 2,
-              margin: const EdgeInsets.only(left: 12, top: 3, bottom: 3),
-              decoration: BoxDecoration(
-                color: palette.innerBorder,
-                borderRadius: BorderRadius.circular(AppRadius.pill),
-              ),
-            ),
-            CanvasBezelPocketButton(
-              key: const ValueKey('canvas-bezel-toggle-rulers'),
-              side: SidebarPanelSide.left,
-              tooltip: precision.rulersVisible ? 'Hide rulers' : 'Show rulers',
-              semanticsLabel: 'Toggle canvas rulers',
-              selected: precision.rulersVisible,
-              icon: const Icon(LucideIcons.ruler),
-              visualHeight: itemHeight,
-              onPressed: () => ref
-                  .read(canvasPrecisionProvider(widget.projectId).notifier)
-                  .toggleRulers(),
-            ),
-            CanvasBezelPocketButton(
-              key: const ValueKey('canvas-bezel-toggle-grid'),
-              side: SidebarPanelSide.left,
-              tooltip: precision.gridVisible ? 'Hide grid' : 'Show grid',
-              semanticsLabel: 'Toggle canvas grid',
-              selected: precision.gridVisible,
-              icon: const Icon(LucideIcons.grid3x3),
-              visualHeight: itemHeight,
-              onPressed: () => ref
-                  .read(canvasPrecisionProvider(widget.projectId).notifier)
-                  .setGridVisible(!precision.gridVisible),
+            ..._buildLeftBezelPrecisionControls(
+              precision: precision,
+              palette: palette,
+              itemHeight: itemHeight,
             ),
           ],
         ),

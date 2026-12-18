@@ -1810,6 +1810,7 @@ class CanvasBezelPocketButton extends StatefulWidget {
   final String semanticsLabel;
   final Widget icon;
   final VoidCallback? onPressed;
+  final VoidCallback? onSecondaryTap;
   final bool selected;
   final double visualHeight;
 
@@ -1819,6 +1820,7 @@ class CanvasBezelPocketButton extends StatefulWidget {
     required this.semanticsLabel,
     required this.icon,
     required this.onPressed,
+    this.onSecondaryTap,
     this.selected = false,
     this.visualHeight = 36.0,
     super.key,
@@ -1970,6 +1972,7 @@ class _CanvasBezelPocketButtonState extends State<CanvasBezelPocketButton> {
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: widget.onPressed,
+              onSecondaryTap: widget.onSecondaryTap,
               child: ConstrainedBox(
                 constraints: BoxConstraints(
                   minWidth: AppControlSize.minimumHitTarget,

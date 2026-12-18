@@ -3,7 +3,32 @@ import 'dart:ui';
 
 import '../../../domain/models/node.dart';
 
-enum CanvasGridPreset { none, pixel, dots, lines, majorMinor, isometric }
+enum CanvasGridPreset {
+  square,
+  lines,
+  dots,
+  crosshair,
+  majorMinor,
+  isometric,
+  pixel,
+  none,
+}
+
+extension CanvasGridPresetMeta on CanvasGridPreset {
+  String get label => switch (this) {
+    CanvasGridPreset.square => 'Square',
+    CanvasGridPreset.lines => 'Lines',
+    CanvasGridPreset.dots => 'Dots',
+    CanvasGridPreset.crosshair => 'Crosshair',
+    CanvasGridPreset.majorMinor => 'Major / Minor',
+    CanvasGridPreset.isometric => 'Isometric',
+    CanvasGridPreset.pixel => 'Pixel (800%+)',
+    CanvasGridPreset.none => 'None',
+  };
+
+  bool get isVisibleAtStandardZoom =>
+      this != CanvasGridPreset.none && this != CanvasGridPreset.pixel;
+}
 
 enum CanvasSnapMode { off, grid, guides, objects, all }
 
@@ -247,7 +272,7 @@ class CanvasGuide {
 
 class CanvasPrecisionState {
   static const int schemaVersion = 1;
-  static const double defaultGridSpacing = 12;
+  static const double defaultGridSpacing = 24;
   static const double pixelGridMinZoom = 8.0;
 
   final bool gridVisible;
@@ -277,7 +302,7 @@ class CanvasPrecisionState {
     this.guidesVisible = true,
     this.smartGuidesEnabled = true,
     this.measurementsVisible = true,
-    this.gridPreset = CanvasGridPreset.pixel,
+    this.gridPreset = CanvasGridPreset.square,
     this.gridSpacing = defaultGridSpacing,
     this.gridSubdivisions = 4,
     this.snapMode = CanvasSnapMode.all,
@@ -378,7 +403,7 @@ class CanvasPrecisionState {
     }
     final gridPreset = CanvasGridPreset.values.firstWhere(
       (value) => value.name == raw['gridPreset']?.toString(),
-      orElse: () => CanvasGridPreset.pixel,
+      orElse: () => CanvasGridPreset.square,
     );
     final snapMode = CanvasSnapMode.values.firstWhere(
       (value) => value.name == raw['snapMode']?.toString(),
@@ -467,8 +492,10 @@ class CanvasPrecisionMath {
     return switch (preset) {
       CanvasGridPreset.none => spacing,
       CanvasGridPreset.pixel => 1.0,
+      CanvasGridPreset.square => spacing,
       CanvasGridPreset.dots => spacing,
       CanvasGridPreset.lines => spacing,
+      CanvasGridPreset.crosshair => spacing,
       CanvasGridPreset.majorMinor => spacing,
       CanvasGridPreset.isometric => spacing,
     };

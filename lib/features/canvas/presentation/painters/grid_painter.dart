@@ -219,10 +219,34 @@ class GridPainter extends CustomPainter {
     this.isDark = true,
     this.tokens,
     this.gridVisible = true,
-    this.gridPreset = CanvasGridPreset.pixel,
+    this.gridPreset = CanvasGridPreset.square,
     this.gridSpacing = CanvasPrecisionState.defaultGridSpacing,
     this.gridSubdivisions = 4,
   });
+
+  Color _resolveGridColor(CanvasRenderTokens palette, bool darkSurface) {
+    final opaqueCanvas = palette.canvas.withValues(alpha: 1.0);
+    final blendedConfigured = Color.alphaBlend(
+      palette.canvasGrid,
+      opaqueCanvas,
+    );
+    final configuredContrast = wcagContrastRatio(
+      blendedConfigured,
+      opaqueCanvas,
+    );
+    final highContrastGrid =
+        darkSurface && palette.canvasGrid.computeLuminance() > 0.7;
+    if (highContrastGrid) {
+      return palette.canvasGrid.withValues(alpha: 0.30);
+    }
+    if (configuredContrast < 1.45) {
+      // Neutral shadcn_flutter themes map blueprintGrid to scheme.border,
+      // which falls near ~1.16:1–1.22:1 once attenuated. Derive a quiet
+      // drafting ink from palette.text so the grid reads reliably.
+      return palette.text.withValues(alpha: darkSurface ? 0.22 : 0.16);
+    }
+    return palette.canvasGrid.withValues(alpha: darkSurface ? 0.68 : 0.80);
+  }
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -273,20 +297,16 @@ class GridPainter extends CustomPainter {
     );
     if (baseSpacing <= 0) return;
 
-    final Color gridColor = palette.canvasGrid.withValues(
-      alpha: highContrastGrid
-          ? 0.28
-          : darkSurface
-          ? 0.65
-          : 0.78,
-    );
+    final Color gridColor = _resolveGridColor(palette, darkSurface);
     final double startX = panX % baseSpacing;
     final double startY = panY % baseSpacing;
 
     if (gridPreset == CanvasGridPreset.dots) {
-      final dotDiameter = (1.35 * zoom.clamp(0.85, 1.35)).toDouble();
+      final dotDiameter = (2.0 * zoom.clamp(0.85, 1.4)).toDouble();
       final dotPaint = Paint()
-        ..color = gridColor
+        ..color = gridColor.withValues(
+          alpha: (gridColor.a * 1.35).clamp(0.0, 1.0),
+        )
         ..strokeCap = StrokeCap.round
         ..strokeWidth = dotDiameter;
       if (startX >= size.width || startY >= size.height) return;
@@ -302,10 +322,50 @@ class GridPainter extends CustomPainter {
         }
       }
       canvas.drawRawPoints(ui.PointMode.points, points, dotPaint);
+    } else if (gridPreset == CanvasGridPreset.crosshair) {
+      if (startX >= size.width || startY >= size.height) return;
+      final arm = (3.5 * zoom.clamp(0.8, 1.35)).toDouble();
+      final crossPaint = Paint()
+        ..color = gridColor.withValues(
+          alpha: (gridColor.a * 1.2).clamp(0.0, 1.0),
+        )
+        ..strokeWidth = (1.0 * zoom.clamp(0.8, 1.2)).toDouble();
+      final cols = ((size.width - startX) / baseSpacing).floor() + 1;
+      final rows = ((size.height - startY) / baseSpacing).floor() + 1;
+      final segments = Float32List(cols * rows * 8);
+      var offset = 0;
+      for (var col = 0; col < cols; col++) {
+        final x = startX + col * baseSpacing;
+        for (var row = 0; row < rows; row++) {
+          final y = startY + row * baseSpacing;
+          segments[offset++] = x - arm;
+          segments[offset++] = y;
+          segments[offset++] = x + arm;
+          segments[offset++] = y;
+          segments[offset++] = x;
+          segments[offset++] = y - arm;
+          segments[offset++] = x;
+          segments[offset++] = y + arm;
+        }
+      }
+      canvas.drawRawPoints(ui.PointMode.lines, segments, crossPaint);
+    } else if (gridPreset == CanvasGridPreset.lines) {
+      final linePaint = Paint()
+        ..color = gridColor
+        ..strokeWidth = (0.95 * zoom.clamp(0.8, 1.25)).toDouble();
+      final firstRow = (-panY / baseSpacing).floor();
+      for (var row = firstRow; ; row++) {
+        final y = row * baseSpacing + panY;
+        if (y >= size.height) break;
+        if (y < 0) continue;
+        canvas.drawLine(Offset(0, y), Offset(size.width, y), linePaint);
+      }
     } else if (gridPreset == CanvasGridPreset.isometric) {
       final diagonalPaint = Paint()
-        ..color = gridColor.withValues(alpha: gridColor.a * 0.6)
-        ..strokeWidth = (0.75 * zoom.clamp(0.75, 1.25)).toDouble();
+        ..color = gridColor.withValues(
+          alpha: (gridColor.a * 0.88).clamp(0.0, 1.0),
+        )
+        ..strokeWidth = (0.9 * zoom.clamp(0.75, 1.25)).toDouble();
       final isoShift = (panX - panY) % baseSpacing;
       for (
         double x = isoShift - size.height - baseSpacing;
@@ -335,11 +395,15 @@ class GridPainter extends CustomPainter {
           ? gridSubdivisions.clamp(1, 16)
           : 1;
       final majorPaint = Paint()
-        ..color = gridColor
-        ..strokeWidth = (0.9 * zoom.clamp(0.75, 1.25)).toDouble();
+        ..color = gridPreset == CanvasGridPreset.majorMinor
+            ? gridColor.withValues(alpha: (gridColor.a * 1.2).clamp(0.0, 1.0))
+            : gridColor
+        ..strokeWidth =
+            (gridPreset == CanvasGridPreset.majorMinor ? 1.05 : 0.9) *
+            zoom.clamp(0.8, 1.25);
       final minorPaint = Paint()
-        ..color = gridColor.withValues(alpha: gridColor.a * 0.45)
-        ..strokeWidth = (0.55 * zoom.clamp(0.75, 1.25)).toDouble();
+        ..color = gridColor.withValues(alpha: gridColor.a * 0.48)
+        ..strokeWidth = (0.65 * zoom.clamp(0.8, 1.25)).toDouble();
       final firstCol = (-panX / baseSpacing).floor();
       for (var col = firstCol; ; col++) {
         final x = col * baseSpacing + panX;

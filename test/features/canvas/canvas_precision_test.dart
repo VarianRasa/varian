@@ -1,7 +1,12 @@
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart' hide Viewport;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:varian/app/theme.dart';
 import 'package:varian/domain/models/viewport.dart';
 import 'package:varian/features/canvas/domain/canvas_precision.dart';
+import 'package:varian/features/canvas/presentation/painters/grid_painter.dart';
 import 'package:varian/features/canvas/state/canvas_precision_provider.dart';
 
 void main() {
@@ -111,10 +116,11 @@ void main() {
   });
 
   test(
-    'default pixel grid stays smooth until 800% zoom and scales to 25600%',
+    'default square grid is visible at 100% zoom and pixel grid scales smoothly from 800% to 25600%',
     () {
       const defaults = CanvasPrecisionState();
-      expect(defaults.gridPreset, CanvasGridPreset.pixel);
+      expect(defaults.gridVisible, isTrue);
+      expect(defaults.gridPreset, CanvasGridPreset.square);
       expect(defaults.gridSpacing, CanvasPrecisionState.defaultGridSpacing);
       expect(
         CanvasPrecisionMath.effectiveGridSpacing(
@@ -144,13 +150,13 @@ void main() {
           gridSpacing: defaults.gridSpacing,
           zoom: 1.0,
         ),
-        12.0,
+        24.0,
       );
       expect(
         CanvasPrecisionMath.adaptiveScreenGridSpacing(
           preset: CanvasGridPreset.dots,
           gridSpacing: defaults.gridSpacing,
-          zoom: 0.5,
+          zoom: 0.25,
         ),
         12.0,
       );
@@ -160,8 +166,84 @@ void main() {
           gridSpacing: defaults.gridSpacing,
           zoom: 2.0,
         ),
-        24.0,
+        48.0,
       );
+    },
+  );
+
+  test(
+    'enabling grid promotes non-visible presets and paints visible pixels across light and dark Slate tokens',
+    () async {
+      final notifier = CanvasPrecisionNotifier('project-grid-visibility');
+      await notifier.ready;
+      notifier.setGridPreset(CanvasGridPreset.pixel);
+      notifier.setGridVisible(false);
+      expect(notifier.state.gridVisible, isFalse);
+
+      notifier.setGridVisible(true);
+      expect(notifier.state.gridVisible, isTrue);
+      expect(notifier.state.gridPreset, CanvasGridPreset.square);
+
+      notifier.setGridPreset(CanvasGridPreset.none);
+      expect(notifier.state.gridVisible, isFalse);
+      notifier.setGridPreset(CanvasGridPreset.crosshair);
+      expect(notifier.state.gridVisible, isTrue);
+      expect(notifier.state.gridPreset, CanvasGridPreset.crosshair);
+
+      for (final brightness in [Brightness.light, Brightness.dark]) {
+        final appTokens = AppTokens.forPalette(
+          AppColorTheme.slate,
+          brightness: brightness,
+        );
+        final renderTokens = CanvasRenderTokens.fromAppTokens(appTokens);
+        final bgPixel = appTokens.canvas.toARGB32();
+
+        for (final preset in [
+          CanvasGridPreset.square,
+          CanvasGridPreset.lines,
+          CanvasGridPreset.dots,
+          CanvasGridPreset.crosshair,
+          CanvasGridPreset.majorMinor,
+          CanvasGridPreset.isometric,
+        ]) {
+          final recorder = ui.PictureRecorder();
+          final canvas = Canvas(recorder);
+          final painter = GridPainter(
+            panX: 0,
+            panY: 0,
+            zoom: 1.0,
+            gridVisible: true,
+            gridPreset: preset,
+            gridSpacing: 24,
+            tokens: renderTokens,
+          );
+          painter.paint(canvas, const Size(96, 96));
+          final picture = recorder.endRecording();
+          final image = await picture.toImage(96, 96);
+          final bytes = await image.toByteData(
+            format: ui.ImageByteFormat.rawRgba,
+          );
+          expect(bytes, isNotNull);
+          var nonBgPixels = 0;
+          final data = bytes!.buffer.asUint32List();
+          for (var i = 0; i < data.length; i++) {
+            final argb =
+                bytes.getUint8(i * 4 + 3) << 24 |
+                bytes.getUint8(i * 4) << 16 |
+                bytes.getUint8(i * 4 + 1) << 8 |
+                bytes.getUint8(i * 4 + 2);
+            if (argb != bgPixel) {
+              nonBgPixels++;
+            }
+          }
+          expect(
+            nonBgPixels,
+            greaterThan(20),
+            reason:
+                'Expected $preset to draw visible pixels in $brightness mode',
+          );
+        }
+      }
     },
   );
 
