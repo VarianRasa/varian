@@ -1838,29 +1838,20 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     return _navigationState.pages.isEmpty ? null : _navigationState.pages.first;
   }
 
-  String _canvasPageBreadcrumb(CanvasPage page) {
+  String? _sectionNameForPage(CanvasPage page) {
     final sectionId = page.sectionId;
-    if (sectionId == null) return page.name;
+    if (sectionId == null) return null;
     for (final section in _navigationState.sections) {
-      if (section.id == sectionId) return '${section.name} / ${page.name}';
+      if (section.id == sectionId) return section.name;
     }
-    return page.name;
+    return null;
   }
 
-  List<UiMenuAction<String>> _canvasPageMenuItems() {
+  List<CanvasPage> get _activeCanvasPages {
     final pages =
         [..._navigationState.pages].where((page) => !page.archived).toList()
           ..sort((a, b) => a.order.compareTo(b.order));
-    return pages
-        .map(
-          (page) => UiMenuAction<String>(
-            value: page.id,
-            icon: LucideIcons.fileText,
-            label: _canvasPageBreadcrumb(page),
-            selected: page.id == _navigationState.activePageId,
-          ),
-        )
-        .toList(growable: false);
+    return pages;
   }
 
   void _selectCanvasPage(String pageId) {
@@ -2373,15 +2364,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     );
   }
 
-  Future<void> _archiveActiveCanvasPage() async {
-    final page = _activeCanvasPage;
-    if (page == null) {
-      showUiToast(context, 'Keep at least one canvas page.');
-      return;
-    }
-    await _archiveCanvasPageById(page.id);
-  }
-
   Future<void> _archiveCanvasPageById(String pageId) async {
     if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
     final pages = _navigationState.pages
@@ -2410,6 +2392,88 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             )
             .toList(growable: false),
         activePageId: nextActivePageId,
+      ),
+    );
+  }
+
+  Future<void> _deleteCanvasPageById(String pageId) async {
+    if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
+    final pages = _navigationState.pages
+        .where((item) => !item.archived)
+        .toList(growable: false);
+    final page = pages.where((item) => item.id == pageId).firstOrNull;
+    if (page == null || pages.length <= 1) {
+      showUiToast(context, 'Keep at least one canvas page.');
+      return;
+    }
+    final scopedNodeIds = ref
+        .read(documentNodesProvider)
+        .where((node) => node.pageId == page.id)
+        .map((node) => node.id)
+        .toList(growable: false);
+    final pageLabel = page.name.trim().isEmpty ? 'Untitled page' : page.name;
+    final itemCountLabel = scopedNodeIds.length == 1 ? 'item' : 'items';
+    final confirmed = await showUiConfirmationDialog(
+      context: context,
+      title: 'Delete "$pageLabel"?',
+      message: scopedNodeIds.isEmpty
+          ? 'This permanently deletes this page. This action cannot be undone.'
+          : 'This permanently deletes this page and ${scopedNodeIds.length} canvas $itemCountLabel on it. This action cannot be undone.',
+      confirmLabel: 'Delete page',
+      icon: LucideIcons.trash2,
+      destructive: true,
+    );
+    if (!mounted || confirmed != true) return;
+    // Re-veto after confirmation dialog (TOCTOU guard).
+    if (_stackiInspectBlocksMutation || !_canMutateCanvas) return;
+
+    final latestActivePages = _navigationState.pages
+        .where((item) => !item.archived)
+        .toList(growable: false);
+    final target = latestActivePages
+        .where((item) => item.id == pageId)
+        .firstOrNull;
+    if (target == null || latestActivePages.length <= 1) {
+      showUiToast(context, 'Keep at least one canvas page.');
+      return;
+    }
+    final remainingActive = latestActivePages
+        .where((item) => item.id != target.id)
+        .toList(growable: false);
+    final nextActivePageId = _navigationState.activePageId == target.id
+        ? remainingActive.first.id
+        : _navigationState.activePageId;
+
+    final latestScopedNodeIds = ref
+        .read(documentNodesProvider)
+        .where((node) => node.pageId == target.id)
+        .map((node) => node.id)
+        .toList(growable: false);
+    if (latestScopedNodeIds.isNotEmpty) {
+      ref.read(documentNodesProvider.notifier).deleteNodes(latestScopedNodeIds);
+    }
+    if (nextActivePageId != null) {
+      ref
+          .read(documentNodesProvider.notifier)
+          .setActivePageId(nextActivePageId);
+    }
+    final remainingBookmarks = _navigationState.bookmarks
+        .where((bookmark) => bookmark.pageId != target.id)
+        .toList(growable: false);
+    final nextStartViewId =
+        remainingBookmarks.any(
+          (bookmark) => bookmark.id == _navigationState.startViewBookmarkId,
+        )
+        ? _navigationState.startViewBookmarkId
+        : null;
+    _commitCanvasNavigation(
+      _navigationState.copyWith(
+        pages: _navigationState.pages
+            .where((item) => item.id != target.id)
+            .toList(growable: false),
+        bookmarks: remainingBookmarks,
+        activePageId: nextActivePageId,
+        startViewBookmarkId: nextStartViewId,
       ),
     );
   }
@@ -2476,85 +2540,70 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     );
   }
 
-  List<UiMenuAction<String>> _canvasNavigationMenuItems() {
+  List<UiMenuAction<String>> _canvasNavigationMenuItems() =>
+      <UiMenuAction<String>>[
+        const UiMenuAction<String>(
+          value: 'zoom_content',
+          icon: LucideIcons.focus,
+          label: 'Zoom to content',
+        ),
+        UiMenuAction<String>(
+          value: 'bookmarks',
+          icon: LucideIcons.bookmark,
+          label: 'Viewport bookmarks',
+          suffix: _navigationState.bookmarks.isEmpty
+              ? null
+              : UiBadge(_navigationState.bookmarks.length.toString()),
+        ),
+        UiMenuAction<String>(
+          value: 'focus',
+          icon: _navigationState.focusMode
+              ? LucideIcons.minimize
+              : LucideIcons.maximize,
+          label: _navigationState.focusMode
+              ? 'Exit focus mode'
+              : 'Enter focus mode',
+          selected: _navigationState.focusMode,
+        ),
+      ];
+
+  List<UiMenuAction<String>> _canvasSectionMenuItems() {
+    if (!_navigationLoaded ||
+        !_canMutateCanvas ||
+        _stackiInspectBlocksMutation) {
+      return const [];
+    }
     final items = <UiMenuAction<String>>[
       const UiMenuAction<String>(
-        value: 'zoom_content',
-        icon: LucideIcons.focus,
-        label: 'Zoom to content',
-      ),
-      UiMenuAction<String>(
-        value: 'bookmarks',
-        icon: LucideIcons.bookmark,
-        label: 'Viewport bookmarks',
-        suffix: _navigationState.bookmarks.isEmpty
-            ? null
-            : UiBadge(_navigationState.bookmarks.length.toString()),
-      ),
-      UiMenuAction<String>(
-        value: 'focus',
-        icon: _navigationState.focusMode
-            ? LucideIcons.minimize
-            : LucideIcons.maximize,
-        label: _navigationState.focusMode
-            ? 'Exit focus mode'
-            : 'Enter focus mode',
-        selected: _navigationState.focusMode,
+        value: 'new_section',
+        icon: LucideIcons.folderPlus,
+        label: 'New section',
       ),
     ];
-    // Security review (batch 8 follow-up): navigation *mutations*
-    // are hidden while inspecting (the handlers re-veto too);
-    // view-only items above (zoom/bookmarks/focus) stay available.
-    if (_navigationLoaded &&
-        !_collaborationReadOnly &&
-        !_stackiInspectBlocksMutation) {
-      items.addAll([
-        const UiMenuAction<String>(
-          value: 'new_page',
-          icon: LucideIcons.files,
-          label: 'New page',
-        ),
-        const UiMenuAction<String>(
-          value: 'rename_page',
+    for (final section in _navigationState.sections) {
+      items.add(
+        UiMenuAction<String>(
+          value: 'rename_section:${section.id}',
           icon: LucideIcons.pencil,
-          label: 'Rename current page',
+          label: 'Rename section: ${section.name}',
         ),
-        const UiMenuAction<String>(
-          value: 'archive_page',
-          icon: LucideIcons.archive,
-          label: 'Archive current page',
-        ),
-        const UiMenuAction<String>(
-          value: 'new_section',
+      );
+      items.add(
+        UiMenuAction<String>(
+          value: 'move_section:${section.id}',
           icon: LucideIcons.folder,
-          label: 'New section',
+          label: 'Move current page to ${section.name}',
         ),
-      ]);
-      for (final section in _navigationState.sections) {
-        items.add(
-          UiMenuAction<String>(
-            value: 'rename_section:${section.id}',
-            icon: LucideIcons.pencil,
-            label: 'Rename section: ${section.name}',
-          ),
-        );
-        items.add(
-          UiMenuAction<String>(
-            value: 'move_section:${section.id}',
-            icon: LucideIcons.folder,
-            label: 'Move current page to ${section.name}',
-          ),
-        );
-      }
-      if (_activeCanvasPage?.sectionId != null) {
-        items.add(
-          const UiMenuAction<String>(
-            value: 'move_section:none',
-            icon: LucideIcons.folder,
-            label: 'Remove page from section',
-          ),
-        );
-      }
+      );
+    }
+    if (_activeCanvasPage?.sectionId != null) {
+      items.add(
+        const UiMenuAction<String>(
+          value: 'move_section:none',
+          icon: LucideIcons.folder,
+          label: 'Remove page from section',
+        ),
+      );
     }
     return items;
   }
@@ -6649,22 +6698,18 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         unawaited(_openViewportBookmarks());
       case 'focus':
         _toggleCanvasFocusMode();
-      case 'new_page':
-        unawaited(_createCanvasPage());
-      case 'rename_page':
-        unawaited(_renameActiveCanvasPage());
-      case 'archive_page':
-        unawaited(_archiveActiveCanvasPage());
       case 'new_section':
         unawaited(_createCanvasSection());
     }
   }
 
   Future<void> _openRightNavigationDialog(BuildContext anchorContext) async {
-    final pageItems = _navigationLoaded
-        ? _canvasPageMenuItems()
-        : const <UiMenuAction<String>>[];
+    final pages = _navigationLoaded ? _activeCanvasPages : const <CanvasPage>[];
+    final canEditPages =
+        _navigationLoaded && _canMutateCanvas && !_stackiInspectBlocksMutation;
+    final canArchiveOrDelete = pages.length > 1;
     final navItems = _canvasNavigationMenuItems();
+    final sectionItems = _canvasSectionMenuItems();
     await showUiDialog<void>(
       context: anchorContext,
       anchorContext: anchorContext,
@@ -6685,15 +6730,19 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             children: [
               Padding(
                 padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.md,
+                  AppSpacing.lg,
                   AppSpacing.sm,
                   AppSpacing.xs,
                   AppSpacing.xs,
                 ),
                 child: Row(
                   children: [
-                    Icon(LucideIcons.compass, size: 16, color: tokens.accent),
-                    const SizedBox(width: AppSpacing.xs),
+                    Icon(
+                      LucideIcons.compass,
+                      size: AppIconSize.regular,
+                      color: tokens.accent,
+                    ),
+                    const SizedBox(width: AppSpacing.md),
                     Expanded(
                       child: Text(
                         'Pages & Navigation',
@@ -6708,98 +6757,336 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   ],
                 ),
               ),
-              Divider(height: AppBorder.thin, color: tokens.panelBorder),
+              Divider(
+                height: AppBorder.thin,
+                thickness: AppBorder.thin,
+                color: tokens.panelBorder,
+              ),
               Flexible(
                 child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(AppSpacing.xs),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.xs,
+                    vertical: AppSpacing.sm,
+                  ),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (pageItems.isNotEmpty) ...[
-                        Padding(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppSpacing.xs,
-                            vertical: AppSpacing.xxs,
-                          ),
-                          child: Text(
-                            'PAGES',
-                            style: AppTypography.overline(ctx),
-                          ),
+                      Padding(
+                        padding: EdgeInsets.only(
+                          left: AppSpacing.md,
+                          right: canEditPages ? 0 : AppSpacing.md,
+                          top: canEditPages ? 0 : AppSpacing.xs,
+                          bottom: canEditPages ? 0 : AppSpacing.xs,
                         ),
-                        for (final item in pageItems)
-                          ListTile(
-                            dense: true,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(
-                                tokens.controlRadius,
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'PAGES',
+                                style: AppTypography.overline(ctx),
                               ),
                             ),
-                            leading: Icon(
-                              item.icon ?? LucideIcons.fileText,
-                              size: 16,
-                              color: item.selected
-                                  ? tokens.accent
-                                  : tokens.textMuted,
+                            if (canEditPages)
+                              UiIconButton(
+                                key: const ValueKey(
+                                  'canvas-navigation-new-page',
+                                ),
+                                tooltip: 'New page',
+                                icon: LucideIcons.plus,
+                                size: UiButtonSize.xs,
+                                iconSize: AppIconSize.compact,
+                                color: tokens.textMuted,
+                                onPressed: () {
+                                  Navigator.of(dialogContext).pop();
+                                  unawaited(_createCanvasPage());
+                                },
+                              ),
+                          ],
+                        ),
+                      ),
+                      if (!_navigationLoaded)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.md,
+                            vertical: AppSpacing.sm,
+                          ),
+                          child: Text(
+                            'Loading pages...',
+                            style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                              color: tokens.textMuted,
                             ),
-                            title: Text(
-                              item.label ?? '',
-                              style: Theme.of(ctx).textTheme.bodySmall
-                                  ?.copyWith(
-                                    fontWeight: item.selected
-                                        ? FontWeight.w600
-                                        : FontWeight.w500,
-                                  ),
+                          ),
+                        )
+                      else if (pages.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.md,
+                            vertical: AppSpacing.sm,
+                          ),
+                          child: Text(
+                            'No pages yet.',
+                            style: Theme.of(ctx).textTheme.bodySmall?.copyWith(
+                              color: tokens.textMuted,
                             ),
-                            trailing: item.selected
-                                ? Icon(
-                                    LucideIcons.check,
-                                    size: 14,
-                                    color: tokens.accent,
-                                  )
-                                : null,
-                            onTap: () {
-                              Navigator.of(dialogContext).pop();
-                              _selectCanvasPage(item.value);
+                          ),
+                        )
+                      else
+                        for (final page in pages)
+                          Builder(
+                            builder: (rowContext) {
+                              final isSelected =
+                                  page.id == _navigationState.activePageId;
+                              final pageLabel = page.name.trim().isEmpty
+                                  ? 'Untitled page'
+                                  : page.name;
+                              final sectionName = _sectionNameForPage(page);
+                              return AppInteractiveRow(
+                                key: ValueKey(
+                                  'canvas-navigation-page-${page.id}',
+                                ),
+                                selected: isSelected,
+                                padding: EdgeInsets.only(
+                                  left: AppSpacing.md,
+                                  right: canEditPages ? 0 : AppSpacing.md,
+                                  top: canEditPages ? 0 : AppSpacing.xs,
+                                  bottom: canEditPages ? 0 : AppSpacing.xs,
+                                ),
+                                onTap: () {
+                                  Navigator.of(dialogContext).pop();
+                                  _selectCanvasPage(page.id);
+                                },
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      page.isUtility
+                                          ? LucideIcons.slidersHorizontal
+                                          : LucideIcons.fileText,
+                                      size: AppIconSize.regular,
+                                      color: isSelected
+                                          ? tokens.accent
+                                          : tokens.textMuted,
+                                    ),
+                                    const SizedBox(width: AppSpacing.md),
+                                    Expanded(
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            pageLabel,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: Theme.of(ctx)
+                                                .textTheme
+                                                .bodySmall
+                                                ?.copyWith(
+                                                  color: tokens.text,
+                                                  fontWeight: isSelected
+                                                      ? FontWeight.w600
+                                                      : FontWeight.w500,
+                                                ),
+                                          ),
+                                          if (sectionName != null)
+                                            Text(
+                                              sectionName,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                color: tokens.textMuted,
+                                                fontSize:
+                                                    AppTypography.metadataSize,
+                                                height: 1.25,
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                    if (isSelected) ...[
+                                      const SizedBox(width: AppSpacing.xs),
+                                      Icon(
+                                        LucideIcons.check,
+                                        size: AppIconSize.compact,
+                                        color: tokens.accent,
+                                      ),
+                                    ],
+                                    if (canEditPages) ...[
+                                      const SizedBox(width: AppSpacing.xxs),
+                                      UiMenuButton<String>(
+                                        buttonKey: ValueKey(
+                                          'canvas-navigation-page-actions-${page.id}',
+                                        ),
+                                        tooltip: 'Page actions for $pageLabel',
+                                        icon: LucideIcons.ellipsis,
+                                        items: [
+                                          UiMenuAction<String>(
+                                            key: ValueKey(
+                                              'canvas-navigation-page-rename-${page.id}',
+                                            ),
+                                            value: 'rename',
+                                            icon: LucideIcons.pencil,
+                                            label: 'Rename',
+                                          ),
+                                          UiMenuAction<String>(
+                                            key: ValueKey(
+                                              'canvas-navigation-page-archive-${page.id}',
+                                            ),
+                                            value: 'archive',
+                                            icon: LucideIcons.archive,
+                                            label: 'Archive',
+                                            enabled: canArchiveOrDelete,
+                                          ),
+                                          UiMenuAction<String>(
+                                            key: ValueKey(
+                                              'canvas-navigation-page-delete-${page.id}',
+                                            ),
+                                            value: 'delete',
+                                            icon: LucideIcons.trash2,
+                                            label: 'Delete',
+                                            destructive: true,
+                                            separatorBefore: true,
+                                            enabled: canArchiveOrDelete,
+                                          ),
+                                        ],
+                                        onSelected: (action) {
+                                          Navigator.of(dialogContext).pop();
+                                          switch (action) {
+                                            case 'rename':
+                                              unawaited(
+                                                _renameCanvasPage(page.id),
+                                              );
+                                            case 'archive':
+                                              unawaited(
+                                                _archiveCanvasPageById(page.id),
+                                              );
+                                            case 'delete':
+                                              unawaited(
+                                                _deleteCanvasPageById(page.id),
+                                              );
+                                          }
+                                        },
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              );
                             },
                           ),
-                        const SizedBox(height: AppSpacing.xs),
-                      ],
+                      const AppDivider(
+                        padding: EdgeInsets.symmetric(
+                          horizontal: AppSpacing.md,
+                          vertical: AppSpacing.sm,
+                        ),
+                      ),
                       Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppSpacing.xs,
-                          vertical: AppSpacing.xxs,
+                        padding: const EdgeInsets.only(
+                          left: AppSpacing.md,
+                          right: AppSpacing.md,
+                          bottom: AppSpacing.xs,
                         ),
                         child: Text(
-                          'NAVIGATION & PAGE ACTIONS',
+                          'NAVIGATION',
                           style: AppTypography.overline(ctx),
                         ),
                       ),
                       for (final item in navItems)
-                        ListTile(
-                          dense: true,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(
-                              tokens.controlRadius,
-                            ),
+                        AppInteractiveRow(
+                          key: ValueKey(
+                            'canvas-navigation-action-${item.value}',
                           ),
-                          leading: Icon(
-                            item.icon ?? LucideIcons.compass,
-                            size: 16,
-                            color: item.selected
-                                ? tokens.accent
-                                : tokens.textMuted,
+                          selected: item.selected,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.md,
+                            vertical: AppSpacing.xs,
                           ),
-                          title: Text(
-                            item.label ?? '',
-                            style: Theme.of(ctx).textTheme.bodySmall,
-                          ),
-                          trailing: item.suffix,
                           onTap: () {
                             Navigator.of(dialogContext).pop();
                             _handleCanvasNavigationChoice(item.value);
                           },
+                          child: Row(
+                            children: [
+                              Icon(
+                                item.icon ?? LucideIcons.compass,
+                                size: AppIconSize.regular,
+                                color: item.selected
+                                    ? tokens.accent
+                                    : tokens.textMuted,
+                              ),
+                              const SizedBox(width: AppSpacing.md),
+                              Expanded(
+                                child: Text(
+                                  item.label ?? '',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(ctx).textTheme.bodySmall
+                                      ?.copyWith(
+                                        color: tokens.text,
+                                        fontWeight: item.selected
+                                            ? FontWeight.w600
+                                            : FontWeight.w500,
+                                      ),
+                                ),
+                              ),
+                              if (item.suffix != null) ...[
+                                const SizedBox(width: AppSpacing.md),
+                                item.suffix!,
+                              ],
+                            ],
+                          ),
                         ),
+                      if (sectionItems.isNotEmpty) ...[
+                        const AppDivider(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: AppSpacing.md,
+                            vertical: AppSpacing.sm,
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.only(
+                            left: AppSpacing.md,
+                            right: AppSpacing.md,
+                            bottom: AppSpacing.xs,
+                          ),
+                          child: Text(
+                            'SECTIONS',
+                            style: AppTypography.overline(ctx),
+                          ),
+                        ),
+                        for (final item in sectionItems)
+                          AppInteractiveRow(
+                            key: ValueKey(
+                              'canvas-navigation-section-action-${item.value}',
+                            ),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: AppSpacing.md,
+                              vertical: AppSpacing.xs,
+                            ),
+                            onTap: () {
+                              Navigator.of(dialogContext).pop();
+                              _handleCanvasNavigationChoice(item.value);
+                            },
+                            child: Row(
+                              children: [
+                                Icon(
+                                  item.icon ?? LucideIcons.folder,
+                                  size: AppIconSize.regular,
+                                  color: tokens.textMuted,
+                                ),
+                                const SizedBox(width: AppSpacing.md),
+                                Expanded(
+                                  child: Text(
+                                    item.label ?? '',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: Theme.of(ctx).textTheme.bodySmall
+                                        ?.copyWith(color: tokens.text),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
                     ],
                   ),
                 ),

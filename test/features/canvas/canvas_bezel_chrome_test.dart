@@ -731,4 +731,156 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'Pages & Navigation places add-page button inline with PAGES and rename/archive/delete inside per-page menu',
+    (tester) async {
+      await pumpBezelCanvas(tester, size: const Size(1440, 900));
+
+      Future<void> openNavPanel() async {
+        await tester.tap(
+          find.byKey(const ValueKey('canvas-bezel-navigation-button')),
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await openNavPanel();
+
+      // Header has inline '+' button aligned vertically with 'PAGES'.
+      final pagesLabel = find.text('PAGES');
+      final newPageButton = find.byKey(
+        const ValueKey('canvas-navigation-new-page'),
+      );
+      expect(pagesLabel, findsOneWidget);
+      expect(newPageButton, findsOneWidget);
+      expect(
+        (tester.getCenter(pagesLabel).dy - tester.getCenter(newPageButton).dy)
+            .abs(),
+        lessThan(6.0),
+      );
+      expect(
+        tester.getCenter(newPageButton).dx,
+        greaterThan(tester.getCenter(pagesLabel).dx),
+      );
+
+      // Page CRUD items are no longer mixed into the Navigation section.
+      expect(find.text('NAVIGATION & PAGE ACTIONS'), findsNothing);
+      expect(find.text('NAVIGATION'), findsOneWidget);
+      expect(find.text('SECTIONS'), findsOneWidget);
+      expect(find.text('Zoom to content'), findsOneWidget);
+      expect(find.text('Viewport bookmarks'), findsOneWidget);
+      expect(find.text('Enter focus mode'), findsOneWidget);
+      expect(find.text('New page'), findsNothing);
+      expect(find.text('Rename current page'), findsNothing);
+      expect(find.text('Archive current page'), findsNothing);
+
+      // With only one active page, Archive & Delete are disabled in its '...' menu.
+      final firstPageMenu = find.byKey(
+        const ValueKey('canvas-navigation-page-actions-page-1'),
+      );
+      expect(firstPageMenu, findsOneWidget);
+      await tester.tap(firstPageMenu);
+      await tester.pumpAndSettle();
+      expect(find.text('Rename'), findsOneWidget);
+      expect(find.text('Archive'), findsOneWidget);
+      expect(find.text('Delete'), findsOneWidget);
+      final singleArchiveButton = tester.widget<MenuItemButton>(
+        find.ancestor(
+          of: find.text('Archive'),
+          matching: find.byType(MenuItemButton),
+        ),
+      );
+      final singleDeleteButton = tester.widget<MenuItemButton>(
+        find.ancestor(
+          of: find.text('Delete'),
+          matching: find.byType(MenuItemButton),
+        ),
+      );
+      expect(singleArchiveButton.onPressed, isNull);
+      expect(singleDeleteButton.onPressed, isNull);
+
+      Future<void> submitNameDialog(String name) async {
+        final dialogField = find.descendant(
+          of: find.byType(UiDialog),
+          matching: find.byType(EditableText),
+        );
+        expect(dialogField, findsOneWidget);
+        await tester.tap(dialogField);
+        await tester.pump();
+        await tester.enterText(dialogField, name);
+        await tester.pump();
+        await tester.tap(find.text('Save'));
+        await tester.pumpAndSettle();
+      }
+
+      // Dismiss menu, then create Page 2 from the inline '+' button.
+      await tester.tap(newPageButton, warnIfMissed: false);
+      await tester.pumpAndSettle();
+      if (find.text('Create canvas page').evaluate().isEmpty) {
+        await tester.tap(newPageButton);
+        await tester.pumpAndSettle();
+      }
+      expect(find.text('Create canvas page'), findsOneWidget);
+      await submitNameDialog('Page 2');
+
+      // Re-open panel: both Page 1 and Page 2 appear, and Page 1 can be renamed while Page 2 is active.
+      await openNavPanel();
+      expect(find.text('Page 1'), findsOneWidget);
+      expect(find.text('Page 2'), findsOneWidget);
+      await tester.tap(firstPageMenu);
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('canvas-navigation-page-rename-page-1')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Rename canvas page'), findsOneWidget);
+      await submitNameDialog('Landing');
+
+      // Re-open panel: Page 1 is now 'Landing'; create Page 3 so we can test both Delete and Archive.
+      await openNavPanel();
+      expect(find.text('Landing'), findsOneWidget);
+      expect(find.text('Page 2'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const ValueKey('canvas-navigation-new-page')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Create canvas page'), findsOneWidget);
+      await submitNameDialog('Page 3');
+
+      // Delete Page 3 via its three-dots menu -> confirmation dialog -> confirmed.
+      await openNavPanel();
+      expect(find.text('Page 3'), findsOneWidget);
+      final page3Menu = find.byWidgetPredicate(
+        (w) =>
+            w.key is ValueKey<String> &&
+            (w.key as ValueKey<String>).value.startsWith(
+              'canvas-navigation-page-actions-',
+            ) &&
+            (w.key as ValueKey<String>).value !=
+                'canvas-navigation-page-actions-page-1',
+      );
+      // Last page menu belongs to Page 3 (sorted by creation order).
+      await tester.tap(page3Menu.last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+      expect(find.text('Delete "Page 3"?'), findsOneWidget);
+      await tester.tap(find.text('Delete page'));
+      await tester.pumpAndSettle();
+
+      // Archive Page 2 via its three-dots menu -> only Landing remains.
+      await openNavPanel();
+      expect(find.text('Page 3'), findsNothing);
+      expect(find.text('Page 2'), findsOneWidget);
+      await tester.tap(page3Menu.last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Archive'));
+      await tester.pumpAndSettle();
+
+      await openNavPanel();
+      expect(find.text('Page 2'), findsNothing);
+      expect(find.text('Landing'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
