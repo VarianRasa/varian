@@ -5,7 +5,7 @@ create policy canvas_beta_restriction on realtime.messages
   using (
     extension <> 'broadcast' or realtime.topic() !~ '^canvas_room:'
     or (
-      auth.jwt() -> 'app_metadata' -> 'varian_beta' = 'true'::jsonb
-      and (auth.jwt() ->> 'is_anonymous') is distinct from 'true'
+      ((select auth.jwt()) -> 'app_metadata' -> 'varian_beta') = 'true'::jsonb
+      and ((select auth.jwt()) ->> 'is_anonymous') is distinct from 'true'
     )
   );
