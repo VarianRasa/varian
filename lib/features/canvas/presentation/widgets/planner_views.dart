@@ -1,33 +1,71 @@
 part of 'planner_card.dart';
 
 extension _PlannerViews on _PlannerNodeState {
-  Widget _binding() => Row(
-    mainAxisAlignment: MainAxisAlignment.spaceAround,
-    children: [
-      for (var i = 0; i < 8; i++)
-        Container(
-          width: 7,
-          height: 15,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(AppRadius.control),
-            gradient: LinearGradient(
-              colors: [
-                tokens.panelBorder,
-                tokens.text,
-                tokens.textMuted,
-                tokens.panelBorder,
+  /// Refined double-ring metallic spiral binding for the skeuomorphic Calendar.
+  Widget _binding(PlannerPalette palette) => Container(
+    height: 18,
+    color: palette.trayTop,
+    padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+    child: Row(
+      mainAxisAlignment: MainAxisAlignment.spaceAround,
+      children: [
+        for (var i = 0; i < 8; i++)
+          SizedBox(
+            width: 12,
+            height: 18,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                // Punched paper slot
+                Positioned(
+                  bottom: 2,
+                  child: Container(
+                    width: 8,
+                    height: 5,
+                    decoration: BoxDecoration(
+                      color: tokens.text.withValues(
+                        alpha: palette.isDark ? 0.55 : 0.22,
+                      ),
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                  ),
+                ),
+                // Metallic wire ring
+                Positioned(
+                  top: 0,
+                  child: Container(
+                    width: 5,
+                    height: 14,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(3),
+                      gradient: LinearGradient(
+                        begin: Alignment.centerLeft,
+                        end: Alignment.centerRight,
+                        colors: [
+                          tokens.textMuted.withValues(alpha: 0.45),
+                          Colors.white.withValues(
+                            alpha: palette.isDark ? 0.55 : 0.95,
+                          ),
+                          tokens.text.withValues(alpha: 0.65),
+                        ],
+                      ),
+                      boxShadow: [
+                        BoxShadow(
+                          color: const Color(
+                            0xFF020617,
+                          ).withValues(alpha: palette.isDark ? 0.4 : 0.16),
+                          offset: const Offset(0, 1.5),
+                          blurRadius: 1.5,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ],
             ),
-            boxShadow: [
-              BoxShadow(
-                color: tokens.pressedShadow,
-                offset: const Offset(0, 2),
-                blurRadius: 2,
-              ),
-            ],
           ),
-        ),
-    ],
+      ],
+    ),
   );
 
   Widget _empty([String? message]) => Padding(
@@ -36,14 +74,20 @@ extension _PlannerViews on _PlannerNodeState {
       child: Text(
         message ?? (data.items.isEmpty ? 'No tasks yet' : 'No matching tasks'),
         textAlign: TextAlign.center,
+        style: TextStyle(
+          color: tokens.textMuted,
+          fontSize: AppTypography.labelSize,
+        ),
       ),
     ),
   );
 
   Widget _row(TodoItem task, {bool showDate = true}) {
     final meta = [
-      if (showDate && task.dueDate != null) task.dueDate!,
-      if (task.stage == TaskStage.doing) 'Doing',
+      if (showDate && task.dueDate != null)
+        formatPlannerShortDate(task.dueDate!),
+      if (task.stage == TaskStage.doing) 'In progress',
+      if (task.stage == TaskStage.review) 'Review',
       if (task.priority != TodoPriority.none) task.priority.label,
     ];
     return Row(
@@ -73,7 +117,7 @@ extension _PlannerViews on _PlannerNodeState {
         Expanded(
           child: TextButton(
             style: TextButton.styleFrom(alignment: Alignment.centerLeft),
-            onPressed: editable ? () => _edit(item: task) : null,
+            onPressed: editable ? () => _startInlineEdit(task.id) : null,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -92,7 +136,7 @@ extension _PlannerViews on _PlannerNodeState {
                     meta.join(' · '),
                     style: TextStyle(
                       fontSize: AppTypography.labelSize,
-                      color: tokens.text,
+                      color: tokens.textMuted,
                     ),
                   ),
               ],
@@ -103,366 +147,419 @@ extension _PlannerViews on _PlannerNodeState {
     );
   }
 
-  List<Widget> _agenda(List<TodoItem> items) {
-    final groups = <String, List<TodoItem>>{};
-    for (final task in items) {
-      (groups[task.dueDate ?? 'No due date'] ??= []).add(task);
+  Widget _inlineTaskOrCard(
+    TodoItem task,
+    PlannerPalette palette, {
+    bool showDueDate = true,
+    Widget? trailingAction,
+  }) {
+    if (editable && _editingTaskId == task.id) {
+      return PlannerInlineTaskEditor(
+        key: ValueKey('inline-edit-${task.id}'),
+        initialTask: task,
+        creating: false,
+        tokens: tokens,
+        palette: palette,
+        onCancel: _cancelInlineEdit,
+        onSave: (updated) {
+          _change(updated);
+          _cancelInlineEdit();
+        },
+        onDelete: () {
+          _change(task, delete: true);
+          _cancelInlineEdit();
+        },
+      );
     }
-    return [
-      if (items.isEmpty) _empty(),
-      for (final date in groups.keys.toList()..sort()) ...[
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-            AppSpacing.md,
-            AppSpacing.lg,
-            0,
-            AppSpacing.xs,
-          ),
-          child: Text(
-            date == plannerDate(DateTime.now()) ? 'Today' : date,
-            style: const TextStyle(
-              fontSize: AppTypography.sectionSize,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-        ),
-        const Divider(height: 1),
-        for (final task in groups[date]!) _row(task, showDate: false),
-      ],
-    ];
+    return PlannerTaskTileCard(
+      key: ValueKey('tile-${task.id}'),
+      task: task,
+      editable: editable,
+      hasShadow: data.hasShadow,
+      showDueDate: showDueDate,
+      tokens: tokens,
+      palette: palette,
+      trailingAction: trailingAction,
+      onTapEdit: () => _startInlineEdit(task.id),
+      onToggleDone: () => _change(task.copyWith(isDone: !task.isDone)),
+      onChangeStage: (stage) => _change(task.copyWith(stage: stage)),
+      onChangePriority: (priority) =>
+          _change(task.copyWith(priority: priority)),
+    );
   }
 
-  List<Widget> _calendar(List<TodoItem> items) {
-    final local = MaterialLocalizations.of(context);
-    final first = DateTime(day.year, day.month);
-    final offset = (first.weekday - (data.mondayFirst ? 1 : 0)) % 7;
-    final count = DateUtils.getDaysInMonth(day.year, day.month);
-    final dates = <String, int>{};
+  List<Widget> _agenda(List<TodoItem> items, PlannerPalette palette) {
+    final today = DateUtils.dateOnly(DateTime.now());
+    final todayIso = plannerDate(today);
+    final tomorrowIso = plannerDate(today.add(const Duration(days: 1)));
+
+    final overdue = <TodoItem>[];
+    final dueToday = <TodoItem>[];
+    final dueTomorrow = <TodoItem>[];
+    final upcoming = <String, List<TodoItem>>{};
+    final unscheduled = <TodoItem>[];
+
     for (final task in items) {
-      if (task.dueDate != null) {
-        dates.update(task.dueDate!, (n) => n + 1, ifAbsent: () => 1);
+      final raw = task.dueDate;
+      if (raw == null) {
+        unscheduled.add(task);
+      } else if (isPlannerOverdue(raw, task.isDone)) {
+        overdue.add(task);
+      } else if (raw == todayIso) {
+        dueToday.add(task);
+      } else if (raw == tomorrowIso) {
+        dueTomorrow.add(task);
+      } else {
+        (upcoming[raw] ??= []).add(task);
       }
     }
-    final today = DateTime.now();
-    final selected = items.where((t) => t.dueDate == plannerDate(day)).toList();
-    final unscheduled = items.where((t) => t.dueDate == null).toList();
+
+    final sections = <(String, Color, List<TodoItem>, bool)>[
+      if (overdue.isNotEmpty) ('Overdue', tokens.danger, overdue, true),
+      if (dueToday.isNotEmpty) ('Today', tokens.accent, dueToday, false),
+      if (dueTomorrow.isNotEmpty) ('Tomorrow', tokens.info, dueTomorrow, false),
+      for (final date in upcoming.keys.toList()..sort())
+        (formatPlannerDueDate(date), tokens.text, upcoming[date]!, false),
+      if (unscheduled.isNotEmpty)
+        ('No due date', tokens.textMuted, unscheduled, false),
+    ];
+
     return [
-      Row(
-        children: [
-          IconButton(
-            tooltip: 'Previous month',
-            onPressed: first.year == 1 && first.month == 1
-                ? null
-                : () => _selectDay(DateTime(day.year, day.month - 1)),
-            icon: const Icon(LucideIcons.chevronLeft),
+      if (_creatingInline) ...[
+        PlannerInlineTaskEditor(
+          key: const ValueKey('agenda-create'),
+          initialTask: TodoItem(
+            id: const Uuid().v4(),
+            text: '',
+            dueDate: todayIso,
           ),
-          Expanded(
-            child: Text(
-              local.formatMonthYear(day),
-              textAlign: TextAlign.center,
-              style: const TextStyle(
-                fontWeight: FontWeight.w700,
-                fontSize: AppTypography.sectionHeadingSize,
-              ),
-            ),
-          ),
-          IconButton(
-            tooltip: 'Next month',
-            onPressed: first.year == 9999 && first.month == 12
-                ? null
-                : () => _selectDay(DateTime(day.year, day.month + 1)),
-            icon: const Icon(LucideIcons.chevronRight),
-          ),
-          TextButton(
-            onPressed: () => _selectDay(DateUtils.dateOnly(today)),
-            child: const Text('Today'),
-          ),
-        ],
-      ),
-      Row(
-        children: [
-          for (int i = 0; i < 7; i++)
-            Expanded(
-              child: Center(
-                child: Text(
-                  local.narrowWeekdays[(i + (data.mondayFirst ? 1 : 0)) % 7],
-                ),
-              ),
-            ),
-        ],
-      ),
-      TweenAnimationBuilder<double>(
-        key: ValueKey(first),
-        tween: Tween(
-          begin:
-              turnPage &&
-                  data.hasShadow &&
-                  !MediaQuery.disableAnimationsOf(context)
-              ? (forward ? -.24 : .24)
-              : 0,
-          end: 0,
+          creating: true,
+          showStageSelectorWhenCreating: true,
+          tokens: tokens,
+          palette: palette,
+          onCancel: _cancelInlineEdit,
+          onSave: (task) {
+            _change(task, create: true);
+            _cancelInlineEdit();
+          },
         ),
-        duration: AppMotion.durationFor(context, AppMotion.standard),
-        curve: AppMotion.smoothCurve,
-        builder: (_, angle, child) => Transform(
-          alignment: Alignment.topCenter,
-          transform: Matrix4.identity()
-            ..setEntry(3, 2, .001)
-            ..rotateX(angle),
-          child: child,
-        ),
-        child: Column(
-          children: [
-            for (int row = 0; row < count + offset; row += 7)
-              Row(
-                children: [
-                  for (int col = 0; col < 7; col++)
-                    Expanded(
-                      child: Builder(
-                        builder: (_) {
-                          final n = row + col - offset + 1;
-                          if (n < 1 || n > count) {
-                            return const SizedBox.shrink();
-                          }
-                          final date = DateTime(day.year, day.month, n);
-                          final number = dates[plannerDate(date)] ?? 0;
-                          final active = n == day.day;
-                          final ink = active
-                              ? tokens.accentForeground
-                              : tokens.text;
-                          return Semantics(
-                            selected: active,
-                            label:
-                                '${local.formatFullDate(date)}, $number tasks',
-                            child: TextButton(
-                              style: TextButton.styleFrom(
-                                minimumSize: const Size(44, 44),
-                                padding: EdgeInsets.zero,
-                                foregroundColor: ink,
-                                backgroundColor: active ? tokens.accent : null,
-                                side: DateUtils.isSameDay(today, date)
-                                    ? BorderSide(color: tokens.text)
-                                    : null,
-                              ),
-                              onPressed: () => _selectDay(date),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    '$n',
-                                    style: const TextStyle(
-                                      fontFeatures: [
-                                        FontFeature.tabularFigures(),
-                                      ],
-                                    ),
-                                  ),
-                                  if (number > 0)
-                                    Container(
-                                      width: math.min(number, 3) * 6.0,
-                                      height: 3,
-                                      decoration: BoxDecoration(
-                                        color: ink,
-                                        borderRadius: BorderRadius.circular(2),
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                ],
-              ),
-          ],
-        ),
-      ),
-      const Divider(),
-      Row(
-        children: [
-          Expanded(
-            child: Text(
-              local.formatMediumDate(day),
-              style: const TextStyle(fontWeight: FontWeight.w700),
-            ),
-          ),
-          TextButton.icon(
-            onPressed: editable ? () => _edit() : null,
-            icon: const Icon(LucideIcons.plus, size: AppIconSize.regular),
-            label: const Text('Add task'),
-          ),
-        ],
-      ),
-      if (selected.isEmpty) _empty('No tasks for this day'),
-      for (final task in selected) _row(task, showDate: false),
-      if (unscheduled.isNotEmpty) ...[
-        const Divider(),
-        const Text(
-          'No due date',
-          style: TextStyle(fontWeight: FontWeight.w700),
-        ),
-        for (final task in unscheduled) _row(task, showDate: false),
+        const SizedBox(height: AppSpacing.md),
       ],
+      if (sections.isEmpty && !_creatingInline)
+        _empty()
+      else
+        for (final (i, (label, accent, groupTasks, showDate))
+            in sections.indexed) ...[
+          if (i > 0) const SizedBox(height: AppSpacing.md),
+          Container(
+            padding: const EdgeInsets.all(AppSpacing.sm),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(AppRadius.dialog),
+              gradient: LinearGradient(
+                begin: Alignment.topCenter,
+                end: Alignment.bottomCenter,
+                colors: [palette.trayTop, palette.trayBottom],
+              ),
+              border: Border.all(color: palette.trayBorder),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.sm,
+                    AppSpacing.xs,
+                    AppSpacing.sm,
+                    AppSpacing.sm,
+                  ),
+                  child: Row(
+                    children: [
+                      Text(
+                        label,
+                        style: TextStyle(
+                          color: accent,
+                          fontSize: AppTypography.labelSize,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.xs),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: palette.countBg,
+                          borderRadius: BorderRadius.circular(
+                            AppRadius.control,
+                          ),
+                        ),
+                        child: Text(
+                          '${groupTasks.length}',
+                          style: TextStyle(
+                            color: palette.countFg,
+                            fontSize: AppTypography.compactMetadataSize,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                for (final (j, task) in groupTasks.indexed) ...[
+                  if (j > 0) const SizedBox(height: AppSpacing.sm),
+                  _inlineTaskOrCard(task, palette, showDueDate: showDate),
+                ],
+              ],
+            ),
+          ),
+        ],
     ];
   }
 
-  Widget _board(List<TodoItem> items) => Padding(
-    padding: const EdgeInsets.all(AppSpacing.md),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        for (final stage in TaskStage.values)
-          Expanded(child: _lane(stage, items, compact: false)),
-      ],
-    ),
-  );
-
-  Widget _lane(TaskStage stage, List<TodoItem> items, {required bool compact}) {
-    final lane = items.where((t) => t.stage == stage).toList();
-    return DragTarget<(String, TodoItem)>(
-      key: ValueKey('lane-${stage.name}'),
-      onWillAcceptWithDetails: (d) =>
-          editable && d.data.$1 == widget.node.id && d.data.$2.stage != stage,
-      onAcceptWithDetails: (d) {
-        final current = data.items
-            .where((t) => t.id == d.data.$2.id)
-            .firstOrNull;
-        if (current != null && d.data.$1 == widget.node.id) {
-          _change(current.copyWith(stage: stage));
-        }
-      },
-      builder: (_, incoming, _) => Container(
-        margin: const EdgeInsets.all(AppSpacing.xs),
-        padding: const EdgeInsets.all(AppSpacing.sm),
-        decoration: BoxDecoration(
-          color: tokens.text.withValues(alpha: incoming.isEmpty ? .05 : .13),
-          borderRadius: BorderRadius.circular(AppRadius.control),
-          border: incoming.isEmpty
-              ? null
-              : Border.all(color: tokens.accent, width: AppBorder.focus),
-        ),
-        child: Column(
-          mainAxisSize: compact ? MainAxisSize.min : MainAxisSize.max,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '${stage.label}  ${lane.length}',
-                    style: const TextStyle(fontWeight: FontWeight.bold),
+  List<Widget> _checklist(List<TodoItem> items, PlannerPalette palette) {
+    return [
+      if (editable) ...[
+        Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.sm,
+            vertical: AppSpacing.xs,
+          ),
+          decoration: BoxDecoration(
+            color: palette.cardSurface,
+            borderRadius: BorderRadius.circular(AppRadius.panel),
+            border: Border.all(color: palette.cardBorder),
+          ),
+          child: Row(
+            children: [
+              Icon(
+                LucideIcons.plus,
+                size: AppIconSize.regular,
+                color: tokens.textMuted,
+              ),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: TextField(
+                  controller: _quickAddController,
+                  onSubmitted: _quickAddChecklist,
+                  style: TextStyle(
+                    fontSize: AppTypography.bodySmallSize,
+                    color: tokens.text,
+                  ),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: 'Add task and press Enter',
+                    hintStyle: TextStyle(
+                      fontSize: AppTypography.bodySmallSize,
+                      color: tokens.textMuted,
+                    ),
+                    border: InputBorder.none,
+                    enabledBorder: InputBorder.none,
+                    focusedBorder: InputBorder.none,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 6),
                   ),
                 ),
-                IconButton(
-                  tooltip: 'Add to ${stage.label}',
-                  onPressed: editable ? () => _edit(stage: stage) : null,
-                  icon: const Icon(LucideIcons.plus),
-                ),
-              ],
-            ),
-            if (compact) ...[
-              for (final t in lane) _ticket(t),
-            ] else
-              Expanded(
-                child: lane.isEmpty
-                    ? _empty('No tasks')
-                    : ListView.builder(
-                        primary: false,
-                        itemCount: lane.length,
-                        itemBuilder: (_, i) => _ticket(lane[i]),
-                      ),
               ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _ticket(TodoItem task) {
-    final card = Padding(
-      padding: const EdgeInsets.only(bottom: AppSpacing.md),
-      child: Material(
-        borderRadius: BorderRadius.circular(AppRadius.control),
-        elevation: data.hasShadow ? 2 : 0,
-        shadowColor: tokens.raisedShadow,
-        color: Color.lerp(
-          tokens.panelElevated,
-          tokens.text,
-          Theme.of(context).brightness == Brightness.dark ? .115 : 0,
-        ),
-        child: TextButton(
-          style: TextButton.styleFrom(
-            alignment: Alignment.centerLeft,
-            padding: const EdgeInsets.all(AppSpacing.lg),
-            disabledForegroundColor: tokens.text,
-          ),
-          onPressed: editable ? () => _edit(item: task) : null,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                task.text,
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontWeight: FontWeight.w600,
-                  decoration: task.isDone ? TextDecoration.lineThrough : null,
-                ),
-              ),
-              if (task.dueDate != null || task.priority != TodoPriority.none)
-                const SizedBox(height: AppSpacing.sm),
-              if (task.dueDate != null)
-                Text(
-                  task.dueDate!,
-                  style: const TextStyle(fontSize: AppTypography.labelSize),
-                ),
-              if (task.priority != TodoPriority.none)
-                Text(
-                  '${task.priority.label} priority',
-                  style: const TextStyle(fontSize: AppTypography.labelSize),
-                ),
             ],
           ),
         ),
-      ),
-    );
-    if (!editable) return card;
-    final feedback = Transform.rotate(
-      angle: MediaQuery.disableAnimationsOf(context) ? 0 : -.035,
-      child: Material(
-        color: tokens.panelElevated,
-        elevation: 7,
-        borderRadius: BorderRadius.circular(AppRadius.control),
-        child: SizedBox(
-          width: 164,
-          child: Padding(
-            padding: const EdgeInsets.all(AppSpacing.lg),
-            child: Text(
-              task.text,
-              maxLines: 3,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(color: tokens.text),
-            ),
+        const SizedBox(height: AppSpacing.md),
+      ],
+      if (_creatingInline) ...[
+        PlannerInlineTaskEditor(
+          key: const ValueKey('checklist-create'),
+          initialTask: TodoItem(id: const Uuid().v4(), text: ''),
+          creating: true,
+          showStageSelectorWhenCreating: true,
+          tokens: tokens,
+          palette: palette,
+          onCancel: _cancelInlineEdit,
+          onSave: (task) {
+            _change(task, create: true);
+            _cancelInlineEdit();
+          },
+        ),
+        const SizedBox(height: AppSpacing.md),
+      ],
+      if (items.isEmpty && !_creatingInline)
+        _empty()
+      else
+        for (final (i, task) in items.indexed) ...[
+          if (i > 0) const SizedBox(height: AppSpacing.sm),
+          _inlineTaskOrCard(task, palette),
+        ],
+    ];
+  }
+
+  List<Widget> _focus(
+    List<TodoItem> items,
+    FocusSession session,
+    PlannerPalette palette,
+  ) {
+    final activeTask = session.taskId == null
+        ? null
+        : data.items.where((t) => t.id == session.taskId).firstOrNull;
+    return [
+      Container(
+        padding: const EdgeInsets.all(AppSpacing.md),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(AppRadius.dialog),
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [palette.trayTop, palette.trayBottom],
           ),
+          border: Border.all(color: palette.trayBorder),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            PlannerTimer(
+              session: session,
+              onChange: editable
+                  ? (s) => _settings(data.copyWith(session: s))
+                  : null,
+            ),
+            if (activeTask != null) ...[
+              const SizedBox(height: AppSpacing.sm),
+              Container(
+                padding: const EdgeInsets.all(AppSpacing.sm),
+                decoration: BoxDecoration(
+                  color: palette.cardSurface,
+                  borderRadius: BorderRadius.circular(AppRadius.panel),
+                  border: Border.all(color: palette.cardBorder),
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        StageStatusIcon(
+                          stage: activeTask.stage,
+                          color: palette.stageAccent(activeTask.stage, tokens),
+                          size: 13,
+                        ),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            activeTask.text,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: AppTypography.labelSize,
+                              fontWeight: FontWeight.w600,
+                              color: tokens.text,
+                            ),
+                          ),
+                        ),
+                        if (editable)
+                          InkWell(
+                            borderRadius: BorderRadius.circular(6),
+                            onTap: () => _settings(
+                              data.copyWith(
+                                session: session.copyWith(clearTaskId: true),
+                              ),
+                            ),
+                            child: Padding(
+                              padding: const EdgeInsets.all(3),
+                              child: Icon(
+                                LucideIcons.x,
+                                size: 13,
+                                color: tokens.textMuted,
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                    if (editable && !activeTask.isDone) ...[
+                      const SizedBox(height: AppSpacing.xs),
+                      Wrap(
+                        spacing: 4,
+                        children: [
+                          PlannerMiniOptionChip(
+                            label: 'Move to Review',
+                            selected: activeTask.stage == TaskStage.review,
+                            accent: palette.stageAccent(
+                              TaskStage.review,
+                              tokens,
+                            ),
+                            tokens: tokens,
+                            palette: palette,
+                            onTap: () => _change(
+                              activeTask.copyWith(stage: TaskStage.review),
+                            ),
+                          ),
+                          PlannerMiniOptionChip(
+                            label: 'Mark Done',
+                            selected: false,
+                            accent: tokens.success,
+                            icon: LucideIcons.check,
+                            tokens: tokens,
+                            palette: palette,
+                            onTap: () => _change(
+                              activeTask.copyWith(stage: TaskStage.done),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ],
+          ],
         ),
       ),
-    );
-    final touch =
-        Theme.of(context).platform == TargetPlatform.android ||
-        Theme.of(context).platform == TargetPlatform.iOS;
-    final drag = (widget.node.id, task);
-    final ghost = Opacity(opacity: .32, child: card);
-    return touch
-        ? LongPressDraggable(
-            data: drag,
-            feedback: feedback,
-            childWhenDragging: ghost,
-            child: card,
-          )
-        : Draggable(
-            data: drag,
-            feedback: feedback,
-            childWhenDragging: ghost,
-            child: card,
-          );
+      const SizedBox(height: AppSpacing.md),
+      if (_creatingInline) ...[
+        PlannerInlineTaskEditor(
+          key: const ValueKey('focus-create'),
+          initialTask: TodoItem(id: const Uuid().v4(), text: ''),
+          creating: true,
+          showStageSelectorWhenCreating: true,
+          tokens: tokens,
+          palette: palette,
+          onCancel: _cancelInlineEdit,
+          onSave: (task) {
+            _change(task, create: true);
+            _cancelInlineEdit();
+          },
+        ),
+        const SizedBox(height: AppSpacing.md),
+      ],
+      for (final (i, task) in items.indexed) ...[
+        if (i > 0) const SizedBox(height: AppSpacing.sm),
+        _inlineTaskOrCard(
+          task,
+          palette,
+          trailingAction: editable
+              ? Tooltip(
+                  message: session.taskId == task.id
+                      ? 'Active focus task'
+                      : 'Focus on this task',
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(8),
+                    onTap: () => _settings(
+                      data.copyWith(session: session.copyWith(taskId: task.id)),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.all(4),
+                      child: Icon(
+                        LucideIcons.crosshair,
+                        size: 14,
+                        color: session.taskId == task.id
+                            ? tokens.accent
+                            : tokens.textMuted,
+                      ),
+                    ),
+                  ),
+                )
+              : null,
+        ),
+      ],
+    ];
   }
 }

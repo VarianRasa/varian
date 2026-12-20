@@ -130,20 +130,24 @@ void main() {
       expect((node.payload as TodoListPayload).plannerView, tool.plannerView);
       final planner = find.byKey(ValueKey('planner-${node.id}'));
       expect(planner, findsOneWidget);
-      await tester.tap(
-        find.descendant(of: planner, matching: find.byTooltip('Add task')),
-      );
+      final addFinder = tool == CanvasTool.kanban
+          ? find.descendant(
+              of: planner,
+              matching: find.byTooltip('Add to To-do'),
+            )
+          : find.descendant(of: planner, matching: find.byTooltip('Add task'));
+      await tester.tap(addFinder);
       await tester.pump(const Duration(milliseconds: 350));
       await tester.pumpAndSettle();
-      expect(find.text('New task'), findsOneWidget);
-      await tester.enterText(
-        find.descendant(
-          of: find.byType(AlertDialog),
-          matching: find.byType(TextField),
-        ),
-        tool.name,
+      expect(find.byType(AlertDialog), findsNothing);
+      final titleField = find.descendant(
+        of: planner,
+        matching: find.widgetWithText(TextField, 'Task title'),
       );
-      await tester.tap(find.widgetWithText(FilledButton, 'Add task'));
+      await tester.ensureVisible(titleField);
+      await tester.pumpAndSettle();
+      await tester.enterText(titleField, tool.name);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
       await tester.pumpAndSettle();
       expect(
         (c.read(documentNodesProvider).single.payload as TodoListPayload)

@@ -5822,11 +5822,17 @@ enum TodoPriority {
 enum PlannerView { calendar, kanban, agenda, checklist, focus }
 
 class FocusSession {
-  const FocusSession({this.minutes = 25, this.endsAt, this.pausedSeconds});
+  const FocusSession({
+    this.minutes = 25,
+    this.endsAt,
+    this.pausedSeconds,
+    this.taskId,
+  });
   static const durations = [5, 10, 15, 25, 30, 45, 60];
   final int minutes;
   final int? endsAt;
   final int? pausedSeconds;
+  final String? taskId;
 
   int remaining(int now) {
     final deadline = endsAt;
@@ -5837,18 +5843,41 @@ class FocusSession {
   FocusSession toggle(int now) {
     final seconds = remaining(now);
     if (endsAt != null && seconds > 0) {
-      return FocusSession(minutes: minutes, pausedSeconds: seconds);
+      return FocusSession(
+        minutes: minutes,
+        pausedSeconds: seconds,
+        taskId: taskId,
+      );
     }
     return FocusSession(
       minutes: minutes,
       endsAt: now + (seconds == 0 ? minutes * 60 : seconds) * 1000,
+      taskId: taskId,
     );
   }
+
+  FocusSession copyWith({
+    int? minutes,
+    int? endsAt,
+    bool clearEndsAt = false,
+    int? pausedSeconds,
+    bool clearPausedSeconds = false,
+    String? taskId,
+    bool clearTaskId = false,
+  }) => FocusSession(
+    minutes: minutes ?? this.minutes,
+    endsAt: clearEndsAt ? null : endsAt ?? this.endsAt,
+    pausedSeconds: clearPausedSeconds
+        ? null
+        : pausedSeconds ?? this.pausedSeconds,
+    taskId: clearTaskId ? null : taskId ?? this.taskId,
+  );
 
   Map<String, dynamic> toJson() => {
     'minutes': minutes,
     'endsAt': endsAt,
     'pausedSeconds': pausedSeconds,
+    if (taskId != null && taskId!.isNotEmpty) 'taskId': taskId,
   };
 
   factory FocusSession.fromJson(Map<String, dynamic> json) {
@@ -5858,23 +5887,29 @@ class FocusSession {
         : 25;
     final end = json['endsAt'];
     final paused = json['pausedSeconds'];
+    final rawTaskId = json['taskId'];
     return FocusSession(
       minutes: minutes,
       endsAt: end is int ? end : null,
       pausedSeconds: paused is int ? paused.clamp(0, minutes * 60) : null,
+      taskId: rawTaskId is String && rawTaskId.isNotEmpty ? rawTaskId : null,
     );
   }
 }
 
-enum TaskStage { todo, doing, done }
+enum TaskStage { todo, doing, review, done }
 
 class TodoItem {
   final String id;
   final String text;
+  final String description;
   final bool isDone;
   final bool inProgress;
+  final bool inReview;
   TaskStage get stage => isDone
       ? TaskStage.done
+      : inReview
+      ? TaskStage.review
       : inProgress
       ? TaskStage.doing
       : TaskStage.todo;
@@ -5883,11 +5918,24 @@ class TodoItem {
   final TodoPriority priority;
   final List<String> tags;
 
+  /// Parses comma-separated [assignee] names into a trimmed, non-empty list.
+  List<String> get assigneeList {
+    final raw = assignee?.trim();
+    if (raw == null || raw.isEmpty) return const [];
+    return raw
+        .split(',')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList(growable: false);
+  }
+
   TodoItem({
     required this.id,
     required this.text,
+    this.description = '',
     this.isDone = false,
     this.inProgress = false,
+    this.inReview = false,
     this.dueDate,
     this.assignee,
     this.priority = TodoPriority.none,
@@ -5897,8 +5945,10 @@ class TodoItem {
   Map<String, dynamic> toJson() => {
     'id': id,
     'text': text,
+    if (description.isNotEmpty) 'description': description,
     'isDone': isDone,
-    if (inProgress && !isDone) 'inProgress': true,
+    if (inProgress && !isDone && !inReview) 'inProgress': true,
+    if (inReview && !isDone) 'inReview': true,
     'dueDate': dueDate,
     'assignee': assignee,
     'priority': priority.name,
@@ -5908,8 +5958,10 @@ class TodoItem {
   factory TodoItem.fromJson(Map<String, dynamic> json) => TodoItem(
     id: json['id'] as String? ?? '',
     text: json['text'] as String? ?? '',
+    description: json['description'] as String? ?? '',
     isDone: json['isDone'] as bool? ?? false,
     inProgress: json['inProgress'] == true,
+    inReview: json['inReview'] == true,
     dueDate: json['dueDate'] as String?,
     assignee: json['assignee'] as String?,
     priority: TodoPriority.fromString(json['priority'] as String?),
@@ -5921,22 +5973,33 @@ class TodoItem {
   TodoItem copyWith({
     String? id,
     String? text,
+    String? description,
     bool? isDone,
+    bool? inReview,
     TaskStage? stage,
     bool clearDueDate = false,
     String? dueDate,
+    bool clearAssignee = false,
     String? assignee,
     TodoPriority? priority,
     List<String>? tags,
   }) => TodoItem(
     id: id ?? this.id,
     text: text ?? this.text,
+    description: description ?? this.description,
     isDone: stage != null ? stage == TaskStage.done : isDone ?? this.isDone,
     inProgress: stage != null
         ? stage == TaskStage.doing
-        : isDone == null && inProgress,
+        : (isDone != null || inReview == true)
+        ? false
+        : inProgress,
+    inReview: stage != null
+        ? stage == TaskStage.review
+        : (isDone != null)
+        ? false
+        : (inReview ?? this.inReview),
     dueDate: clearDueDate ? null : dueDate ?? this.dueDate,
-    assignee: assignee ?? this.assignee,
+    assignee: clearAssignee ? null : assignee ?? this.assignee,
     priority: priority ?? this.priority,
     tags: tags ?? this.tags,
   );

@@ -31271,11 +31271,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       case CanvasTool.agenda:
       case CanvasTool.checklist:
       case CanvasTool.focusTimer:
-        final boardWidth = tool == CanvasTool.kanban ? 660.0 : 398.0;
+        final boardWidth = switch (tool) {
+          CanvasTool.kanban => 920.0,
+          CanvasTool.calendar => 420.0,
+          _ => 398.0,
+        };
         final boardHeight = switch (tool) {
-          CanvasTool.calendar => 632.0,
-          CanvasTool.focusTimer => 480.0,
-          _ => 400.0,
+          CanvasTool.calendar => 660.0,
+          CanvasTool.kanban => 540.0,
+          CanvasTool.focusTimer => 520.0,
+          _ => 460.0,
         };
         newNode = _newPlanner(
           id,

@@ -6,8 +6,9 @@ import 'package:varian/domain/models/node_payload.dart';
 
 extension StageLabel on TaskStage {
   String get label => switch (this) {
-    TaskStage.todo => 'To do',
-    TaskStage.doing => 'Doing',
+    TaskStage.todo => 'To-do',
+    TaskStage.doing => 'In progress',
+    TaskStage.review => 'Review',
     TaskStage.done => 'Done',
   };
 }

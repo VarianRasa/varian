@@ -8,6 +8,7 @@ import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/domain/planner_tasks.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_node_context_menu.dart';
 import 'package:varian/features/canvas/presentation/widgets/planner_card.dart';
+import 'package:varian/features/canvas/presentation/widgets/planner_shared.dart';
 import 'package:varian/features/canvas/presentation/widgets/planner_task_dialog.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import '../../test_app.dart';
@@ -52,6 +53,22 @@ void main() {
         expect(items.last.stage, TaskStage.doing);
         expect(items.last.dueDate, today);
       }
+      final reviewed = PlannerTasks(edited, edited.first).change(
+        task.copyWith(
+          stage: TaskStage.review,
+          description: 'Check spacing',
+          assignee: 'Alice, Bob',
+          tags: const ['Design'],
+        ),
+      );
+      final reviewedReloaded = reviewed
+          .map((n) => CanvasNode.fromJson(n.toJson()))
+          .toList();
+      final reviewTask = reviewedReloaded.first.planner.items.last;
+      expect(reviewTask.stage, TaskStage.review);
+      expect(reviewTask.description, 'Check spacing');
+      expect(reviewTask.assigneeList, const ['Alice', 'Bob']);
+      expect(reviewTask.copyWith(clearAssignee: true).assigneeList, isEmpty);
       final split = PlannerTasks(edited, edited.first).unlink();
       expect(split.every((n) => n.planner.plannerGroup.isEmpty), isTrue);
       expect(
@@ -191,14 +208,9 @@ void main() {
       await t.pumpAndSettle();
       await tap(t, find.text('12'));
       await tap(t, find.text('Add task').last);
-      await t.enterText(
-        find.descendant(
-          of: find.byType(AlertDialog),
-          matching: find.byType(TextField),
-        ),
-        'Review',
-      );
-      await tap(t, find.widgetWithText(FilledButton, 'Add task'));
+      expect(find.byType(AlertDialog), findsNothing);
+      await t.enterText(find.widgetWithText(TextField, 'Task title'), 'Review');
+      await tap(t, find.widgetWithText(FilledButton, 'Add'));
       expect(
         c.read(documentNodesProvider).first.planner.items.last.dueDate,
         endsWith('-12'),
@@ -279,45 +291,110 @@ void main() {
   });
 
   testWidgets(
-    'Kanban drag updates stage, edit status and priority, confirm delete',
+    'Kanban drags across 4 columns, adds and edits inline without popup, filters, and confirms delete inline',
     (t) async {
-      final c = await mount(t, [b]);
+      final c = await mount(t, [b], width: 980);
       List<TodoItem> items() =>
           c.read(documentNodesProvider).first.planner.items;
-      final target = find.byKey(const ValueKey('lane-doing'));
+
+      // All 4 Photo-2 columns are rendered.
+      expect(find.text('To-do'), findsOneWidget);
+      expect(find.text('In progress'), findsOneWidget);
+      expect(find.text('Review'), findsOneWidget);
+      expect(find.text('Done'), findsOneWidget);
+
+      // Drag task to In progress.
+      final doingTarget = find.byKey(const ValueKey('lane-doing'));
       final drag = await t.startGesture(t.getCenter(find.text('Export')));
       await t.pump(const Duration(milliseconds: 600));
-      await drag.moveTo(t.getCenter(target));
+      await drag.moveTo(t.getCenter(doingTarget));
       await t.pump();
       await drag.up();
       await t.pumpAndSettle();
       expect(items().single.stage, TaskStage.doing);
+
+      // Clicking task opens inline editor (no AlertDialog / PlannerTaskDialog popup).
       await tap(t, find.text('Export'));
-      await tap(t, find.text('Doing').first);
-      await tap(t, find.text('Done').last);
-      await tap(t, find.text('None').first);
-      await tap(t, find.text('High').last);
-      await tap(t, find.text('Set due date'));
-      await tap(t, find.text('OK'));
-      await tap(t, find.text('Save'));
-      expect(items().single.isDone, isTrue);
-      expect(items().single.priority, TodoPriority.high);
-      expect(items().single.dueDate, today);
-      await tap(t, find.text('Export'));
-      await tap(t, find.byTooltip('Clear due date'));
-      await tap(t, find.text('Save'));
-      expect(items().single.dueDate, isNull);
+      expect(find.byType(PlannerTaskDialog), findsNothing);
+      expect(find.byType(AlertDialog), findsNothing);
+
+      // Edit description, move to Review, set High priority, set Today due date, save.
+      await t.enterText(
+        find.widgetWithText(TextField, 'Add description...'),
+        'Package final assets',
+      );
+      await tap(
+        t,
+        find.descendant(
+          of: find.byType(PlannerInlineTaskEditor),
+          matching: find.text('Review'),
+        ),
+      );
+      await tap(t, find.text('High'));
+      await tap(t, find.text('Tag'));
+      await t.enterText(
+        find.widgetWithText(TextField, 'Add tag and press Enter'),
+        'Release',
+      );
+      await t.testTextInput.receiveAction(TextInputAction.done);
+      await t.pumpAndSettle();
+      await tap(t, find.text('Assignee'));
+      await t.enterText(
+        find.widgetWithText(TextField, 'Name and press Enter'),
+        'Maya Lin',
+      );
+      await t.testTextInput.receiveAction(TextInputAction.done);
+      await t.pumpAndSettle();
+      await tap(t, find.text('Due date'));
+      await tap(t, find.text('Today'));
+      await tap(t, find.widgetWithText(FilledButton, 'Save'));
+
+      final updated = items().single;
+      expect(updated.stage, TaskStage.review);
+      expect(updated.description, 'Package final assets');
+      expect(updated.priority, TodoPriority.high);
+      expect(updated.tags, contains('Release'));
+      expect(updated.assigneeList, const ['Maya Lin']);
+      expect(updated.dueDate, today);
+
+      // Add a new task inline inside the To-do column (zero popups).
+      await tap(t, find.byTooltip('Add to To-do'));
+      expect(find.byType(PlannerTaskDialog), findsNothing);
+      await tap(t, find.widgetWithText(FilledButton, 'Add'));
+      expect(find.text('Enter a task name'), findsOneWidget);
+      await t.enterText(
+        find.widgetWithText(TextField, 'Task title'),
+        'Draft changelog',
+      );
+      await tap(t, find.widgetWithText(FilledButton, 'Add'));
+      expect(items(), hasLength(2));
+
+      // Search & priority filter bar actually filters tasks.
+      await tap(t, find.byTooltip('Search and filter'));
+      await t.enterText(
+        find.widgetWithText(TextField, 'Search tasks, tags, people'),
+        'changelog',
+      );
+      await t.pumpAndSettle();
+      expect(find.text('Draft changelog'), findsOneWidget);
+      expect(find.text('Export'), findsNothing);
+      await tap(t, find.text('Reset'));
+      expect(find.text('Export'), findsOneWidget);
+
+      // Inline delete confirmation (no modal dialog).
       await tap(t, find.text('Export'));
       await tap(t, find.byTooltip('Delete task'));
-      await tap(t, find.text('Delete'));
-      expect(items(), isEmpty);
+      expect(find.byType(AlertDialog), findsNothing);
+      await tap(t, find.widgetWithText(FilledButton, 'Delete'));
+      expect(items(), hasLength(1));
+      expect(items().single.text, 'Draft changelog');
     },
   );
 
   testWidgets(
-    'Calendar navigation, validation, keyboard dismissal and selected due date',
+    'Calendar navigation, inline add/edit validation, keyboard dismissal, and drag reschedule',
     (t) async {
-      final c = await mount(t, [a], width: 324, reduce: true);
+      final c = await mount(t, [a], width: 420, reduce: true);
       await tap(t, find.byTooltip('Next month'));
       expect(find.text('Review draft'), findsNothing);
       await tap(t, find.byTooltip('Previous month'));
@@ -325,18 +402,32 @@ void main() {
       expect(find.text('Review draft'), findsOneWidget);
       await tap(t, find.text('14'));
       await tap(t, find.byTooltip('Add task'));
-      await tap(t, find.widgetWithText(FilledButton, 'Add task'));
+      expect(find.byType(PlannerTaskDialog), findsNothing);
+      expect(find.byType(AlertDialog), findsNothing);
+      await tap(t, find.widgetWithText(FilledButton, 'Add'));
       expect(find.text('Enter a task name'), findsOneWidget);
-      await t.enterText(find.byType(TextField), 'Draft');
-      await tap(t, find.widgetWithText(FilledButton, 'Add task'));
+      await t.enterText(find.widgetWithText(TextField, 'Task title'), 'Draft');
+      await tap(t, find.widgetWithText(FilledButton, 'Add'));
       expect(
         c.read(documentNodesProvider).first.planner.items.last.dueDate,
         endsWith('-14'),
       );
       await tap(t, find.text('Draft'));
+      expect(find.byType(AlertDialog), findsNothing);
       await t.sendKeyEvent(LogicalKeyboardKey.escape);
       await t.pumpAndSettle();
-      expect(find.byType(PlannerTaskDialog), findsNothing);
+      expect(find.widgetWithText(TextField, 'Task title'), findsNothing);
+      // Cross-tool companion spawning shares tasks immediately.
+      await tap(t, find.byTooltip('Sync and integrate tools'));
+      await tap(t, find.text('New linked Kanban'));
+      final nodes = c.read(documentNodesProvider);
+      expect(nodes, hasLength(2));
+      expect(nodes.last.planner.plannerView, PlannerView.kanban);
+      expect(
+        nodes.first.planner.plannerGroup,
+        equals(nodes.last.planner.plannerGroup),
+      );
+      expect(nodes.last.planner.items, hasLength(2));
     },
   );
 
@@ -361,8 +452,9 @@ void main() {
         isFalse,
       );
       await tap(t, find.text('Review draft'));
-      await tap(t, find.text('Cancel'));
       expect(find.byType(PlannerTaskDialog), findsNothing);
+      await tap(t, find.text('Cancel'));
+      expect(find.widgetWithText(TextField, 'Task title'), findsNothing);
     }
   });
 
