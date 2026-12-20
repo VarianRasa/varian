@@ -9,6 +9,12 @@ import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/presentation/painters/grid_painter.dart';
 import 'package:varian/features/canvas/presentation/painters/node_painter.dart';
 
+void _expectLitNear(Color actual, Color expected, {double tolerance = 0.14}) {
+  expect((actual.r - expected.r).abs(), lessThanOrEqualTo(tolerance));
+  expect((actual.g - expected.g).abs(), lessThanOrEqualTo(tolerance));
+  expect((actual.b - expected.b).abs(), lessThanOrEqualTo(tolerance));
+}
+
 void main() {
   test(
     'all four structure cards follow active shadcn tokens instead of stored colors',
@@ -56,7 +62,7 @@ void main() {
           x: 60,
           y: 80,
         );
-        expect(todoPixel, appTokens.panel);
+        _expectLitNear(todoPixel, appTokens.panel);
         expect(todoPayload.toJson(), todoStored);
 
         final tablePixel = await _renderPixel(
@@ -66,7 +72,7 @@ void main() {
           x: 60,
           y: 12,
         );
-        expect(tablePixel, appTokens.accentSoft);
+        _expectLitNear(tablePixel, appTokens.accentSoft);
 
         final columnPixel = await _renderPixel(
           NodeType.columnContainer,
@@ -75,7 +81,7 @@ void main() {
           x: 60,
           y: 92,
         );
-        expect(columnPixel, appTokens.panel);
+        _expectLitNear(columnPixel, appTokens.panel);
 
         final boardPixel = await _renderPixel(
           NodeType.nestedBoard,
@@ -84,7 +90,7 @@ void main() {
           x: 120,
           y: 4,
         );
-        expect(boardPixel, appTokens.accentSoft);
+        _expectLitNear(boardPixel, appTokens.accentSoft);
       }
     },
   );

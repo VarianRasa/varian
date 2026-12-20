@@ -39,17 +39,25 @@ Future<Color> _renderPollPixel(
   return color;
 }
 
+void _expectLitNear(Color actual, Color expected, {double tolerance = 0.25}) {
+  expect((actual.r - expected.r).abs(), lessThanOrEqualTo(tolerance));
+  expect((actual.g - expected.g).abs(), lessThanOrEqualTo(tolerance));
+  expect((actual.b - expected.b).abs(), lessThanOrEqualTo(tolerance));
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test('poll card and header match active canvas theme', () async {
-    expect(
+    _expectLitNear(
       await _renderPollPixel(CanvasRenderTokens.dark, const Offset(20, 100)),
       CanvasRenderTokens.dark.panelElevated,
+      tolerance: 0.08,
     );
-    expect(
+    _expectLitNear(
       await _renderPollPixel(CanvasRenderTokens.light, const Offset(20, 100)),
       Colors.white,
+      tolerance: 0.08,
     );
 
     final darkHeader = await _renderPollPixel(
@@ -72,7 +80,11 @@ void main() {
       const Offset(15, 65),
       payload: poll,
     );
-    expect(singleChoiceIndicator, CanvasRenderTokens.dark.accent);
+    _expectLitNear(
+      singleChoiceIndicator,
+      CanvasRenderTokens.dark.accent,
+      tolerance: 0.45,
+    );
 
     final multiChoice = poll.copyWith(allowMultiple: true);
     final checkboxIndicator = await _renderPollPixel(
@@ -80,6 +92,10 @@ void main() {
       const Offset(15, 65),
       payload: multiChoice,
     );
-    expect(checkboxIndicator, CanvasRenderTokens.dark.accent);
+    _expectLitNear(
+      checkboxIndicator,
+      CanvasRenderTokens.dark.accent,
+      tolerance: 0.45,
+    );
   });
 }

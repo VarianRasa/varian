@@ -3,10 +3,13 @@ import 'dart:ui' as ui;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/presentation/painters/grid_painter.dart';
+import 'package:varian/features/canvas/presentation/painters/node_painter.dart';
 import 'package:varian/features/canvas/presentation/painters/skeuomorphic_card_painter.dart';
 import 'package:varian/features/canvas/presentation/widgets/skeuomorphic_card_surface.dart';
+import 'package:varian/features/canvas/utils/canvas_image_cache.dart';
 
 import '../../test_app.dart';
 
@@ -64,6 +67,127 @@ void main() {
           isFalse,
           reason: 'Expected diagram/primitive $diagramType to stay excluded',
         );
+      }
+    },
+  );
+
+  test(
+    'SkeuomorphicCardPainter physical primitives and cards paint cleanly in light and dark modes',
+    () {
+      expect(
+        SkeuomorphicCardPainter.radiusFor(NodeType.spinnerWheel, 400, 400),
+        16.0,
+      );
+      final imageCache = CanvasImageCache();
+      addTearDown(imageCache.dispose);
+
+      final nodes = <CanvasNode>[
+        CanvasNode(
+          id: 'spin-1',
+          type: NodeType.spinnerWheel,
+          x: 0,
+          y: 0,
+          width: 400,
+          height: 416,
+          payload: SpinnerWheelPayload(
+            selectedIndex: 4,
+            spinAngleRadians: 1.25,
+          ),
+        ),
+        CanvasNode(
+          id: 'btn-1',
+          type: NodeType.actionButton,
+          x: 0,
+          y: 0,
+          width: 180,
+          height: 48,
+          payload: ActionButtonPayload(label: 'Launch'),
+        ),
+        CanvasNode(
+          id: 'flip-1',
+          type: NodeType.flipCard,
+          x: 0,
+          y: 0,
+          width: 240,
+          height: 160,
+          payload: FlipCardPayload(),
+        ),
+        CanvasNode(
+          id: 'code-1',
+          type: NodeType.codeBlock,
+          x: 0,
+          y: 0,
+          width: 280,
+          height: 180,
+          payload: CodeBlockPayload(),
+        ),
+        CanvasNode(
+          id: 'swatch-1',
+          type: NodeType.colorSwatch,
+          x: 0,
+          y: 0,
+          width: 140,
+          height: 180,
+          payload: ColorSwatchPayload(label: 'Cobalt', colorHex: '#2563EB'),
+        ),
+        CanvasNode(
+          id: 'poll-1',
+          type: NodeType.poll,
+          x: 0,
+          y: 0,
+          width: 260,
+          height: 220,
+          payload: PollPayload(),
+        ),
+        CanvasNode(
+          id: 'scale-1',
+          type: NodeType.alignmentScale,
+          x: 0,
+          y: 0,
+          width: 300,
+          height: 180,
+          payload: AlignmentScalePayload(),
+        ),
+        CanvasNode(
+          id: 'audio-1',
+          type: NodeType.audioCard,
+          x: 0,
+          y: 0,
+          width: 280,
+          height: 76,
+          payload: AudioPayload(trackName: 'Demo', artist: 'Studio'),
+        ),
+        CanvasNode(
+          id: 'map-1',
+          type: NodeType.mapCard,
+          x: 0,
+          y: 0,
+          width: 240,
+          height: 160,
+          payload: MapPayload(locationTitle: 'Jakarta'),
+        ),
+      ];
+
+      for (final tokens in const [
+        CanvasRenderTokens.light,
+        CanvasRenderTokens.dark,
+      ]) {
+        for (final node in nodes) {
+          final recorder = ui.PictureRecorder();
+          final canvas = Canvas(recorder);
+          expect(
+            () => NodePainter.paint(
+              canvas,
+              node,
+              imageCache: imageCache,
+              renderTokens: tokens,
+            ),
+            returnsNormally,
+            reason: 'Failed painting ${node.type}',
+          );
+          final picture = recorder.endRecording();
+          picture.dispose();
+        }
       }
     },
   );
