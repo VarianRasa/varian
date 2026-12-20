@@ -120,9 +120,12 @@ class _CanvasToolLauncherPopoverState
         .toList(growable: false);
 
     // Group filtered tools by category while preserving search order.
+    // Outside search, pinned tools move exclusively to the top PINNED section
+    // so they are never duplicated in the category list below.
     final groupedByCategory = <String, List<CanvasToolDescriptor>>{};
     final categoryTitles = <String, String>{};
     for (final descriptor in filteredTools) {
+      if (!isSearching && pinnedSet.contains(descriptor.tool)) continue;
       groupedByCategory
           .putIfAbsent(descriptor.categoryId, () => <CanvasToolDescriptor>[])
           .add(descriptor);
@@ -203,7 +206,7 @@ class _CanvasToolLauncherPopoverState
           height: widget.embeddedInFloatingDock ? AppSpacing.sm : AppSpacing.md,
         ),
         Flexible(
-          child: filteredTools.isEmpty
+          child: isSearching && filteredTools.isEmpty
               ? _EmptySearchState(query: _query.trim(), onClear: _clearSearch)
               : SingleChildScrollView(
                   child: Column(

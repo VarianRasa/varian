@@ -269,7 +269,17 @@ void main() {
         findsNothing,
       );
 
-      // Pinning Mermaid adds it to the Canvas toolbar; unpinning Sticky Note removes it.
+      // Default pinned tools live in PINNED and are not duplicated below.
+      expect(
+        find.byKey(const ValueKey('tool-launcher-item-stickyNote')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('tool-pinned-unpin-stickyNote')),
+        findsOneWidget,
+      );
+
+      // Pinning Mermaid adds it to the Canvas toolbar and moves it into PINNED.
       final pinMermaid = find.byKey(const ValueKey('tool-pin-mermaid'));
       await tester.ensureVisible(pinMermaid);
       await tester.pumpAndSettle();
@@ -279,15 +289,30 @@ void main() {
         find.byKey(const ValueKey('canvas-toolbar-tool-mermaid')),
         findsOneWidget,
       );
+      expect(
+        find.byKey(const ValueKey('tool-launcher-item-mermaid')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('tool-pinned-unpin-mermaid')),
+        findsOneWidget,
+      );
 
-      final pinStickyNote = find.byKey(const ValueKey('tool-pin-stickyNote'));
-      await tester.ensureVisible(pinStickyNote);
+      // Unpinning Sticky Note from PINNED removes it from the toolbar and returns it below.
+      final unpinStickyNote = find.byKey(
+        const ValueKey('tool-pinned-unpin-stickyNote'),
+      );
+      await tester.ensureVisible(unpinStickyNote);
       await tester.pumpAndSettle();
-      await tester.tap(pinStickyNote);
+      await tester.tap(unpinStickyNote);
       await tester.pumpAndSettle();
       expect(
         find.byKey(const ValueKey('canvas-toolbar-tool-stickyNote')),
         findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('tool-launcher-item-stickyNote')),
+        findsOneWidget,
       );
 
       // Switch to Drawing Studio: toolbar shows strictly 4 Drawing default pinned tools.
