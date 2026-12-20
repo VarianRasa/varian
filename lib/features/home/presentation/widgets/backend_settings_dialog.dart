@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -1112,6 +1113,45 @@ class _BackendSettingsDialogState extends ConsumerState<BackendSettingsDialog> {
                     ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
                   ),
                 ],
+                const SizedBox(height: AppSpacing.sm),
+                Divider(height: 1, color: tokens.panelBorder),
+                const SizedBox(height: AppSpacing.sm),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Show floating AI prompt bar',
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(
+                                  color: tokens.text,
+                                  fontWeight: FontWeight.w500,
+                                ),
+                          ),
+                          const SizedBox(height: AppSpacing.xxs),
+                          Text(
+                            'Displays a quick prompt bar above the canvas toolbar.',
+                            style: Theme.of(context).textTheme.labelSmall
+                                ?.copyWith(color: tokens.textMuted),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    UiSwitch(
+                      key: const ValueKey('backend-floating-ai-bar-switch'),
+                      semanticsLabel: 'Show floating AI prompt bar',
+                      value: agentState.showFloatingAiBar,
+                      onChange: (value) => unawaited(
+                        ref
+                            .read(aiAgentSettingsProvider.notifier)
+                            .setShowFloatingAiBar(value),
+                      ),
+                    ),
+                  ],
+                ),
               ],
             ),
           ),

@@ -56,6 +56,7 @@ class AIAgentSettingsState {
   final String? sessionConfigError;
   final AIAgentToolAccessMode toolAccessMode;
   final AIAgentDesignMode designMode;
+  final bool showFloatingAiBar;
   final bool claudeApiKeyConfigured;
   final String? message;
   final bool messageIsError;
@@ -78,6 +79,7 @@ class AIAgentSettingsState {
     this.sessionConfigOptions = const [],
     this.toolAccessMode = AIAgentToolAccessMode.ask,
     this.designMode = AIAgentDesignMode.style,
+    this.showFloatingAiBar = false,
     this.claudeApiKeyConfigured = false,
     this.message,
     this.messageIsError = false,
@@ -103,6 +105,7 @@ class AIAgentSettingsState {
     Object? sessionConfigError = _unset,
     AIAgentToolAccessMode? toolAccessMode,
     AIAgentDesignMode? designMode,
+    bool? showFloatingAiBar,
     bool? claudeApiKeyConfigured,
     Object? message = _unset,
     bool? messageIsError,
@@ -134,6 +137,7 @@ class AIAgentSettingsState {
         : sessionConfigError as String?,
     toolAccessMode: toolAccessMode ?? this.toolAccessMode,
     designMode: designMode ?? this.designMode,
+    showFloatingAiBar: showFloatingAiBar ?? this.showFloatingAiBar,
     claudeApiKeyConfigured:
         claudeApiKeyConfigured ?? this.claudeApiKeyConfigured,
     message: identical(message, _unset) ? this.message : message as String?,
@@ -149,6 +153,7 @@ class AIAgentSettingsNotifier extends StateNotifier<AIAgentSettingsState> {
   static const _customArgumentsKey = 'ai_agent_custom_arguments';
   static const _toolAccessModeKey = 'ai_agent_tool_access_mode';
   static const _designModeKey = 'ai_agent_design_mode';
+  static const _showFloatingAiBarKey = 'ai_agent_show_floating_bar';
   static const _legacyStyleModeEnabledKey = 'ai_agent_style_mode_enabled';
   static const _claudeApiKeyStorageKey = 'claude_agent_api_key';
   static const _secureStorage = FlutterSecureStorage();
@@ -178,6 +183,8 @@ class AIAgentSettingsNotifier extends StateNotifier<AIAgentSettingsState> {
           : (prefs.getBool(_legacyStyleModeEnabledKey) ?? true)
           ? AIAgentDesignMode.style
           : AIAgentDesignMode.general;
+      final savedShowFloatingAiBar =
+          prefs.getBool(_showFloatingAiBarKey) ?? false;
       if (!_selectionChanged &&
           aiAgentDefinitionById(savedAgent ?? '') != null &&
           savedAgent != openAICompatibleAgentId &&
@@ -188,6 +195,7 @@ class AIAgentSettingsNotifier extends StateNotifier<AIAgentSettingsState> {
           customArgumentsJson: prefs.getString(_customArgumentsKey) ?? '[]',
           toolAccessMode: savedToolAccessMode,
           designMode: savedDesignMode,
+          showFloatingAiBar: savedShowFloatingAiBar,
         );
       } else {
         state = state.copyWith(
@@ -195,6 +203,7 @@ class AIAgentSettingsNotifier extends StateNotifier<AIAgentSettingsState> {
           customArgumentsJson: prefs.getString(_customArgumentsKey) ?? '[]',
           toolAccessMode: savedToolAccessMode,
           designMode: savedDesignMode,
+          showFloatingAiBar: savedShowFloatingAiBar,
         );
       }
     } catch (_) {}
@@ -277,6 +286,19 @@ class AIAgentSettingsNotifier extends StateNotifier<AIAgentSettingsState> {
     } catch (_) {
       state = state.copyWith(
         message: 'Could not save the agent design mode.',
+        messageIsError: true,
+      );
+    }
+  }
+
+  Future<void> setShowFloatingAiBar(bool value) async {
+    state = state.copyWith(showFloatingAiBar: value);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_showFloatingAiBarKey, value);
+    } catch (_) {
+      state = state.copyWith(
+        message: 'Could not save the floating AI bar setting.',
         messageIsError: true,
       );
     }

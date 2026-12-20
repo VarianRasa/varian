@@ -86,6 +86,7 @@ import 'package:varian/features/ai/data/video_artifact_store.dart';
 import 'package:varian/features/ai/data/video_download_service.dart';
 import 'package:varian/features/ai/data/semantic_index_sources.dart';
 import 'package:varian/features/ai/presentation/ai_panel.dart';
+import 'package:varian/features/ai/state/ai_agent_provider.dart';
 import 'package:varian/features/ai/state/ai_provider.dart';
 import 'package:varian/features/ai/state/semantic_index_provider.dart';
 import 'package:varian/features/assets/data/asset_service.dart';
@@ -15325,33 +15326,47 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                           child: Theme(
                                                             data:
                                                                 blueprintChromeTheme,
-                                                            child: CanvasAiDockStack(
-                                                              bottomOffset:
-                                                                  (bezelActive
-                                                                      ? CanvasBezelMetrics
-                                                                            .thickness
-                                                                      : AppResponsive.pagePadding(
-                                                                          context,
-                                                                        ).bottom) +
-                                                                  MediaQuery.paddingOf(
-                                                                    context,
-                                                                  ).bottom +
-                                                                  AppControlSize
-                                                                      .minimumHitTarget +
-                                                                  22.0,
-                                                              visible:
-                                                                  !_showAiComposer &&
-                                                                  !_toolbarOverlayOpen &&
-                                                                  !compactPanels &&
-                                                                  _activeDockedEditor ==
-                                                                      null &&
-                                                                  !focusMode,
-                                                              aiEnabled:
-                                                                  canUseAiComposer,
-                                                              onOpenAiPanel:
-                                                                  _focusAiComposer,
-                                                              onSubmitPrompt:
-                                                                  _focusAiComposer,
+                                                            child: Consumer(
+                                                              builder: (context, dockRef, _) {
+                                                                final showFloatingAiBar =
+                                                                    dockRef.watch(
+                                                                      aiAgentSettingsProvider
+                                                                          .select(
+                                                                            (
+                                                                              s,
+                                                                            ) =>
+                                                                                s.showFloatingAiBar,
+                                                                          ),
+                                                                    );
+                                                                return CanvasAiDockStack(
+                                                                  bottomOffset:
+                                                                      (bezelActive
+                                                                          ? CanvasBezelMetrics.thickness
+                                                                          : AppResponsive.pagePadding(
+                                                                              context,
+                                                                            ).bottom) +
+                                                                      MediaQuery.paddingOf(
+                                                                        context,
+                                                                      ).bottom +
+                                                                      AppControlSize
+                                                                          .minimumHitTarget +
+                                                                      46.0,
+                                                                  visible:
+                                                                      showFloatingAiBar &&
+                                                                      !_showAiComposer &&
+                                                                      !_toolbarOverlayOpen &&
+                                                                      !compactPanels &&
+                                                                      _activeDockedEditor ==
+                                                                          null &&
+                                                                      !focusMode,
+                                                                  aiEnabled:
+                                                                      canUseAiComposer,
+                                                                  onOpenAiPanel:
+                                                                      _focusAiComposer,
+                                                                  onSubmitPrompt:
+                                                                      _focusAiComposer,
+                                                                );
+                                                              },
                                                             ),
                                                           ),
                                                         ),

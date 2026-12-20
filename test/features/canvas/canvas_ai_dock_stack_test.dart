@@ -2,15 +2,39 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/domain/models/ai_job.dart';
+import 'package:varian/features/ai/state/ai_agent_provider.dart';
 import 'package:varian/features/ai/state/ai_provider.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_ai_dock_stack.dart';
-import 'package:varian/features/canvas/state/tool_provider.dart';
 
 import '../../test_app.dart';
 
 void main() {
+  test(
+    'AIAgentSettingsState defaults floating AI bar to hidden and toggles cleanly',
+    () async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      final notifier = container.read(aiAgentSettingsProvider.notifier);
+      await notifier.ready;
+      expect(
+        container.read(aiAgentSettingsProvider).showFloatingAiBar,
+        isFalse,
+      );
+
+      await notifier.setShowFloatingAiBar(true);
+      expect(container.read(aiAgentSettingsProvider).showFloatingAiBar, isTrue);
+
+      await notifier.setShowFloatingAiBar(false);
+      expect(
+        container.read(aiAgentSettingsProvider).showFloatingAiBar,
+        isFalse,
+      );
+    },
+  );
+
   testWidgets(
-    'CanvasAiDockStack renders fanned quick cards and floating AI bar with real tool and prompt wiring',
+    'CanvasAiDockStack renders floating AI bar without fanned cards and wires prompt submit',
     (tester) async {
       tester.view.physicalSize = const Size(1280, 800);
       tester.view.devicePixelRatio = 1.0;
@@ -31,7 +55,7 @@ void main() {
                 children: [
                   Positioned.fill(
                     child: CanvasAiDockStack(
-                      bottomOffset: 68,
+                      bottomOffset: 102,
                       visible: true,
                       aiEnabled: true,
                       onOpenAiPanel: () => openPanelCalls++,
@@ -46,47 +70,24 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // All 5 fanned cards render on desktop width.
-      for (final cardId in const [
-        'frame',
-        'stickyNote',
-        'aiImage',
-        'text',
-        'arrow',
-      ]) {
-        expect(find.byKey(ValueKey('canvas-fan-card-$cardId')), findsOneWidget);
-      }
-
-      // Tapping Add Note selects the sticky note tool.
-      await tester.tap(
-        find.byKey(const ValueKey('canvas-fan-card-stickyNote')),
-      );
-      await tester.pumpAndSettle();
-      expect(container.read(activeToolProvider), CanvasTool.stickyNote);
-
-      // Tapping Create Image switches AI capability to textToImage.
-      await tester.tap(find.byKey(const ValueKey('canvas-fan-card-aiImage')));
-      await tester.pumpAndSettle();
-      expect(
-        container.read(aiCreativeEngineProvider).activeCapability,
-        AICapability.textToImage,
-      );
-
-      // Tapping fan toggle collapses and re-expands the card deck.
-      final fanToggle = find.byKey(
-        const ValueKey('canvas-floating-ai-fan-toggle'),
-      );
-      await tester.tap(fanToggle);
-      await tester.pumpAndSettle();
+      // Fanned quick-action cards and fan toggle are removed.
       expect(
         find.byKey(const ValueKey('canvas-quick-action-fan')),
         findsNothing,
       );
-      await tester.tap(fanToggle);
+      expect(
+        find.byKey(const ValueKey('canvas-floating-ai-fan-toggle')),
+        findsNothing,
+      );
+
+      // Mode toggle switches between Assistant and Image generation.
+      await tester.tap(
+        find.byKey(const ValueKey('canvas-floating-ai-mode-toggle')),
+      );
       await tester.pumpAndSettle();
       expect(
-        find.byKey(const ValueKey('canvas-quick-action-fan')),
-        findsOneWidget,
+        container.read(aiCreativeEngineProvider).activeCapability,
+        AICapability.textToImage,
       );
 
       // Entering prompt text and pressing send syncs provider and requests submission.

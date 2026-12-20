@@ -125,8 +125,8 @@ class _ToolbarToolArtworkState extends State<_ToolbarToolArtwork> {
     final shadowColor = Theme.of(context).shadowColor;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isInstrument = CanvasToolArtwork.isDrawingInstrument(widget.tool);
-    final artworkWidth = isInstrument ? 36.0 : 38.0;
-    final artworkHeight = isInstrument ? 54.0 : 38.0;
+    final artworkWidth = isInstrument ? 46.0 : 58.0;
+    final artworkHeight = isInstrument ? 68.0 : 58.0;
     final inkColor = isDark ? tokens.text : const Color(0xFF182030);
     final restAngle = CanvasToolArtwork.restingAngleFor(widget.tool);
     final targetAngle = widget.isSelected
@@ -134,23 +134,26 @@ class _ToolbarToolArtworkState extends State<_ToolbarToolArtwork> {
         : _isHovered
         ? restAngle * 0.22
         : restAngle;
-    // Both drawing instruments and sculpted object miniatures break cleanly
-    // upward past the top rim of the toolbar dock.
-    final restLift = isInstrument ? 0.06 : 0.0;
-    final hoverLift = isInstrument ? -0.10 : -0.16;
+    // Generous canvas-output miniatures emerge prominently above the toolbar
+    // rim (echoing the bold fanned card scale), with subtle arc stagger.
+    final restLift = isInstrument ? 0.04 : 0.0;
+    final hoverLift = isInstrument ? -0.10 : -0.14;
     final selectedLift = isInstrument
-        ? (_isHovered ? -0.30 : -0.24)
-        : (_isHovered ? -0.32 : -0.25);
+        ? (_isHovered ? -0.26 : -0.20)
+        : (_isHovered ? -0.26 : -0.19);
     final lift = widget.isSelected
         ? selectedLift
         : _isHovered
         ? hoverLift
         : restLift;
     final scale = widget.isSelected
-        ? (_isHovered ? 1.09 : 1.06)
+        ? (_isHovered ? 1.08 : 1.05)
         : _isHovered
-        ? 1.05
+        ? 1.04
         : 1.0;
+    final baseBottom = isInstrument
+        ? -4.0
+        : 8.0 + CanvasToolArtwork.restingLiftPxFor(widget.tool);
 
     return MouseRegion(
       onEnter: (_) => _setHovered(true),
@@ -160,52 +163,32 @@ class _ToolbarToolArtworkState extends State<_ToolbarToolArtwork> {
           alignment: Alignment.bottomCenter,
           clipBehavior: Clip.none,
           children: [
-            Positioned(
-              bottom: isInstrument ? -2 : 3,
-              child: AnimatedContainer(
-                duration: duration,
-                curve: Curves.easeOutCubic,
-                width: widget.isSelected
-                    ? 26
-                    : _isHovered
-                    ? 20
-                    : 14,
-                height: widget.isSelected
-                    ? 4.5
-                    : _isHovered
-                    ? 3.5
-                    : 2.5,
-                decoration: BoxDecoration(
-                  color: shadowColor.withValues(
-                    alpha: widget.isSelected
-                        ? 0.28
-                        : _isHovered
-                        ? 0.16
-                        : 0.08,
-                  ),
-                  borderRadius: BorderRadius.circular(AppRadius.pill),
-                  boxShadow: [
-                    BoxShadow(
-                      color: shadowColor.withValues(
-                        alpha: widget.isSelected
-                            ? 0.24
-                            : _isHovered
-                            ? 0.14
-                            : 0.04,
+            if (widget.isSelected || _isHovered)
+              Positioned(
+                bottom: isInstrument ? -2 : 4,
+                child: AnimatedContainer(
+                  duration: duration,
+                  curve: Curves.easeOutCubic,
+                  width: widget.isSelected ? 34 : 26,
+                  height: widget.isSelected ? 4 : 3,
+                  decoration: BoxDecoration(
+                    color: (widget.isSelected ? tokens.accent : shadowColor)
+                        .withValues(alpha: widget.isSelected ? 0.42 : 0.16),
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
+                    boxShadow: [
+                      BoxShadow(
+                        color: shadowColor.withValues(
+                          alpha: widget.isSelected ? 0.18 : 0.10,
+                        ),
+                        blurRadius: widget.isSelected ? 6.0 : 4.0,
+                        offset: const Offset(0, 1.5),
                       ),
-                      blurRadius: widget.isSelected
-                          ? 7.0
-                          : _isHovered
-                          ? 4.5
-                          : 1.5,
-                      offset: const Offset(0, 1.5),
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
             Positioned(
-              bottom: isInstrument ? -5.0 : 10.0,
+              bottom: baseBottom,
               child: AnimatedSlide(
                 offset: Offset(0, lift),
                 duration: duration,
@@ -1097,17 +1080,16 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
     final isExpanded =
         paletteCategoryId != null && _expandedCategoryId == paletteCategoryId;
     final usesClassicIcon = CanvasToolArtwork.usesClassicIcon(item.tool);
+    final slotWidth = _toolSlotWidth(item.tool);
     final toolButton = SizedBox(
       key: ValueKey('canvas-toolbar-tool-${item.tool.name}'),
-      width: AppControlSize.minimumHitTarget,
+      width: slotWidth,
       height: AppControlSize.minimumHitTarget,
       child: Center(
         child: AnimatedContainer(
           duration: AppMotion.durationFor(context, AppMotion.hover),
           curve: AppMotion.snappyCurve,
-          width: usesClassicIcon
-              ? AppControlSize.regular
-              : AppControlSize.minimumHitTarget,
+          width: usesClassicIcon ? AppControlSize.regular : slotWidth,
           height: usesClassicIcon
               ? AppControlSize.regular
               : AppControlSize.minimumHitTarget,
@@ -1298,6 +1280,11 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
     );
   }
 
+  static double _toolSlotWidth(CanvasTool tool) =>
+      CanvasToolArtwork.usesClassicIcon(tool)
+      ? AppControlSize.minimumHitTarget
+      : 66.0;
+
   @override
   Widget build(BuildContext context) {
     ref.listen(activeToolProvider, (previous, next) {
@@ -1376,16 +1363,18 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
           final availableToolWidth = math
               .max(0.0, maxDockWidth - fixedDockWidth)
               .toDouble();
-          final totalToolCount =
-              modeItems.length +
-              (isAtelier
-                  ? _atelierFeatureItems.length + _atelierActionItems.length
-                  : 0);
-          final totalToolsWidth =
-              (totalToolCount * AppControlSize.minimumHitTarget).toDouble();
-          final requestedToolWidth =
-              (math.min(totalToolCount, 12) * AppControlSize.minimumHitTarget)
-                  .toDouble();
+          final modeItemsWidth = modeItems.fold<double>(
+            0.0,
+            (sum, item) => sum + _toolSlotWidth(item.tool),
+          );
+          final atelierExtraWidth = isAtelier
+              ? (_atelierFeatureItems.length + _atelierActionItems.length) *
+                    AppControlSize.minimumHitTarget
+              : 0.0;
+          final totalToolsWidth = modeItemsWidth + atelierExtraWidth;
+          final requestedToolWidth = math
+              .min(totalToolsWidth, 12 * 66.0)
+              .toDouble();
           final initialToolViewportWidth = math
               .min(availableToolWidth, requestedToolWidth)
               .toDouble();
@@ -1535,7 +1524,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                           height: AppControlSize.minimumHitTarget,
                           child: ClipRect(
                             clipper: const _HorizontalToolbarClipper(
-                              topOverflow: 46.0,
+                              topOverflow: 86.0,
                             ),
                             child: NotificationListener<ScrollMetricsNotification>(
                               onNotification: (_) {
