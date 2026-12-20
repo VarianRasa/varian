@@ -55,23 +55,296 @@ class CodeBlockInlineEditor extends StatefulWidget {
     'bash',
   ];
 
+  static const Map<String, String> starterSnippets = {
+    'dart': "void main() {\n  print('Hello Varian');\n}",
+    'typescript':
+        "function greet(name: string): void {\n  console.log(`Hello \${name}`);\n}\n\ngreet('Varian');",
+    'python':
+        'def main() -> None:\n    print("Hello Varian")\n\n\nif __name__ == "__main__":\n    main()',
+    'sql':
+        "SELECT id, title\nFROM projects\nWHERE status = 'active'\nORDER BY created_at DESC;",
+    'json': '{\n  "name": "Varian",\n  "language": "json",\n  "ready": true\n}',
+    'yaml': 'name: Varian\nlanguage: yaml\nready: true',
+    'javascript':
+        "function greet(name) {\n  console.log(`Hello \${name}`);\n}\n\ngreet('Varian');",
+    'bash': '#!/usr/bin/env bash\necho "Hello Varian"',
+  };
+
+  static bool isStarterSnippet(String code) {
+    final normalized = code.replaceAll('\r\n', '\n').trim();
+    if (normalized.isEmpty) return true;
+    return starterSnippets.values.any(
+      (snippet) => snippet.replaceAll('\r\n', '\n').trim() == normalized,
+    );
+  }
+
   @override
   State<CodeBlockInlineEditor> createState() => _CodeBlockInlineEditorState();
+}
+
+class _SyntaxCodeController extends TextEditingController {
+  _SyntaxCodeController({required super.text, required this.language});
+
+  String language;
+
+  static const _keywordMap = <String, Set<String>>{
+    'dart': {
+      'void',
+      'main',
+      'class',
+      'final',
+      'const',
+      'var',
+      'return',
+      'if',
+      'else',
+      'for',
+      'while',
+      'import',
+      'async',
+      'await',
+      'true',
+      'false',
+      'null',
+      'new',
+    },
+    'typescript': {
+      'function',
+      'const',
+      'let',
+      'var',
+      'return',
+      'if',
+      'else',
+      'for',
+      'while',
+      'import',
+      'export',
+      'interface',
+      'type',
+      'async',
+      'await',
+      'void',
+      'string',
+      'number',
+      'boolean',
+      'true',
+      'false',
+      'null',
+    },
+    'javascript': {
+      'function',
+      'const',
+      'let',
+      'var',
+      'return',
+      'if',
+      'else',
+      'for',
+      'while',
+      'import',
+      'export',
+      'async',
+      'await',
+      'true',
+      'false',
+      'null',
+      'new',
+    },
+    'python': {
+      'def',
+      'class',
+      'return',
+      'if',
+      'elif',
+      'else',
+      'for',
+      'while',
+      'import',
+      'from',
+      'as',
+      'with',
+      'async',
+      'await',
+      'None',
+      'True',
+      'False',
+      'and',
+      'or',
+      'not',
+      'in',
+    },
+    'sql': {
+      'SELECT',
+      'FROM',
+      'WHERE',
+      'ORDER',
+      'BY',
+      'GROUP',
+      'INSERT',
+      'INTO',
+      'VALUES',
+      'UPDATE',
+      'SET',
+      'DELETE',
+      'JOIN',
+      'LEFT',
+      'RIGHT',
+      'INNER',
+      'ON',
+      'AS',
+      'AND',
+      'OR',
+      'LIMIT',
+      'DESC',
+      'ASC',
+      'NULL',
+    },
+    'json': {'true', 'false', 'null'},
+    'yaml': {'true', 'false', 'null'},
+    'bash': {
+      'echo',
+      'if',
+      'then',
+      'else',
+      'fi',
+      'for',
+      'do',
+      'done',
+      'export',
+      'cd',
+      'ls',
+      'cat',
+      'grep',
+      'exit',
+      'set',
+    },
+  };
+
+  @override
+  TextSpan buildTextSpan({
+    required BuildContext context,
+    TextStyle? style,
+    required bool withComposing,
+  }) {
+    final baseStyle = style ?? const TextStyle(color: Color(0xFFE2E8F0));
+    final keywords = _keywordMap[language] ?? const <String>{};
+    final commentPattern =
+        (language == 'python' || language == 'yaml' || language == 'bash')
+        ? r'#[^\n]*'
+        : language == 'sql'
+        ? r'--[^\n]*'
+        : r'//[^\n]*|/\*[\s\S]*?\*/';
+    final regex = RegExp(
+      '(?<comment>$commentPattern)'
+      '|(?<string>"(?:\\\\.|[^"\\\\])*"|\'(?:\\\\.|[^\'\\\\])*\'|`(?:\\\\.|[^`\\\\])*`)'
+      '|(?<number>\\b\\d+(?:\\.\\d+)?\\b)'
+      '|(?<word>\\b[A-Za-z_][A-Za-z0-9_]*\\b)',
+      multiLine: true,
+    );
+
+    final spans = <InlineSpan>[];
+    var cursor = 0;
+    for (final match in regex.allMatches(text)) {
+      if (match.start > cursor) {
+        spans.add(
+          TextSpan(text: text.substring(cursor, match.start), style: baseStyle),
+        );
+      }
+      final token = match.group(0)!;
+      if (match.namedGroup('comment') != null) {
+        spans.add(
+          TextSpan(
+            text: token,
+            style: baseStyle.copyWith(color: const Color(0xFF64748B)),
+          ),
+        );
+      } else if (match.namedGroup('string') != null) {
+        final trailingRest = text.substring(match.end);
+        final isJsonKey =
+            language == 'json' && RegExp(r'^\s*:').hasMatch(trailingRest);
+        spans.add(
+          TextSpan(
+            text: token,
+            style: baseStyle.copyWith(
+              color: isJsonKey
+                  ? const Color(0xFF7DD3FC)
+                  : const Color(0xFF6EE7B7),
+            ),
+          ),
+        );
+      } else if (match.namedGroup('number') != null) {
+        spans.add(
+          TextSpan(
+            text: token,
+            style: baseStyle.copyWith(color: const Color(0xFFFBBF24)),
+          ),
+        );
+      } else if (match.namedGroup('word') != null) {
+        final trailingRest = text.substring(match.end);
+        final isYamlKey =
+            language == 'yaml' && RegExp(r'^\s*:').hasMatch(trailingRest);
+        final isKeyword =
+            keywords.contains(token) ||
+            (language == 'sql' && keywords.contains(token.toUpperCase()));
+        if (isYamlKey) {
+          spans.add(
+            TextSpan(
+              text: token,
+              style: baseStyle.copyWith(color: const Color(0xFF7DD3FC)),
+            ),
+          );
+        } else if (isKeyword) {
+          spans.add(
+            TextSpan(
+              text: token,
+              style: baseStyle.copyWith(color: const Color(0xFFC084FC)),
+            ),
+          );
+        } else {
+          spans.add(TextSpan(text: token, style: baseStyle));
+        }
+      }
+      cursor = match.end;
+    }
+    if (cursor < text.length) {
+      spans.add(TextSpan(text: text.substring(cursor), style: baseStyle));
+    }
+    return TextSpan(style: baseStyle, children: spans);
+  }
 }
 
 class _CodeBlockInlineEditorState extends State<CodeBlockInlineEditor> {
   late final TextEditingController _titleController = TextEditingController(
     text: widget.payload.title,
   );
-  late final TextEditingController _codeController = TextEditingController(
-    text: widget.payload.code,
-  );
-  final FocusNode _codeFocus = FocusNode();
   late String _language = widget.payload.language.trim().isEmpty
       ? 'dart'
       : widget.payload.language.trim().toLowerCase();
+  late final _SyntaxCodeController _codeController = _SyntaxCodeController(
+    text: widget.payload.code,
+    language: _language,
+  );
+  final FocusNode _codeFocus = FocusNode();
   late bool _showLineNumbers = widget.payload.showLineNumbers;
   bool _copied = false;
+
+  void _selectLanguage(String nextLang) {
+    final normalized = nextLang.trim().toLowerCase();
+    if (normalized == _language) return;
+    setState(() {
+      _language = normalized;
+      _codeController.language = normalized;
+      final nextStarter = CodeBlockInlineEditor.starterSnippets[normalized];
+      if (nextStarter != null &&
+          CodeBlockInlineEditor.isStarterSnippet(_codeController.text)) {
+        _codeController.value = TextEditingValue(
+          text: nextStarter,
+          selection: TextSelection.collapsed(offset: nextStarter.length),
+        );
+      }
+    });
+  }
 
   @override
   void initState() {
@@ -240,8 +513,13 @@ class _CodeBlockInlineEditorState extends State<CodeBlockInlineEditor> {
                       const SizedBox(width: 8),
                       PopupMenuButton<String>(
                         tooltip: 'Language',
+                        color: const Color(0xFF1E293B),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                          side: const BorderSide(color: Color(0xFF334155)),
+                        ),
                         initialValue: _language,
-                        onSelected: (v) => setState(() => _language = v),
+                        onSelected: _selectLanguage,
                         itemBuilder: (_) => [
                           for (final lang in {
                             ...CodeBlockInlineEditor.languages,
@@ -250,7 +528,22 @@ class _CodeBlockInlineEditorState extends State<CodeBlockInlineEditor> {
                             PopupMenuItem(
                               value: lang,
                               height: 32,
-                              child: Text(lang.toUpperCase()),
+                              child: Row(
+                                children: [
+                                  Text(
+                                    lang.toUpperCase(),
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: lang == _language
+                                          ? FontWeight.w700
+                                          : FontWeight.w500,
+                                      color: lang == _language
+                                          ? const Color(0xFF93C5FD)
+                                          : const Color(0xFFE2E8F0),
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                         ],
                         child: Container(

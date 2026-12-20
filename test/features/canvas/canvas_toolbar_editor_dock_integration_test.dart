@@ -387,4 +387,82 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'switching CodeBlock language replaces starter snippet and preserves custom code',
+    (tester) async {
+      final codeNode = CanvasNode(
+        id: 'lang-switch-code-node',
+        type: NodeType.codeBlock,
+        x: 120,
+        y: 120,
+        width: 420,
+        height: 280,
+        payload: CodeBlockPayload(
+          title: 'Snippet',
+          language: 'dart',
+          code: "void main() {\n  print('Hello Varian');\n}",
+        ),
+      );
+      final container = await pumpCanvasSurface(
+        tester,
+        initialNodes: [codeNode],
+      );
+
+      await doubleTapNode(tester, 'lang-switch-code-node');
+
+      // Switch DART -> TYPESCRIPT
+      await tester.tap(find.byTooltip('Language'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('TYPESCRIPT'));
+      await tester.pumpAndSettle();
+
+      var body = tester.widget<TextField>(
+        find.byKey(const ValueKey('code-inline-body')),
+      );
+      expect(body.controller!.text, contains('console.log'));
+
+      // Switch TYPESCRIPT -> PYTHON
+      await tester.tap(find.byTooltip('Language'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('PYTHON'));
+      await tester.pumpAndSettle();
+
+      body = tester.widget<TextField>(
+        find.byKey(const ValueKey('code-inline-body')),
+      );
+      expect(body.controller!.text, contains('def main()'));
+
+      // Write custom code and switch PYTHON -> SQL: custom code must be kept.
+      await tester.enterText(
+        find.byKey(const ValueKey('code-inline-body')),
+        'custom_user_code = 123',
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Language'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('SQL'));
+      await tester.pumpAndSettle();
+
+      body = tester.widget<TextField>(
+        find.byKey(const ValueKey('code-inline-body')),
+      );
+      expect(body.controller!.text, 'custom_user_code = 123');
+
+      await tester.tap(
+        find.descendant(
+          of: find.byType(CodeBlockInlineEditor),
+          matching: find.text('Save'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final saved =
+          container.read(documentNodesProvider).single.payload
+              as CodeBlockPayload;
+      expect(saved.language, 'sql');
+      expect(saved.code, 'custom_user_code = 123');
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
