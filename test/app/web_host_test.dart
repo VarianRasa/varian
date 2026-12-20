@@ -6,6 +6,7 @@ void main() {
     test('detects the plus subdomain', () {
       expect(isPlusHostName('plus.varian.app'), isTrue);
       expect(isPlusHostName('plus-varian.web.app'), isTrue);
+      expect(isPlusHostName('plus-varian.pages.dev'), isTrue);
       expect(isPlusHostName('plus.varian.web.app'), isTrue);
       expect(isPlusHostName('PLUS.Varian.App'), isTrue);
     });
@@ -13,6 +14,7 @@ void main() {
     test('apex and unrelated hosts are not plus hosts', () {
       expect(isPlusHostName('varian.app'), isFalse);
       expect(isPlusHostName('varian.web.app'), isFalse);
+      expect(isPlusHostName('varian-app.pages.dev'), isFalse);
       expect(isPlusHostName('localhost'), isFalse);
       expect(isPlusHostName(''), isFalse);
     });
@@ -54,6 +56,25 @@ void main() {
       expect(
         landingUriForHost(Uri.parse('https://plus-varian.web.app/studio')),
         Uri.parse('https://plus-varian.web.app/'),
+      );
+    });
+
+    test('cloudflare pages plus site maps to the cloudflare canvas site', () {
+      final target = canvasEntryFor(
+        Uri.parse('https://plus-varian.pages.dev/'),
+      );
+      expect(target, isA<ExternalUrlTarget>());
+      expect(
+        (target as ExternalUrlTarget).uri,
+        Uri.parse('https://varian-app.pages.dev/'),
+      );
+      expect(
+        landingUriForHost(Uri.parse('https://varian-app.pages.dev/studio')),
+        Uri.parse('https://plus-varian.pages.dev/'),
+      );
+      expect(
+        canvasEntryFor(Uri.parse('https://varian-app.pages.dev/')),
+        isA<InAppRouteTarget>(),
       );
     });
 

@@ -429,8 +429,14 @@
       var host = window.location.host || '';
       var origin = window.location.origin || '';
       if (!origin || origin === 'null') return;
-      var isPlusHost = host.indexOf('plus.') === 0 || host === 'plus-varian.web.app';
-      var landingOrigin = isPlusHost ? origin : 'https://plus-varian.web.app';
+      var isPlusHost = host.indexOf('plus.') === 0 ||
+        host === 'plus-varian.web.app' ||
+        host === 'plus-varian.pages.dev';
+      var landingOrigin = isPlusHost
+        ? origin
+        : (host === 'varian-app.pages.dev'
+            ? 'https://plus-varian.pages.dev'
+            : 'https://plus-varian.web.app');
       var canonical = document.querySelector('link[rel="canonical"]');
       if (!canonical) {
         canonical = document.createElement('link');
@@ -458,7 +464,7 @@
       var host = (window.location.hostname || window.location.host || '')
         .toLowerCase()
         .split(':')[0];
-      return host === 'varian.web.app';
+      return host === 'varian.web.app' || host === 'varian-app.pages.dev';
     } catch (_) {
       return false;
     }

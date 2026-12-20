@@ -1,1 +1,3 @@
-/*    /index.html   200
+# SPA fallback matching firebase.json rewrites.
+# Cloudflare Pages serves existing static files first, then falls back here.
+/* /index.html 200
