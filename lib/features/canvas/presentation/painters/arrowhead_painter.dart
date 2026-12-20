@@ -2,19 +2,13 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-/// Paints a sleek, luminous optical-wedge arrowhead inspired by refined
-/// fiber-optic canvas connectors, with a subtle atmospheric tip flare,
-/// curved concave flanks, and a bright leading tip.
+/// Paints a hand-drawn graphite/pencil arrow head and subtle organic wobbly
+/// pencil shafts with dual-pass lead tooth texture (zero digital glow).
 class ArrowheadPainter {
   const ArrowheadPainter._();
 
-  /// Keeps the round shaft cap inside the filled marker near its tip.
-  static double shaftInsetForStrokeWidth(double strokeWidth) {
-    final safeStrokeWidth = strokeWidth.isFinite && strokeWidth > 0
-        ? strokeWidth
-        : 1.0;
-    return math.max(1.0, safeStrokeWidth * 1.9);
-  }
+  /// Pencil arrows join cleanly at the vertex tip with minimal inset.
+  static double shaftInsetForStrokeWidth(double strokeWidth) => 0.0;
 
   /// Trims only endpoints with directional markers, preserving other ends.
   static Path trimShaft(
@@ -40,42 +34,107 @@ class ArrowheadPainter {
     return trimmedPath;
   }
 
-  /// Paints a soft luminous port socket bead at a connector's origin edge.
-  static void paintSourcePort(
-    Canvas canvas, {
-    required Offset point,
+  /// Adds a deterministic subtle hand-drawn wobble along [path] so straight
+  /// or curved connectors read like real graphite pencil strokes.
+  static Path pencilizePath(
+    Path path, {
+    int seed = 0,
+    double amplitude = 0.75,
+  }) {
+    final result = Path();
+    final metrics = path.computeMetrics().toList();
+    if (metrics.isEmpty) return path;
+    final phase = (seed & 0xFF) * 0.37;
+
+    for (final metric in metrics) {
+      final length = metric.length;
+      if (length < 2.0) {
+        result.addPath(metric.extractPath(0, length), Offset.zero);
+        continue;
+      }
+      final step = math.max(8.0, math.min(20.0, length / 12.0));
+      final count = math.max(2, (length / step).ceil());
+      Offset? prev;
+      for (var i = 0; i <= count; i++) {
+        final t = i / count;
+        final d = t * length;
+        final tangent = metric.getTangentForOffset(d);
+        if (tangent == null) continue;
+        final normal = Offset(-tangent.vector.dy, tangent.vector.dx);
+        // Pin endpoints so connectors always anchor flush onto card borders.
+        final envelope = math.sin(t * math.pi);
+        final wobble =
+            envelope *
+            amplitude *
+            (0.65 * math.sin(t * length * 0.085 + phase) +
+                0.35 * math.cos(t * length * 0.19 - phase));
+        final point = tangent.position + normal * wobble;
+        if (prev == null) {
+          result.moveTo(point.dx, point.dy);
+        } else {
+          final mid = Offset(
+            (prev.dx + point.dx) / 2,
+            (prev.dy + point.dy) / 2,
+          );
+          result.quadraticBezierTo(prev.dx, prev.dy, mid.dx, mid.dy);
+        }
+        prev = point;
+      }
+      if (prev != null) {
+        result.lineTo(prev.dx, prev.dy);
+      }
+    }
+    return result;
+  }
+
+  /// Paints a dual-pass graphite pencil stroke along [path].
+  static void paintPencilStroke(
+    Canvas canvas,
+    Path path, {
     required Color color,
     required double strokeWidth,
+    int seed = 0,
   }) {
     final safeWidth = strokeWidth.isFinite && strokeWidth > 0
         ? strokeWidth
         : 1.5;
-    final haloRadius = math.max(5.5, safeWidth * 3.1);
-    final coreRadius = math.max(2.2, safeWidth * 1.15);
-    canvas.drawCircle(
-      point,
-      haloRadius,
+    final sketched = pencilizePath(
+      path,
+      seed: seed,
+      amplitude: math.min(1.05, math.max(0.45, safeWidth * 0.38)),
+    );
+    final secondary = pencilizePath(
+      path,
+      seed: seed + 17,
+      amplitude: math.min(1.3, math.max(0.55, safeWidth * 0.45)),
+    ).shift(const Offset(0.55, 0.45));
+
+    // Faint graphite tooth pass underneath.
+    canvas.drawPath(
+      secondary,
       Paint()
-        ..color = color.withValues(alpha: 0.24)
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, haloRadius * 0.65),
+        ..isAntiAlias = true
+        ..color = color.withValues(alpha: color.a * 0.28)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = math.max(0.75, safeWidth * 0.62)
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
     );
-    canvas.drawCircle(
-      point,
-      coreRadius + 0.7,
-      Paint()..color = color.withValues(alpha: 0.48),
-    );
-    canvas.drawCircle(
-      point,
-      coreRadius,
-      Paint()..color = color.withValues(alpha: 0.94),
-    );
-    canvas.drawCircle(
-      point,
-      coreRadius * 0.46,
-      Paint()..color = Colors.white.withValues(alpha: 0.85),
+    // Primary crisp hand-drawn pencil stroke.
+    canvas.drawPath(
+      sketched,
+      Paint()
+        ..isAntiAlias = true
+        ..color = color.withValues(alpha: color.a * 0.9)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = safeWidth
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
     );
   }
 
+  /// Paints an open hand-sketched pencil chevron arrowhead with two slightly
+  /// bowed strokes and a faint secondary graphite pass.
   static void paint(
     Canvas canvas, {
     required Offset tip,
@@ -85,93 +144,44 @@ class ArrowheadPainter {
   }) {
     final safeStrokeWidth = strokeWidth.isFinite && strokeWidth > 0
         ? strokeWidth
-        : 1.0;
+        : 1.5;
     final safeAngle = angle.isFinite ? angle : 0.0;
-    final length = math.max(12.5, safeStrokeWidth * 5.2);
-    final halfWidth = math.max(safeStrokeWidth * 1.9, length * 0.36);
-    final shaftHalfWidth = math.max(0.55, safeStrokeWidth * 0.45);
-    final neckDistance = length * 0.62;
-    final tipRadius = math.min(shaftHalfWidth * 0.4, halfWidth * 0.08);
-    final arcInset = tipRadius * (1 - math.sqrt(0.5));
-    final arcHalfHeight = tipRadius * math.sqrt(0.5);
+    final length = math.max(10.5, safeStrokeWidth * 4.8);
+    final spread = math.max(5.5, length * 0.48);
 
-    // Sleek optical-cone flare silhouette with smooth swept shoulders.
-    final path = Path()
-      ..moveTo(-arcInset, arcHalfHeight)
-      ..arcToPoint(
-        Offset(-arcInset, -arcHalfHeight),
-        radius: Radius.circular(tipRadius),
-        clockwise: false,
-      )
-      ..cubicTo(
-        -length * 0.22,
-        -halfWidth * 0.14,
-        -length * 0.78,
-        -halfWidth * 0.94,
-        -length,
-        -halfWidth,
-      )
-      ..quadraticBezierTo(
-        -length * 0.82,
-        -shaftHalfWidth * 1.15,
-        -neckDistance,
-        -shaftHalfWidth,
-      )
-      ..lineTo(-neckDistance, shaftHalfWidth)
-      ..quadraticBezierTo(
-        -length * 0.82,
-        shaftHalfWidth * 1.15,
-        -length,
-        halfWidth,
-      )
-      ..cubicTo(
-        -length * 0.78,
-        halfWidth * 0.94,
-        -length * 0.22,
-        halfWidth * 0.14,
-        -arcInset,
-        arcHalfHeight,
-      )
-      ..close();
+    // Two hand-drawn open strokes converging at the arrow tip.
+    final upper = Path()
+      ..moveTo(-length, -spread)
+      ..quadraticBezierTo(-length * 0.46, -spread * 0.34, 0, 0);
+    final lower = Path()
+      ..moveTo(-length * 0.96, spread * 1.04)
+      ..quadraticBezierTo(-length * 0.44, spread * 0.38, 0.2, 0.1);
 
-    // Soft prism glow behind the arrowhead tip for the light-pipe effect.
-    final flareColor = Color.lerp(color, Colors.white, 0.25)!;
-    final bodyShader = LinearGradient(
-      begin: Alignment.centerLeft,
-      end: Alignment.centerRight,
-      colors: [
-        color.withValues(alpha: 0.72),
-        color.withValues(alpha: 0.96),
-        flareColor,
-      ],
-      stops: const [0.0, 0.68, 1.0],
-    ).createShader(Rect.fromLTWH(-length, -halfWidth, length, halfWidth * 2));
+    final primaryPaint = Paint()
+      ..isAntiAlias = true
+      ..color = color.withValues(alpha: color.a * 0.92)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = math.max(1.2, safeStrokeWidth * 0.95)
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    final toothPaint = Paint()
+      ..isAntiAlias = true
+      ..color = color.withValues(alpha: color.a * 0.3)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = math.max(0.75, safeStrokeWidth * 0.6)
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
 
     canvas.save();
     canvas.translate(tip.dx, tip.dy);
     canvas.rotate(safeAngle);
 
-    // Atmospheric light cone entering the target card edge.
-    canvas.drawCircle(
-      Offset(-length * 0.18, 0),
-      halfWidth * 1.18,
-      Paint()
-        ..color = color.withValues(alpha: 0.22)
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, halfWidth * 0.72),
-    );
-    canvas.drawPath(
-      path,
-      Paint()
-        ..isAntiAlias = true
-        ..shader = bodyShader
-        ..style = PaintingStyle.fill,
-    );
-    // Subtle luminous core glint at the front tip.
-    canvas.drawCircle(
-      Offset(-length * 0.22, 0),
-      math.max(0.9, safeStrokeWidth * 0.45),
-      Paint()..color = Colors.white.withValues(alpha: 0.68),
-    );
+    canvas.drawPath(upper.shift(const Offset(0.5, 0.4)), toothPaint);
+    canvas.drawPath(lower.shift(const Offset(-0.4, 0.5)), toothPaint);
+    canvas.drawPath(upper, primaryPaint);
+    canvas.drawPath(lower, primaryPaint);
+
     canvas.restore();
   }
 }
