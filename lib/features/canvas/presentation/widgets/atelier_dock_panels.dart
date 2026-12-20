@@ -9,6 +9,7 @@ import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 
 import '../../../../app/theme.dart';
 import '../../../../app/widgets/ui_primitives.dart';
+import 'canvas_wind_drag_preview.dart';
 import '../../../../domain/models/component_payload.dart';
 import '../../../../domain/models/design_tokens.dart';
 import '../../../../domain/models/document_asset.dart';
@@ -871,38 +872,48 @@ class _AtelierComponentsPanelState
             else
               Draggable<AtelierDragPayload>(
                 data: AtelierDragPayload.master(master.id),
-                feedback: Material(
-                  color: tokens.panel,
-                  elevation: 6,
-                  borderRadius: BorderRadius.circular(tokens.controlRadius),
-                  child: Container(
-                    constraints: const BoxConstraints(maxWidth: 220),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.md,
-                      vertical: AppSpacing.sm,
+                dragAnchorStrategy: pointerDragAnchorStrategy,
+                feedback: CanvasWindDragPreview(
+                  offset: const Offset(-36, -18),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: tokens.panelElevated,
+                      borderRadius: BorderRadius.circular(tokens.controlRadius),
+                      border: Border.all(
+                        color: tokens.accent.withValues(alpha: 0.6),
+                        width: AppBorder.thin,
+                      ),
+                      boxShadow: AppShadows.popover(tokens),
                     ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(
-                          LucideIcons.component,
-                          size: AppIconSize.regular,
-                          color: tokens.accent,
-                        ),
-                        const SizedBox(width: AppSpacing.sm),
-                        Flexible(
-                          child: Text(
-                            master.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: tokens.text,
-                              fontSize: AppTypography.bodySmallSize,
-                              fontWeight: FontWeight.w500,
+                    child: Container(
+                      constraints: const BoxConstraints(maxWidth: 220),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.md,
+                        vertical: AppSpacing.sm,
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            LucideIcons.component,
+                            size: AppIconSize.regular,
+                            color: tokens.accent,
+                          ),
+                          const SizedBox(width: AppSpacing.sm),
+                          Flexible(
+                            child: Text(
+                              master.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                color: tokens.text,
+                                fontSize: AppTypography.bodySmallSize,
+                                fontWeight: FontWeight.w500,
+                              ),
                             ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -2010,10 +2021,14 @@ class _AtelierAssetsPanelState extends ConsumerState<AtelierAssetsPanel> {
             else
               Draggable<AtelierDragPayload>(
                 data: AtelierDragPayload.asset(asset.id, fromDocument: true),
-                feedback: _assetDragFeedback(
-                  tokens,
-                  _iconForDocumentKind(asset.kind),
-                  asset.name,
+                dragAnchorStrategy: pointerDragAnchorStrategy,
+                feedback: CanvasWindDragPreview(
+                  offset: const Offset(-36, -18),
+                  child: _assetDragFeedback(
+                    tokens,
+                    _iconForDocumentKind(asset.kind),
+                    asset.name,
+                  ),
                 ),
                 childWhenDragging: Opacity(
                   opacity: 0.4,
@@ -2146,10 +2161,14 @@ class _AtelierAssetsPanelState extends ConsumerState<AtelierAssetsPanel> {
         if (widget.readOnly || !item.isInsertable) return card;
         return Draggable<AtelierDragPayload>(
           data: AtelierDragPayload.asset(item.id, fromDocument: false),
-          feedback: _assetDragFeedback(
-            tokens,
-            _iconForLibraryKind(item.kind),
-            item.name,
+          dragAnchorStrategy: pointerDragAnchorStrategy,
+          feedback: CanvasWindDragPreview(
+            offset: const Offset(-36, -18),
+            child: _assetDragFeedback(
+              tokens,
+              _iconForLibraryKind(item.kind),
+              item.name,
+            ),
           ),
           childWhenDragging: Opacity(opacity: 0.4, child: card),
           child: card,

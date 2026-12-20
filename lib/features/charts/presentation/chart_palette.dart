@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_wind_drag_preview.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
 import 'chart_theme_colors.dart';
 
@@ -172,12 +173,25 @@ class _ChartTypeTile extends StatelessWidget {
 
     return Draggable<ChartType>(
       data: chartType,
+      dragAnchorStrategy: pointerDragAnchorStrategy,
       maxSimultaneousDrags: 1,
-      feedback: Material(
-        color: Colors.transparent,
-        child: SizedBox(
-          width: width,
-          height: AppControlSize.minimumHitTarget + AppSpacing.lg,
+      feedback: CanvasWindDragPreview(
+        offset: const Offset(-46, -24),
+        child: Container(
+          width: 92,
+          height: 68,
+          decoration: BoxDecoration(
+            color: tokens.panelElevated,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(
+              color: tokens.accent.withValues(alpha: 0.72),
+              width: 1.2,
+            ),
+            boxShadow: AppShadows.dock(
+              tokens,
+              dark: Theme.of(context).brightness == Brightness.dark,
+            ),
+          ),
           child: Center(
             child: Icon(
               chartTypeIcon(chartType),

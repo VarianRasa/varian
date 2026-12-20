@@ -12,6 +12,7 @@ import 'package:varian/features/canvas/domain/tool_registry.dart';
 import 'package:varian/features/canvas/presentation/widgets/atelier_dock_panels.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_bezel_chrome.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_tool_artwork.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_wind_drag_preview.dart';
 import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
 import 'package:varian/features/canvas/state/pinned_tools_provider.dart';
 import 'package:varian/features/canvas/state/stacki_preview_provider.dart';
@@ -1140,8 +1141,9 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
       return interactiveButton;
     }
 
-    final cleanLabel = item.label.split(' (').first;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isInstrument = CanvasToolArtwork.isDrawingInstrument(item.tool);
+    final previewWidth = isInstrument ? 72.0 : 108.0;
+    final previewHeight = isInstrument ? 114.0 : 108.0;
     return Draggable<CanvasTool>(
       data: item.tool,
       dragAnchorStrategy: pointerDragAnchorStrategy,
@@ -1150,51 +1152,13 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
           setState(() => _expandedCategoryId = null);
         }
       },
-      feedback: IgnorePointer(
-        child: Material(
-          color: Colors.transparent,
-          child: Transform.translate(
-            offset: const Offset(-20, -20),
-            child: Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.sm + 2,
-                vertical: AppSpacing.xs + 2,
-              ),
-              decoration: BoxDecoration(
-                color: tokens.panelElevated,
-                borderRadius: BorderRadius.circular(AppRadius.pill),
-                border: Border.all(
-                  color: tokens.accent.withValues(alpha: 0.7),
-                  width: 1.2,
-                ),
-                boxShadow: AppShadows.dock(tokens, dark: isDark),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  SizedBox(
-                    width: 22,
-                    height: 22,
-                    child: Center(
-                      child: CanvasToolArtwork(
-                        tool: item.tool,
-                        size: AppIconSize.regular,
-                        iconColor: tokens.accent,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: AppSpacing.xs),
-                  Text(
-                    cleanLabel,
-                    style: Theme.of(context).textTheme.labelSmall!.copyWith(
-                      color: tokens.text,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
+      feedback: CanvasWindDragPreview(
+        offset: Offset(-previewWidth / 2, -24),
+        child: CanvasToolArtwork(
+          tool: item.tool,
+          size: previewWidth,
+          height: previewHeight,
+          isSelected: true,
         ),
       ),
       childWhenDragging: Opacity(opacity: 0.45, child: interactiveButton),

@@ -6,6 +6,7 @@ import '../../../../app/widgets/ui_primitives.dart' show UiButton, UiButtonSize;
 import '../../state/stacki_preview_provider.dart' show AtelierDragPayload;
 import 'canvas_context_menu_primitives.dart';
 import 'canvas_empty_context_menu.dart';
+import 'canvas_wind_drag_preview.dart';
 
 /// Stacki insert palette (batch 9 completion, study §5.12/§5.15):
 /// a searchable quick-insert surface for Stacki mode that mirrors
@@ -982,34 +983,48 @@ class _PaletteTile extends StatelessWidget {
     if (!enabled) return tile;
     return Draggable<AtelierDragPayload>(
       data: AtelierDragPayload.insert(entry.action.name),
-      feedback: Material(
-        color: tokens.panel,
-        elevation: 6,
-        borderRadius: BorderRadius.circular(tokens.controlRadius),
-        child: Container(
-          constraints: const BoxConstraints(maxWidth: 220),
-          padding: const EdgeInsets.symmetric(
-            horizontal: AppSpacing.md,
-            vertical: AppSpacing.sm,
+      dragAnchorStrategy: pointerDragAnchorStrategy,
+      feedback: CanvasWindDragPreview(
+        offset: const Offset(-36, -18),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: tokens.panelElevated,
+            borderRadius: BorderRadius.circular(tokens.controlRadius),
+            border: Border.all(
+              color: tokens.accent.withValues(alpha: 0.6),
+              width: AppBorder.thin,
+            ),
+            boxShadow: AppShadows.popover(tokens),
           ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(entry.icon, size: AppIconSize.regular, color: tokens.accent),
-              const SizedBox(width: AppSpacing.sm),
-              Flexible(
-                child: Text(
-                  entry.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    color: tokens.text,
-                    fontSize: AppTypography.bodySmallSize,
-                    fontWeight: FontWeight.w500,
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 220),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.md,
+              vertical: AppSpacing.sm,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  entry.icon,
+                  size: AppIconSize.regular,
+                  color: tokens.accent,
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Flexible(
+                  child: Text(
+                    entry.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: tokens.text,
+                      fontSize: AppTypography.bodySmallSize,
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

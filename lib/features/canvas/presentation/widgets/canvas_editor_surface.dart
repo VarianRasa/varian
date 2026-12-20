@@ -15741,33 +15741,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                               );
                                             },
                                           ),
-                                          if (candidates.isNotEmpty)
-                                            Positioned.fill(
-                                              child: IgnorePointer(
-                                                child: DecoratedBox(
-                                                  decoration: BoxDecoration(
-                                                    color: tokens.accent
-                                                        .withValues(
-                                                          alpha: 0.08,
-                                                        ),
-                                                    border: Border.all(
-                                                      color: tokens.accent,
-                                                      width: 3,
-                                                    ),
-                                                  ),
-                                                  child: Center(
-                                                    child: Text(
-                                                      'Drop shape here',
-                                                      style: TextStyle(
-                                                        color: tokens.accent,
-                                                        fontWeight:
-                                                            FontWeight.bold,
-                                                      ),
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                            ),
                                         ],
                                       ),
                                     ),

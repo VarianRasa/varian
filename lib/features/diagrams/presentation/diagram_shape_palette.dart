@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/responsive.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_wind_drag_preview.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
 import 'package:varian/features/diagrams/domain/diagram_shape_catalog.dart';
 
@@ -309,16 +310,17 @@ class _ShapeButton extends StatelessWidget {
 
     return Draggable<DiagramShapeDefinition>(
       data: entry,
+      dragAnchorStrategy: pointerDragAnchorStrategy,
       maxSimultaneousDrags: 1,
-      feedback: Material(
-        color: Colors.transparent,
+      feedback: CanvasWindDragPreview(
+        offset: const Offset(-48, -28),
         child: SizedBox(
-          width: width,
-          height: AppCanvasPaletteSize.diagramShapeItemHeight,
+          width: 96,
+          height: 60,
           child: Center(
             child: CustomPaint(
-              size: const Size(42, 24),
-              painter: _ShapePreviewPainter(entry, tokens, selected),
+              size: const Size(84, 52),
+              painter: _ShapePreviewPainter(entry, tokens, true),
             ),
           ),
         ),
