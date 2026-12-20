@@ -2,16 +2,15 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 
 import 'package:varian/app/localization/app_localizations.dart';
 import 'package:varian/app/theme.dart';
-import 'package:varian/app/theme_mode_provider.dart';
 import 'package:varian/app/web_host.dart';
 import 'package:varian/app/web_host_launcher.dart';
+import 'package:varian/app/widgets/appearance_configurator.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/app/widgets/varian_logo.dart';
 import 'package:varian/domain/models/connector_edge.dart';
@@ -886,11 +885,10 @@ class _LandingScreenState extends ConsumerState<LandingScreen>
                     clipBehavior: Clip.antiAlias,
                     decoration: BoxDecoration(
                       color: tokens.canvas,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(
-                        color: AppTokens.exhibitInk,
-                        width: 1.4,
+                      borderRadius: BorderRadius.circular(
+                        tokens.panelRadius.clamp(0.0, 24.0),
                       ),
+                      border: Border.all(color: tokens.panelBorder, width: 1.4),
                     ),
                     child: LayoutBuilder(
                       builder: (context, constraints) {
@@ -971,11 +969,10 @@ class _LandingScreenState extends ConsumerState<LandingScreen>
       padding: const EdgeInsets.all(AppSpacing.md),
       decoration: BoxDecoration(
         color: tokens.panel,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: AppTokens.exhibitInk.withValues(alpha: 0.28),
-          width: 1.2,
+        borderRadius: BorderRadius.circular(
+          tokens.panelRadius.clamp(0.0, 24.0),
         ),
+        border: Border.all(color: tokens.panelBorder, width: 1.2),
       ),
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: double.infinity),
@@ -1019,16 +1016,16 @@ class _LandingScreenState extends ConsumerState<LandingScreen>
   Widget _buildCanvasHint(BuildContext context) {
     final copy = CreativeStudioLocalizations.of(context);
     final isIndonesian = copy.isIndonesian;
+    final tokens = context.appTokens;
     return Container(
       constraints: const BoxConstraints(minHeight: 44),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       decoration: BoxDecoration(
-        color: AppTokens.exhibitPaper,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(
-          color: AppTokens.exhibitInk.withValues(alpha: 0.22),
-          width: 1.2,
+        color: tokens.panel,
+        borderRadius: BorderRadius.circular(
+          tokens.controlRadius.clamp(0.0, 20.0),
         ),
+        border: Border.all(color: tokens.panelBorder, width: 1.2),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
@@ -1036,7 +1033,7 @@ class _LandingScreenState extends ConsumerState<LandingScreen>
           Icon(
             shadcn.LucideIcons.mousePointerClick,
             size: AppIconSize.compact,
-            color: AppTokens.exhibitInk.withValues(alpha: 0.72),
+            color: tokens.textMuted,
           ),
           const SizedBox(width: AppSpacing.sm),
           Flexible(
@@ -1046,10 +1043,7 @@ class _LandingScreenState extends ConsumerState<LandingScreen>
                   : 'Drag to move · select a note to edit',
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
-              style: AppTypography.bodySmall(
-                context,
-                color: AppTokens.exhibitInk.withValues(alpha: 0.8),
-              ),
+              style: AppTypography.bodySmall(context, color: tokens.text),
             ),
           ),
         ],
@@ -1602,467 +1596,19 @@ class _TourState extends State<_Tour> {
   }
 }
 
-class _LandingAppearanceControls extends ConsumerWidget {
+class _LandingAppearanceControls extends StatelessWidget {
   const _LandingAppearanceControls();
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final copy = CreativeStudioLocalizations.of(context);
-    final palette = ref.watch(appColorThemeProvider);
-    final radius = ref.watch(appThemeRadiusProvider);
-    final scaling = ref.watch(appThemeScalingProvider);
-    final tokens = context.appTokens;
-    final brightness = Theme.of(context).brightness;
-    final activeScheme = shadcnColorSchemeFor(palette, brightness);
-    final isIndonesian = copy.isIndonesian;
-
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        _LandingChoiceLabel(
-          label: isIndonesian ? 'Palet warna' : 'Color palette',
-          value: palette.label,
-        ),
-        const SizedBox(height: AppSpacing.xs),
-        SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final choice in appColorThemeChoices) ...[
-                _LandingPaletteChip(
-                  choice: choice,
-                  scheme: shadcnColorSchemeFor(choice, brightness),
-                  activeScheme: activeScheme,
-                  selected: choice == palette,
-                  onTap: () => ref
-                      .read(appColorThemeProvider.notifier)
-                      .setPalette(choice),
-                ),
-                const SizedBox(width: AppSpacing.xs),
-              ],
-            ],
-          ),
-        ),
-        const SizedBox(height: AppSpacing.md),
-        Wrap(
-          spacing: AppSpacing.xl,
-          runSpacing: AppSpacing.md,
-          children: [
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _LandingChoiceLabel(
-                  label: copy.settingsCornerRadius,
-                  value: radius.toStringAsFixed(1),
-                ),
-                const SizedBox(height: AppSpacing.xs),
-                Wrap(
-                  spacing: AppSpacing.xs,
-                  runSpacing: AppSpacing.xs,
-                  children: [
-                    for (final value in appThemeRadiusChoices)
-                      _LandingValueChip(
-                        label: value.toStringAsFixed(1),
-                        semanticsLabel: copy.settingsCornerRadiusSemantics(
-                          value.toStringAsFixed(1),
-                        ),
-                        selected: (radius - value).abs() < 0.001,
-                        activeScheme: activeScheme,
-                        onTap: () => ref
-                            .read(appThemeRadiusProvider.notifier)
-                            .setRadius(value),
-                      ),
-                  ],
-                ),
-              ],
-            ),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                _LandingChoiceLabel(
-                  label: copy.settingsInterfaceScaling,
-                  value: '${(scaling * 100).round()}%',
-                ),
-                const SizedBox(height: AppSpacing.xs),
-                Wrap(
-                  spacing: AppSpacing.xs,
-                  runSpacing: AppSpacing.xs,
-                  children: [
-                    for (final value in appThemeScalingChoices)
-                      _LandingValueChip(
-                        label: '${(value * 100).round()}%',
-                        semanticsLabel: copy.settingsInterfaceScalingSemantics(
-                          '${(value * 100).round()}%',
-                        ),
-                        selected: (scaling - value).abs() < 0.001,
-                        activeScheme: activeScheme,
-                        onTap: () => ref
-                            .read(appThemeScalingProvider.notifier)
-                            .setScaling(value),
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          ],
-        ),
-        const SizedBox(height: AppSpacing.md),
-        const AppDivider(),
-        const SizedBox(height: AppSpacing.sm),
-        Wrap(
-          spacing: AppSpacing.sm,
-          runSpacing: AppSpacing.xs,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          children: [
-            _LandingPreviewSwatch(
-              color: activeScheme.primary,
-              label: 'Primary',
-            ),
-            _LandingPreviewSwatch(
-              color: activeScheme.secondary,
-              label: 'Secondary',
-            ),
-            _LandingPreviewSwatch(
-              color: activeScheme.muted,
-              label: 'Muted',
-              borderColor: tokens.panelBorder,
-            ),
-            Text(
-              '${isIndonesian ? 'Radius' : 'Radius'} ${radius.toStringAsFixed(1)} · ${isIndonesian ? 'Skala' : 'Scaling'} ${(scaling * 100).round()}%',
-              style: AppTypography.mono(context),
-            ),
-          ],
-        ),
-      ],
-    );
-  }
-}
-
-class _LandingChoiceLabel extends StatelessWidget {
-  final String label;
-  final String value;
-
-  const _LandingChoiceLabel({required this.label, required this.value});
-
-  @override
   Widget build(BuildContext context) {
-    final tokens = context.appTokens;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Flexible(
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.bodySmall!.copyWith(
-              color: tokens.textMuted,
-              fontWeight: FontWeight.w600,
-              letterSpacing: AppTypography.sectionHeaderTracking,
-            ),
-          ),
-        ),
-        const SizedBox(width: AppSpacing.sm),
-        Flexible(
-          child: Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: AppTypography.mono(context, color: tokens.text),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _LandingPaletteChip extends StatelessWidget {
-  final AppColorTheme choice;
-  final shadcn.ColorScheme scheme;
-  final shadcn.ColorScheme activeScheme;
-  final bool selected;
-  final VoidCallback onTap;
-
-  const _LandingPaletteChip({
-    required this.choice,
-    required this.scheme,
-    required this.activeScheme,
-    required this.selected,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.appTokens;
-    return _LandingChoiceSurface(
-      semanticsLabel: choice.label,
-      selected: selected,
-      onTap: onTap,
-      backgroundColor: selected ? tokens.accentSoft : tokens.panel,
-      borderColor: selected ? activeScheme.ring : tokens.panelBorder,
-      borderWidth: selected ? 1.5 : AppBorder.thin,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          _LandingDualSwatch(scheme: scheme, size: 16),
-          const SizedBox(width: AppSpacing.sm),
-          Text(
-            choice.label,
-            style: Theme.of(context).textTheme.bodySmall!.copyWith(
-              color: selected ? tokens.text : tokens.textMuted,
-              fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-            ),
-          ),
-          if (selected) ...[
-            const SizedBox(width: AppSpacing.xs),
-            Icon(
-              shadcn.LucideIcons.check,
-              size: AppIconSize.compact,
-              color: activeScheme.primary,
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _LandingValueChip extends StatelessWidget {
-  final String label;
-  final String semanticsLabel;
-  final bool selected;
-  final shadcn.ColorScheme activeScheme;
-  final VoidCallback onTap;
-
-  const _LandingValueChip({
-    required this.label,
-    required this.semanticsLabel,
-    required this.selected,
-    required this.activeScheme,
-    required this.onTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.appTokens;
-    return _LandingChoiceSurface(
-      semanticsLabel: semanticsLabel,
-      selected: selected,
-      onTap: onTap,
-      backgroundColor: selected ? tokens.accentSoft : tokens.panel,
-      borderColor: selected ? activeScheme.ring : tokens.panelBorder,
-      borderWidth: selected ? 1.5 : AppBorder.thin,
-      child: Text(
-        label,
-        style: AppTypography.mono(
-          context,
-          fontSize: AppTypography.labelSize,
-          color: selected ? tokens.text : tokens.textMuted,
-          fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-        ),
-      ),
-    );
-  }
-}
-
-class _LandingChoiceSurface extends StatefulWidget {
-  final String semanticsLabel;
-  final bool selected;
-  final VoidCallback onTap;
-  final Color backgroundColor;
-  final Color borderColor;
-  final double borderWidth;
-  final Widget child;
-
-  const _LandingChoiceSurface({
-    required this.semanticsLabel,
-    required this.selected,
-    required this.onTap,
-    required this.backgroundColor,
-    required this.borderColor,
-    required this.borderWidth,
-    required this.child,
-  });
-
-  @override
-  State<_LandingChoiceSurface> createState() => _LandingChoiceSurfaceState();
-}
-
-class _LandingChoiceSurfaceState extends State<_LandingChoiceSurface> {
-  bool _hovered = false;
-  bool _focused = false;
-
-  void _activate() => widget.onTap();
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.appTokens;
-    final radius = BorderRadius.circular(tokens.controlRadius);
-    final resolvedBackground = !widget.selected && _hovered
-        ? tokens.accentSoft
-        : widget.backgroundColor;
-
-    return Semantics(
-      button: true,
-      enabled: true,
-      selected: widget.selected,
-      label: widget.semanticsLabel,
-      onTap: _activate,
-      excludeSemantics: true,
-      child: FocusableActionDetector(
-        mouseCursor: SystemMouseCursors.click,
-        onShowHoverHighlight: (hovered) {
-          if (_hovered != hovered) setState(() => _hovered = hovered);
-        },
-        onShowFocusHighlight: (focused) {
-          if (_focused != focused) setState(() => _focused = focused);
-        },
-        shortcuts: const <ShortcutActivator, Intent>{
-          SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
-          SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
-        },
-        actions: <Type, Action<Intent>>{
-          ActivateIntent: CallbackAction<ActivateIntent>(
-            onInvoke: (intent) {
-              _activate();
-              return null;
-            },
-          ),
-          ButtonActivateIntent: CallbackAction<ButtonActivateIntent>(
-            onInvoke: (intent) {
-              _activate();
-              return null;
-            },
-          ),
-        },
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: _activate,
-          child: AnimatedContainer(
-            duration: AppMotion.durationFor(context, AppMotion.hover),
-            curve: AppMotion.smoothCurve,
-            constraints: const BoxConstraints(
-              minHeight: AppControlSize.minimumHitTarget,
-            ),
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.md,
-              vertical: AppSpacing.sm,
-            ),
-            foregroundDecoration: _focused
-                ? BoxDecoration(
-                    borderRadius: radius,
-                    border: Border.all(
-                      color: tokens.selection,
-                      width: AppBorder.focus,
-                    ),
-                  )
-                : null,
-            decoration: BoxDecoration(
-              color: resolvedBackground,
-              borderRadius: radius,
-              border: Border.all(
-                color: widget.borderColor,
-                width: widget.borderWidth,
-              ),
-            ),
-            child: Center(widthFactor: 1, heightFactor: 1, child: widget.child),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _LandingDualSwatch extends StatelessWidget {
-  final shadcn.ColorScheme scheme;
-  final double size;
-
-  const _LandingDualSwatch({required this.scheme, this.size = 16});
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(
-        shape: BoxShape.circle,
-        border: Border.all(color: scheme.border, width: AppBorder.thin),
-      ),
-      child: ClipOval(
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Expanded(
-              child: ColoredBox(
-                color: scheme.primary,
-                child: const SizedBox.expand(),
-              ),
-            ),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Expanded(
-                    child: ColoredBox(
-                      color: scheme.background,
-                      child: const SizedBox.expand(),
-                    ),
-                  ),
-                  Expanded(
-                    child: ColoredBox(
-                      color: scheme.accent,
-                      child: const SizedBox.expand(),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _LandingPreviewSwatch extends StatelessWidget {
-  final Color color;
-  final String label;
-  final Color? borderColor;
-
-  const _LandingPreviewSwatch({
-    required this.color,
-    required this.label,
-    this.borderColor,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = context.appTokens;
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 16,
-          height: 16,
-          decoration: BoxDecoration(
-            color: color,
-            borderRadius: BorderRadius.circular(tokens.controlRadius * 0.5),
-            border: Border.all(
-              color: borderColor ?? tokens.panelBorder,
-              width: AppBorder.thin,
-            ),
-          ),
-        ),
-        const SizedBox(width: AppSpacing.xs),
-        Text(
-          label,
-          style: AppTypography.bodySmall(context, color: tokens.textMuted),
-        ),
-      ],
+    return const AppAppearanceConfigurator(
+      compact: true,
+      showThemeMode: true,
+      showCanvasPanelsOption: true,
+      showPreview: true,
+      showReset: true,
+      showScalingSlider: true,
+      horizontalPalettes: true,
     );
   }
 }

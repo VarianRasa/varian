@@ -405,6 +405,7 @@ class AppTokens extends ThemeExtension<AppTokens> {
   final double panelRadius;
   final double controlRadius;
   final double spacing;
+  final double uiScale;
 
   const AppTokens({
     required this.canvas,
@@ -437,6 +438,7 @@ class AppTokens extends ThemeExtension<AppTokens> {
     this.panelRadius = 12,
     this.controlRadius = 8,
     this.spacing = 8,
+    this.uiScale = 1.0,
   });
 
   /// Reads the semantic application tokens installed by [AppTheme].
@@ -681,13 +683,15 @@ class AppTokens extends ThemeExtension<AppTokens> {
   );
 
   /// Derives every semantic token from an official `shadcn_flutter`
-  /// [shadcn.ColorScheme] and base [radius] multiplier.
+  /// [shadcn.ColorScheme], base [radius] multiplier, and [scaling] factor.
   factory AppTokens.fromShadcn(
     shadcn.ColorScheme scheme, {
     double radius = 0.5,
+    double scaling = 1.0,
   }) {
     final isDark = scheme.brightness == Brightness.dark;
     final clampedRadius = radius.clamp(0.0, 1.0);
+    final clampedScale = scaling.clamp(0.5, 1.5);
     return AppTokens(
       canvas: scheme.background,
       canvasGrid: scheme.border,
@@ -717,6 +721,7 @@ class AppTokens extends ThemeExtension<AppTokens> {
       panelRadius: clampedRadius * 24,
       controlRadius: clampedRadius * 16,
       spacing: 8,
+      uiScale: clampedScale,
     );
   }
 
@@ -724,9 +729,11 @@ class AppTokens extends ThemeExtension<AppTokens> {
     AppColorTheme palette, {
     Brightness brightness = Brightness.light,
     double radius = 0.5,
+    double scaling = 1.0,
   }) => AppTokens.fromShadcn(
     shadcnColorSchemeFor(palette, brightness),
     radius: radius,
+    scaling: scaling,
   );
 
   /// Raises muted text and panel outlines to the foreground contrast level
@@ -793,6 +800,7 @@ class AppTokens extends ThemeExtension<AppTokens> {
     double? panelRadius,
     double? controlRadius,
     double? spacing,
+    double? uiScale,
   }) => AppTokens(
     canvas: canvas ?? this.canvas,
     canvasGrid: canvasGrid ?? this.canvasGrid,
@@ -825,6 +833,7 @@ class AppTokens extends ThemeExtension<AppTokens> {
     panelRadius: panelRadius ?? this.panelRadius,
     controlRadius: controlRadius ?? this.controlRadius,
     spacing: spacing ?? this.spacing,
+    uiScale: uiScale ?? this.uiScale,
   );
 
   @override
@@ -881,6 +890,7 @@ class AppTokens extends ThemeExtension<AppTokens> {
       panelRadius: panelRadius + (other.panelRadius - panelRadius) * t,
       controlRadius: controlRadius + (other.controlRadius - controlRadius) * t,
       spacing: spacing + (other.spacing - spacing) * t,
+      uiScale: uiScale + (other.uiScale - uiScale) * t,
     );
   }
 }
@@ -1428,10 +1438,11 @@ class AppTheme {
     AppColorTheme palette, {
     Brightness? brightness,
     double radius = 0.5,
+    double scaling = 1.0,
   }) {
     final resolvedBrightness = brightness ?? _defaultBrightnessFor(palette);
     final scheme = shadcnColorSchemeFor(palette, resolvedBrightness);
-    return _materialThemeFromShadcn(scheme, radius: radius);
+    return _materialThemeFromShadcn(scheme, radius: radius, scaling: scaling);
   }
 
   static ThemeData blueprintChromeTheme(Brightness brightness) =>
@@ -1454,8 +1465,13 @@ class AppTheme {
   static ThemeData _materialThemeFromShadcn(
     shadcn.ColorScheme scheme, {
     double radius = 0.5,
+    double scaling = 1.0,
   }) {
-    final tokens = AppTokens.fromShadcn(scheme, radius: radius);
+    final tokens = AppTokens.fromShadcn(
+      scheme,
+      radius: radius,
+      scaling: scaling,
+    );
     return _materialTheme(tokens, scheme.brightness, shadcnScheme: scheme);
   }
 

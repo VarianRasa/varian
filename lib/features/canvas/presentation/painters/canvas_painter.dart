@@ -96,6 +96,7 @@ class CanvasPainter extends CustomPainter {
   final bool renderNodes;
   final bool renderForeground;
   final bool showRotationHandle;
+  final bool isRotatingSelection;
   final bool showObjectDimensions;
   final AutoLayoutDropZone? activeDropZone;
   final bool showQuickCreateHandles;
@@ -175,6 +176,7 @@ class CanvasPainter extends CustomPainter {
     this.renderNodes = true,
     this.renderForeground = true,
     this.showRotationHandle = false,
+    this.isRotatingSelection = false,
     this.showObjectDimensions = false,
     this.activeDropZone,
     this.showQuickCreateHandles = false,
@@ -2074,6 +2076,18 @@ class CanvasPainter extends CustomPainter {
     }
   }
 
+  /// Formats a rotation angle in radians as a compact integer degree readout
+  /// normalized into `(-180, 180]`, avoiding `-0°`.
+  static String formatRotationDegrees(double radians) {
+    if (!radians.isFinite) return '0°';
+    var degrees = (radians * 180.0 / math.pi) % 360.0;
+    if (degrees > 180.0) degrees -= 360.0;
+    if (degrees <= -180.0) degrees += 360.0;
+    final rounded = degrees.round();
+    final normalized = rounded == 0 ? 0 : (rounded == -180 ? 180 : rounded);
+    return '$normalized°';
+  }
+
   void _paintRotationHandle(
     Canvas canvas,
     CanvasNode node,
@@ -2089,13 +2103,17 @@ class CanvasPainter extends CustomPainter {
     final topCenter = bounds.topCenter;
     final handleRadius =
         CanvasSelectionGeometry.rotationHandleRadius / safeZoom;
+    final active = isRotatingSelection;
     final stemPaint = Paint()
       ..color = palette.selection
       ..style = PaintingStyle.stroke
       ..strokeWidth =
-          CanvasSelectionGeometry.selectionOutlineStrokeWidth / safeZoom;
+          (active
+              ? CanvasSelectionGeometry.selectionOutlineStrokeWidth * 1.35
+              : CanvasSelectionGeometry.selectionOutlineStrokeWidth) /
+          safeZoom;
     final fillPaint = Paint()
-      ..color = palette.handle
+      ..color = active ? palette.selection : palette.handle
       ..style = PaintingStyle.fill;
     final borderPaint = Paint()
       ..color = palette.selection
@@ -2103,7 +2121,9 @@ class CanvasPainter extends CustomPainter {
       ..strokeWidth =
           CanvasSelectionGeometry.selectionHandleStrokeWidth / safeZoom;
     final iconPaint = Paint()
-      ..color = palette.selection
+      ..color = active
+          ? ensureWcagTextContrast(palette.handle, palette.selection)
+          : palette.selection
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.05 / safeZoom
       ..strokeCap = StrokeCap.round;
@@ -2113,6 +2133,15 @@ class CanvasPainter extends CustomPainter {
       handleCenter + Offset(0, handleRadius),
       stemPaint,
     );
+    if (active) {
+      canvas.drawCircle(
+        handleCenter,
+        handleRadius + 3.0 / safeZoom,
+        Paint()
+          ..color = palette.selection.withValues(alpha: 0.22)
+          ..style = PaintingStyle.fill,
+      );
+    }
     canvas.drawCircle(handleCenter, handleRadius, fillPaint);
     canvas.drawCircle(handleCenter, handleRadius, borderPaint);
 
@@ -2142,6 +2171,94 @@ class CanvasPainter extends CustomPainter {
             math.sin(arrowAngle) * 1.7 / safeZoom,
       );
     canvas.drawPath(arrowPath, iconPaint);
+
+    if (active) {
+      _paintRotationDegreeBadge(canvas, node, handleCenter, palette, safeZoom);
+    }
+  }
+
+  void _paintRotationDegreeBadge(
+    Canvas canvas,
+    CanvasNode node,
+    Offset handleCenter,
+    CanvasRenderTokens palette,
+    double safeZoom,
+  ) {
+    final label = formatRotationDegrees(node.rotation);
+    final parsedDegrees = int.tryParse(label.replaceAll('°', '')) ?? 0;
+    final isCardinalSnap = parsedDegrees % 15 == 0;
+    final bgColor = isCardinalSnap ? palette.selection : palette.panelElevated;
+    final fgColor = ensureWcagTextContrast(
+      isCardinalSnap ? palette.handle : palette.text,
+      bgColor,
+    );
+    final borderColor = isCardinalSnap
+        ? palette.selection
+        : palette.selection.withValues(alpha: 0.72);
+
+    final fontSize = 10.5 / safeZoom;
+    final textPainter = TextPainter(
+      text: TextSpan(
+        text: label,
+        style: TextStyle(
+          fontFamily: AppTypography.monoFamily,
+          fontSize: fontSize,
+          fontWeight: FontWeight.w600,
+          height: 1.0,
+          letterSpacing: 0.2 / safeZoom,
+          color: fgColor,
+          fontFeatures: const [ui.FontFeature.tabularFigures()],
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+      maxLines: 1,
+    )..layout();
+
+    final padX = 6.0 / safeZoom;
+    final padY = 4.0 / safeZoom;
+    final badgeW = math.max(32.0 / safeZoom, textPainter.width + padX * 2);
+    final badgeH = textPainter.height + padY * 2;
+    final radius = Radius.circular(5.0 / safeZoom);
+    final gap = (CanvasSelectionGeometry.rotationHandleRadius + 9.0) / safeZoom;
+
+    canvas.save();
+    canvas.translate(handleCenter.dx, handleCenter.dy);
+    if (node.rotation.isFinite && node.rotation != 0.0) {
+      // Keep the degree badge upright and readable regardless of node tilt.
+      canvas.rotate(-node.rotation);
+    }
+
+    final badgeRect = Rect.fromLTWH(gap, -badgeH / 2, badgeW, badgeH);
+    final badgeRRect = RRect.fromRectAndRadius(badgeRect, radius);
+
+    canvas.drawRRect(
+      badgeRRect.shift(Offset(0, 2.0 / safeZoom)),
+      Paint()
+        ..color = Colors.black.withValues(alpha: 0.18)
+        ..maskFilter = ui.MaskFilter.blur(ui.BlurStyle.normal, 4.0 / safeZoom),
+    );
+    canvas.drawRRect(
+      badgeRRect,
+      Paint()
+        ..color = bgColor
+        ..style = PaintingStyle.fill,
+    );
+    canvas.drawRRect(
+      badgeRRect,
+      Paint()
+        ..color = borderColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.0 / safeZoom,
+    );
+    textPainter.paint(
+      canvas,
+      Offset(
+        badgeRect.left + (badgeW - textPainter.width) / 2,
+        badgeRect.top + (badgeH - textPainter.height) / 2,
+      ),
+    );
+    textPainter.dispose();
+    canvas.restore();
   }
 
   /// Stacki overlays (batch 9 completion):
@@ -2853,6 +2970,7 @@ class CanvasPainter extends CustomPainter {
         oldDelegate.renderNodes != renderNodes ||
         oldDelegate.renderForeground != renderForeground ||
         oldDelegate.showRotationHandle != showRotationHandle ||
+        oldDelegate.isRotatingSelection != isRotatingSelection ||
         oldDelegate.showObjectDimensions != showObjectDimensions ||
         oldDelegate.activeDropZone != activeDropZone ||
         oldDelegate.showQuickCreateHandles != showQuickCreateHandles ||

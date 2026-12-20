@@ -230,6 +230,12 @@ class _CanvasMinimapState extends State<CanvasMinimap> {
           }
 
           if (widget.bezelMode) {
+            final uiScale = CanvasBezelMetrics.scaleOf(context);
+            final rim = CanvasBezelMetrics.thicknessFor(uiScale);
+            final lipHeight = CanvasBezelMetrics.bottomLipHeightFor(uiScale);
+            final mapBtnSize = CanvasBezelMetrics.compactIconButtonSizeFor(
+              uiScale,
+            );
             final innerCluster = Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -243,7 +249,7 @@ class _CanvasMinimapState extends State<CanvasMinimap> {
                       key: const ValueKey('canvas-minimap-collapsed-frame'),
                       icon: LucideIcons.map,
                       tooltip: 'Expand minimap',
-                      visualSize: 22,
+                      visualSize: mapBtnSize,
                       onPressed: expandMinimap,
                     ),
                   ),
@@ -263,9 +269,9 @@ class _CanvasMinimapState extends State<CanvasMinimap> {
                   featureTickCount: 2,
                   child: CanvasBezelConcaveCorner(
                     location: CanvasBezelCornerLocation.bottomLeft,
-                    fixedHeight: CanvasBezelMetrics.bottomLipHeight,
-                    padding: const EdgeInsets.only(
-                      left: CanvasBezelMetrics.thickness + AppSpacing.xxs,
+                    fixedHeight: lipHeight,
+                    padding: EdgeInsets.only(
+                      left: rim + 1.0,
                       right: AppSpacing.xs,
                     ),
                     child: innerCluster,
@@ -286,7 +292,7 @@ class _CanvasMinimapState extends State<CanvasMinimap> {
                 silhouetteLabel: 'ZOOM',
                 featureTickCount: 2,
                 child: CanvasBezelEdgeCluster(
-                  minHeight: CanvasBezelMetrics.bottomLipHeight,
+                  minHeight: lipHeight,
                   borderRadius: cornerRadius,
                   border: border,
                   padding: const EdgeInsets.symmetric(
@@ -683,12 +689,12 @@ class _CanvasMinimapState extends State<CanvasMinimap> {
                   );
                   return Padding(
                     padding: EdgeInsets.only(
-                      left: widget.bezelLeftInset > 0
-                          ? (widget.bezelLeftInset - 4.0).clamp(0.0, 6.0)
-                          : 0.0,
+                      left: 0.0,
                       bottom: widget.bezelLiftedAboveDock
                           ? 0
-                          : CanvasBezelMetrics.thickness,
+                          : CanvasBezelMetrics.thicknessFor(
+                              CanvasBezelMetrics.scaleOf(context),
+                            ),
                     ),
                     child: TweenAnimationBuilder<double>(
                       tween: Tween<double>(begin: 0, end: 1),
@@ -722,9 +728,11 @@ class _CanvasMinimapState extends State<CanvasMinimap> {
                             ),
                             child: Padding(
                               padding: EdgeInsets.only(
-                                left: widget.bezelLeftInset > 0 ? 4.0 : 0.0,
-                                top: 4.0,
-                                right: 4.0,
+                                left: widget.bezelLeftInset > 0
+                                    ? widget.bezelLeftInset
+                                    : 0.0,
+                                top: 3.0,
+                                right: 3.0,
                               ),
                               child: minimapFrame,
                             ),

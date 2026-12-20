@@ -19,15 +19,27 @@ String appColorThemeLabel(AppColorTheme palette) => palette.label;
 Color appColorThemeSwatch(AppColorTheme palette) => palette.swatch;
 
 const appThemeRadiusChoices = <double>[0.0, 0.3, 0.5, 0.75, 1.0];
-const appThemeScalingChoices = <double>[0.9, 1.0, 1.1];
+const appThemeScalingChoices = <double>[0.5, 0.75, 1.0, 1.25, 1.5];
+
+/// Formats a normalized corner-radius choice without rounding `0.75` to `0.8`.
+String formatThemeRadiusLabel(double value) =>
+    value == value.roundToDouble() ? value.toStringAsFixed(1) : '$value';
+
+/// Formats an interface scaling multiplier as a rounded percentage string.
+String formatThemeScalingLabel(double value) => '${(value * 100).round()}%';
 
 const _legacyColorThemeKey = 'app_color_theme';
 const _defaultThemeRadius = 0.5;
 const _minThemeRadius = 0.0;
 const _maxThemeRadius = 1.0;
 const _defaultThemeScaling = 1.0;
-const _minThemeScaling = 0.85;
-const _maxThemeScaling = 1.15;
+const _minThemeScaling = 0.5;
+const _maxThemeScaling = 1.5;
+
+const double appMinThemeScaling = _minThemeScaling;
+const double appMaxThemeScaling = _maxThemeScaling;
+const double appDefaultThemeScaling = _defaultThemeScaling;
+const double appDefaultThemeRadius = _defaultThemeRadius;
 
 final appColorThemeProvider =
     StateNotifierProvider<AppColorThemeNotifier, AppColorTheme>((ref) {

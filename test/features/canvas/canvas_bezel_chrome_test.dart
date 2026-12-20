@@ -67,12 +67,12 @@ void main() {
       expect(find.byType(CanvasBezelConcaveCorner), findsNWidgets(4));
       expect(find.byType(CanvasBezelConcaveSidePocket), findsNWidgets(2));
 
-      // Tools bar stays full-height (44px) and rests flush on the 6px bottom bezel.
+      // Tools bar stays anchored flush to the bottom edge for sunken miniatures.
       final dockRect = tester.getRect(
         find.byKey(const ValueKey('canvas-toolbar-sidebar-scroll')),
       );
-      expect(dockRect.height, AppControlSize.minimumHitTarget);
-      expect(dockRect.bottom, closeTo(900 - CanvasBezelMetrics.thickness, 0.5));
+      expect(dockRect.height, AppControlSize.minimumHitTarget + 6.0);
+      expect(dockRect.bottom, closeTo(900, 0.5));
 
       // Bottom-left minimap + zoom controls sit flush inside the bottom-left concave pocket.
       final minimapTriggerRect = tester.getRect(
@@ -237,7 +237,7 @@ void main() {
     final dockRect = tester.getRect(
       find.byKey(const ValueKey('canvas-toolbar-sidebar-scroll')),
     );
-    expect(dockRect.bottom, closeTo(844 - CanvasBezelMetrics.thickness, 0.5));
+    expect(dockRect.bottom, closeTo(844, 0.5));
 
     final zoomMenuRect = tester.getRect(
       find.byKey(const ValueKey('canvas-zoom-menu')),

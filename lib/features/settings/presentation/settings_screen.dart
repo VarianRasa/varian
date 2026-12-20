@@ -6,6 +6,7 @@ import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/theme_mode_provider.dart';
+import 'package:varian/app/widgets/appearance_configurator.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 
 import '../../../app/localization/app_localizations.dart';
@@ -732,6 +733,13 @@ class _AppearanceSettingsPanel extends ConsumerWidget {
                       .setScaling(value),
                 ),
             ],
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          AppScalingSliderRow(
+            value: scaling,
+            activeScheme: activeScheme,
+            onChanged: (next) =>
+                ref.read(appThemeScalingProvider.notifier).setScaling(next),
           ),
           const AppDivider(
             padding: EdgeInsets.symmetric(vertical: AppSpacing.lg),

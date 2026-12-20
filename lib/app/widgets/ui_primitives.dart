@@ -12,6 +12,7 @@ import '../localization/app_localizations.dart';
 import '../responsive.dart';
 import '../theme.dart';
 import '../theme_mode_provider.dart';
+import 'appearance_configurator.dart';
 import 'blueprint_paper_texture.dart';
 
 class _FallbackShadcnLocalizationsDelegate
@@ -2744,68 +2745,36 @@ Future<void> showAppColorThemeDialog(
         semanticsLabel: copy.settingsColorThemeTitle,
         constraints: AppResponsive.dialogConstraints(
           dialogContext,
-          maxWidth: 440,
-          maxHeight: 580,
+          maxWidth: 520,
+          maxHeight: 680,
         ),
-        builder: (context, style) => Consumer(
-          builder: (context, ref, _) {
-            final activePalette = ref.watch(appColorThemeProvider);
-            final activeMode = ref.watch(themeModeProvider);
-            final effectiveBrightness = _effectiveThemeBrightness(
-              context,
-              activeMode,
-            );
-            final tokens = context.appTokens;
-            return Padding(
-              padding: AppResponsive.dialogPadding(context),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  AppDialogHeader(
-                    title: copy.settingsColorThemeTitle,
-                    subtitle: copy.settingsColorThemeDescription,
-                    icon: shadcn.LucideIcons.paintbrush,
-                    onClose: () => Navigator.of(dialogContext).pop(),
-                  ),
-                  const SizedBox(height: AppSpacing.sm),
-                  _buildThemeModeSegmentedBar(
-                    context,
-                    activeMode: activeMode,
-                    tokens: tokens,
-                    onChanged: (mode) {
-                      ref.read(themeModeProvider.notifier).setMode(mode);
-                    },
-                  ),
-                  const SizedBox(height: AppSpacing.md),
-                  Flexible(
-                    child: SingleChildScrollView(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          for (final palette in appColorThemeChoices) ...[
-                            if (palette != appColorThemeChoices.first)
-                              const SizedBox(height: AppSpacing.xs),
-                            _AppColorThemeOptionTile(
-                              palette: palette,
-                              brightness: effectiveBrightness,
-                              selected: palette == activePalette,
-                              tokens: tokens,
-                              onTap: () {
-                                ref
-                                    .read(appColorThemeProvider.notifier)
-                                    .setPalette(palette);
-                              },
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
+        builder: (context, style) => Padding(
+          padding: AppResponsive.dialogPadding(context),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              AppDialogHeader(
+                title: copy.settingsColorThemeTitle,
+                subtitle: copy.settingsColorThemeDescription,
+                icon: shadcn.LucideIcons.paintbrush,
+                onClose: () => Navigator.of(dialogContext).pop(),
               ),
-            );
-          },
+              const SizedBox(height: AppSpacing.sm),
+              const Flexible(
+                child: SingleChildScrollView(
+                  child: AppAppearanceConfigurator(
+                    compact: true,
+                    showThemeMode: true,
+                    showCanvasPanelsOption: true,
+                    showPreview: true,
+                    showReset: true,
+                    showScalingSlider: true,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       );
     },
@@ -2882,6 +2851,8 @@ class _AppColorThemeHoverRowState extends ConsumerState<AppColorThemeHoverRow> {
           builder: (context, ref, _) {
             final activePalette = ref.watch(appColorThemeProvider);
             final activeMode = ref.watch(themeModeProvider);
+            final activeRadius = ref.watch(appThemeRadiusProvider);
+            final activeScaling = ref.watch(appThemeScalingProvider);
             final effectiveBrightness = _effectiveThemeBrightness(
               context,
               activeMode,
@@ -2889,6 +2860,12 @@ class _AppColorThemeHoverRowState extends ConsumerState<AppColorThemeHoverRow> {
             final effectiveTheme = AppTheme.themeForPalette(
               activePalette,
               brightness: effectiveBrightness,
+              radius: activeRadius,
+              scaling: activeScaling,
+            );
+            final activeScheme = shadcnColorSchemeFor(
+              activePalette,
+              effectiveBrightness,
             );
             final tokens = effectiveTheme.appTokens;
             final copy = CreativeStudioLocalizations.of(context);
@@ -2916,7 +2893,7 @@ class _AppColorThemeHoverRowState extends ConsumerState<AppColorThemeHoverRow> {
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(
                     maxWidth: panelWidth,
-                    maxHeight: 440,
+                    maxHeight: 520,
                   ),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
@@ -2951,6 +2928,7 @@ class _AppColorThemeHoverRowState extends ConsumerState<AppColorThemeHoverRow> {
                         child: SingleChildScrollView(
                           child: Column(
                             mainAxisSize: MainAxisSize.min,
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               for (final palette in appColorThemeChoices) ...[
                                 if (palette != appColorThemeChoices.first)
@@ -2969,6 +2947,145 @@ class _AppColorThemeHoverRowState extends ConsumerState<AppColorThemeHoverRow> {
                                   },
                                 ),
                               ],
+                              const SizedBox(height: AppSpacing.sm),
+                              Divider(
+                                height: AppBorder.thin,
+                                thickness: AppBorder.thin,
+                                color: tokens.panelBorder,
+                              ),
+                              const SizedBox(height: AppSpacing.xs),
+                              Text(
+                                '${copy.settingsCornerRadius}: ${formatThemeRadiusLabel(activeRadius)}',
+                                style: effectiveTheme.textTheme.labelSmall
+                                    ?.copyWith(
+                                      color: tokens.textMuted,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                              ),
+                              const SizedBox(height: AppSpacing.xxs),
+                              Wrap(
+                                spacing: AppSpacing.xxs,
+                                runSpacing: AppSpacing.xxs,
+                                children: [
+                                  for (final value in appThemeRadiusChoices)
+                                    InkWell(
+                                      key: ValueKey(
+                                        'hover-theme-radius-$value',
+                                      ),
+                                      borderRadius: BorderRadius.circular(
+                                        tokens.controlRadius * 0.75,
+                                      ),
+                                      onTap: () => ref
+                                          .read(appThemeRadiusProvider.notifier)
+                                          .setRadius(value),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 3,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color:
+                                              (activeRadius - value).abs() <
+                                                  0.001
+                                              ? tokens.accentSoft
+                                              : tokens.panel,
+                                          borderRadius: BorderRadius.circular(
+                                            tokens.controlRadius * 0.75,
+                                          ),
+                                          border: Border.all(
+                                            color:
+                                                (activeRadius - value).abs() <
+                                                    0.001
+                                                ? activeScheme.ring
+                                                : tokens.panelBorder,
+                                            width: AppBorder.thin,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          formatThemeRadiusLabel(value),
+                                          style: AppTypography.mono(
+                                            context,
+                                            fontSize: AppTypography
+                                                .compactMetadataSize,
+                                            color: tokens.text,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: AppSpacing.xs),
+                              Text(
+                                '${copy.settingsInterfaceScaling}: ${formatThemeScalingLabel(activeScaling)}',
+                                style: effectiveTheme.textTheme.labelSmall
+                                    ?.copyWith(
+                                      color: tokens.textMuted,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                              ),
+                              const SizedBox(height: AppSpacing.xxs),
+                              Wrap(
+                                spacing: AppSpacing.xxs,
+                                runSpacing: AppSpacing.xxs,
+                                children: [
+                                  for (final value in appThemeScalingChoices)
+                                    InkWell(
+                                      key: ValueKey(
+                                        'hover-theme-scaling-$value',
+                                      ),
+                                      borderRadius: BorderRadius.circular(
+                                        tokens.controlRadius * 0.75,
+                                      ),
+                                      onTap: () => ref
+                                          .read(
+                                            appThemeScalingProvider.notifier,
+                                          )
+                                          .setScaling(value),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 3,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color:
+                                              (activeScaling - value).abs() <
+                                                  0.001
+                                              ? tokens.accentSoft
+                                              : tokens.panel,
+                                          borderRadius: BorderRadius.circular(
+                                            tokens.controlRadius * 0.75,
+                                          ),
+                                          border: Border.all(
+                                            color:
+                                                (activeScaling - value).abs() <
+                                                    0.001
+                                                ? activeScheme.ring
+                                                : tokens.panelBorder,
+                                            width: AppBorder.thin,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          formatThemeScalingLabel(value),
+                                          style: AppTypography.mono(
+                                            context,
+                                            fontSize: AppTypography
+                                                .compactMetadataSize,
+                                            color: tokens.text,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: AppSpacing.xxs),
+                              AppScalingSliderRow(
+                                value: activeScaling,
+                                activeScheme: activeScheme,
+                                compact: true,
+                                onChanged: (next) => ref
+                                    .read(appThemeScalingProvider.notifier)
+                                    .setScaling(next),
+                              ),
                             ],
                           ),
                         ),

@@ -7570,10 +7570,18 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final overlay = UiOverlayHeaderScope.maybeOf(context);
     final defaultTextStyle = DefaultTextStyle.of(context);
     final titleColor = overlay?.foreground ?? tokens.text;
+    final bezelTitleScale = bezelCompact
+        ? CanvasBezelMetrics.scaleOf(context)
+        : 1.0;
+    final bezelTitleLip = bezelCompact
+        ? CanvasBezelMetrics.topLipHeightFor(bezelTitleScale)
+        : null;
     final titleStyle = defaultTextStyle.style.merge(
       Theme.of(context).textTheme.bodySmall!.copyWith(
         color: titleColor,
-        fontSize: bezelCompact ? 12.0 : 13.0,
+        fontSize: bezelCompact
+            ? (11.0 * bezelTitleScale).clamp(9.0, 15.0)
+            : 13.0,
         fontWeight: FontWeight.w600,
       ),
     );
@@ -7613,15 +7621,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             ? _startDocumentTitleEdit
             : null,
         child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            minHeight: AppControlSize.minimumHitTarget,
+          constraints: BoxConstraints(
+            minHeight: bezelTitleLip ?? AppControlSize.minimumHitTarget,
             maxWidth: 260,
           ),
           child: Align(
             alignment: bezelCompact ? Alignment.topLeft : Alignment.centerLeft,
             widthFactor: 1,
             child: SizedBox(
-              height: bezelCompact ? CanvasBezelMetrics.topLipHeight : null,
+              height: bezelTitleLip,
               child: Align(
                 alignment: Alignment.centerLeft,
                 widthFactor: 1,
@@ -11538,6 +11546,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final designTokens = ref.watch(designTokenSetProvider);
     final focusMode = _navigationState.focusMode;
     final bezelActive = widget.services.showProjectHeader && !focusMode;
+    final bezelScale = CanvasBezelMetrics.scaleOf(context);
+    final bezelRim = CanvasBezelMetrics.thicknessFor(bezelScale);
+    final bezelTopLip = CanvasBezelMetrics.topLipHeightFor(bezelScale);
+    final bezelSidePocket = CanvasBezelMetrics.sidePocketWidthFor(bezelScale);
+    final bezelIconDim = CanvasBezelMetrics.iconSizeFor(bezelScale);
+    final bezelBtnDim = CanvasBezelMetrics.iconButtonSizeFor(bezelScale);
     final showHomeButton = widget.services.showProjectHeader && !focusMode;
     final compactHeader = AppResponsive.isNarrow(context);
     final expandedHeader =
@@ -11622,12 +11636,20 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       MediaQuery.sizeOf(context).width < 720)
                     _stackiPanelSheetToggle(),
                   if (showHomeButton)
-                    UiIconButton(
-                      key: const ValueKey('canvas-home-spaces-button'),
-                      icon: LucideIcons.house,
-                      tooltip: 'Home / Spaces',
-                      onPressed: () => context.go('/library'),
-                    ),
+                    bezelActive
+                        ? CanvasBezelIconButton(
+                            key: const ValueKey('canvas-home-spaces-button'),
+                            icon: LucideIcons.house,
+                            tooltip: 'Home / Spaces',
+                            visualSize: bezelBtnDim,
+                            onPressed: () => context.go('/library'),
+                          )
+                        : UiIconButton(
+                            key: const ValueKey('canvas-home-spaces-button'),
+                            icon: LucideIcons.house,
+                            tooltip: 'Home / Spaces',
+                            onPressed: () => context.go('/library'),
+                          ),
                 ],
               ),
               title: Builder(
@@ -11659,22 +11681,18 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                           !condensedHeader) ...[
                         const SizedBox(width: AppSpacing.xxs),
                         SizedBox(
-                          height: bezelActive
-                              ? CanvasBezelMetrics.topLipHeight
-                              : null,
+                          height: bezelActive ? bezelTopLip : null,
                           child: Center(
                             child: Icon(
                               LucideIcons.chevronRight,
-                              size: 13,
+                              size: (11.5 * bezelScale).clamp(9.0, 16.0),
                               color: headerMuted.withValues(alpha: 0.72),
                             ),
                           ),
                         ),
                         const SizedBox(width: AppSpacing.xxs),
                         SizedBox(
-                          height: bezelActive
-                              ? CanvasBezelMetrics.topLipHeight
-                              : null,
+                          height: bezelActive ? bezelTopLip : null,
                           child: Align(
                             alignment: Alignment.centerLeft,
                             widthFactor: 1,
@@ -11749,30 +11767,64 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               ),
               actions: [
                 if (!_collaborationReadOnly) ...[
-                  UiIconButton(
-                    key: const ValueKey('canvas-undo'),
-                    tooltip: 'Undo (Ctrl/Cmd+Z)',
-                    icon: LucideIcons.undo2,
-                    onPressed: history.canUndo
-                        ? () => ref.read(documentNodesProvider.notifier).undo()
-                        : null,
-                  ),
-                  UiIconButton(
-                    key: const ValueKey('canvas-redo'),
-                    tooltip: 'Redo (Ctrl/Cmd+Y)',
-                    icon: LucideIcons.redo2,
-                    onPressed: history.canRedo
-                        ? () => ref.read(documentNodesProvider.notifier).redo()
-                        : null,
-                  ),
+                  if (bezelActive) ...[
+                    CanvasBezelIconButton(
+                      key: const ValueKey('canvas-undo'),
+                      tooltip: 'Undo (Ctrl/Cmd+Z)',
+                      icon: LucideIcons.undo2,
+                      visualSize: bezelBtnDim,
+                      onPressed: history.canUndo
+                          ? () =>
+                                ref.read(documentNodesProvider.notifier).undo()
+                          : null,
+                    ),
+                    CanvasBezelIconButton(
+                      key: const ValueKey('canvas-redo'),
+                      tooltip: 'Redo (Ctrl/Cmd+Y)',
+                      icon: LucideIcons.redo2,
+                      visualSize: bezelBtnDim,
+                      onPressed: history.canRedo
+                          ? () =>
+                                ref.read(documentNodesProvider.notifier).redo()
+                          : null,
+                    ),
+                  ] else ...[
+                    UiIconButton(
+                      key: const ValueKey('canvas-undo'),
+                      tooltip: 'Undo (Ctrl/Cmd+Z)',
+                      icon: LucideIcons.undo2,
+                      onPressed: history.canUndo
+                          ? () =>
+                                ref.read(documentNodesProvider.notifier).undo()
+                          : null,
+                    ),
+                    UiIconButton(
+                      key: const ValueKey('canvas-redo'),
+                      tooltip: 'Redo (Ctrl/Cmd+Y)',
+                      icon: LucideIcons.redo2,
+                      onPressed: history.canRedo
+                          ? () =>
+                                ref.read(documentNodesProvider.notifier).redo()
+                          : null,
+                    ),
+                  ],
                 ],
-                const SizedBox(width: AppSpacing.sm),
-                UiIconButton(
-                  key: const ValueKey('canvas-search'),
-                  tooltip: 'Search (Ctrl/Cmd+F or /)',
-                  icon: LucideIcons.search,
-                  onPressed: _openSearchDialog,
-                ),
+                SizedBox(width: bezelActive ? AppSpacing.xxs : AppSpacing.sm),
+                if (bezelActive)
+                  CanvasBezelIconButton(
+                    key: const ValueKey('canvas-search'),
+                    tooltip: 'Search (Ctrl/Cmd+F or /)',
+                    icon: LucideIcons.search,
+                    visualSize: bezelBtnDim,
+                    onPressed: _openSearchDialog,
+                  )
+                else
+                  UiIconButton(
+                    key: const ValueKey('canvas-search'),
+                    tooltip: 'Search (Ctrl/Cmd+F or /)',
+                    icon: LucideIcons.search,
+                    onPressed: _openSearchDialog,
+                  ),
                 if (isSignedIn &&
                     widget.services.enableCollaboration &&
                     expandedHeader)
@@ -11785,6 +11837,26 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   key: const Key('canvas-settings-menu'),
                   tooltip: 'Settings',
                   icon: LucideIcons.settings,
+                  trigger: bezelActive
+                      ? Builder(
+                          builder: (menuCtx) {
+                            final overlay = UiOverlayHeaderScope.maybeOf(
+                              menuCtx,
+                            );
+                            return SizedBox(
+                              width: bezelBtnDim,
+                              height: bezelBtnDim,
+                              child: Center(
+                                child: Icon(
+                                  LucideIcons.settings,
+                                  size: (bezelIconDim - 0.5).clamp(9.5, 19.0),
+                                  color: overlay?.foreground ?? tokens.text,
+                                ),
+                              ),
+                            );
+                          },
+                        )
+                      : null,
                   menuMaxHeight: settingsMenuMaxHeight,
                   items: _buildSettingsMenuItems(
                     colorTheme: colorTheme,
@@ -11990,7 +12062,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       editorConstraints.maxWidth <
                       defaultStudioWidth + otherRailWidth + 420;
                   final bezelSidePocketWidth = bezelActive
-                      ? CanvasBezelMetrics.sidePocketWidth
+                      ? bezelSidePocket
                       : 0.0;
                   final viewportMaxStudioWidth =
                       editorConstraints.maxWidth -
@@ -12133,9 +12205,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                           leftPanelContentTopInset +
                           AppSpacing.md +
                           compactBootstrapNoticeReserve,
-                      bezelBottomInset: bezelActive
-                          ? CanvasBezelMetrics.thickness
-                          : null,
+                      bezelBottomInset: bezelActive ? bezelRim : null,
                       onOverlayOpenChanged: (open) {
                         if (_toolbarOverlayOpen != open && mounted) {
                           setState(() => _toolbarOverlayOpen = open);
@@ -12454,10 +12524,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     compactPanelContent?.runtimeType,
                   );
                   final leftPanelRailWidth = studioVisible && !compactPanels
-                      ? studioWidth +
-                            (bezelActive
-                                ? CanvasBezelMetrics.sidePocketWidth
-                                : 0.0)
+                      ? studioWidth + (bezelActive ? bezelSidePocket : 0.0)
                       : 0.0;
                   final navigatorLeftRailWidth =
                       stackiNavigatorVisible && !compactPanels
@@ -12514,17 +12581,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                     left: BorderSide(
                                                       color: bezelPalette
                                                           .bezelFill,
-                                                      width: CanvasBezelMetrics
-                                                          .thickness,
+                                                      width: bezelRim,
                                                     ),
                                                     bottom: hasBottomModeStrip
                                                         ? BorderSide.none
                                                         : BorderSide(
                                                             color: bezelPalette
                                                                 .bezelFill,
-                                                            width:
-                                                                CanvasBezelMetrics
-                                                                    .thickness,
+                                                            width: bezelRim,
                                                           ),
                                                   ),
                                                 ),
@@ -12582,7 +12646,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                             bottom:
                                                 bezelPalette != null &&
                                                     !hasBottomModeStrip
-                                                ? CanvasBezelMetrics.thickness
+                                                ? bezelRim
                                                 : 0.0,
                                             right: 0.0,
                                             width: 10.0,
@@ -12829,8 +12893,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                   canvasSize
                                                                       .width,
                                                                 )
-                                                                ? CanvasBezelMetrics
-                                                                          .thickness +
+                                                                ? bezelRim +
                                                                       AppControlSize
                                                                           .minimumHitTarget +
                                                                       AppSpacing
@@ -13101,6 +13164,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                     renderForeground:
                                                         renderForeground,
                                                     showRotationHandle: true,
+                                                    isRotatingSelection:
+                                                        _activeResizeHandle ==
+                                                            ResizeHandle
+                                                                .rotation &&
+                                                        _rotationStartPointerAngle !=
+                                                            null,
                                                     showObjectDimensions:
                                                         precision
                                                             .showObjectDimensions,
@@ -14177,10 +14246,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                             .services
                                                                             .showProjectHeader &&
                                                                         !focusMode
-                                                                    ? CanvasBezelMetrics
-                                                                          .topLipHeight
-                                                                    : CanvasBezelMetrics
-                                                                          .thickness)
+                                                                    ? bezelTopLip
+                                                                    : bezelRim)
                                                               : 0.0,
                                                           leftInset:
                                                               leftPanelRailWidth +
@@ -14190,8 +14257,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                               : (bezelActive
                                                                     ? (panelPreferences.keepBezelPanelsMaximized &&
                                                                               showFloatingToggle
-                                                                          ? CanvasBezelMetrics.sidePocketWidth
-                                                                          : CanvasBezelMetrics.thickness)
+                                                                          ? bezelSidePocket
+                                                                          : bezelRim)
                                                                     : 0.0),
                                                           cursorScreenPositionListenable:
                                                               _cursorScreenNotifier,
@@ -15151,7 +15218,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                   bezelActive
                                                                   ? safeBottomInset +
                                                                         (liftMinimapAboveDock
-                                                                            ? CanvasBezelMetrics.thickness +
+                                                                            ? bezelRim +
                                                                                   AppControlSize.minimumHitTarget +
                                                                                   AppSpacing.xs
                                                                             : 0.0)
@@ -15175,8 +15242,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                     leftPanelRailWidth +
                                                                             navigatorLeftRailWidth ==
                                                                         0
-                                                                    ? CanvasBezelMetrics
-                                                                          .thickness
+                                                                    ? bezelRim
                                                                     : 0.0,
                                                                 onExpandedChanged: (expanded) {
                                                                   if (_minimapExpanded !=
@@ -15364,7 +15430,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                 return CanvasAiDockStack(
                                                                   bottomOffset:
                                                                       (bezelActive
-                                                                          ? CanvasBezelMetrics.thickness
+                                                                          ? bezelRim
                                                                           : AppResponsive.pagePadding(
                                                                               context,
                                                                             ).bottom) +
@@ -15408,8 +15474,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                 _activeDockedEditor,
                                                             bottomOffset:
                                                                 (bezelActive
-                                                                    ? CanvasBezelMetrics
-                                                                          .thickness
+                                                                    ? bezelRim
                                                                     : AppResponsive.pagePadding(
                                                                         context,
                                                                       ).bottom) +
@@ -15686,8 +15751,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                     ? 224.0
                                                                     : 244.0) +
                                                                 (bezelActive
-                                                                    ? CanvasBezelMetrics
-                                                                          .sidePocketWidth
+                                                                    ? bezelSidePocket
                                                                     : 0.0);
                                                             final baseBottom =
                                                                 canvasEdgeInsets
@@ -16035,10 +16099,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                   child: CanvasBezelConcaveSidePocket(
                                     side: SidebarPanelSide.left,
                                     children: () {
+                                      final baseItemHeight =
+                                          CanvasBezelMetrics.pocketButtonHeightFor(
+                                            bezelScale,
+                                          );
                                       final itemHeight =
                                           editorConstraints.maxHeight >= 480
-                                          ? 38.0
-                                          : 32.0;
+                                          ? baseItemHeight
+                                          : math.min(baseItemHeight, 24.0);
                                       return [
                                         CanvasBezelPocketButton(
                                           key: const ValueKey(
@@ -17845,11 +17913,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     required Widget? actionsSlot,
   }) {
     final palette = CanvasBezelPalette.of(context);
+    final bezelScale = CanvasBezelMetrics.scaleOf(context);
+    final rim = CanvasBezelMetrics.thicknessFor(bezelScale);
+    final topLip = CanvasBezelMetrics.topLipHeightFor(bezelScale);
     final viewportWidth = MediaQuery.sizeOf(context).width;
     final topLeftMaxWidth = math.max(120.0, viewportWidth * 0.52);
     final headerConcaveSpan = viewportWidth < AppBreakpoints.compact
-        ? 14.0
-        : CanvasBezelMetrics.concaveSpan;
+        ? (12.0 * bezelScale).clamp(8.0, 18.0)
+        : CanvasBezelMetrics.concaveSpanFor(bezelScale);
 
     final topLeftLip = ConstrainedBox(
       constraints: BoxConstraints(maxWidth: topLeftMaxWidth),
@@ -17862,29 +17933,26 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         forceExpanded: _editingDocumentTitle,
         child: CanvasBezelConcaveCorner(
           location: CanvasBezelCornerLocation.topLeft,
-          fixedHeight: CanvasBezelMetrics.topLipHeight,
+          fixedHeight: topLip,
           concaveSpan: headerConcaveSpan,
-          padding: const EdgeInsets.only(
-            left: CanvasBezelMetrics.thickness,
-            right: AppSpacing.sm,
-          ),
+          padding: EdgeInsets.only(left: rim, right: AppSpacing.xs + 2),
           child: Row(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               if (leadingSlot != null)
                 SizedBox(
-                  height: CanvasBezelMetrics.topLipHeight,
+                  height: topLip,
                   child: Center(child: leadingSlot),
                 ),
               if (leadingSlot != null) ...[
                 const SizedBox(width: AppSpacing.xxs),
                 SizedBox(
-                  height: CanvasBezelMetrics.topLipHeight,
+                  height: topLip,
                   child: Center(
                     child: Icon(
                       LucideIcons.chevronRight,
-                      size: 13,
+                      size: (11.5 * bezelScale).clamp(9.0, 16.0),
                       color: palette.foregroundMuted,
                     ),
                   ),
@@ -17908,14 +17976,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             featureTickCount: 4,
             child: CanvasBezelConcaveCorner(
               location: CanvasBezelCornerLocation.topRight,
-              fixedHeight: CanvasBezelMetrics.topLipHeight,
+              fixedHeight: topLip,
               concaveSpan: headerConcaveSpan,
-              padding: const EdgeInsets.only(
-                left: AppSpacing.sm,
-                right: CanvasBezelMetrics.thickness,
-              ),
+              padding: EdgeInsets.only(left: AppSpacing.xs + 2, right: rim),
               child: SizedBox(
-                height: CanvasBezelMetrics.topLipHeight,
+                height: topLip,
                 child: Align(
                   alignment: Alignment.centerRight,
                   widthFactor: 1,
@@ -18031,9 +18096,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     required CanvasBezelPalette palette,
     required bool stackiSheetOpen,
   }) {
-    const itemHeight = 36.0;
+    final bezelScale = CanvasBezelMetrics.scaleOf(context);
+    final itemHeight = CanvasBezelMetrics.pocketButtonHeightFor(bezelScale);
     return Container(
-      width: CanvasBezelMetrics.sidePocketWidth,
+      width: CanvasBezelMetrics.sidePocketWidthFor(bezelScale),
       decoration: BoxDecoration(
         color: palette.bezelFill,
         border: Border(

@@ -92,11 +92,17 @@ void main() {
           findsOneWidget,
         );
       }
-      final compactScaling = find.byKey(const ValueKey('settings-scaling-0.9'));
+      final compactScaling = find.byKey(
+        const ValueKey('settings-scaling-0.75'),
+      );
       await tester.ensureVisible(compactScaling);
       await tester.tap(compactScaling);
       await tester.pumpAndSettle();
-      expect(container.read(appThemeScalingProvider), 0.9);
+      expect(container.read(appThemeScalingProvider), 0.75);
+      expect(
+        find.byKey(const ValueKey('appearance-scaling-slider')),
+        findsOneWidget,
+      );
 
       // Canvas panels minimize vs always maximize preference
       expect(
@@ -210,7 +216,9 @@ void main() {
         const ValueKey('settings-color-scheme-blue'),
       );
       final sharpRadius = find.byKey(const ValueKey('settings-radius-0.0'));
-      final compactScaling = find.byKey(const ValueKey('settings-scaling-0.9'));
+      final compactScaling = find.byKey(
+        const ValueKey('settings-scaling-0.75'),
+      );
 
       for (final control in [
         darkMode,
@@ -267,7 +275,7 @@ void main() {
       expect(container.read(appThemeRadiusProvider), 0.0);
 
       await focusAndActivate(compactScaling, LogicalKeyboardKey.space);
-      expect(container.read(appThemeScalingProvider), 0.9);
+      expect(container.read(appThemeScalingProvider), 0.75);
 
       expect(tester.takeException(), isNull);
       semantics.dispose();

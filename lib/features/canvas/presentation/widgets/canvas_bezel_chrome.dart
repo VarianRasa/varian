@@ -9,22 +9,64 @@ import '../../../../app/widgets/ui_primitives.dart';
 /// Corner anchor positions for concave bezel pockets.
 enum CanvasBezelCornerLocation { topLeft, topRight, bottomLeft, bottomRight }
 
-/// Shared geometry constants for the thin liquid perimeter bezel.
+/// Shared geometry constants for the ultra-compact liquid perimeter bezel.
 ///
-/// A 6 px continuous perimeter frame wraps the canvas viewport so theme color
-/// reads crisply at 1x and HiDPI scales, while relaxed liquid S-curve corner
-/// and edge pockets embed clickable controls directly inside the bezel.
+/// A crisp 3 px continuous perimeter frame wraps the canvas viewport at 100%
+/// interface scale while edge-hugging S-curve corner and side pockets embed
+/// compact controls directly against the screen borders. Every dimension scales
+/// smoothly with [AppTokens.uiScale] across the 50% to 150% range.
 abstract final class CanvasBezelMetrics {
-  static const double thickness = 6.0;
-  static const double sidePocketWidth = 38.0;
-  static const double sideTabWidth = 38.0;
-  static const double sideTabHeight = 56.0;
-  static const double bottomLipHeight = 34.0;
-  static const double topLipHeight = 34.0;
-  static const double concaveSpan = 38.0;
-  static const double cornerGusset = 16.0;
-  static const double sideFlare = 26.0;
-  static const double iconSize = 16.0;
+  static const double thickness = 3.0;
+  static const double sidePocketWidth = 26.0;
+  static const double sideTabWidth = 26.0;
+  static const double sideTabHeight = 40.0;
+  static const double bottomLipHeight = 24.0;
+  static const double topLipHeight = 24.0;
+  static const double concaveSpan = 20.0;
+  static const double cornerGusset = 8.0;
+  static const double sideFlare = 14.0;
+  static const double iconSize = 13.0;
+  static const double pocketButtonHeight = 26.0;
+
+  /// Resolves the active interface scale factor clamped to `[0.5, 1.5]`.
+  static double scaleOf(BuildContext context) =>
+      context.appTokens.uiScale.clamp(0.5, 1.5).toDouble();
+
+  static double thicknessFor(double scale) =>
+      (thickness * (0.65 + 0.35 * scale)).clamp(1.5, 5.0).toDouble();
+
+  static double topLipHeightFor(double scale) =>
+      (topLipHeight * scale).clamp(18.0, 38.0).toDouble();
+
+  static double bottomLipHeightFor(double scale) =>
+      (bottomLipHeight * scale).clamp(18.0, 38.0).toDouble();
+
+  static double sidePocketWidthFor(double scale) =>
+      (sidePocketWidth * scale).clamp(20.0, 40.0).toDouble();
+
+  static double sideTabHeightFor(double scale) =>
+      (sideTabHeight * scale).clamp(28.0, 60.0).toDouble();
+
+  static double concaveSpanFor(double scale) =>
+      (concaveSpan * scale).clamp(12.0, 32.0).toDouble();
+
+  static double cornerGussetFor(double scale) =>
+      (cornerGusset * scale).clamp(5.0, 14.0).toDouble();
+
+  static double sideFlareFor(double scale) =>
+      (sideFlare * scale).clamp(9.0, 22.0).toDouble();
+
+  static double iconSizeFor(double scale) =>
+      (iconSize * scale).clamp(10.0, 20.0).toDouble();
+
+  static double pocketButtonHeightFor(double scale) =>
+      (pocketButtonHeight * scale).clamp(18.0, 40.0).toDouble();
+
+  static double iconButtonSizeFor(double scale) =>
+      (20.0 * scale).clamp(16.0, 32.0).toDouble();
+
+  static double compactIconButtonSizeFor(double scale) =>
+      (18.0 * scale).clamp(15.0, 28.0).toDouble();
 }
 
 /// Semantic, theme-adaptive color set for the canvas bezel and its controls.
@@ -123,14 +165,14 @@ class CanvasBezelPaletteScope extends InheritedWidget {
 /// Paints the thin 6 px continuous perimeter bezel with softly filleted inner
 /// corners around the canvas viewport.
 class CanvasBezelPerimeterOverlay extends StatelessWidget {
-  final double thickness;
+  final double? thickness;
   final bool paintLeft;
   final bool paintTop;
   final bool paintRight;
   final bool paintBottom;
 
   const CanvasBezelPerimeterOverlay({
-    this.thickness = CanvasBezelMetrics.thickness,
+    this.thickness,
     this.paintLeft = true,
     this.paintTop = true,
     this.paintRight = true,
@@ -141,11 +183,14 @@ class CanvasBezelPerimeterOverlay extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CanvasBezelPalette.of(context);
+    final resolvedThickness =
+        thickness ??
+        CanvasBezelMetrics.thicknessFor(CanvasBezelMetrics.scaleOf(context));
     return IgnorePointer(
       child: CustomPaint(
         key: const ValueKey('canvas-bezel-perimeter'),
         painter: _CanvasBezelPerimeterPainter(
-          thickness: thickness,
+          thickness: resolvedThickness,
           bezelColor: palette.bezelFill,
           seamColor: palette.innerBorder,
           paintLeft: paintLeft,
@@ -268,8 +313,8 @@ class CanvasBezelConcaveCorner extends StatelessWidget {
   final EdgeInsetsGeometry? padding;
   final double? minHeight;
   final double? fixedHeight;
-  final double concaveSpan;
-  final double cornerGusset;
+  final double? concaveSpan;
+  final double? cornerGusset;
 
   const CanvasBezelConcaveCorner({
     required this.location,
@@ -277,29 +322,28 @@ class CanvasBezelConcaveCorner extends StatelessWidget {
     this.padding,
     this.minHeight,
     this.fixedHeight,
-    this.concaveSpan = CanvasBezelMetrics.concaveSpan,
-    this.cornerGusset = CanvasBezelMetrics.cornerGusset,
+    this.concaveSpan,
+    this.cornerGusset,
     super.key,
   });
 
-  EdgeInsetsGeometry _defaultPadding() {
-    const rim = CanvasBezelMetrics.thickness;
+  EdgeInsetsGeometry _defaultPadding(double rim) {
     return switch (location) {
-      CanvasBezelCornerLocation.topLeft => const EdgeInsets.only(
+      CanvasBezelCornerLocation.topLeft => EdgeInsets.only(
         left: rim,
         right: AppSpacing.xs,
       ),
-      CanvasBezelCornerLocation.topRight => const EdgeInsets.only(
+      CanvasBezelCornerLocation.topRight => EdgeInsets.only(
         left: AppSpacing.xs,
         right: rim,
       ),
-      CanvasBezelCornerLocation.bottomLeft => const EdgeInsets.only(
-        left: rim + AppSpacing.xxs,
+      CanvasBezelCornerLocation.bottomLeft => EdgeInsets.only(
+        left: rim + 1.0,
         right: AppSpacing.xs,
       ),
-      CanvasBezelCornerLocation.bottomRight => const EdgeInsets.only(
+      CanvasBezelCornerLocation.bottomRight => EdgeInsets.only(
         left: AppSpacing.xs,
-        right: rim + AppSpacing.xxs,
+        right: rim + 1.0,
       ),
     };
   }
@@ -307,7 +351,16 @@ class CanvasBezelConcaveCorner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CanvasBezelPalette.of(context);
-    final inner = Padding(padding: padding ?? _defaultPadding(), child: child);
+    final scale = CanvasBezelMetrics.scaleOf(context);
+    final rim = CanvasBezelMetrics.thicknessFor(scale);
+    final resolvedSpan =
+        concaveSpan ?? CanvasBezelMetrics.concaveSpanFor(scale);
+    final resolvedGusset =
+        cornerGusset ?? CanvasBezelMetrics.cornerGussetFor(scale);
+    final inner = Padding(
+      padding: padding ?? _defaultPadding(rim),
+      child: child,
+    );
     final flareRight =
         location == CanvasBezelCornerLocation.topLeft ||
         location == CanvasBezelCornerLocation.bottomLeft;
@@ -315,7 +368,7 @@ class CanvasBezelConcaveCorner extends StatelessWidget {
         location == CanvasBezelCornerLocation.topLeft ||
         location == CanvasBezelCornerLocation.topRight;
     final paintHeight = fixedHeight != null
-        ? fixedHeight! + cornerGusset
+        ? fixedHeight! + resolvedGusset
         : null;
     return UiOverlayHeaderScope(
       foreground: palette.foreground,
@@ -326,7 +379,7 @@ class CanvasBezelConcaveCorner extends StatelessWidget {
       child: IconTheme(
         data: IconThemeData(
           color: palette.foreground,
-          size: CanvasBezelMetrics.iconSize,
+          size: CanvasBezelMetrics.iconSizeFor(scale),
         ),
         child: DefaultTextStyle.merge(
           style: TextStyle(color: palette.foreground),
@@ -334,22 +387,22 @@ class CanvasBezelConcaveCorner extends StatelessWidget {
             clipBehavior: Clip.none,
             children: [
               Positioned(
-                top: isTop ? 0 : (paintHeight == null ? -cornerGusset : null),
+                top: isTop ? 0 : (paintHeight == null ? -resolvedGusset : null),
                 bottom: !isTop
                     ? 0
-                    : (paintHeight == null ? -cornerGusset : null),
+                    : (paintHeight == null ? -resolvedGusset : null),
                 height: paintHeight,
-                left: flareRight ? 0 : -concaveSpan,
-                right: flareRight ? -concaveSpan : 0,
+                left: flareRight ? 0 : -resolvedSpan,
+                right: flareRight ? -resolvedSpan : 0,
                 child: IgnorePointer(
                   child: CustomPaint(
                     painter: _CanvasBezelCornerPainter(
                       location: location,
                       fillColor: palette.bezelFill,
                       seamColor: palette.innerBorder,
-                      bezelThickness: CanvasBezelMetrics.thickness,
-                      concaveSpan: concaveSpan,
-                      cornerGusset: cornerGusset,
+                      bezelThickness: rim,
+                      concaveSpan: resolvedSpan,
+                      cornerGusset: resolvedGusset,
                       pocketHeight: fixedHeight,
                     ),
                   ),
@@ -953,14 +1006,18 @@ class _BezelSilhouetteCue extends StatelessWidget {
         ? palette.focusRing
         : palette.foreground.withValues(alpha: 0.55);
 
+    final scale = CanvasBezelMetrics.scaleOf(context);
+    final rim = CanvasBezelMetrics.thicknessFor(scale);
     if (isHorizontal) {
       final isCentered = cornerAlignment.x.abs() < 0.01;
       final isLeft = cornerAlignment.x <= 0;
       final isTop = anchor == CanvasBezelEdgeAnchor.top;
       final targetHeight = isTop
-          ? CanvasBezelMetrics.topLipHeight
-          : CanvasBezelMetrics.bottomLipHeight;
-      final morphedHeight = 15.0 + (targetHeight - 15.0) * expandT;
+          ? CanvasBezelMetrics.topLipHeightFor(scale)
+          : CanvasBezelMetrics.bottomLipHeightFor(scale);
+      final morphedHeight =
+          (12.0 * scale).clamp(10.0, 18.0) +
+          (targetHeight - (12.0 * scale).clamp(10.0, 18.0)) * expandT;
       final ticks = Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -1015,15 +1072,15 @@ class _BezelSilhouetteCue extends StatelessWidget {
             left: isCentered
                 ? 24.0 + 16.0 * expandT
                 : isLeft
-                ? CanvasBezelMetrics.thickness + 4
-                : 16.0 + 10.0 * expandT,
+                ? rim + 3
+                : 12.0 + 8.0 * expandT,
             right: isCentered
                 ? 24.0 + 16.0 * expandT
                 : isLeft
-                ? 16.0 + 10.0 * expandT
-                : CanvasBezelMetrics.thickness + 4,
-            top: isTop ? 2.0 : 0.0,
-            bottom: isTop ? 0.0 : 2.0,
+                ? 12.0 + 8.0 * expandT
+                : rim + 3,
+            top: isTop ? 1.5 : 0.0,
+            bottom: isTop ? 0.0 : 1.5,
           ),
           alignment: Alignment.center,
           child: Opacity(
@@ -1072,8 +1129,8 @@ class _BezelSilhouetteCue extends StatelessWidget {
     }
 
     final isLeftSide = anchor == CanvasBezelEdgeAnchor.left;
-    final morphedWidth =
-        16.0 + (CanvasBezelMetrics.sidePocketWidth - 16.0) * expandT;
+    final pocketW = CanvasBezelMetrics.sidePocketWidthFor(scale);
+    final morphedWidth = 12.0 + (pocketW - 12.0) * expandT;
     return CustomPaint(
       painter: _SilhouetteLipPainter(
         isHorizontal: false,
@@ -1086,10 +1143,10 @@ class _BezelSilhouetteCue extends StatelessWidget {
       child: Container(
         width: morphedWidth,
         padding: EdgeInsets.only(
-          left: isLeftSide ? CanvasBezelMetrics.thickness : 2.0,
-          right: isLeftSide ? 2.0 : CanvasBezelMetrics.thickness,
-          top: 8.0 + 8.0 * expandT,
-          bottom: 8.0 + 8.0 * expandT,
+          left: isLeftSide ? rim : 1.5,
+          right: isLeftSide ? 1.5 : rim,
+          top: 6.0 + 6.0 * expandT,
+          bottom: 6.0 + 6.0 * expandT,
         ),
         child: Opacity(
           opacity: labelOpacity,
@@ -1347,25 +1404,31 @@ class CanvasBezelMergedSidePanel extends StatelessWidget {
   final SidebarPanelSide side;
   final List<Widget> railChildren;
   final Widget panel;
-  final double flare;
+  final double? flare;
   final double framePadding;
 
   const CanvasBezelMergedSidePanel({
     required this.side,
     required this.railChildren,
     required this.panel,
-    this.flare = CanvasBezelMetrics.sideFlare,
-    this.framePadding = 4.0,
+    this.flare,
+    this.framePadding = 3.0,
     super.key,
   });
 
   @override
   Widget build(BuildContext context) {
     final palette = CanvasBezelPalette.of(context);
+    final scale = CanvasBezelMetrics.scaleOf(context);
+    final rim = CanvasBezelMetrics.thicknessFor(scale);
+    final pocketW = CanvasBezelMetrics.sidePocketWidthFor(scale);
+    final resolvedFlare = flare ?? CanvasBezelMetrics.sideFlareFor(scale);
     final isLeft = side == SidebarPanelSide.left;
-    final innerRadius = BorderRadius.circular(AppRadius.panel - 2);
+    final innerRadius = BorderRadius.circular(
+      (context.appTokens.panelRadius - 2).clamp(0.0, 20.0),
+    );
     final railColumn = SizedBox(
-      width: CanvasBezelMetrics.sidePocketWidth,
+      width: pocketW,
       child: UiOverlayHeaderScope(
         foreground: palette.foreground,
         foregroundMuted: palette.foregroundMuted,
@@ -1373,7 +1436,7 @@ class CanvasBezelMergedSidePanel extends StatelessWidget {
         surfaceTint: palette.bezelFill,
         borderColor: palette.innerBorder,
         child: Padding(
-          padding: const EdgeInsets.symmetric(vertical: 2.0),
+          padding: const EdgeInsets.symmetric(vertical: 1.5),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: isLeft
@@ -1398,8 +1461,8 @@ class CanvasBezelMergedSidePanel extends StatelessWidget {
       clipBehavior: Clip.none,
       children: [
         Positioned(
-          top: -flare,
-          bottom: -flare,
+          top: -resolvedFlare,
+          bottom: -resolvedFlare,
           left: 0,
           right: 0,
           child: IgnorePointer(
@@ -1408,9 +1471,9 @@ class CanvasBezelMergedSidePanel extends StatelessWidget {
                 isLeft: isLeft,
                 fillColor: palette.bezelFill,
                 seamColor: palette.innerBorder,
-                bezelThickness: CanvasBezelMetrics.thickness,
-                flare: flare,
-                cornerRadius: AppRadius.panel,
+                bezelThickness: rim,
+                flare: resolvedFlare,
+                cornerRadius: context.appTokens.panelRadius,
               ),
             ),
           ),
@@ -1647,20 +1710,24 @@ class _CanvasBezelWingPainter extends CustomPainter {
 class CanvasBezelConcaveSidePocket extends StatelessWidget {
   final SidebarPanelSide side;
   final List<Widget> children;
-  final double flare;
-  final double width;
+  final double? flare;
+  final double? width;
 
   const CanvasBezelConcaveSidePocket({
     required this.side,
     required this.children,
-    this.flare = CanvasBezelMetrics.sideFlare,
-    this.width = CanvasBezelMetrics.sidePocketWidth,
+    this.flare,
+    this.width,
     super.key,
   });
 
   @override
   Widget build(BuildContext context) {
     final palette = CanvasBezelPalette.of(context);
+    final scale = CanvasBezelMetrics.scaleOf(context);
+    final rim = CanvasBezelMetrics.thicknessFor(scale);
+    final resolvedFlare = flare ?? CanvasBezelMetrics.sideFlareFor(scale);
+    final resolvedWidth = width ?? CanvasBezelMetrics.sidePocketWidthFor(scale);
     final isLeft = side == SidebarPanelSide.left;
     return UiOverlayHeaderScope(
       foreground: palette.foreground,
@@ -1672,25 +1739,25 @@ class CanvasBezelConcaveSidePocket extends StatelessWidget {
         clipBehavior: Clip.none,
         children: [
           Positioned(
-            top: -flare,
-            bottom: -flare,
+            top: -resolvedFlare,
+            bottom: -resolvedFlare,
             left: isLeft ? 0 : null,
             right: isLeft ? null : 0,
-            width: width,
+            width: resolvedWidth,
             child: IgnorePointer(
               child: CustomPaint(
                 painter: _CanvasBezelSidePocketPainter(
                   isLeft: isLeft,
                   fillColor: palette.bezelFill,
                   seamColor: palette.innerBorder,
-                  bezelThickness: CanvasBezelMetrics.thickness,
-                  flare: flare,
+                  bezelThickness: rim,
+                  flare: resolvedFlare,
                 ),
               ),
             ),
           ),
           Padding(
-            padding: const EdgeInsets.only(bottom: 2.0),
+            padding: const EdgeInsets.only(bottom: 1.5),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: isLeft
@@ -1802,8 +1869,9 @@ class _CanvasBezelSidePocketPainter extends CustomPainter {
       oldDelegate.flare != flare;
 }
 
-/// Tactile action button inside a vertical bezel side pocket with smooth
-/// pill morphing, springy hover/press scale, and 44 px minimum hit width.
+/// Compact action button inside a vertical bezel side pocket with smooth
+/// pill morphing, springy hover/press scale, and edge-hugging sizing scaled
+/// by [AppTokens.uiScale].
 class CanvasBezelPocketButton extends StatefulWidget {
   final SidebarPanelSide side;
   final String tooltip;
@@ -1811,7 +1879,7 @@ class CanvasBezelPocketButton extends StatefulWidget {
   final Widget icon;
   final VoidCallback? onPressed;
   final bool selected;
-  final double visualHeight;
+  final double? visualHeight;
 
   const CanvasBezelPocketButton({
     required this.side,
@@ -1820,7 +1888,7 @@ class CanvasBezelPocketButton extends StatefulWidget {
     required this.icon,
     required this.onPressed,
     this.selected = false,
-    this.visualHeight = 36.0,
+    this.visualHeight,
     super.key,
   });
 
@@ -1837,6 +1905,11 @@ class _CanvasBezelPocketButtonState extends State<CanvasBezelPocketButton> {
   @override
   Widget build(BuildContext context) {
     final palette = CanvasBezelPalette.of(context);
+    final scale = CanvasBezelMetrics.scaleOf(context);
+    final pocketWidth = CanvasBezelMetrics.sidePocketWidthFor(scale);
+    final resolvedHeight =
+        widget.visualHeight ?? CanvasBezelMetrics.pocketButtonHeightFor(scale);
+    final iconDim = CanvasBezelMetrics.iconSizeFor(scale);
     final isLeft = widget.side == SidebarPanelSide.left;
     final enabled = widget.onPressed != null;
     final duration = AppMotion.durationFor(context, AppMotion.hover);
@@ -1854,7 +1927,7 @@ class _CanvasBezelPocketButtonState extends State<CanvasBezelPocketButton> {
         : widget.selected
         ? palette.activeForeground
         : palette.foreground;
-    final scale = !enabled
+    final hoverScale = !enabled
         ? 1.0
         : _pressed
         ? 0.92
@@ -1862,12 +1935,10 @@ class _CanvasBezelPocketButtonState extends State<CanvasBezelPocketButton> {
         ? 1.08
         : 1.0;
 
-    final pillDiameter = (widget.visualHeight - 6).clamp(
-      24.0,
-      CanvasBezelMetrics.sidePocketWidth - 8,
-    );
+    final maxPill = (pocketWidth - 4.0).clamp(15.0, 36.0);
+    final pillDiameter = (resolvedHeight - 4.0).clamp(15.0, maxPill);
     final innerPill = AnimatedScale(
-      scale: scale,
+      scale: hoverScale,
       duration: duration,
       curve: AppMotion.snappyCurve,
       child: AnimatedContainer(
@@ -1875,7 +1946,7 @@ class _CanvasBezelPocketButtonState extends State<CanvasBezelPocketButton> {
         curve: AppMotion.smoothCurve,
         width: pillDiameter,
         height: pillDiameter,
-        margin: EdgeInsets.only(left: isLeft ? 5 : 3, right: isLeft ? 3 : 5),
+        margin: EdgeInsets.only(left: isLeft ? 2 : 1, right: isLeft ? 1 : 2),
         decoration: BoxDecoration(
           color: bg,
           borderRadius: BorderRadius.circular(AppRadius.pill),
@@ -1885,7 +1956,7 @@ class _CanvasBezelPocketButtonState extends State<CanvasBezelPocketButton> {
         ),
         alignment: Alignment.center,
         child: IconTheme(
-          data: IconThemeData(color: fg, size: CanvasBezelMetrics.iconSize),
+          data: IconThemeData(color: fg, size: iconDim),
           child: widget.icon,
         ),
       ),
@@ -1972,8 +2043,8 @@ class _CanvasBezelPocketButtonState extends State<CanvasBezelPocketButton> {
               onTap: widget.onPressed,
               child: ConstrainedBox(
                 constraints: BoxConstraints(
-                  minWidth: AppControlSize.minimumHitTarget,
-                  minHeight: widget.visualHeight,
+                  minWidth: pocketWidth,
+                  minHeight: resolvedHeight,
                 ),
                 child: Align(
                   alignment: isLeft
@@ -2012,6 +2083,7 @@ class CanvasBezelEdgeCluster extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CanvasBezelPalette.of(context);
+    final scale = CanvasBezelMetrics.scaleOf(context);
     return UiOverlayHeaderScope(
       foreground: palette.foreground,
       foregroundMuted: palette.foregroundMuted,
@@ -2021,7 +2093,7 @@ class CanvasBezelEdgeCluster extends StatelessWidget {
       child: IconTheme(
         data: IconThemeData(
           color: palette.foreground,
-          size: CanvasBezelMetrics.iconSize,
+          size: CanvasBezelMetrics.iconSizeFor(scale),
         ),
         child: DefaultTextStyle.merge(
           style: TextStyle(color: palette.foreground),
@@ -2064,6 +2136,7 @@ class CanvasBezelPullHandle extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final scale = CanvasBezelMetrics.scaleOf(context);
     return CanvasBezelConcaveSidePocket(
       side: side,
       children: [
@@ -2073,7 +2146,10 @@ class CanvasBezelPullHandle extends StatelessWidget {
           semanticsLabel: semanticsLabel,
           icon: icon,
           selected: expanded,
-          visualHeight: CanvasBezelMetrics.sideTabHeight - 12,
+          visualHeight: (CanvasBezelMetrics.sideTabHeightFor(scale) - 8).clamp(
+            20.0,
+            52.0,
+          ),
           onPressed: onPressed,
         ),
       ],
@@ -2087,14 +2163,14 @@ class CanvasBezelIconButton extends StatefulWidget {
   final String tooltip;
   final VoidCallback? onPressed;
   final bool selected;
-  final double visualSize;
+  final double? visualSize;
 
   const CanvasBezelIconButton({
     required this.icon,
     required this.tooltip,
     required this.onPressed,
     this.selected = false,
-    this.visualSize = 24.0,
+    this.visualSize,
     super.key,
   });
 
@@ -2110,6 +2186,13 @@ class _CanvasBezelIconButtonState extends State<CanvasBezelIconButton> {
   @override
   Widget build(BuildContext context) {
     final palette = CanvasBezelPalette.of(context);
+    final uiScale = CanvasBezelMetrics.scaleOf(context);
+    final resolvedSize =
+        widget.visualSize ?? CanvasBezelMetrics.iconButtonSizeFor(uiScale);
+    final iconDim = (CanvasBezelMetrics.iconSizeFor(uiScale) - 0.5).clamp(
+      9.5,
+      19.0,
+    );
     final enabled = widget.onPressed != null;
     final duration = AppMotion.durationFor(context, AppMotion.hover);
     final bg = !enabled
@@ -2187,8 +2270,8 @@ class _CanvasBezelIconButtonState extends State<CanvasBezelIconButton> {
               behavior: HitTestBehavior.opaque,
               onTap: widget.onPressed,
               child: SizedBox(
-                width: widget.visualSize,
-                height: widget.visualSize,
+                width: resolvedSize,
+                height: resolvedSize,
                 child: AnimatedScale(
                   scale: scale,
                   duration: duration,
@@ -2206,11 +2289,7 @@ class _CanvasBezelIconButtonState extends State<CanvasBezelIconButton> {
                           : null,
                     ),
                     alignment: Alignment.center,
-                    child: Icon(
-                      widget.icon,
-                      size: CanvasBezelMetrics.iconSize - 1,
-                      color: fg,
-                    ),
+                    child: Icon(widget.icon, size: iconDim, color: fg),
                   ),
                 ),
               ),
@@ -2240,7 +2319,10 @@ class CanvasBezelDockedDialogFrame extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final palette = CanvasBezelPalette.of(context);
-    const rim = CanvasBezelMetrics.thickness;
+    final uiScale = CanvasBezelMetrics.scaleOf(context);
+    final rim = CanvasBezelMetrics.thicknessFor(uiScale);
+    final topLip = CanvasBezelMetrics.topLipHeightFor(uiScale);
+    final bottomLip = CanvasBezelMetrics.bottomLipHeightFor(uiScale);
     const sleeve = 4.0;
 
     return LayoutBuilder(
@@ -2308,8 +2390,7 @@ class CanvasBezelDockedDialogFrame extends StatelessWidget {
                 ? math.max(rim, maxW - rect.left)
                 : rim;
             rightPad = desiredRight;
-            final rawTop =
-                rect?.top ?? (CanvasBezelMetrics.topLipHeight + 12.0);
+            final rawTop = rect?.top ?? (topLip + 10.0);
             topPad = rawTop.clamp(rim, math.max(rim, maxH - 220.0));
             sleevePadding = const EdgeInsets.only(
               left: sleeve,
@@ -2329,8 +2410,7 @@ class CanvasBezelDockedDialogFrame extends StatelessWidget {
                 ? math.max(rim, rect.right)
                 : rim;
             leftPad = desiredLeft;
-            final rawTop =
-                rect?.top ?? (CanvasBezelMetrics.topLipHeight + 12.0);
+            final rawTop = rect?.top ?? (topLip + 10.0);
             topPad = rawTop.clamp(rim, math.max(rim, maxH - 220.0));
             sleevePadding = const EdgeInsets.only(
               right: sleeve,
@@ -2349,7 +2429,7 @@ class CanvasBezelDockedDialogFrame extends StatelessWidget {
             leftPad = rim;
             bottomPad = rect != null && (maxH - rect.top) <= maxH * 0.4
                 ? math.max(rim, maxH - rect.top)
-                : CanvasBezelMetrics.bottomLipHeight;
+                : bottomLip;
             sleevePadding = const EdgeInsets.only(
               top: sleeve,
               right: sleeve,
@@ -2367,7 +2447,7 @@ class CanvasBezelDockedDialogFrame extends StatelessWidget {
             rightPad = rim;
             bottomPad = rect != null && (maxH - rect.top) <= maxH * 0.4
                 ? math.max(rim, maxH - rect.top)
-                : CanvasBezelMetrics.bottomLipHeight;
+                : bottomLip;
             sleevePadding = const EdgeInsets.only(
               top: sleeve,
               left: sleeve,

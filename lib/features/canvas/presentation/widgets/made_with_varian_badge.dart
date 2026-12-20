@@ -16,7 +16,7 @@ class MadeWithVarianBadge extends StatefulWidget {
 
   static const width = 112.0;
   static const height = AppControlSize.regular;
-  static const bezelWidth = 98.0;
+  static const bezelWidth = 84.0;
   static const bezelHeight = CanvasBezelMetrics.bottomLipHeight;
 
   @override
@@ -61,6 +61,13 @@ class _MadeWithVarianBadgeState extends State<MadeWithVarianBadge> {
     final tokens = context.appTokens;
     if (widget.bezelMode) {
       final palette = CanvasBezelPalette.of(context);
+      final uiScale = CanvasBezelMetrics.scaleOf(context);
+      final scaledW = (MadeWithVarianBadge.bezelWidth * uiScale)
+          .clamp(64.0, 126.0)
+          .toDouble();
+      final scaledH = CanvasBezelMetrics.bottomLipHeightFor(uiScale);
+      final scaledIcon = CanvasBezelMetrics.iconSizeFor(uiScale);
+      final scaledFont = (8.0 * uiScale).clamp(6.5, 11.5).toDouble();
       return Semantics(
         link: true,
         label: 'Made with Varian',
@@ -92,21 +99,19 @@ class _MadeWithVarianBadgeState extends State<MadeWithVarianBadge> {
                   onHover: _hover,
                   onFocusChange: (value) => setState(() => _focused = value),
                   child: SizedBox(
-                    width: MadeWithVarianBadge.bezelWidth,
-                    height: MadeWithVarianBadge.bezelHeight,
+                    width: scaledW,
+                    height: scaledH,
                     child: CanvasBezelConcaveCorner(
                       location: CanvasBezelCornerLocation.bottomRight,
-                      fixedHeight: MadeWithVarianBadge.bezelHeight,
+                      fixedHeight: scaledH,
                       padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.xs,
+                        horizontal: AppSpacing.xxs + 1,
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const VarianBrandMark(
-                            size: CanvasBezelMetrics.iconSize,
-                          ),
-                          const SizedBox(width: AppSpacing.xs),
+                          VarianBrandMark(size: scaledIcon),
+                          const SizedBox(width: AppSpacing.xxs + 1),
                           Expanded(
                             child: FittedBox(
                               fit: BoxFit.scaleDown,
@@ -116,8 +121,8 @@ class _MadeWithVarianBadgeState extends State<MadeWithVarianBadge> {
                                 maxLines: 1,
                                 style: TextStyle(
                                   color: palette.foreground,
-                                  fontSize: 9.0,
-                                  letterSpacing: 0.6,
+                                  fontSize: scaledFont,
+                                  letterSpacing: 0.5,
                                   height: 1.0,
                                   fontWeight: FontWeight.w800,
                                 ),

@@ -186,7 +186,11 @@ class CanvasRightStylePanel extends ConsumerWidget {
             rawPanelWidth,
             math.max(
               160.0,
-              viewportWidth - CanvasBezelMetrics.sidePocketWidth - 24.0,
+              viewportWidth -
+                  CanvasBezelMetrics.sidePocketWidthFor(
+                    CanvasBezelMetrics.scaleOf(context),
+                  ) -
+                  24.0,
             ),
           )
         : rawPanelWidth;
@@ -288,7 +292,11 @@ class CanvasRightStylePanel extends ConsumerWidget {
     final canFitSecondary = maxHeight >= 150;
     final canFitTertiary = maxHeight >= 220;
     final canFitExtra = maxHeight >= 290;
-    final itemHeight = maxHeight >= 340 ? 38.0 : 32.0;
+    final uiScale = CanvasBezelMetrics.scaleOf(context);
+    final baseItemHeight = CanvasBezelMetrics.pocketButtonHeightFor(uiScale);
+    final itemHeight = maxHeight >= 340
+        ? baseItemHeight
+        : math.min(baseItemHeight, 26.0);
     return [
       CanvasBezelPocketButton(
         key: const ValueKey('canvas-right-style-panel-toggle'),

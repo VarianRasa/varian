@@ -175,6 +175,10 @@ class CanvasZoomControls extends StatelessWidget {
     final tokens = context.appTokens;
     if (bezelMode) {
       final bezelPalette = CanvasBezelPalette.of(context);
+      final uiScale = CanvasBezelMetrics.scaleOf(context);
+      final btnSize = CanvasBezelMetrics.compactIconButtonSizeFor(uiScale);
+      final lipHeight = CanvasBezelMetrics.bottomLipHeightFor(uiScale);
+      final fontSize = (10.0 * uiScale).clamp(8.5, 14.0).toDouble();
       return Row(
         key: const ValueKey('canvas-zoom-controls'),
         mainAxisSize: MainAxisSize.min,
@@ -183,7 +187,7 @@ class CanvasZoomControls extends StatelessWidget {
             key: const ValueKey('canvas-zoom-out'),
             icon: LucideIcons.minus,
             tooltip: 'Zoom out',
-            visualSize: 22,
+            visualSize: btnSize,
             onPressed: onZoomOut,
           ),
           Semantics(
@@ -199,9 +203,9 @@ class CanvasZoomControls extends StatelessWidget {
               onDoubleTap: onReset,
               child: ExcludeSemantics(
                 child: ConstrainedBox(
-                  constraints: const BoxConstraints(
-                    minWidth: AppControlSize.regular + AppSpacing.xs,
-                    minHeight: CanvasBezelMetrics.bottomLipHeight,
+                  constraints: BoxConstraints(
+                    minWidth: (32.0 * uiScale).clamp(26.0, 48.0),
+                    minHeight: lipHeight,
                   ),
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
@@ -217,7 +221,7 @@ class CanvasZoomControls extends StatelessWidget {
                         style: AppTypography.mono(
                           context,
                           color: bezelPalette.foreground,
-                          fontSize: AppTypography.compactMetadataSize,
+                          fontSize: fontSize,
                           fontWeight: FontWeight.w600,
                         ),
                       ),
@@ -231,7 +235,7 @@ class CanvasZoomControls extends StatelessWidget {
             key: const ValueKey('canvas-zoom-in'),
             icon: LucideIcons.plus,
             tooltip: 'Zoom in',
-            visualSize: 22,
+            visualSize: btnSize,
             onPressed: onZoomIn,
           ),
         ],

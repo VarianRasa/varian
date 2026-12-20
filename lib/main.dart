@@ -652,6 +652,7 @@ class _CreativeCanvasAppState extends ConsumerState<CreativeCanvasApp> {
       colorTheme,
       brightness: rootBrightness,
       radius: radius,
+      scaling: scaling,
     );
     final accessibility = ref.watch(accessibilitySettingsProvider);
     final callback = ref.watch(authCallbackCoordinatorProvider);
@@ -717,6 +718,7 @@ class _CreativeCanvasAppState extends ConsumerState<CreativeCanvasApp> {
           colorTheme,
           brightness: brightness,
           radius: radius,
+          scaling: scaling,
         );
         final tokens = materialTheme.appTokens;
         return Theme(
