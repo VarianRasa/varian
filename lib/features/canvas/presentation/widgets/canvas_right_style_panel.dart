@@ -23,6 +23,7 @@ import '../../../drawing_paper/presentation/widgets/krita_brush_picker.dart';
 import '../../../media/universal_media_classifier.dart';
 import '../../../notes/domain/notes_canvas_bridge.dart';
 import '../../domain/font_catalog.dart';
+import 'planner_card.dart';
 import '../../domain/math_node_engine.dart';
 import '../../domain/nodes/node_morpher.dart';
 import '../../domain/tool_registry.dart';
@@ -1024,7 +1025,10 @@ class CanvasRightStylePanel extends ConsumerWidget {
     final canEdit = !readOnly && !node.locked;
     final adapter = NodeAppearanceAdapter(node);
     final payload = node.payload;
-    final morphVariants = NodeMorpher.variantsFor(node.type);
+    final morphVariants =
+        payload is TodoListPayload && payload.plannerView != null
+        ? const <NodeMorphVariant>[]
+        : NodeMorpher.variantsFor(node.type);
 
     final toolSpecificSections = _buildToolSectionsForNode(
       context,
@@ -2775,6 +2779,16 @@ class CanvasRightStylePanel extends ConsumerWidget {
     }
 
     if (p is TodoListPayload) {
+      if (p.plannerView != null) {
+        return [
+          PlannerNode(
+            key: ValueKey('planner-settings-${node.id}'),
+            panel: true,
+            node: node,
+            editable: canEdit,
+          ),
+        ];
+      }
       items.addAll([
         _sectionLabel(context, tokens, 'To-do List'),
         const SizedBox(height: AppSpacing.xs),

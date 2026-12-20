@@ -53,6 +53,35 @@ void main() {
     expect(find.textContaining('No tools match'), findsOneWidget);
   });
 
+  testWidgets('Canvas search selects every productivity tool', (tester) async {
+    CanvasTool? selected;
+    await tester.pumpWidget(
+      _wrapWithApp(
+        CanvasToolLauncherPopover(
+          onToolSelected: (tool) => selected = tool,
+          onClose: () {},
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (final (query, tool) in [
+      ('Calendar', CanvasTool.calendar),
+      ('Kanban', CanvasTool.kanban),
+      ('Agenda', CanvasTool.agenda),
+      ('Checklist', CanvasTool.checklist),
+      ('Focus Timer', CanvasTool.focusTimer),
+    ]) {
+      await tester.enterText(
+        find.byKey(const ValueKey('tool-launcher-search')),
+        query,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey('tool-launcher-item-${tool.name}')));
+      await tester.pumpAndSettle();
+      expect(selected, tool);
+    }
+  });
+
   testWidgets('tapping a tool invokes onToolSelected', (tester) async {
     CanvasTool? selectedTool;
     var closeCalled = false;

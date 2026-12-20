@@ -101,6 +101,11 @@ class CanvasToolArtwork extends StatelessWidget {
 
     // Structure
     CanvasTool.todoList => LucideIcons.listTodo,
+    CanvasTool.calendar => LucideIcons.calendarDays,
+    CanvasTool.kanban => LucideIcons.kanban,
+    CanvasTool.agenda => LucideIcons.listOrdered,
+    CanvasTool.checklist => LucideIcons.clipboardList,
+    CanvasTool.focusTimer => LucideIcons.timer,
     CanvasTool.tableGrid => LucideIcons.table,
     CanvasTool.columnContainer => LucideIcons.columns3,
     CanvasTool.moodboard => LucideIcons.galleryVerticalEnd,
@@ -834,6 +839,57 @@ class _CanvasTool25DPainter extends CustomPainter {
         canvas.drawCircle(const Offset(12.2, 10.8), 1.0, accentFill);
 
       // Structure & Layout objects in 2.5D
+      case CanvasTool.focusTimer:
+        canvas.drawCircle(const Offset(13, 14), 8, deepShade);
+        canvas.drawCircle(const Offset(11, 12), 8, face);
+        canvas.drawCircle(const Offset(11, 12), 8, stroke);
+        canvas.drawLine(const Offset(9, 2), const Offset(13, 2), stroke);
+        canvas.drawLine(const Offset(11, 12), const Offset(15, 8), stroke);
+        canvas.drawCircle(const Offset(11, 12), 1.5, accentFill);
+      case CanvasTool.calendar:
+      case CanvasTool.kanban:
+      case CanvasTool.agenda:
+      case CanvasTool.checklist:
+        _draw25DBox(
+          canvas,
+          const Rect.fromLTRB(3, 5, 19, 18),
+          2,
+          2.4,
+          face,
+          sideShade,
+          deepShade,
+          stroke,
+          radius: 2,
+        );
+        if (tool == CanvasTool.calendar) {
+          for (final x in [7.0, 15.0]) {
+            canvas.drawLine(Offset(x, 3), Offset(x, 7), stroke);
+          }
+          canvas.drawLine(const Offset(3, 9), const Offset(19, 9), fineStroke);
+          for (final x in [7.0, 11.0, 15.0]) {
+            canvas.drawCircle(Offset(x, 11.5), 1, accentFill);
+            canvas.drawCircle(Offset(x, 15), 1, accentFill);
+          }
+        } else if (tool == CanvasTool.kanban) {
+          for (final (x, h) in [(5.0, 6.0), (9.5, 9.0), (14.0, 4.0)]) {
+            canvas.drawRect(Rect.fromLTWH(x, 7, 3, h), accentFill);
+          }
+        } else {
+          if (tool == CanvasTool.checklist) {
+            canvas.drawRect(const Rect.fromLTRB(8, 3, 14, 6), accentFill);
+          }
+          for (final y in [9.0, 12.0, 15.0]) {
+            canvas.drawLine(Offset(9, y), Offset(16, y), fineStroke);
+            if (tool == CanvasTool.agenda) {
+              canvas.drawCircle(Offset(6, y), 1, accentFill);
+            } else {
+              canvas.drawRect(
+                Rect.fromCenter(center: Offset(6, y), width: 1.8, height: 1.8),
+                fineStroke,
+              );
+            }
+          }
+        }
       case CanvasTool.todoList:
         _draw25DBox(
           canvas,

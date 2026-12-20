@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'inspector_extended_sections.dart';
+import 'planner_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:crypto/crypto.dart';
@@ -2699,6 +2700,14 @@ class InspectorPanel extends ConsumerWidget {
   ) {
     final tokens = context.appTokens;
     final canEdit = !readOnly && !node.locked;
+    if (payload.plannerView != null) {
+      return PlannerNode(
+        key: ValueKey('planner-inspector-${node.id}'),
+        panel: true,
+        node: node,
+        editable: canEdit,
+      );
+    }
     final completedCount = payload.items.where((item) => item.isDone).length;
     final progress = payload.items.isEmpty
         ? 0.0

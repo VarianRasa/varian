@@ -16,6 +16,8 @@ import '../../../media/universal_media_classifier.dart';
 import '../../../notes/domain/notes_canvas_bridge.dart';
 import '../../domain/math_node_engine.dart';
 import '../../domain/nodes/node_morpher.dart';
+import '../../domain/planner_tasks.dart';
+import '../../domain/tool_registry.dart';
 import '../../state/tool_provider.dart';
 import '../../utils/align_engine.dart';
 import '../../utils/color_swatch_utils.dart';
@@ -206,6 +208,12 @@ Future<CanvasNodeContextResult?> showNodeContextMenu({
 class CanvasNodeToolMetadata {
   const CanvasNodeToolMetadata._();
 
+  static CanvasToolDescriptor? _planner(CanvasNode node) => node.isPlanner
+      ? CanvasToolRegistry.all.firstWhere(
+          (d) => d.tool.plannerView == node.planner.plannerView,
+        )
+      : null;
+
   static IconData iconForNode(CanvasNode node) => switch (node.type) {
     NodeType.text => CanvasToolArtwork.iconFor(CanvasTool.text),
     NodeType.stickyNote => CanvasToolArtwork.iconFor(CanvasTool.stickyNote),
@@ -245,7 +253,8 @@ class CanvasNodeToolMetadata {
     ),
     NodeType.nestedBoard => CanvasToolArtwork.iconFor(CanvasTool.nestedBoard),
     NodeType.tableGrid => CanvasToolArtwork.iconFor(CanvasTool.tableGrid),
-    NodeType.todoList => CanvasToolArtwork.iconFor(CanvasTool.todoList),
+    NodeType.todoList =>
+      _planner(node)?.icon ?? CanvasToolArtwork.iconFor(CanvasTool.todoList),
     NodeType.chart => CanvasToolArtwork.iconFor(CanvasTool.chart),
     NodeType.codeBlock => CanvasToolArtwork.iconFor(CanvasTool.codeBlock),
     NodeType.flipCard => CanvasToolArtwork.iconFor(CanvasTool.flipCard),
@@ -312,7 +321,7 @@ class CanvasNodeToolMetadata {
             ? 'Moodboard'
             : 'Nested Board',
       NodeType.tableGrid => 'Table Matrix',
-      NodeType.todoList => 'To-do List',
+      NodeType.todoList => _planner(node)?.label ?? 'To-do List',
       NodeType.chart => 'Chart',
       NodeType.codeBlock => 'Code Block',
       NodeType.flipCard => 'Flip Card',
@@ -732,7 +741,9 @@ class _NodeContextMenuOverlayState extends State<_NodeContextMenuOverlay> {
             action: const CanvasNodeContextResult(
               CanvasNodeContextAction.primaryEdit,
             ),
-            label: _editLabelForTool(node.type),
+            label: node.isPlanner
+                ? 'Planner settings'
+                : _editLabelForTool(node.type),
             icon: shadcn.LucideIcons.pencil,
             enabled: canEdit,
           ),
@@ -1008,7 +1019,7 @@ class _NodeContextMenuOverlayState extends State<_NodeContextMenuOverlay> {
   ];
 
   bool _hasMorphOptions(CanvasNode node) =>
-      NodeMorpher.variantsFor(node.type).isNotEmpty ||
+      (!node.isPlanner && NodeMorpher.variantsFor(node.type).isNotEmpty) ||
       (node.payload is ShapePayload &&
           node.type != NodeType.line &&
           node.type != NodeType.arrow);
