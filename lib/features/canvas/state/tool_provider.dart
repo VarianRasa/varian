@@ -72,6 +72,7 @@ enum CanvasTool {
   agenda,
   checklist,
   focusTimer,
+  binder,
 }
 
 extension PlannerTool on CanvasTool {

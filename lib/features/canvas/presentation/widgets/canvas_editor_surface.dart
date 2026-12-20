@@ -68,6 +68,8 @@ import 'package:varian/features/canvas/domain/frame_projection.dart';
 import 'package:varian/features/canvas/domain/board_a11y_checker.dart';
 import 'package:varian/features/canvas/domain/kanban_table_converter.dart';
 import 'package:varian/features/canvas/presentation/widgets/planner_card.dart';
+import 'package:varian/features/canvas/presentation/widgets/binder/binder_card.dart';
+import 'package:varian/features/canvas/presentation/widgets/binder/binder_scrap_catalog.dart';
 import 'package:varian/features/canvas/domain/draw_shape_recognizer.dart';
 import 'package:varian/features/canvas/domain/deck_template_composer.dart';
 import 'package:varian/features/canvas/domain/atelier_html_importer.dart';
@@ -10436,6 +10438,38 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     key: ValueKey('planner-${node.id}'),
                     node: node,
                     editable: writable,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    } else if (payload is BinderPayload) {
+      final active =
+          selected &&
+          ref.watch(selectionProvider).length == 1 &&
+          ref.watch(activeToolProvider) == CanvasTool.select;
+      final writable =
+          _canMutateCanvas && !node.locked && !_stackiInspectBlocksMutation;
+      child = Transform.rotate(
+        angle: node.rotation,
+        child: Opacity(
+          opacity: node.opacity,
+          child: FittedBox(
+            fit: BoxFit.fill,
+            child: SizedBox(
+              width: math.max(520.0, node.width),
+              height: math.max(360.0, node.height),
+              child: ExcludeFocus(
+                excluding: !active,
+                child: IgnorePointer(
+                  ignoring: !active,
+                  child: BinderNode(
+                    key: ValueKey('binder-${node.id}'),
+                    node: node,
+                    editable: writable,
+                    active: active,
                   ),
                 ),
               ),
@@ -29812,6 +29846,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         activeTool == CanvasTool.tableGrid ||
         activeTool == CanvasTool.todoList ||
         activeTool.plannerView != null ||
+        activeTool == CanvasTool.binder ||
         activeTool == CanvasTool.matrix2x2 ||
         activeTool == CanvasTool.timeline ||
         activeTool == CanvasTool.poll ||
@@ -31240,6 +31275,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           Rect.fromCenter(center: pos, width: boardWidth, height: boardHeight),
         );
         break;
+      case CanvasTool.binder:
+        newNode = _newBinder(
+          id,
+          Rect.fromCenter(center: pos, width: 760.0, height: 470.0),
+        );
+        break;
       case CanvasTool.todoList:
         newNode = CanvasNode(
           id: id,
@@ -31674,8 +31715,22 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     ),
   );
 
+  CanvasNode _newBinder(String id, Rect rect) => CanvasNode(
+    id: id,
+    type: NodeType.binder,
+    x: rect.left,
+    y: rect.top,
+    width: rect.width.clamp(520.0, 1280.0),
+    height: rect.height.clamp(360.0, 920.0),
+    payload: BinderPayload(
+      title: 'my journal book',
+      spreads: buildDefaultBinderSpreads(),
+    ),
+  );
+
   bool _isShapeTool(CanvasTool tool) {
     return tool.plannerView != null ||
+        tool == CanvasTool.binder ||
         tool == CanvasTool.todoList ||
         tool == CanvasTool.tableGrid ||
         tool == CanvasTool.columnContainer ||
@@ -34619,6 +34674,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       case CanvasTool.checklist:
       case CanvasTool.focusTimer:
         newNode = _newPlanner(id, tool, rect);
+        break;
+      case CanvasTool.binder:
+        newNode = _newBinder(id, rect);
         break;
       case CanvasTool.todoList:
         newNode = CanvasNode(

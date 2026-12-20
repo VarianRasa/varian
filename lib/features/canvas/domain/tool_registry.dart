@@ -428,6 +428,28 @@ abstract final class CanvasToolRegistry {
       description: 'Create a two-sided card that flips on double-click.',
       keywords: ['flashcard', 'card', 'front', 'back', 'study', 'reveal'],
     ),
+    CanvasToolDescriptor(
+      tool: CanvasTool.binder,
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
+      icon: LucideIcons.bookHeart,
+      label: 'Binder',
+      description:
+          'Interactive 3D plush journal book with page-turn animations, scraps, tapes, photos, and inline editing.',
+      keywords: [
+        'binder',
+        'book',
+        'journal',
+        'scrapbook',
+        'diary',
+        'plush',
+        'stickers',
+        'tapes',
+        'collage',
+        'buku',
+      ],
+      showInCompactCatalog: true,
+    ),
 
     // Structure -> Unified Board
     CanvasToolDescriptor(
@@ -877,6 +899,7 @@ abstract final class CanvasToolRegistry {
         CanvasTool.stickyNote,
         CanvasTool.stickyStack,
         CanvasTool.flipCard,
+        CanvasTool.binder,
         CanvasTool.document,
         CanvasTool.codeBlock,
         CanvasTool.component,
