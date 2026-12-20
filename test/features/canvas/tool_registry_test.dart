@@ -133,7 +133,20 @@ void main() {
 
       final keywordResults = CanvasToolRegistry.search('kanban');
       expect(keywordResults, isNotEmpty);
-      expect(keywordResults.first.tool, CanvasTool.columnContainer);
+      expect(keywordResults.first.tool, CanvasTool.kanban);
+      expect(
+        keywordResults.map((d) => d.tool),
+        contains(CanvasTool.columnContainer),
+      );
+      expect(
+        CanvasToolRegistry.search('productivity').map((d) => d.tool),
+        containsAll([
+          CanvasTool.calendar,
+          CanvasTool.kanban,
+          CanvasTool.agenda,
+          CanvasTool.checklist,
+        ]),
+      );
 
       final shortcutResults = CanvasToolRegistry.search('m');
       expect(shortcutResults, isNotEmpty);

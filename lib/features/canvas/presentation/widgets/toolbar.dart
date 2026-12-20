@@ -590,6 +590,11 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
       defaultIcon: LucideIcons.table,
       items: [
         ToolItem(CanvasTool.todoList, LucideIcons.listTodo, 'To-do List (X)'),
+        ToolItem(CanvasTool.calendar, LucideIcons.calendarDays, 'Calendar'),
+        ToolItem(CanvasTool.kanban, LucideIcons.kanban, 'Kanban'),
+        ToolItem(CanvasTool.agenda, LucideIcons.listOrdered, 'Agenda'),
+        ToolItem(CanvasTool.checklist, LucideIcons.clipboardList, 'Checklist'),
+        ToolItem(CanvasTool.focusTimer, LucideIcons.timer, 'Focus Timer'),
         ToolItem(CanvasTool.tableGrid, LucideIcons.table, 'Table Matrix (G)'),
         ToolItem(
           CanvasTool.columnContainer,
@@ -697,6 +702,20 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
   };
 
   static const List<_DockToolGroup> _dockGroups = [
+    _DockToolGroup(
+      modeId: 'canvas',
+      categoryId: 'productivity',
+      title: 'Productivity',
+      icon: LucideIcons.calendarDays,
+      defaultTool: CanvasTool.calendar,
+      tools: [
+        CanvasTool.calendar,
+        CanvasTool.kanban,
+        CanvasTool.agenda,
+        CanvasTool.checklist,
+        CanvasTool.focusTimer,
+      ],
+    ),
     _DockToolGroup(
       modeId: 'canvas',
       categoryId: 'notes',

@@ -88,6 +88,11 @@ class CanvasToolArtwork extends StatelessWidget {
     CanvasTool.codeBlock => -0.075,
     CanvasTool.flipCard => 0.08,
     CanvasTool.todoList => 0.06,
+    CanvasTool.calendar => -0.06,
+    CanvasTool.kanban => 0.055,
+    CanvasTool.agenda => -0.065,
+    CanvasTool.checklist => 0.06,
+    CanvasTool.focusTimer => -0.07,
     CanvasTool.tableGrid => -0.05,
     CanvasTool.columnContainer => 0.065,
     CanvasTool.moodboard => -0.08,
@@ -142,7 +147,12 @@ class CanvasToolArtwork extends StatelessWidget {
     CanvasTool.ellipse ||
     CanvasTool.cylinder ||
     CanvasTool.todoList ||
+    CanvasTool.checklist ||
     CanvasTool.mapCard => const Color(0xFF10B981),
+    CanvasTool.calendar => const Color(0xFFEF4444),
+    CanvasTool.kanban => const Color(0xFF2563EB),
+    CanvasTool.agenda => const Color(0xFF6366F1),
+    CanvasTool.focusTimer => const Color(0xFFF97316),
     CanvasTool.diamond ||
     CanvasTool.component ||
     CanvasTool.aiFlowNode ||
@@ -212,6 +222,11 @@ class CanvasToolArtwork extends StatelessWidget {
 
     // Structure
     CanvasTool.todoList => LucideIcons.listTodo,
+    CanvasTool.calendar => LucideIcons.calendarDays,
+    CanvasTool.kanban => LucideIcons.kanban,
+    CanvasTool.agenda => LucideIcons.listOrdered,
+    CanvasTool.checklist => LucideIcons.clipboardList,
+    CanvasTool.focusTimer => LucideIcons.timer,
     CanvasTool.tableGrid => LucideIcons.table,
     CanvasTool.columnContainer => LucideIcons.columns3,
     CanvasTool.moodboard => LucideIcons.galleryVerticalEnd,
@@ -1028,6 +1043,184 @@ class _CanvasObjectMiniaturePainter extends CustomPainter {
         );
 
       // --- Structure & Layout ---
+      case CanvasTool.calendar:
+        _drawCanvasCard(
+          canvas,
+          const Rect.fromLTRB(2.8, 4.2, 21.2, 21.2),
+          radius: 2.6,
+          borderColor: crispBorder,
+        );
+        canvas.drawRRect(
+          RRect.fromRectAndCorners(
+            const Rect.fromLTRB(2.8, 4.2, 21.2, 8.8),
+            topLeft: const Radius.circular(2.6),
+            topRight: const Radius.circular(2.6),
+          ),
+          _grad(
+            const Rect.fromLTRB(2.8, 4.2, 21.2, 8.8),
+            const Color(0xFFEF4444),
+            const Color(0xFFDC2626),
+          ),
+        );
+        for (final x in const [7.4, 16.6]) {
+          _drawBar(
+            canvas,
+            x - 0.9,
+            2.4,
+            1.8,
+            3.6,
+            const Color(0xFF334155),
+            radius: 0.9,
+          );
+        }
+        for (final row in const [11.6, 15.2, 18.2]) {
+          for (final col in const [6.2, 10.2, 14.2, 17.6]) {
+            final isToday = row == 15.2 && col == 10.2;
+            canvas.drawCircle(
+              Offset(col, row),
+              isToday ? 1.45 : 0.95,
+              _solid(
+                isToday ? const Color(0xFFEF4444) : const Color(0xFFCBD5E1),
+              ),
+            );
+          }
+        }
+      case CanvasTool.kanban:
+        _drawCanvasCard(
+          canvas,
+          const Rect.fromLTRB(2.2, 3.6, 21.8, 20.4),
+          radius: 2.4,
+          borderColor: crispBorder,
+        );
+        for (final col in const [
+          (4.0, Color(0xFF3B82F6), 6.2),
+          (9.9, Color(0xFFF59E0B), 10.2),
+          (15.8, Color(0xFF10B981), 4.6),
+        ]) {
+          _drawBar(
+            canvas,
+            col.$1,
+            6.0,
+            4.2,
+            12.2,
+            const Color(0xFFF1F5F9),
+            radius: 1.0,
+          );
+          _drawBar(canvas, col.$1 + 0.5, 6.6, 3.2, col.$3, col.$2, radius: 0.7);
+        }
+      case CanvasTool.agenda:
+        _drawCanvasCard(
+          canvas,
+          const Rect.fromLTRB(3.0, 2.8, 21.0, 21.2),
+          radius: 2.4,
+          borderColor: crispBorder,
+        );
+        _drawBar(canvas, 5.4, 5.2, 8.6, 1.4, ink);
+        for (final row in const [
+          (9.0, Color(0xFF6366F1), 9.4),
+          (13.0, Color(0xFF3B82F6), 7.6),
+          (17.0, Color(0xFF10B981), 8.2),
+        ]) {
+          canvas.drawCircle(Offset(6.4, row.$1 + 0.6), 1.15, _solid(row.$2));
+          _drawBar(canvas, 8.8, row.$1, row.$3, 1.2, const Color(0xFF94A3B8));
+        }
+      case CanvasTool.checklist:
+        _drawCanvasCard(
+          canvas,
+          const Rect.fromLTRB(3.2, 4.2, 20.8, 21.4),
+          radius: 2.4,
+          borderColor: crispBorder,
+        );
+        _drawBar(
+          canvas,
+          8.0,
+          2.5,
+          8.0,
+          3.2,
+          const Color(0xFF475569),
+          radius: 1.1,
+        );
+        for (final row in const [(8.8, true), (12.8, true), (16.8, false)]) {
+          if (row.$2) {
+            _drawBar(
+              canvas,
+              5.6,
+              row.$1,
+              2.4,
+              2.4,
+              const Color(0xFF10B981),
+              radius: 0.6,
+            );
+            canvas.drawPath(
+              Path()
+                ..moveTo(6.1, row.$1 + 1.2)
+                ..lineTo(6.7, row.$1 + 1.8)
+                ..lineTo(7.6, row.$1 + 0.6),
+              _hairline(Colors.white, width: 0.7),
+            );
+          } else {
+            canvas.drawRRect(
+              RRect.fromRectAndRadius(
+                Rect.fromLTWH(5.6, row.$1, 2.4, 2.4),
+                const Radius.circular(0.6),
+              ),
+              _hairline(const Color(0xFF94A3B8), width: 0.65),
+            );
+          }
+          _drawBar(
+            canvas,
+            9.2,
+            row.$1 + 0.7,
+            row.$2 ? 8.8 : 7.0,
+            1.0,
+            row.$2 ? const Color(0xFF94A3B8) : const Color(0xFFCBD5E1),
+          );
+        }
+      case CanvasTool.focusTimer:
+        const center = Offset(12.0, 13.0);
+        canvas.drawCircle(
+          center.translate(0, 1.0),
+          8.4,
+          Paint()
+            ..color = const Color(0xFF0B1222).withValues(alpha: 0.16)
+            ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.6),
+        );
+        _drawBar(
+          canvas,
+          9.4,
+          2.2,
+          5.2,
+          2.2,
+          const Color(0xFF334155),
+          radius: 0.9,
+        );
+        canvas.drawCircle(
+          center,
+          8.2,
+          _grad(
+            Rect.fromCircle(center: center, radius: 8.2),
+            Colors.white,
+            const Color(0xFFE2E8F0),
+          ),
+        );
+        canvas.drawCircle(
+          center,
+          8.2,
+          _hairline(const Color(0xFF64748B), width: 0.9),
+        );
+        canvas.drawArc(
+          Rect.fromCircle(center: center, radius: 6.1),
+          -math.pi / 2,
+          math.pi * 1.35,
+          false,
+          _hairline(const Color(0xFFF97316), width: 1.6),
+        );
+        canvas.drawLine(
+          center,
+          const Offset(15.6, 9.6),
+          _hairline(ink, width: 1.25),
+        );
+        canvas.drawCircle(center, 1.3, _solid(const Color(0xFFF97316)));
       case CanvasTool.todoList:
         _drawCanvasCard(
           canvas,

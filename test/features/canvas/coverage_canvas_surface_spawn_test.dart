@@ -109,6 +109,53 @@ void main() {
     await tester.pump();
   }
 
+  testWidgets('place planners by tap and drag and edit a selected card', (
+    tester,
+  ) async {
+    for (final tool in [
+      CanvasTool.calendar,
+      CanvasTool.kanban,
+      CanvasTool.agenda,
+      CanvasTool.checklist,
+      CanvasTool.focusTimer,
+    ]) {
+      final c = await pumpSurface(tester, const [], tool: tool);
+      final point = await canvasPoint(tester, const Offset(510, 400));
+      if (tool == CanvasTool.agenda) {
+        await dragCreate(tester, point, const Offset(340, 280));
+      } else {
+        await tapAt(tester, point);
+      }
+      final node = c.read(documentNodesProvider).single;
+      expect((node.payload as TodoListPayload).plannerView, tool.plannerView);
+      final planner = find.byKey(ValueKey('planner-${node.id}'));
+      expect(planner, findsOneWidget);
+      await tester.tap(
+        find.descendant(of: planner, matching: find.byTooltip('Add task')),
+      );
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      expect(find.text('New task'), findsOneWidget);
+      await tester.enterText(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(TextField),
+        ),
+        tool.name,
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Add task'));
+      await tester.pumpAndSettle();
+      expect(
+        (c.read(documentNodesProvider).single.payload as TodoListPayload)
+            .items
+            .single
+            .text,
+        tool.name,
+      );
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets('spawn rectangle ellipse diamond cylinder via tap tool', (
     tester,
   ) async {

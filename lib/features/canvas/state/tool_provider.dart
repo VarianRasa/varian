@@ -67,6 +67,22 @@ enum CanvasTool {
   spinnerWheel,
   aiFlowNode,
   mathNode,
+  calendar,
+  kanban,
+  agenda,
+  checklist,
+  focusTimer,
+}
+
+extension PlannerTool on CanvasTool {
+  PlannerView? get plannerView => switch (this) {
+    CanvasTool.calendar => PlannerView.calendar,
+    CanvasTool.kanban => PlannerView.kanban,
+    CanvasTool.agenda => PlannerView.agenda,
+    CanvasTool.checklist => PlannerView.checklist,
+    CanvasTool.focusTimer => PlannerView.focus,
+    _ => null,
+  };
 }
 
 const double minBrushWidth = 1.0;

@@ -5819,10 +5819,65 @@ enum TodoPriority {
   }
 }
 
+enum PlannerView { calendar, kanban, agenda, checklist, focus }
+
+class FocusSession {
+  const FocusSession({this.minutes = 25, this.endsAt, this.pausedSeconds});
+  static const durations = [5, 10, 15, 25, 30, 45, 60];
+  final int minutes;
+  final int? endsAt;
+  final int? pausedSeconds;
+
+  int remaining(int now) {
+    final deadline = endsAt;
+    if (deadline == null) return pausedSeconds ?? minutes * 60;
+    return ((deadline - now) / 1000).ceil().clamp(0, minutes * 60);
+  }
+
+  FocusSession toggle(int now) {
+    final seconds = remaining(now);
+    if (endsAt != null && seconds > 0) {
+      return FocusSession(minutes: minutes, pausedSeconds: seconds);
+    }
+    return FocusSession(
+      minutes: minutes,
+      endsAt: now + (seconds == 0 ? minutes * 60 : seconds) * 1000,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+    'minutes': minutes,
+    'endsAt': endsAt,
+    'pausedSeconds': pausedSeconds,
+  };
+
+  factory FocusSession.fromJson(Map<String, dynamic> json) {
+    final duration = json['minutes'];
+    final minutes = duration is int && durations.contains(duration)
+        ? duration
+        : 25;
+    final end = json['endsAt'];
+    final paused = json['pausedSeconds'];
+    return FocusSession(
+      minutes: minutes,
+      endsAt: end is int ? end : null,
+      pausedSeconds: paused is int ? paused.clamp(0, minutes * 60) : null,
+    );
+  }
+}
+
+enum TaskStage { todo, doing, done }
+
 class TodoItem {
   final String id;
   final String text;
   final bool isDone;
+  final bool inProgress;
+  TaskStage get stage => isDone
+      ? TaskStage.done
+      : inProgress
+      ? TaskStage.doing
+      : TaskStage.todo;
   final String? dueDate;
   final String? assignee;
   final TodoPriority priority;
@@ -5832,6 +5887,7 @@ class TodoItem {
     required this.id,
     required this.text,
     this.isDone = false,
+    this.inProgress = false,
     this.dueDate,
     this.assignee,
     this.priority = TodoPriority.none,
@@ -5842,6 +5898,7 @@ class TodoItem {
     'id': id,
     'text': text,
     'isDone': isDone,
+    if (inProgress && !isDone) 'inProgress': true,
     'dueDate': dueDate,
     'assignee': assignee,
     'priority': priority.name,
@@ -5852,6 +5909,7 @@ class TodoItem {
     id: json['id'] as String? ?? '',
     text: json['text'] as String? ?? '',
     isDone: json['isDone'] as bool? ?? false,
+    inProgress: json['inProgress'] == true,
     dueDate: json['dueDate'] as String?,
     assignee: json['assignee'] as String?,
     priority: TodoPriority.fromString(json['priority'] as String?),
@@ -5864,6 +5922,8 @@ class TodoItem {
     String? id,
     String? text,
     bool? isDone,
+    TaskStage? stage,
+    bool clearDueDate = false,
     String? dueDate,
     String? assignee,
     TodoPriority? priority,
@@ -5871,8 +5931,11 @@ class TodoItem {
   }) => TodoItem(
     id: id ?? this.id,
     text: text ?? this.text,
-    isDone: isDone ?? this.isDone,
-    dueDate: dueDate ?? this.dueDate,
+    isDone: stage != null ? stage == TaskStage.done : isDone ?? this.isDone,
+    inProgress: stage != null
+        ? stage == TaskStage.doing
+        : isDone == null && inProgress,
+    dueDate: clearDueDate ? null : dueDate ?? this.dueDate,
     assignee: assignee ?? this.assignee,
     priority: priority ?? this.priority,
     tags: tags ?? this.tags,
@@ -5880,6 +5943,10 @@ class TodoItem {
 }
 
 class TodoListPayload extends NodePayload {
+  final PlannerView? plannerView;
+  final String plannerGroup;
+  final bool mondayFirst;
+  final FocusSession session;
   final String title;
   final List<TodoItem> items;
   final Color backgroundColor;
@@ -5892,6 +5959,10 @@ class TodoListPayload extends NodePayload {
   final bool showProgressBar;
 
   TodoListPayload({
+    this.plannerView,
+    this.plannerGroup = '',
+    this.mondayFirst = true,
+    this.session = const FocusSession(),
     this.title = 'Tasks & Actions',
     this.items = const [],
     this.backgroundColor = const Color(0xFF1F2430),
@@ -5908,6 +5979,16 @@ class TodoListPayload extends NodePayload {
 
   factory TodoListPayload.fromJson(Map<String, dynamic> json) =>
       TodoListPayload(
+        plannerView: PlannerView.values
+            .where((v) => v.name == json['plannerView'])
+            .firstOrNull,
+        mondayFirst: json['mondayFirst'] != false,
+        session: json['focusSession'] is Map<String, dynamic>
+            ? FocusSession.fromJson(
+                json['focusSession'] as Map<String, dynamic>,
+              )
+            : const FocusSession(),
+        plannerGroup: json['plannerGroup'] as String? ?? '',
         title: json['title'] as String? ?? 'Tasks & Actions',
         items:
             (json['items'] as List<dynamic>?)
@@ -5944,12 +6025,24 @@ class TodoListPayload extends NodePayload {
     'hasShadow': hasShadow,
     'filterMode': filterMode,
     'showProgressBar': showProgressBar,
+    if (plannerView != null) 'plannerView': plannerView!.name,
+    if (plannerGroup.isNotEmpty) 'plannerGroup': plannerGroup,
+    if (!mondayFirst) 'mondayFirst': false,
+    if (plannerView == PlannerView.focus ||
+        session.minutes != 25 ||
+        session.endsAt != null ||
+        session.pausedSeconds != null)
+      'focusSession': session.toJson(),
 
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
   @override
   TodoListPayload clone() => TodoListPayload(
+    plannerView: plannerView,
+    plannerGroup: plannerGroup,
+    mondayFirst: mondayFirst,
+    session: session,
     title: title,
     items: List<TodoItem>.from(items),
     backgroundColor: backgroundColor,
@@ -5965,6 +6058,10 @@ class TodoListPayload extends NodePayload {
   );
 
   TodoListPayload copyWith({
+    PlannerView? plannerView,
+    String? plannerGroup,
+    bool? mondayFirst,
+    FocusSession? session,
     String? title,
     List<TodoItem>? items,
     Color? backgroundColor,
@@ -5979,6 +6076,10 @@ class TodoListPayload extends NodePayload {
     StackiStyle? stackiStyle,
   }) {
     return TodoListPayload(
+      plannerView: plannerView ?? this.plannerView,
+      plannerGroup: plannerGroup ?? this.plannerGroup,
+      mondayFirst: mondayFirst ?? this.mondayFirst,
+      session: session ?? this.session,
       title: title ?? this.title,
       items: items ?? this.items,
       backgroundColor: backgroundColor ?? this.backgroundColor,

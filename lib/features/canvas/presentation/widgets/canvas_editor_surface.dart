@@ -67,6 +67,7 @@ import 'package:varian/features/canvas/domain/moodboard_peek_state.dart';
 import 'package:varian/features/canvas/domain/frame_projection.dart';
 import 'package:varian/features/canvas/domain/board_a11y_checker.dart';
 import 'package:varian/features/canvas/domain/kanban_table_converter.dart';
+import 'package:varian/features/canvas/presentation/widgets/planner_card.dart';
 import 'package:varian/features/canvas/domain/draw_shape_recognizer.dart';
 import 'package:varian/features/canvas/domain/deck_template_composer.dart';
 import 'package:varian/features/canvas/domain/atelier_html_importer.dart';
@@ -9344,6 +9345,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (!_canMutateCanvas || node.locked || node.payload is! TodoListPayload) {
       return;
     }
+    if ((node.payload as TodoListPayload).plannerView != null) {
+      ref.read(selectionProvider.notifier).select(node.id);
+      setState(() => _rightStylePanelCollapsed = false);
+      return;
+    }
     setState(() {
       _editingNodeId = node.id;
       _editingTodoList = true;
@@ -10418,7 +10424,40 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
     late Widget child;
 
-    if (isAtelierMode && payload is LinkPayload && _isAtelierLink(node)) {
+    if (payload is TodoListPayload && payload.plannerView != null) {
+      final active =
+          selected &&
+          ref.watch(selectionProvider).length == 1 &&
+          ref.watch(activeToolProvider) == CanvasTool.select;
+      final writable =
+          _canMutateCanvas && !node.locked && !_stackiInspectBlocksMutation;
+      child = Transform.rotate(
+        angle: node.rotation,
+        child: Opacity(
+          opacity: node.opacity,
+          child: FittedBox(
+            fit: BoxFit.fill,
+            child: SizedBox(
+              width: math.max(324.0, node.width),
+              height: math.max(210.0, node.height),
+              child: ExcludeFocus(
+                excluding: !active,
+                child: IgnorePointer(
+                  ignoring: !active,
+                  child: PlannerNode(
+                    key: ValueKey('planner-${node.id}'),
+                    node: node,
+                    editable: writable,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    } else if (isAtelierMode &&
+        payload is LinkPayload &&
+        _isAtelierLink(node)) {
       child = IgnorePointer(
         child: Align(
           alignment: stackiStyle.backgroundColor == null
@@ -18264,7 +18303,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               activeTool: activeTool,
               selectedNodes: selectedNodes,
               selectedEdge: selectedEdge,
-              readOnly: _collaborationReadOnly,
+              readOnly:
+                  _collaborationReadOnly ||
+                  (singleNode?.payload is TodoListPayload &&
+                      (!_canMutateCanvas || _stackiInspectBlocksMutation)),
               canComment: !widget.readOnly && _collaborationCanComment,
               collapsed: effectiveCollapsed,
               bezelMode: bezelMode,
@@ -29600,7 +29642,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         }
 
         // Interactive Toggle for TodoList Items
-        if (hit.type == NodeType.todoList && hit.payload is TodoListPayload) {
+        if (hit.type == NodeType.todoList &&
+            hit.payload is TodoListPayload &&
+            (hit.payload as TodoListPayload).plannerView == null) {
           final payload = hit.payload as TodoListPayload;
           final localY = worldPos.dy - hit.y;
           final localX = worldPos.dx - hit.x;
@@ -29815,6 +29859,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         activeTool == CanvasTool.nestedBoard ||
         activeTool == CanvasTool.tableGrid ||
         activeTool == CanvasTool.todoList ||
+        activeTool.plannerView != null ||
         activeTool == CanvasTool.matrix2x2 ||
         activeTool == CanvasTool.timeline ||
         activeTool == CanvasTool.poll ||
@@ -31221,6 +31266,23 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           ),
         );
         break;
+      case CanvasTool.calendar:
+      case CanvasTool.kanban:
+      case CanvasTool.agenda:
+      case CanvasTool.checklist:
+      case CanvasTool.focusTimer:
+        final boardWidth = tool == CanvasTool.kanban ? 660.0 : 398.0;
+        final boardHeight = switch (tool) {
+          CanvasTool.calendar => 632.0,
+          CanvasTool.focusTimer => 480.0,
+          _ => 400.0,
+        };
+        newNode = _newPlanner(
+          id,
+          tool,
+          Rect.fromCenter(center: pos, width: boardWidth, height: boardHeight),
+        );
+        break;
       case CanvasTool.todoList:
         newNode = CanvasNode(
           id: id,
@@ -31639,8 +31701,25 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     );
   }
 
+  CanvasNode _newPlanner(String id, CanvasTool tool, Rect rect) => CanvasNode(
+    id: id,
+    type: NodeType.todoList,
+    x: rect.left,
+    y: rect.top,
+    width: rect.width.clamp(324.0, 1200.0),
+    height: rect.height.clamp(260.0, 960.0),
+    payload: TodoListPayload(
+      title: '',
+      plannerView: tool.plannerView,
+      backgroundColor: _canvasObjectDefaults.cardBackground,
+      accentColor: _canvasObjectDefaults.ink,
+      borderColor: _canvasObjectDefaults.ink,
+    ),
+  );
+
   bool _isShapeTool(CanvasTool tool) {
-    return tool == CanvasTool.todoList ||
+    return tool.plannerView != null ||
+        tool == CanvasTool.todoList ||
         tool == CanvasTool.tableGrid ||
         tool == CanvasTool.columnContainer ||
         tool == CanvasTool.moodboard ||
@@ -34576,6 +34655,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             borderColor: _canvasObjectDefaults.inkMuted,
           ),
         );
+        break;
+      case CanvasTool.calendar:
+      case CanvasTool.kanban:
+      case CanvasTool.agenda:
+      case CanvasTool.checklist:
+      case CanvasTool.focusTimer:
+        newNode = _newPlanner(id, tool, rect);
         break;
       case CanvasTool.todoList:
         newNode = CanvasNode(

@@ -2368,6 +2368,9 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
     for (var index = 0; index < targets.length; index++) {
       final node = targets[index];
       var payload = node.payload.clone();
+      if (payload is TodoListPayload && payload.plannerGroup.isNotEmpty) {
+        payload = payload.copyWith(plannerGroup: '');
+      }
       if (payload is GroupPayload) {
         payload = payload.copyWith(
           childNodeIds: payload.childNodeIds
