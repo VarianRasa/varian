@@ -38,6 +38,7 @@ class StudioColorPanel extends ConsumerWidget {
       padding: const EdgeInsets.all(AppSpacing.sm),
       color: tokens.canvas,
       borderRadius: BorderRadius.zero,
+      bordered: false,
       child: SizedBox(
         width: 184,
         child: SingleChildScrollView(

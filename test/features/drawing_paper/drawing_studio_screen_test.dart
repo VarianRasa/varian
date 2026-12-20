@@ -325,73 +325,72 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('studio chrome separators and frames use thin borders', (
-    tester,
-  ) async {
-    await _pumpStudio(tester, _payload());
+  testWidgets(
+    'studio panels omit outer borders while internal separators stay thin',
+    (tester) async {
+      await _pumpStudio(tester, _payload());
 
-    final leftToolbar = tester.widget<Container>(
-      find
-          .descendant(
-            of: find.byType(StudioLeftToolbar),
-            matching: find.byType(Container),
-          )
-          .first,
-    );
-    final leftToolbarBorder =
-        (leftToolbar.decoration! as BoxDecoration).border! as Border;
-    expect(leftToolbarBorder.right.width, AppBorder.thin);
-    final layerPanel = find.byType(StudioLayerPanel);
-    final layerFrame = tester.widget<Container>(
-      find.byKey(const ValueKey('drawing-studio-layer-panel-frame')),
-    );
-    expect(
-      ((layerFrame.decoration! as BoxDecoration).border! as Border).left.width,
-      AppBorder.thin,
-    );
-    expect(_bottomChromeBorder(tester, layerPanel).width, AppBorder.thin);
+      final leftToolbar = tester.widget<Container>(
+        find
+            .descendant(
+              of: find.byType(StudioLeftToolbar),
+              matching: find.byType(Container),
+            )
+            .first,
+      );
+      expect(leftToolbar.decoration, isNull);
+      final layerPanel = find.byType(StudioLayerPanel);
+      final layerFrame = tester.widget<Container>(
+        find.byKey(const ValueKey('drawing-studio-layer-panel-frame')),
+      );
+      expect(layerFrame.decoration, isNull);
+      expect(_bottomChromeBorder(tester, layerPanel).width, AppBorder.thin);
 
-    final toolbarDividers = tester.widgetList<Divider>(
-      find.descendant(
-        of: find.byType(StudioLeftToolbar),
-        matching: find.byType(Divider),
-      ),
-    );
-    expect(toolbarDividers, hasLength(2));
-    expect(
-      toolbarDividers.every((divider) => divider.thickness == AppBorder.thin),
-      isTrue,
-    );
+      final toolbarDividers = tester.widgetList<Divider>(
+        find.descendant(
+          of: find.byType(StudioLeftToolbar),
+          matching: find.byType(Divider),
+        ),
+      );
+      expect(toolbarDividers, hasLength(2));
+      expect(
+        toolbarDividers.every((divider) => divider.thickness == AppBorder.thin),
+        isTrue,
+      );
 
-    final brushBarBorder = _bottomChromeBorder(
-      tester,
-      find.byType(StudioBrushSettingsBar),
-    );
-    expect(brushBarBorder.width, AppBorder.thin);
-    final brushSeparators = tester.widgetList<VerticalDivider>(
-      find.descendant(
-        of: find.byType(StudioBrushSettingsBar),
-        matching: find.byType(VerticalDivider),
-      ),
-    );
-    expect(brushSeparators, hasLength(1));
-    expect(brushSeparators.single.thickness, AppBorder.thin);
+      final brushBarBorder = _bottomChromeBorder(
+        tester,
+        find.byType(StudioBrushSettingsBar),
+      );
+      expect(brushBarBorder.width, AppBorder.thin);
+      final brushSeparators = tester.widgetList<VerticalDivider>(
+        find.descendant(
+          of: find.byType(StudioBrushSettingsBar),
+          matching: find.byType(VerticalDivider),
+        ),
+      );
+      expect(brushSeparators, hasLength(1));
+      expect(brushSeparators.single.thickness, AppBorder.thin);
 
-    final topBarBorder = _bottomChromeBorder(tester, find.byType(StudioTopBar));
-    expect(topBarBorder.width, AppBorder.thin);
-    final topBarDividers = tester.widgetList<VerticalDivider>(
-      find.descendant(
-        of: find.byType(StudioTopBar),
-        matching: find.byType(VerticalDivider),
-      ),
-    );
-    expect(topBarDividers, hasLength(3));
-    expect(
-      topBarDividers.every((divider) => divider.thickness == AppBorder.thin),
-      isTrue,
-    );
-    expect(tester.takeException(), isNull);
-  });
+      final topBarBorder = _bottomChromeBorder(
+        tester,
+        find.byType(StudioTopBar),
+      );
+      expect(topBarBorder.width, AppBorder.thin);
+      final topBarDividers = tester.widgetList<VerticalDivider>(
+        find.descendant(
+          of: find.byType(StudioTopBar),
+          matching: find.byType(VerticalDivider),
+        ),
+      );
+      expect(topBarDividers, hasLength(3));
+      expect(
+        topBarDividers.every((divider) => divider.thickness == AppBorder.thin),
+        isTrue,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('uses a custom cursor for Focus Studio drawing tools', (
     tester,

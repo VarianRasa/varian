@@ -266,12 +266,7 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
 
     return Container(
       width: widget.width,
-      decoration: BoxDecoration(
-        color: tokens.canvas,
-        border: Border(
-          right: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
-        ),
-      ),
+      color: tokens.canvas,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

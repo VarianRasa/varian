@@ -3526,12 +3526,14 @@ class UiDialogSurfaceContainer extends StatelessWidget {
   final Widget child;
   final Color? fillColor;
   final Color? borderColor;
+  final bool bordered;
 
   const UiDialogSurfaceContainer({
     required this.borderRadius,
     required this.child,
     this.fillColor,
     this.borderColor,
+    this.bordered = true,
     super.key,
   });
 
@@ -3543,8 +3545,10 @@ class UiDialogSurfaceContainer extends StatelessWidget {
       shadcn.SurfaceCard(
         filled: true,
         fillColor: fillColor ?? tokens.panelElevated.withValues(alpha: 0.98),
-        borderColor: borderColor ?? tokens.panelBorder,
-        borderWidth: AppBorder.thin,
+        borderColor: bordered
+            ? (borderColor ?? tokens.panelBorder)
+            : Colors.transparent,
+        borderWidth: bordered ? AppBorder.thin : 0,
         borderRadius: borderRadius,
         padding: EdgeInsets.zero,
         clipBehavior: Clip.antiAlias,

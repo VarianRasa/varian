@@ -198,10 +198,6 @@ class _ShapePresetPopoverState extends State<ShapePresetPopover> {
           decoration: BoxDecoration(
             color: tokens.panelElevated,
             borderRadius: BorderRadius.circular(tokens.panelRadius),
-            border: Border.all(
-              color: tokens.panelBorder,
-              width: AppBorder.thin,
-            ),
             boxShadow: AppShadows.popover(tokens, dark: isDark),
           ),
           child: ClipRRect(

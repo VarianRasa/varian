@@ -749,12 +749,7 @@ class InspectorPanel extends ConsumerWidget {
       );
       return Container(
         width: width,
-        decoration: BoxDecoration(
-          color: tokens.canvas,
-          border: Border(
-            left: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
-          ),
-        ),
+        color: tokens.canvas,
         child: headerAction == null
             ? emptyState
             : Column(
@@ -792,12 +787,7 @@ class InspectorPanel extends ConsumerWidget {
           AppSpacing.md,
           AppSpacing.page,
         ),
-        decoration: BoxDecoration(
-          color: tokens.canvas,
-          border: Border(
-            left: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
-          ),
-        ),
+        color: tokens.canvas,
         child: ListView(
           padding: EdgeInsets.zero,
           children: [
@@ -1004,12 +994,7 @@ class InspectorPanel extends ConsumerWidget {
         AppSpacing.md,
         AppSpacing.page,
       ),
-      decoration: BoxDecoration(
-        color: tokens.canvas,
-        border: Border(
-          left: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
-        ),
-      ),
+      color: tokens.canvas,
       child: bodyList,
     );
   }

@@ -145,7 +145,6 @@ class CanvasObjectContextToolbar extends StatelessWidget {
         decoration: BoxDecoration(
           color: tokens.panelElevated,
           borderRadius: BorderRadius.circular(AppRadius.pill),
-          border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
           boxShadow: AppShadows.dock(tokens, dark: isDark),
         ),
         child: SingleChildScrollView(
@@ -3164,7 +3163,6 @@ class CanvasEdgeContextToolbar extends StatelessWidget {
         decoration: BoxDecoration(
           color: tokens.panelElevated,
           borderRadius: BorderRadius.circular(AppRadius.pill),
-          border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
           boxShadow: AppShadows.dock(tokens, dark: isDark),
         ),
         child: SingleChildScrollView(

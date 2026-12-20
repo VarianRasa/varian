@@ -382,12 +382,6 @@ class _CanvasMinimapState extends State<CanvasMinimap> {
                           ? tokens.panel
                           : tokens.panelElevated.withValues(alpha: 0.97),
                       borderRadius: frameBorderRadius,
-                      border: widget.bezelMode
-                          ? null
-                          : Border.all(
-                              color: tokens.panelBorder,
-                              width: AppBorder.thin,
-                            ),
                       boxShadow: widget.bezelMode || tokens.isBlueprintChrome
                           ? const []
                           : [
@@ -815,7 +809,13 @@ class _CollapsedMinimapButton extends StatelessWidget {
       decoration: BoxDecoration(
         color: tokens.panelElevated.withValues(alpha: 0.97),
         borderRadius: BorderRadius.circular(tokens.controlRadius),
-        border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
+        boxShadow: [
+          BoxShadow(
+            color: tokens.raisedShadow.withValues(alpha: 0.24),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
       ),
       child: Tooltip(
         message: 'Expand minimap',

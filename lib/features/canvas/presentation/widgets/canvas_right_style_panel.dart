@@ -220,9 +220,6 @@ class CanvasRightStylePanel extends ConsumerWidget {
               alpha: bezelMode ? 0.98 : 0.96,
             ),
             borderRadius: panelRadius,
-            border: bezelMode
-                ? null
-                : Border.all(color: tokens.panelBorder, width: AppBorder.thin),
             boxShadow: bezelMode
                 ? const []
                 : AppShadows.dock(tokens, dark: isDark),
@@ -455,10 +452,6 @@ class CanvasRightStylePanel extends ConsumerWidget {
           decoration: BoxDecoration(
             color: tokens.panelElevated.withValues(alpha: 0.95),
             borderRadius: BorderRadius.circular(AppRadius.panel),
-            border: Border.all(
-              color: tokens.panelBorder,
-              width: AppBorder.thin,
-            ),
             boxShadow: AppShadows.dock(tokens, dark: isDark),
           ),
           child: Row(

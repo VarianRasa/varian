@@ -2017,7 +2017,6 @@ class CanvasMultiSelectionContextToolbar extends ConsumerWidget {
         decoration: BoxDecoration(
           color: tokens.panelElevated,
           borderRadius: BorderRadius.circular(AppRadius.pill),
-          border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
           boxShadow: AppShadows.dock(tokens, dark: isDark),
         ),
         child: Row(

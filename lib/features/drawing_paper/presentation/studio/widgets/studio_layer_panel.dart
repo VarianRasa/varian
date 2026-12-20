@@ -37,11 +37,7 @@ class StudioLayerPanel extends ConsumerWidget {
     return Container(
       key: const ValueKey('drawing-studio-layer-panel-frame'),
       width: 240,
-      decoration: BoxDecoration(
-        border: Border(
-          left: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
-        ),
-      ),
+      color: tokens.canvas,
       child: UiSurface(
         color: tokens.canvas,
         padding: EdgeInsets.zero,

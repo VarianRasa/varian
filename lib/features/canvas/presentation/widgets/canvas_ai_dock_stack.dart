@@ -155,12 +155,12 @@ class _CanvasAiDockStackState extends ConsumerState<CanvasAiDockStack> {
                       decoration: BoxDecoration(
                         color: tokens.panelElevated,
                         borderRadius: BorderRadius.circular(18),
-                        border: Border.all(
-                          color: _isFocused
-                              ? tokens.accent
-                              : tokens.panelBorder,
-                          width: _isFocused ? AppBorder.focus : AppBorder.thin,
-                        ),
+                        border: _isFocused
+                            ? Border.all(
+                                color: tokens.accent,
+                                width: AppBorder.focus,
+                              )
+                            : null,
                         boxShadow: [
                           BoxShadow(
                             color: Theme.of(context).shadowColor.withValues(

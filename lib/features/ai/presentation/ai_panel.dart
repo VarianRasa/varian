@@ -324,19 +324,7 @@ class _AIPanelState extends ConsumerState<AIPanel> {
         width: double.infinity,
         child: Box(
           key: const ValueKey('ai-panel-shell'),
-          style: widget.borderOnRight
-              ? BoxStyler()
-                    .color(AppMixTokens.panel())
-                    .borderRight(
-                      color: tokens.panelBorder,
-                      width: AppBorder.thin,
-                    )
-              : BoxStyler()
-                    .color(AppMixTokens.panel())
-                    .borderLeft(
-                      color: tokens.panelBorder,
-                      width: AppBorder.thin,
-                    ),
+          style: BoxStyler().color(AppMixTokens.panel()),
           child: Align(
             alignment: Alignment.topLeft,
             child: ConstrainedBox(

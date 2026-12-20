@@ -403,10 +403,6 @@ class _StudioBrushPreviewPickerState extends State<_StudioBrushPreviewPicker> {
                       borderRadius: BorderRadius.circular(
                         overlayTokens.panelRadius,
                       ),
-                      border: Border.all(
-                        color: overlayTokens.panelBorder,
-                        width: AppBorder.thin,
-                      ),
                       boxShadow: AppShadows.dock(overlayTokens, dark: isDark),
                     ),
                     child: KritaBrushPicker(

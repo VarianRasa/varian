@@ -2504,6 +2504,7 @@ class CanvasBezelDockedDialogFrame extends StatelessWidget {
                   padding: sleevePadding,
                   child: UiDialogSurfaceContainer(
                     borderRadius: innerRadius,
+                    bordered: false,
                     child: child,
                   ),
                 ),

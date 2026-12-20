@@ -21,12 +21,7 @@ class StudioLeftToolbar extends ConsumerWidget {
 
     return Container(
       width: 52,
-      decoration: BoxDecoration(
-        color: tokens.canvas,
-        border: Border(
-          right: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
-        ),
-      ),
+      color: tokens.canvas,
       child: ListView(
         padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
         children: [

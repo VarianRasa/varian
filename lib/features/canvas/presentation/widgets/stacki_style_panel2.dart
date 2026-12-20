@@ -446,6 +446,7 @@ class _StackiStylePanel2State extends ConsumerState<StackiStylePanel2> {
     if (node == null) {
       return UiSurface(
         padding: const EdgeInsets.all(AppSpacing.xl),
+        bordered: false,
         child: Center(
           child: UiEmptyState(
             icon: LucideIcons.mousePointerClick,
@@ -8747,6 +8748,7 @@ class _ReviewSection extends StatelessWidget {
     return UiSurface(
       key: const ValueKey('stacki2-review-panel'),
       padding: const EdgeInsets.all(AppSpacing.md),
+      bordered: false,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,

@@ -75,12 +75,7 @@ class _NotesHistoryPanelState extends State<NotesHistoryPanel> {
     final tokens = context.appTokens;
     return Container(
       height: 224,
-      decoration: BoxDecoration(
-        color: tokens.canvas,
-        border: Border(
-          bottom: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
-        ),
-      ),
+      color: tokens.canvas,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

@@ -306,6 +306,7 @@ class _CanvasToolLauncherPopoverState
           : UiSurface(
               padding: const EdgeInsets.all(AppSpacing.lg),
               color: tokens.panelElevated,
+              bordered: false,
               borderRadius: BorderRadius.circular(AppRadius.dialog),
               child: content,
             ),

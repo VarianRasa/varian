@@ -3700,12 +3700,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     return Container(
       key: const ValueKey('canvas-workspace-panel'),
       width: width,
-      decoration: BoxDecoration(
-        color: tokens.canvas,
-        border: Border(
-          right: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
-        ),
-      ),
+      color: tokens.canvas,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
