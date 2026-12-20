@@ -7,6 +7,7 @@ import 'package:varian/app/theme.dart';
 import 'package:varian/domain/models/node_payload.dart';
 
 import 'planner_shared.dart';
+import 'planner_skeuo_controls.dart';
 import 'planner_task_dialog.dart' show plannerDate;
 
 /// Tactile skeuomorphic desk Calendar view with inline task creation/editing,
@@ -107,31 +108,26 @@ class PlannerCalendarView extends StatelessWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                // Month navigation header
+                // Month navigation header with physical embossed keycaps
                 Row(
                   children: [
-                    IconButton(
+                    TactileKeycapButton(
+                      label: 'Prev',
                       tooltip: 'Previous month',
-                      visualDensity: VisualDensity.compact,
-                      constraints: const BoxConstraints(
-                        minWidth: 34,
-                        minHeight: 34,
-                      ),
+                      height: 26,
+                      horizontalPadding: 8,
                       onPressed: first.year == 1 && first.month == 1
                           ? null
                           : () => onSelectDay(
                               DateTime(selectedDay.year, selectedDay.month - 1),
                             ),
-                      icon: Icon(
-                        LucideIcons.chevronLeft,
-                        size: AppIconSize.regular,
-                        color: tokens.text,
-                      ),
                     ),
                     Expanded(
                       child: Text(
                         local.formatMonthYear(selectedDay),
                         textAlign: TextAlign.center,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           color: tokens.text,
                           fontWeight: FontWeight.w700,
@@ -140,57 +136,25 @@ class PlannerCalendarView extends StatelessWidget {
                         ),
                       ),
                     ),
-                    IconButton(
+                    TactileKeycapButton(
+                      label: 'Next',
                       tooltip: 'Next month',
-                      visualDensity: VisualDensity.compact,
-                      constraints: const BoxConstraints(
-                        minWidth: 34,
-                        minHeight: 34,
-                      ),
+                      height: 26,
+                      horizontalPadding: 8,
                       onPressed: first.year == 9999 && first.month == 12
                           ? null
                           : () => onSelectDay(
                               DateTime(selectedDay.year, selectedDay.month + 1),
                             ),
-                      icon: Icon(
-                        LucideIcons.chevronRight,
-                        size: AppIconSize.regular,
-                        color: tokens.text,
-                      ),
                     ),
-                    const SizedBox(width: 2),
-                    InkWell(
-                      borderRadius: BorderRadius.circular(AppRadius.control),
-                      onTap: () => onSelectDay(today),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: DateUtils.isSameDay(selectedDay, today)
-                              ? tokens.accent.withValues(alpha: 0.14)
-                              : palette.cardSurface,
-                          borderRadius: BorderRadius.circular(
-                            AppRadius.control,
-                          ),
-                          border: Border.all(
-                            color: DateUtils.isSameDay(selectedDay, today)
-                                ? tokens.accent
-                                : palette.cardBorder,
-                          ),
-                        ),
-                        child: Text(
-                          'Today',
-                          style: TextStyle(
-                            color: DateUtils.isSameDay(selectedDay, today)
-                                ? tokens.accent
-                                : tokens.text,
-                            fontSize: AppTypography.metadataSize,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
+                    const SizedBox(width: 6),
+                    TactileKeycapButton(
+                      label: 'Today',
+                      active: DateUtils.isSameDay(selectedDay, today),
+                      ledColor: tokens.danger,
+                      height: 26,
+                      horizontalPadding: 9,
+                      onPressed: () => onSelectDay(today),
                     ),
                   ],
                 ),
@@ -217,76 +181,99 @@ class PlannerCalendarView extends StatelessWidget {
                       ),
                   ],
                 ),
-                // Day grid with drag-target rescheduling
-                TweenAnimationBuilder<double>(
-                  key: ValueKey(first),
-                  tween: Tween(
-                    begin:
-                        turnPage &&
-                            hasShadow &&
-                            !MediaQuery.disableAnimationsOf(context)
-                        ? (forward ? -0.18 : 0.18)
-                        : 0,
-                    end: 0,
-                  ),
-                  duration: AppMotion.durationFor(context, AppMotion.standard),
-                  curve: AppMotion.smoothCurve,
-                  builder: (_, angle, child) => Transform(
-                    alignment: Alignment.topCenter,
-                    transform: Matrix4.identity()
-                      ..setEntry(3, 2, 0.001)
-                      ..rotateX(angle),
-                    child: child,
-                  ),
-                  child: Column(
-                    children: [
-                      for (var row = 0; row < count + offset; row += 7)
-                        Row(
-                          children: [
-                            for (var col = 0; col < 7; col++)
-                              Expanded(
-                                child: Builder(
-                                  builder: (_) {
-                                    final n = row + col - offset + 1;
-                                    if (n < 1 || n > count) {
-                                      return const SizedBox(height: 40);
-                                    }
-                                    final date = DateTime(
-                                      selectedDay.year,
-                                      selectedDay.month,
-                                      n,
-                                    );
-                                    final iso = plannerDate(date);
-                                    final dayTasks = byDate[iso] ?? const [];
-                                    return _CalendarDayCell(
-                                      nodeId: nodeId,
-                                      date: date,
-                                      iso: iso,
-                                      dayTasks: dayTasks,
-                                      isSelected: n == selectedDay.day,
-                                      isToday: DateUtils.isSameDay(today, date),
-                                      editable: editable,
-                                      tokens: tokens,
-                                      palette: palette,
-                                      onSelect: () => onSelectDay(date),
-                                      onDropTask: (dropped) {
-                                        final current = allItems
-                                            .where((t) => t.id == dropped.id)
-                                            .firstOrNull;
-                                        if (current != null) {
-                                          onUpdateTask(
-                                            current.copyWith(dueDate: iso),
-                                          );
-                                          onSelectDay(date);
-                                        }
-                                      },
-                                    );
-                                  },
+                // Day grid with swipe page-turn and drag-target rescheduling
+                GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onHorizontalDragEnd: (details) {
+                    final vx = details.primaryVelocity ?? 0;
+                    if (vx < -180 &&
+                        !(first.year == 9999 && first.month == 12)) {
+                      onSelectDay(
+                        DateTime(selectedDay.year, selectedDay.month + 1),
+                      );
+                    } else if (vx > 180 &&
+                        !(first.year == 1 && first.month == 1)) {
+                      onSelectDay(
+                        DateTime(selectedDay.year, selectedDay.month - 1),
+                      );
+                    }
+                  },
+                  child: TweenAnimationBuilder<double>(
+                    key: ValueKey(first),
+                    tween: Tween(
+                      begin:
+                          turnPage &&
+                              hasShadow &&
+                              !MediaQuery.disableAnimationsOf(context)
+                          ? (forward ? -0.18 : 0.18)
+                          : 0,
+                      end: 0,
+                    ),
+                    duration: AppMotion.durationFor(
+                      context,
+                      AppMotion.standard,
+                    ),
+                    curve: AppMotion.smoothCurve,
+                    builder: (_, angle, child) => Transform(
+                      alignment: Alignment.topCenter,
+                      transform: Matrix4.identity()
+                        ..setEntry(3, 2, 0.001)
+                        ..rotateX(angle),
+                      child: child,
+                    ),
+                    child: Column(
+                      children: [
+                        for (var row = 0; row < count + offset; row += 7)
+                          Row(
+                            children: [
+                              for (var col = 0; col < 7; col++)
+                                Expanded(
+                                  child: Builder(
+                                    builder: (_) {
+                                      final n = row + col - offset + 1;
+                                      if (n < 1 || n > count) {
+                                        return const SizedBox(height: 40);
+                                      }
+                                      final date = DateTime(
+                                        selectedDay.year,
+                                        selectedDay.month,
+                                        n,
+                                      );
+                                      final iso = plannerDate(date);
+                                      final dayTasks = byDate[iso] ?? const [];
+                                      return _CalendarDayCell(
+                                        nodeId: nodeId,
+                                        date: date,
+                                        iso: iso,
+                                        dayTasks: dayTasks,
+                                        isSelected: n == selectedDay.day,
+                                        isToday: DateUtils.isSameDay(
+                                          today,
+                                          date,
+                                        ),
+                                        editable: editable,
+                                        tokens: tokens,
+                                        palette: palette,
+                                        onSelect: () => onSelectDay(date),
+                                        onDropTask: (dropped) {
+                                          final current = allItems
+                                              .where((t) => t.id == dropped.id)
+                                              .firstOrNull;
+                                          if (current != null) {
+                                            onUpdateTask(
+                                              current.copyWith(dueDate: iso),
+                                            );
+                                            onSelectDay(date);
+                                          }
+                                        },
+                                      );
+                                    },
+                                  ),
                                 ),
-                              ),
-                          ],
-                        ),
-                    ],
+                            ],
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               ],
@@ -363,21 +350,13 @@ class PlannerCalendarView extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(width: AppSpacing.xs),
-                      TextButton.icon(
-                        style: TextButton.styleFrom(
-                          minimumSize: const Size(44, 32),
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
+                      TactileKeycapButton(
+                        label: 'Add task',
+                        tooltip: 'Add task for this date',
+                        height: 26,
+                        horizontalPadding: 9,
+                        accent: editable,
                         onPressed: editable ? onStartCreate : null,
-                        icon: const Icon(
-                          LucideIcons.plus,
-                          size: AppIconSize.small,
-                        ),
-                        label: const Text(
-                          'Add task',
-                          style: TextStyle(fontSize: AppTypography.labelSize),
-                        ),
                       ),
                     ],
                   ),
@@ -606,7 +585,7 @@ class _CalendarDayCell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final local = MaterialLocalizations.of(context);
-    final fg = isSelected ? tokens.accentForeground : tokens.text;
+    final pencilColor = isToday ? tokens.danger : tokens.text;
     final hasOverdue = dayTasks.any(
       (t) => isPlannerOverdue(t.dueDate, t.isDone),
     );
@@ -628,62 +607,65 @@ class _CalendarDayCell extends StatelessWidget {
               onTap: onSelect,
               child: AnimatedContainer(
                 duration: AppMotion.durationFor(context, AppMotion.short),
-                height: 36,
+                height: 40,
                 decoration: BoxDecoration(
                   color: hovered
-                      ? tokens.accent.withValues(alpha: 0.16)
-                      : isSelected
-                      ? tokens.accent
+                      ? tokens.accent.withValues(alpha: 0.14)
                       : Colors.transparent,
                   borderRadius: BorderRadius.circular(AppRadius.control),
                   border: hovered
                       ? Border.all(color: tokens.accent, width: 1.5)
                       : isToday && !isSelected
-                      ? Border.all(color: tokens.accent, width: 1.2)
+                      ? Border.all(
+                          color: tokens.danger.withValues(alpha: 0.55),
+                          width: 1,
+                        )
                       : null,
                 ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Text(
-                      '${date.day}',
-                      style: TextStyle(
-                        color: fg,
-                        fontSize: AppTypography.labelSize,
-                        fontWeight: isSelected || isToday
-                            ? FontWeight.w700
-                            : FontWeight.w500,
-                        fontFeatures: const [FontFeature.tabularFigures()],
+                child: PencilCircleOverlay(
+                  active: isSelected,
+                  color: pencilColor,
+                  seed: date.day + date.month * 31,
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        '${date.day}',
+                        style: TextStyle(
+                          color: isToday ? tokens.danger : tokens.text,
+                          fontSize: AppTypography.labelSize,
+                          fontWeight: isSelected || isToday
+                              ? FontWeight.w800
+                              : FontWeight.w500,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
                       ),
-                    ),
-                    if (dayTasks.isNotEmpty) ...[
-                      const SizedBox(height: 2),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          for (final t in dayTasks.take(
-                            math.min(3, dayTasks.length),
-                          ))
-                            Container(
-                              width: 4.5,
-                              height: 4.5,
-                              margin: const EdgeInsets.symmetric(horizontal: 1),
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: isSelected
-                                    ? fg.withValues(alpha: 0.9)
-                                    : (hasOverdue && !t.isDone
-                                          ? tokens.danger
-                                          : palette.stageAccent(
-                                              t.stage,
-                                              tokens,
-                                            )),
+                      if (dayTasks.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            for (final t in dayTasks.take(
+                              math.min(3, dayTasks.length),
+                            ))
+                              Container(
+                                width: 4.5,
+                                height: 4.5,
+                                margin: const EdgeInsets.symmetric(
+                                  horizontal: 1,
+                                ),
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: hasOverdue && !t.isDone
+                                      ? tokens.danger
+                                      : palette.stageAccent(t.stage, tokens),
+                                ),
                               ),
-                            ),
-                        ],
-                      ),
+                          ],
+                        ),
+                      ],
                     ],
-                  ],
+                  ),
                 ),
               ),
             ),

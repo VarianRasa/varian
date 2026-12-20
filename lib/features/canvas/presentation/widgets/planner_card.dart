@@ -12,6 +12,7 @@ import '../../state/document_nodes_provider.dart';
 import 'planner_calendar_view.dart';
 import 'planner_kanban_board.dart';
 import 'planner_shared.dart';
+import 'planner_skeuo_controls.dart';
 import 'planner_task_dialog.dart' show plannerDate;
 import 'planner_timer.dart';
 
@@ -354,6 +355,8 @@ class _PlannerNodeState extends ConsumerState<PlannerNode> {
                 children: [
                   if (view == PlannerView.calendar && p.hasShadow)
                     _binding(palette),
+                  if (view == PlannerView.checklist && p.hasShadow)
+                    ClipboardClipHeader(isDark: palette.isDark),
                   DecoratedBox(
                     decoration: BoxDecoration(
                       color: palette.trayTop,
@@ -442,31 +445,26 @@ class _PlannerNodeState extends ConsumerState<PlannerNode> {
                                 semanticLabel: 'Shared tasks',
                               ),
                             ),
-                          if (view == PlannerView.kanban)
-                            IconButton(
+                          if (view == PlannerView.kanban) ...[
+                            const SizedBox(width: 4),
+                            TactileKeycapButton(
+                              label: 'Filter',
                               tooltip: _showKanbanFilters
                                   ? 'Hide filters'
                                   : 'Search and filter',
-                              constraints: const BoxConstraints(
-                                minWidth: 36,
-                                minHeight: 36,
-                              ),
-                              padding: EdgeInsets.zero,
+                              active: _showKanbanFilters,
+                              ledColor: tokens.accent,
+                              height: 26,
+                              horizontalPadding: 8,
                               onPressed: () => setState(
                                 () => _showKanbanFilters = !_showKanbanFilters,
                               ),
-                              icon: Icon(
-                                LucideIcons.slidersHorizontal,
-                                size: AppIconSize.regular,
-                                color: _showKanbanFilters
-                                    ? tokens.accent
-                                    : tokens.textMuted,
-                              ),
                             ),
+                          ],
                           if (p.showProgressBar)
                             Padding(
                               padding: const EdgeInsets.symmetric(
-                                horizontal: AppSpacing.xs,
+                                horizontal: 6,
                               ),
                               child: Container(
                                 padding: const EdgeInsets.symmetric(
@@ -494,19 +492,18 @@ class _PlannerNodeState extends ConsumerState<PlannerNode> {
                                 ),
                               ),
                             ),
-                          IconButton(
+                          TactileKeycapButton(
+                            label: 'New',
                             tooltip: 'Add task',
-                            constraints: const BoxConstraints(
-                              minWidth: 36,
-                              minHeight: 36,
-                            ),
-                            padding: EdgeInsets.zero,
+                            accent: editable,
+                            height: 26,
+                            horizontalPadding: 10,
                             onPressed: editable
                                 ? () =>
                                       _startInlineCreate(stage: TaskStage.todo)
                                 : null,
-                            icon: const Icon(LucideIcons.plus),
                           ),
+                          const SizedBox(width: 4),
                         ],
                       ),
                     ),
@@ -567,12 +564,22 @@ class _PlannerNodeState extends ConsumerState<PlannerNode> {
                           children: _agenda(items, palette),
                         ),
                       ),
-                      PlannerView.checklist => ColoredBox(
-                        color: palette.boardSurface,
-                        child: ListView(
-                          primary: false,
-                          padding: const EdgeInsets.all(AppSpacing.md),
-                          children: _checklist(items, palette),
+                      PlannerView.checklist => CustomPaint(
+                        painter: RuledPaperPainter(
+                          lineColor: tokens.text.withValues(
+                            alpha: palette.isDark ? 0.06 : 0.055,
+                          ),
+                          marginColor: tokens.danger.withValues(
+                            alpha: palette.isDark ? 0.16 : 0.2,
+                          ),
+                        ),
+                        child: ColoredBox(
+                          color: palette.boardSurface.withValues(alpha: 0.65),
+                          child: ListView(
+                            primary: false,
+                            padding: const EdgeInsets.all(AppSpacing.md),
+                            children: _checklist(items, palette),
+                          ),
                         ),
                       ),
                       PlannerView.focus => ColoredBox(
@@ -968,42 +975,15 @@ class _PlannerSyncMenuButton extends StatelessWidget {
             ),
       ],
       child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-        child: Container(
-          padding: EdgeInsets.symmetric(
-            horizontal: synced ? 6 : 4,
-            vertical: 3,
-          ),
-          decoration: synced
-              ? BoxDecoration(
-                  color: tokens.success.withValues(alpha: 0.14),
-                  borderRadius: BorderRadius.circular(AppRadius.control),
-                  border: Border.all(
-                    color: tokens.success.withValues(alpha: 0.45),
-                  ),
-                )
-              : null,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                LucideIcons.link2,
-                size: AppIconSize.regular,
-                color: synced ? tokens.success : tokens.textMuted,
-              ),
-              if (synced) ...[
-                const SizedBox(width: 3),
-                Text(
-                  '${peers.length}',
-                  style: TextStyle(
-                    fontSize: AppTypography.compactMetadataSize,
-                    fontWeight: FontWeight.w700,
-                    color: tokens.success,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ],
-            ],
+        padding: const EdgeInsets.symmetric(horizontal: 3),
+        child: IgnorePointer(
+          child: TactileKeycapButton(
+            label: synced ? 'Sync ${peers.length}' : 'Sync',
+            active: synced,
+            ledColor: tokens.success,
+            height: 26,
+            horizontalPadding: 8,
+            onPressed: () {},
           ),
         ),
       ),

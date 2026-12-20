@@ -477,29 +477,28 @@ extension _PlannerViews on _PlannerNodeState {
                     if (editable && !activeTask.isDone) ...[
                       const SizedBox(height: AppSpacing.xs),
                       Wrap(
-                        spacing: 4,
+                        spacing: 6,
+                        runSpacing: 4,
                         children: [
-                          PlannerMiniOptionChip(
+                          TactileKeycapButton(
                             label: 'Move to Review',
-                            selected: activeTask.stage == TaskStage.review,
-                            accent: palette.stageAccent(
+                            active: activeTask.stage == TaskStage.review,
+                            ledColor: palette.stageAccent(
                               TaskStage.review,
                               tokens,
                             ),
-                            tokens: tokens,
-                            palette: palette,
-                            onTap: () => _change(
+                            height: 24,
+                            horizontalPadding: 8,
+                            onPressed: () => _change(
                               activeTask.copyWith(stage: TaskStage.review),
                             ),
                           ),
-                          PlannerMiniOptionChip(
+                          TactileKeycapButton(
                             label: 'Mark Done',
-                            selected: false,
-                            accent: tokens.success,
-                            icon: LucideIcons.check,
-                            tokens: tokens,
-                            palette: palette,
-                            onTap: () => _change(
+                            accent: true,
+                            height: 24,
+                            horizontalPadding: 8,
+                            onPressed: () => _change(
                               activeTask.copyWith(stage: TaskStage.done),
                             ),
                           ),

@@ -254,6 +254,19 @@ void main() {
     expect(find.text('10:00'), findsOneWidget);
   });
 
+  testWidgets('Focus rotary dial drags to adjust session length', (t) async {
+    final c = await mount(t, [planner(PlannerView.focus)], width: 398);
+    FocusSession session() =>
+        c.read(documentNodesProvider).single.planner.session;
+    final dial = find.bySemanticsLabel(RegExp(r'Timer dial set to'));
+    final rect = t.getRect(dial);
+    // Tap right edge (3 o'clock => 15 minutes).
+    await t.tapAt(Offset(rect.right - 16, rect.center.dy));
+    await t.pumpAndSettle();
+    expect(session().minutes, 15);
+    expect(find.text('15:00'), findsOneWidget);
+  });
+
   testWidgets('settings link, toggle, undo and keep independent copy', (
     t,
   ) async {

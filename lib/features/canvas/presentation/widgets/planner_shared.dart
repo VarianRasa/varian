@@ -6,6 +6,7 @@ import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:varian/app/theme.dart';
 import 'package:varian/domain/models/node_payload.dart';
 
+import 'planner_skeuo_controls.dart';
 import 'planner_task_dialog.dart' show StageLabel, plannerDate;
 
 const kPlannerMonthsShort = [
@@ -1681,14 +1682,19 @@ class PlannerTaskTileCard extends StatelessWidget {
                       ? 'Reopen ${task.text}'
                       : 'Complete ${task.text}',
                   child: InkWell(
-                    borderRadius: BorderRadius.circular(8),
+                    borderRadius: BorderRadius.circular(5),
                     onTap: editable ? onToggleDone : null,
                     child: Padding(
                       padding: const EdgeInsets.all(2),
-                      child: StageStatusIcon(
-                        stage: task.stage,
-                        color: palette.stageAccent(task.stage, tokens),
-                        size: 16,
+                      child: PencilCheckBox(
+                        checked: task.isDone,
+                        color: task.isDone
+                            ? tokens.success
+                            : palette.stageAccent(task.stage, tokens),
+                        boxColor: palette.inputBg,
+                        borderColor: task.isDone
+                            ? tokens.success
+                            : palette.cardBorder,
                       ),
                     ),
                   ),
@@ -1726,19 +1732,16 @@ class PlannerTaskTileCard extends StatelessWidget {
                         ),
                         const SizedBox(height: 5),
                       ],
-                      Text(
-                        task.text,
+                      PencilStrikeText(
+                        text: task.text,
+                        struck: task.isDone,
                         maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
+                        strikeColor: tokens.textMuted,
                         style: TextStyle(
                           color: task.isDone ? tokens.textMuted : tokens.text,
                           fontSize: AppTypography.bodySmallSize,
                           fontWeight: FontWeight.w600,
                           height: 1.3,
-                          decoration: task.isDone
-                              ? TextDecoration.lineThrough
-                              : null,
-                          decorationColor: tokens.textMuted,
                         ),
                       ),
                       if (task.description.trim().isNotEmpty) ...[

@@ -7,6 +7,7 @@ import 'package:varian/app/theme.dart';
 import 'package:varian/domain/models/node_payload.dart';
 
 import 'planner_shared.dart';
+import 'planner_skeuo_controls.dart';
 import 'planner_task_dialog.dart' show StageLabel;
 
 /// Tactile, inline-editable 4-column Kanban board rendered directly inside a
@@ -295,21 +296,19 @@ class _PlannerKanbanBoardState extends State<PlannerKanbanBoard> {
               ),
             ),
           ),
-          for (final p in const [
-            TodoPriority.high,
-            TodoPriority.medium,
-            TodoPriority.low,
-          ])
-            _FilterChipButton(
-              label: p.label,
-              selected: _priorityFilter == p,
-              accent: palette.priorityColors(p, tokens).$2,
-              tokens: tokens,
-              palette: palette,
-              onTap: () => setState(() {
-                _priorityFilter = _priorityFilter == p ? null : p;
-              }),
+          SizedBox(
+            width: 210,
+            child: TactileDetentSlider<TodoPriority?>(
+              options: const [
+                (null, 'All'),
+                (TodoPriority.high, 'High'),
+                (TodoPriority.medium, 'Med'),
+                (TodoPriority.low, 'Low'),
+              ],
+              value: _priorityFilter,
+              onChanged: (next) => setState(() => _priorityFilter = next),
             ),
+          ),
           for (final tag in tags.take(6))
             _FilterChipButton(
               label: tag,
@@ -322,23 +321,11 @@ class _PlannerKanbanBoardState extends State<PlannerKanbanBoard> {
               }),
             ),
           if (_hasActiveFilter)
-            InkWell(
-              borderRadius: BorderRadius.circular(AppRadius.control),
-              onTap: _clearFilters,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: AppSpacing.sm,
-                  vertical: 4,
-                ),
-                child: Text(
-                  'Reset',
-                  style: TextStyle(
-                    fontSize: AppTypography.labelSize,
-                    fontWeight: FontWeight.w600,
-                    color: tokens.accent,
-                  ),
-                ),
-              ),
+            TactileKeycapButton(
+              label: 'Reset',
+              height: 26,
+              horizontalPadding: 9,
+              onPressed: _clearFilters,
             ),
         ],
       ),
@@ -678,19 +665,12 @@ class _ColumnHeader extends StatelessWidget {
             ),
           ),
           const Spacer(),
-          IconButton(
+          TactileKeycapButton(
+            label: 'Add',
             tooltip: 'Add to ${stage.label}',
-            visualDensity: VisualDensity.compact,
-            constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
-            padding: EdgeInsets.zero,
+            height: 24,
+            horizontalPadding: 8,
             onPressed: editable ? onAdd : null,
-            icon: Icon(
-              LucideIcons.plus,
-              size: AppIconSize.regular,
-              color: editable
-                  ? tokens.textMuted
-                  : tokens.textMuted.withValues(alpha: 0.4),
-            ),
           ),
         ],
       ),
@@ -870,6 +850,18 @@ class _KanbanTaskCard extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    MagneticPinCap(
+                      color: task.priority == TodoPriority.none
+                          ? tokens.textMuted
+                          : palette.priorityColors(task.priority, tokens).$2,
+                      size: 10,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
                 if (hasTopRow) ...[
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -906,18 +898,17 @@ class _KanbanTaskCard extends StatelessWidget {
                   ),
                   const SizedBox(height: AppSpacing.sm),
                 ],
-                Text(
-                  task.text,
+                PencilStrikeText(
+                  text: task.text,
+                  struck: task.isDone,
                   maxLines: 3,
-                  overflow: TextOverflow.ellipsis,
+                  strikeColor: tokens.textMuted,
                   style: TextStyle(
                     color: task.isDone ? tokens.textMuted : tokens.text,
                     fontSize: AppTypography.bodySize,
                     fontWeight: FontWeight.w600,
                     height: 1.3,
                     letterSpacing: -0.15,
-                    decoration: task.isDone ? TextDecoration.lineThrough : null,
-                    decorationColor: tokens.textMuted,
                   ),
                 ),
                 if (task.description.trim().isNotEmpty) ...[
