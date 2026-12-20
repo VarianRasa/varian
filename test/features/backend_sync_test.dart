@@ -1034,6 +1034,65 @@ void main() {
       );
     });
 
+    test('autosave refuses an edit made on a stale opened revision', () async {
+      final document = CanvasDocument(
+        projectId: 'project-1',
+        updatedAt: DateTime.utc(2026, 12, 19),
+      );
+      var revision = 3;
+      var writes = 0;
+      final client = SupabaseClient(
+        'https://example.supabase.co',
+        _testKey(),
+        httpClient: MockClient((request) async {
+          Object response;
+          if (request.url.path == '/rest/v1/projects') {
+            response = {'owner_id': 'owner'};
+          } else if (request.method == 'GET') {
+            response = {
+              'project_id': document.projectId,
+              'document_data': document.toPersistenceJson(),
+              'revision': revision,
+              'updated_at': document.updatedAt.toIso8601String(),
+            };
+          } else {
+            expect(request.method, 'PATCH');
+            expect(request.url.queryParameters['revision'], 'eq.$revision');
+            writes++;
+            revision++;
+            response = [
+              {'project_id': document.projectId, 'revision': revision},
+            ];
+          }
+          return http.Response(
+            jsonEncode(response),
+            200,
+            headers: {'content-type': 'application/json'},
+            request: request,
+          );
+        }),
+      );
+      addTearDown(client.dispose);
+      await _authenticate(client, userId: 'owner');
+      final service = SupabaseSyncService(client);
+      addTearDown(service.dispose);
+      final opened = (await service.fetchDocumentSnapshot(document.projectId))!;
+      revision++; // Another client committed before this device's autosave.
+      for (var attempt = 0; attempt < 2; attempt++) {
+        await expectLater(
+          service.syncDocumentSnapshot(opened),
+          throwsA(isA<SnapshotConflictException>()),
+        );
+      }
+      expect(writes, 0);
+      final reviewed = (await service.fetchDocumentSnapshot(
+        document.projectId,
+      ))!;
+      await service.syncDocumentSnapshot(reviewed);
+      await service.syncDocumentSnapshot(reviewed);
+      expect(writes, 2);
+    });
+
     test('rejects a cloud document embedded for another project', () async {
       final client = SupabaseClient(
         'https://example.supabase.co',

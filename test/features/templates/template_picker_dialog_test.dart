@@ -123,47 +123,49 @@ void main() {
     },
   );
 
-  testWidgets('template cards follow the two-column grid at wide width', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(600, 844);
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.reset);
+  for (final width in [600.0, 1440.0]) {
+    testWidgets('template cards follow the two-column grid at width $width', (
+      tester,
+    ) async {
+      tester.view.physicalSize = Size(width, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
 
-    await tester.pumpWidget(
-      ProviderScope(child: testApp(const _DialogLauncher())),
-    );
-    await tester.tap(find.text('Open template picker'));
-    await tester.pumpAndSettle();
+      await tester.pumpWidget(
+        ProviderScope(child: testApp(const _DialogLauncher())),
+      );
+      await tester.tap(find.text('Open template picker'));
+      await tester.pumpAndSettle();
 
-    final dialogRect = tester.getRect(find.byType(UiDialog).last);
-    final grid = tester.widget<GridView>(find.byType(GridView).first);
-    final delegate =
-        grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount;
-    expect(delegate.crossAxisCount, 2);
-    final cardFinder = find.byKey(
-      const ValueKey('template-picker-card-surface'),
-    );
-    final cardRects = List.generate(
-      4,
-      (index) => tester.getRect(cardFinder.at(index)),
-    );
-    // Grid scrolls inside its capped viewport; the second row may extend
-    // past the dialog bottom until scrolled. Assert horizontal bounds
-    // for all cards and full bounds for the first (visible) row.
-    for (final rect in cardRects) {
-      expect(rect.left, greaterThanOrEqualTo(dialogRect.left));
-      expect(rect.right, lessThanOrEqualTo(dialogRect.right));
-      expect(rect.top, greaterThanOrEqualTo(dialogRect.top));
-    }
-    for (final rect in cardRects.take(2)) {
-      expect(rect.bottom, lessThanOrEqualTo(dialogRect.bottom));
-    }
-    expect(cardRects[1].top, cardRects[0].top);
-    expect(cardRects[1].left - cardRects[0].right, AppSpacing.md);
-    expect(cardRects[3].top, greaterThan(cardRects[1].top));
-    expect(tester.takeException(), isNull);
-  });
+      final dialogRect = tester.getRect(find.byType(UiDialog).last);
+      final grid = tester.widget<GridView>(find.byType(GridView).first);
+      final delegate =
+          grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount;
+      expect(delegate.crossAxisCount, 2);
+      final cardFinder = find.byKey(
+        const ValueKey('template-picker-card-surface'),
+      );
+      final cardRects = List.generate(
+        4,
+        (index) => tester.getRect(cardFinder.at(index)),
+      );
+      // Grid scrolls inside its capped viewport; the second row may extend
+      // past the dialog bottom until scrolled. Assert horizontal bounds
+      // for all cards and full bounds for the first (visible) row.
+      for (final rect in cardRects) {
+        expect(rect.left, greaterThanOrEqualTo(dialogRect.left));
+        expect(rect.right, lessThanOrEqualTo(dialogRect.right));
+        expect(rect.top, greaterThanOrEqualTo(dialogRect.top));
+      }
+      for (final rect in cardRects.take(2)) {
+        expect(rect.bottom, lessThanOrEqualTo(dialogRect.bottom));
+      }
+      expect(cardRects[1].top, cardRects[0].top);
+      expect(cardRects[1].left - cardRects[0].right, AppSpacing.md);
+      expect(cardRects[3].top, greaterThan(cardRects[1].top));
+      expect(tester.takeException(), isNull);
+    });
+  }
   testWidgets(
     'selecting a template returns its metadata and closes the dialog',
     (tester) async {
@@ -237,7 +239,8 @@ void main() {
     expect(comingSoon, findsWidgets);
     await tester.ensureVisible(comingSoon.first);
     await tester.pumpAndSettle();
-    await tester.tap(comingSoon.first);
+    // The disabled surface does not participate in hit testing.
+    await tester.tapAt(tester.getCenter(comingSoon.first));
     await tester.pumpAndSettle();
     expect(selected, isNull);
     expect(find.text('TEMPLATES'), findsOneWidget);

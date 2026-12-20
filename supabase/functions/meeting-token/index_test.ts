@@ -11,7 +11,8 @@ function fixture(overrides: Partial<MeetingTokenDependencies> = {}) {
   const grants: MeetingTokenGrant[] = []; let calls = 0;
   const deps: MeetingTokenDependencies = {
     config: () => ({ supabaseUrl: 'https://supabase.example', supabaseAnonKey: 'anon-fixture', livekitUrl: 'wss://video.example', livekitApiKey: 'key-fixture', livekitApiSecret: 'secret-fixture', allowedOrigins: ['https://allowed.example'] }),
-    authenticate: async () => ({ id: USER_ID, userMetadata: { full_name: 'Verified User' } }),
+    authenticate: async () => ({ id: USER_ID, beta: true, userMetadata: { full_name: 'Verified User' } }),
+    reserveMeeting: async () => 'allowed',
     joinSession: async () => ({ id: MEETING_ID, project_id: 'project-1', provider: 'livekit', provider_room_name: ROOM, status: 'active', max_participants: 8 }),
     projectRole: async () => 'owner',
     ensureRoom: async () => {},
@@ -23,6 +24,28 @@ function fixture(overrides: Partial<MeetingTokenDependencies> = {}) {
 function request(method = 'POST', body: unknown = { meetingId: MEETING_ID }, headers: Record<string, string> = { authorization: 'Bearer fixture.jwt' }): Request {
   return new Request('https://functions.example/meeting-token', { method, headers: { 'content-type': 'application/json', ...headers }, body: method === 'POST' ? JSON.stringify(body) : undefined });
 }
+
+Deno.test('blocks provider calls and signing when admission fails', async () => {
+  for (const [decision, status] of [['paused', 503], ['rate_limited', 429], ['unknown', 503]] as const) {
+    let reached = false;
+    const f = fixture({
+      reserveMeeting: async () => decision,
+      ensureRoom: async () => { reached = true; },
+    });
+    const response = await createMeetingTokenHandler(f.deps)(request());
+    expect(response.status === status && !reached && !f.calls(), 'provider gate failed');
+  }
+});
+
+Deno.test('rejects nonparticipants before joining a meeting', async () => {
+  let joined = false;
+  const f = fixture({
+    authenticate: async () => ({ id: USER_ID, beta: false }),
+    joinSession: async () => { joined = true; return null; },
+  });
+  const response = await createMeetingTokenHandler(f.deps)(request());
+  expect(response.status === 403 && !joined && f.calls() === 0, 'expected beta gate before join');
+});
 
 Deno.test('accepts only an exact numeric room capacity', () => {
   expect(roomCapacityMatches({ maxParticipants: 8 }, 8), 'matching room capacity rejected');
@@ -109,7 +132,7 @@ Deno.test('rejects unsafe Supabase URLs before authentication or signing', async
     let signed = false;
     const state = fixture({
       config: () => ({ ...fixture().deps.config()!, supabaseUrl }),
-      authenticate: async () => { authenticated = true; return { id: USER_ID }; },
+      authenticate: async () => { authenticated = true; return { id: USER_ID, beta: true }; },
       signToken: async () => { signed = true; return 'unexpected-token'; },
     });
     const response = await createMeetingTokenHandler(state.deps)(request());
@@ -119,7 +142,7 @@ Deno.test('rejects unsafe Supabase URLs before authentication or signing', async
   }
 });
 Deno.test('fails configuration before auth or provider calls', async () => {
-  let authenticated = false; const state = fixture({ config: () => null, authenticate: async () => { authenticated = true; return { id: USER_ID }; } });
+  let authenticated = false; const state = fixture({ config: () => null, authenticate: async () => { authenticated = true; return { id: USER_ID, beta: true }; } });
   const response = await createMeetingTokenHandler(state.deps)(request()); expect(response.status === 500, 'configuration status mismatch'); expect(code(await payload(response)) === 'unavailable', 'configuration code mismatch'); expect(!authenticated, 'configuration authenticated');
 });
 Deno.test('does not disclose credentials, room names, or internal errors', async () => {

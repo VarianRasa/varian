@@ -3560,7 +3560,10 @@ class UiDialogSurfaceContainer extends StatelessWidget {
   }
 }
 
-class UiDialog extends StatelessWidget {
+/// A widget that already supplies its own [UiDialog] surface and constraints.
+abstract interface class UiDialogHost {}
+
+class UiDialog extends StatelessWidget implements UiDialogHost {
   final String? semanticsLabel;
   final BoxConstraints? constraints;
   final Widget Function(BuildContext context, UiDialogStyle style) builder;
@@ -4309,7 +4312,7 @@ Future<T?> showUiDialog<T>({
         child: Builder(
           builder: (themedContext) {
             final content = builder(themedContext);
-            final dialog = content is UiDialog
+            final dialog = content is UiDialogHost
                 ? content
                 : UiDialog(builder: (context, _) => content);
             if (dockDelegate != null && resolvedEdge != null) {

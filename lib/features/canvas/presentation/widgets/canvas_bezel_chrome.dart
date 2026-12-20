@@ -1052,7 +1052,7 @@ class _BezelSilhouetteCue extends StatelessWidget {
           color: labelColor,
           fontSize: 8.5,
           height: 1.0,
-          letterSpacing: 0.85,
+          letterSpacing: AppTypography.bezelLabelTracking,
           fontWeight: FontWeight.w700,
         ),
       );
@@ -1186,7 +1186,7 @@ class _BezelSilhouetteCue extends StatelessWidget {
                     color: labelColor,
                     fontSize: 7.5,
                     height: 1.0,
-                    letterSpacing: 1.0,
+                    letterSpacing: AppTypography.sidebarBrandTracking,
                     fontWeight: FontWeight.w700,
                   ),
                 ),

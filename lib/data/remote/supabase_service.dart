@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import '../../app/beta_access.dart';
 import '../artifacts/artifact_store_bundle.dart';
 import 'dart:math';
 
@@ -126,6 +127,13 @@ Future<void> initializeSupabaseFromConfig({
       detectSessionInUri: false,
     ),
   );
+}
+
+class SnapshotConflictException extends SyncException {
+  const SnapshotConflictException()
+    : super(
+        'The cloud snapshot changed during sync; retry after reviewing it.',
+      );
 }
 
 class SyncException implements Exception {
@@ -518,7 +526,12 @@ class SupabaseCollaborationService {
     if (_client == null) return;
 
     _activeChannel?.unsubscribe();
-    final channel = _client.channel('canvas_room:$projectId');
+    _activeChannel = null;
+    if (!hasBetaAccess(_client.auth.currentUser)) return;
+    final channel = _client.channel(
+      'canvas_room:$projectId',
+      opts: const RealtimeChannelConfig(private: true),
+    );
 
     channel.onBroadcast(
       event: 'cursor_move',
@@ -616,6 +629,9 @@ class SupabaseSyncService {
   final SupabaseClient? _client;
   final TransientArtifactHydrator _artifactHydrator;
   late final SupabaseStoragePathResolver _storageResolver;
+  // A fresh preflight alone cannot detect another device's edit between
+  // opening the canvas and starting autosave. Null means observed absent.
+  final _observedRevisions = <(String, String), int?>{};
 
   SupabaseSyncService(
     this._client, {
@@ -2707,6 +2723,15 @@ class SupabaseSyncService {
       _ensureOperationCurrent(isOperationCurrent);
 
       final existingData = existingSnapshot?['document_data'];
+      final key = (userId, doc.projectId);
+      if (!explicitAdoption && _observedRevisions.containsKey(key)) {
+        final current = existingSnapshot == null
+            ? null
+            : _cloudSnapshotRevision(existingSnapshot);
+        if (current != _observedRevisions[key]) {
+          throw const SnapshotConflictException();
+        }
+      }
       var cloudSnapshotMatchesAdoption = false;
       if (explicitAdoption && existingSnapshot != null && existingData is Map) {
         final preparedForComparison = await _prepareSnapshotDocument(
@@ -2738,6 +2763,7 @@ class SupabaseSyncService {
         }
         _authenticatedUserId(expectedUserId: userId);
         _ensureOperationCurrent(isOperationCurrent);
+        _observedRevisions[key] = _cloudSnapshotRevision(existingSnapshot);
         return;
       }
 
@@ -2779,6 +2805,7 @@ class SupabaseSyncService {
           ...snapshotData,
           'revision': 0,
         });
+        _observedRevisions[key] = 0;
       } else {
         final expectedRevision = _cloudSnapshotRevision(existingSnapshot);
         final expectedUpdatedAt = existingSnapshot['updated_at']?.toString();
@@ -2796,12 +2823,12 @@ class SupabaseSyncService {
             .eq('updated_at', expectedUpdatedAt)
             .select('project_id,revision');
         if (updatedRows.isEmpty) {
-          throw SyncException(
-            explicitAdoption
-                ? 'The cloud snapshot changed during adoption; retry after reviewing it.'
-                : 'The cloud snapshot changed during sync; retry after reviewing it.',
+          if (!explicitAdoption) throw const SnapshotConflictException();
+          throw const SyncException(
+            'The cloud snapshot changed during adoption; retry after reviewing it.',
           );
         }
+        _observedRevisions[key] = expectedRevision + 1;
       }
       _authenticatedUserId(expectedUserId: userId);
     } on _CloudOperationCancelled {
@@ -2950,23 +2977,29 @@ class SupabaseSyncService {
   Future<CanvasDocument?> fetchDocumentSnapshot(String projectId) async {
     if (_client == null) return null;
     try {
-      _authenticatedUserId();
+      final userId = _authenticatedUserId();
       final res = await _client
           .from('canvas_snapshots')
-          .select('document_data')
+          .select('document_data,revision')
           .eq('project_id', projectId)
           .maybeSingle();
 
+      _authenticatedUserId(expectedUserId: userId);
+      final key = (userId, projectId);
+      if (res == null) _observedRevisions[key] = null;
       if (res != null && res['document_data'] != null) {
         final document = _decodeDocumentForProject(
           res['document_data'],
           projectId,
         );
-        return await _artifactHydrator.hydrate(
+        final hydrated = await _artifactHydrator.hydrate(
           document,
           projectId: projectId,
-          accountId: currentUserId,
+          accountId: userId,
         );
+        _authenticatedUserId(expectedUserId: userId);
+        _observedRevisions[key] = _cloudSnapshotRevision(res);
+        return hydrated;
       }
     } catch (e) {
       debugPrint('[SupabaseSync] fetchDocumentSnapshot failed: $e');

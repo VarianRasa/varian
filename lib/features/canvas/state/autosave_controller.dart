@@ -671,7 +671,9 @@ class AutosaveController {
       debugPrint('[AutosaveController] Remote sync failed: $error');
       _setStatus(
         SyncStatus.cloudPending,
-        errorMessage: 'Cloud sync tertunda. Data lokal sudah tersimpan.',
+        errorMessage: error is SnapshotConflictException
+            ? 'Versi cloud berubah. Periksa kedua versi sebelum menyinkronkan ulang. Data lokal sudah tersimpan.'
+            : 'Cloud sync tertunda. Data lokal sudah tersimpan.',
       );
       if (_isRetryableCloudError(error)) {
         _scheduleCloudRetry(generation, accountId);

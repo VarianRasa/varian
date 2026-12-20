@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
+import { canUseBeta } from "../_shared/beta_access.ts";
 import {
   buildGradioInput,
   type CreateInput,
@@ -35,6 +36,7 @@ const IMAGE_DATA_PATTERN =
 type ErrorCode =
   | "VALIDATION_ERROR"
   | "UNAUTHORIZED"
+  | "FORBIDDEN"
   | "RATE_LIMITED"
   | "UPSTREAM_ERROR"
   | "NOT_FOUND"
@@ -60,7 +62,7 @@ class HttpError extends Error {
   }
 }
 
-Deno.serve(handleRequest);
+if (import.meta.main) Deno.serve(handleRequest);
 
 async function handleRequest(request: Request): Promise<Response> {
   let corsOrigin: string | null = null;
@@ -79,11 +81,12 @@ async function handleRequest(request: Request): Promise<Response> {
 
     const token = readBearerToken(request);
     const supabase = createServiceClient();
-    const ownerSubject = await authenticate(token, supabase);
+    const { ownerSubject, beta } = await authenticate(token, supabase);
     const body = await readJsonObject(request);
     const action = body.action;
 
     if (action === "create") {
+      if (!beta) throw new HttpError(403, "FORBIDDEN", "Beta access required.");
       enforceCreateRateLimit(ownerSubject, request.headers.get("cf-connecting-ip"));
       return await createVideoJob(
         supabase,
@@ -176,7 +179,7 @@ function createServiceClient(): SupabaseClient {
 async function authenticate(
   token: string,
   supabase: SupabaseClient,
-): Promise<string> {
+): Promise<{ ownerSubject: string; beta: boolean }> {
   try {
     const { data, error } = await supabase.auth.getUser(token);
     if (
@@ -184,7 +187,7 @@ async function authenticate(
     ) {
       throw new Error();
     }
-    return data.user.id;
+    return { ownerSubject: data.user.id, beta: canUseBeta(data.user) };
   } catch (_) {
     throw new HttpError(401, "UNAUTHORIZED", "Authentication is required.");
   }
@@ -546,14 +549,24 @@ function enforceCreateRateLimit(ownerSubject: string, clientIp: string | null): 
   }
 }
 
-async function createVideoJob(
+export async function createVideoJob(
   supabase: SupabaseClient,
   ownerSubject: string,
   input: CreateInput,
   corsOrigin: string | null,
+  provider = { space: readSpaceUrl, submit: requestGradio },
 ): Promise<Response> {
-  const spaceUrl = readSpaceUrl();
-  const providerResponse = await requestGradio(
+  const { data: admission, error: limitError } = await supabase.rpc("reserve_beta_operation", {
+    p_service: "video", p_subject: ownerSubject,
+  });
+  if (!limitError && admission === "rate_limited") {
+    throw new HttpError(429, "RATE_LIMITED", "Request limit reached.");
+  }
+  if (limitError || admission !== "allowed") {
+    throw new HttpError(503, "UPSTREAM_ERROR", "Generation is temporarily paused.");
+  }
+  const spaceUrl = provider.space();
+  const providerResponse = await provider.submit(
     gradioApiUrl(spaceUrl, "/call/generate_video"),
     "POST",
     { data: buildGradioInput(input) },

@@ -6,12 +6,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../data/remote/supabase_service.dart';
 import '../data/livekit_meeting_media.dart';
 import '../data/meeting_configuration.dart';
+import '../../auth/state/auth_provider.dart';
 import '../data/meeting_media_port.dart';
 import '../data/meeting_repository.dart';
 import '../domain/meeting_errors.dart';
 import '../domain/meeting_models.dart';
 
 final meetingConfigurationProvider = Provider<MeetingConfiguration>((ref) {
+  if (!ref.watch(betaAccessProvider)) {
+    return MeetingConfiguration.fromEnvironment(environment: const {});
+  }
   return MeetingConfiguration.fromEnvironment();
 });
 

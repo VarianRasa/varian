@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../data/remote/supabase_service.dart';
+import '../../../app/beta_access.dart';
 import '../../../domain/models/collaboration.dart';
 import '../../../domain/models/document.dart';
 import '../domain/crdt_engine.dart';
@@ -431,6 +432,9 @@ class SupabaseCollaborationTransport {
         'Sign in is required before joining a collaboration room.',
       );
     }
+    if (!hasBetaAccess(currentUser)) {
+      throw const SyncException('Realtime collaboration requires beta access.');
+    }
     final generation = _channelGeneration;
     _accountId = expectedAccountId;
     _keepConnected = true;
@@ -447,7 +451,10 @@ class SupabaseCollaborationTransport {
     if (!_joinIntentIsActive(joinIntent, expectedAccountId)) {
       throw const SyncException('Realtime collaboration channel was closed.');
     }
-    final channel = client.channel('canvas_room:$projectId');
+    final channel = client.channel(
+      'canvas_room:$projectId',
+      opts: const RealtimeChannelConfig(private: true),
+    );
     if (!_joinIntentIsActive(joinIntent, expectedAccountId)) {
       await channel.unsubscribe();
       throw const SyncException('Realtime collaboration channel was closed.');

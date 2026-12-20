@@ -450,6 +450,7 @@ void main() {
             );
             return http.Response(
               jsonEncode({
+                'revision': 0,
                 'document_data': CanvasDocument(
                   projectId: projectId,
                   updatedAt: created,
@@ -707,7 +708,10 @@ void main() {
           if (request.url.path == '/rest/v1/canvas_snapshots' &&
               request.method == 'GET') {
             return http.Response(
-              jsonEncode({'document_data': cloudDocument.toJson()}),
+              jsonEncode({
+                'revision': 0,
+                'document_data': cloudDocument.toJson(),
+              }),
               200,
               headers: {
                 'content-type': 'application/json',
@@ -838,7 +842,10 @@ void main() {
           if (request.url.path == '/rest/v1/canvas_snapshots' &&
               request.method == 'GET') {
             return http.Response(
-              jsonEncode({'document_data': cloudDocument.toJson()}),
+              jsonEncode({
+                'revision': 0,
+                'document_data': cloudDocument.toJson(),
+              }),
               200,
               headers: {
                 'content-type': 'application/json',

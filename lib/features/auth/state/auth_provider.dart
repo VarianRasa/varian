@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../../app/supabase_bootstrap.dart';
+import '../../../app/beta_access.dart';
 import '../../../data/local/account_scoped_local_storage.dart';
 import '../../../data/local/local_storage_service.dart';
 import '../../../data/remote/backend_config.dart';
@@ -15,6 +16,11 @@ import '../../collaboration/state/collaboration_session_provider.dart';
 import '../../meeting/state/meeting_controller.dart';
 import '../../home/state/home_provider.dart';
 import 'auth_recovery.dart';
+
+final betaAccessProvider = Provider<bool>((ref) {
+  if (kDebugMode) return true;
+  return hasBetaAccess(ref.watch(authUserProvider).asData?.value);
+});
 
 final authUserProvider = StreamProvider<User?>((ref) {
   final client = ref.watch(supabaseClientProvider);

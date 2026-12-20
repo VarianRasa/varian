@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../auth/state/auth_provider.dart';
 import '../../../domain/models/collaboration.dart';
 import '../../../domain/models/document.dart';
 import '../../capture/domain/capture_canvas_handoff.dart';
@@ -11,7 +13,7 @@ import 'widgets/canvas_editor_surface.dart';
 ///
 /// The shared editor lives in [CanvasEditorSurface]. This facade supplies the
 /// root project services while preserving the existing public route API.
-class CanvasScreen extends StatelessWidget {
+class CanvasScreen extends ConsumerWidget {
   final String projectId;
   final String projectName;
   final CanvasDocument? initialDocument;
@@ -53,7 +55,7 @@ class CanvasScreen extends StatelessWidget {
   });
 
   @override
-  Widget build(BuildContext context) => CanvasEditorSurface(
+  Widget build(BuildContext context, WidgetRef ref) => CanvasEditorSurface(
     projectId: projectId,
     projectName: projectName,
     initialDocument: initialDocument,
@@ -61,7 +63,9 @@ class CanvasScreen extends StatelessWidget {
     readOnly: readOnly,
     collaborationRole: collaborationRole,
     captureHandoff: captureHandoff,
-    services: services,
+    services: ref.watch(betaAccessProvider)
+        ? services
+        : services.copyWith(enableAiStudio: false),
     onProjectNameChanged: onProjectNameChanged,
     onCreateProject: onCreateProject,
     onCreateBlankCanvas: onCreateBlankCanvas,

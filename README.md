@@ -2,6 +2,9 @@
 
 A Flutter canvas application.
 
+See the [Varian product and release roadmap](docs/varian-roadmap.md) (in Indonesian) for editor stability, Community, subscriptions, and the creator marketplace.
+The current R1 validation status is recorded in [docs/varian-r1.md](docs/varian-r1.md).
+
 ## Local development and QA
 
 Read [`AGENTS.md`](AGENTS.md) for the project map, development conventions, safety boundaries, and focused validation commands. From a fresh checkout with Flutter installed, install dependencies and launch the interactive Web app:

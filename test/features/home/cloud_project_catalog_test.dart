@@ -1315,6 +1315,7 @@ void main() {
             return _jsonResponse({
               'project_id': 'local-project',
               'updated_at': '2026-10-06T00:00:00Z',
+              'revision': 0,
               'document_data': localDocument.toPersistenceJson(),
             }, request: request);
           }

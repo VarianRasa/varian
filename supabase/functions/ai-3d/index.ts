@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from "jsr:@supabase/supabase-js@2";
+import { canUseBeta } from "../_shared/beta_access.ts";
 import {
   Ai3DError,
   configuredAi3dProviders,
@@ -33,7 +34,7 @@ const RATE_LIMIT_WINDOW_MS = 60_000;
 const RATE_LIMIT_MAX = 5;
 const rateBuckets = new Map<string, { startedAt: number; count: number }>();
 
-type AuthenticatedUser = { id: string };
+type AuthenticatedUser = { id: string; beta: boolean };
 
 type JobRow = {
   request_id: string;
@@ -72,7 +73,7 @@ type CreateInput = {
   generatePreview: boolean;
 };
 
-const app = Deno.serve(handleRequest);
+if (import.meta.main) Deno.serve(handleRequest);
 
 async function handleRequest(request: Request): Promise<Response> {
   let origin: string | null = null;
@@ -88,6 +89,7 @@ async function handleRequest(request: Request): Promise<Response> {
     const user = await authenticate(request);
     const admin = createServiceClient();
     if (request.method === "POST" && route[0] === "3d" && route[1] === "jobs" && route.length === 2) {
+      if (!user.beta) throw new Ai3DError(403, "FORBIDDEN", "Beta access required.");
       enforceRateLimit(user.id);
       const input = await validateCreateInput(await readJson(request));
       await assertProjectEditor(admin, input.projectId, user.id);
@@ -100,6 +102,7 @@ async function handleRequest(request: Request): Promise<Response> {
       return await cancelJob(admin, route[2], user, origin);
     }
     if (request.method === "POST" && route[0] === "3d" && route[1] === "jobs" && route[2] && route[3] === "retry") {
+      if (!user.beta) throw new Ai3DError(403, "FORBIDDEN", "Beta access required.");
       enforceRateLimit(user.id);
       return await retryJob(admin, route[2], user, origin);
     }
@@ -123,17 +126,31 @@ async function health(request: Request, origin: string | null): Promise<Response
   return jsonResponse({ status: "ok", worker: payload }, 200, origin);
 }
 
-async function createJob(
+async function reserveGeneration(admin: SupabaseClient, user: AuthenticatedUser): Promise<void> {
+  const { data: admission, error: limitError } = await admin.rpc("reserve_beta_operation", {
+    p_service: "3d", p_subject: user.id,
+  });
+  if (!limitError && admission === "rate_limited") {
+    throw new Ai3DError(429, "RATE_LIMITED", "Request limit reached.");
+  }
+  if (limitError || admission !== "allowed") {
+    throw new Ai3DError(503, "UPSTREAM_ERROR", "Generation is temporarily paused.");
+  }
+}
+
+export async function createJob(
   admin: SupabaseClient,
   input: CreateInput,
   user: AuthenticatedUser,
   origin: string | null,
+  submitWorker = createWorkerJob,
 ): Promise<Response> {
   const existing = await getOwnedJob(admin, input.jobId, user.id);
   if (existing !== null) {
     return jsonResponse(await publicJob(admin, existing), 200, origin);
   }
 
+  await reserveGeneration(admin, user);
   const upstreamPayload: JsonObject = {
     jobId: input.jobId,
     projectId: input.projectId,
@@ -154,7 +171,7 @@ async function createJob(
   removeUndefined(upstreamPayload);
   const workerPayload = input.provider === FAL_TRELLIS2_PROVIDER
     ? await createHostedFalJob(input)
-    : await createWorkerJob(upstreamPayload);
+    : await submitWorker(upstreamPayload);
   const workerJobId = readString(workerPayload, ["jobId", "id"]);
   const provider = readString(workerPayload, ["provider"]) || input.provider;
   const row = await insertJob(admin, {
@@ -257,6 +274,7 @@ async function retryJob(
     return jsonResponse(await publicJob(admin, row), 200, origin);
   }
 
+  await reserveGeneration(admin, user);
   const workerPayload = row.provider === FAL_TRELLIS2_PROVIDER
     ? await createHostedFalJobFromRow(row)
     : await retryWorkerJob(row.worker_job_id);
@@ -672,7 +690,7 @@ async function authenticate(request: Request): Promise<AuthenticatedUser> {
   const admin = createServiceClient();
   const result = await admin.auth.getUser(token);
   if (result.error || !result.data.user) throw new Ai3DError(401, "UNAUTHORIZED", "Authentication is required.");
-  return { id: result.data.user.id };
+  return { id: result.data.user.id, beta: canUseBeta(result.data.user) };
 }
 
 function createServiceClient(): SupabaseClient {

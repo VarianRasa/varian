@@ -93,7 +93,11 @@ int APIENTRY wWinMain(_In_ HINSTANCE instance, _In_opt_ HINSTANCE prev,
     return EXIT_FAILURE;
   }
 
-  RegisterAuthProtocol();
+  // Standalone QA targets must not replace the installed app's auth handler.
+  if (std::find(command_line_arguments.begin(), command_line_arguments.end(),
+                "--varian-offline-probe") == command_line_arguments.end()) {
+    RegisterAuthProtocol();
+  }
 
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.

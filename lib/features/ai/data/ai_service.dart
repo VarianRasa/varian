@@ -7,6 +7,8 @@ import 'package:http/http.dart' as http;
 import 'package:uuid/uuid.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../app/beta_access.dart';
+import '../../auth/state/auth_provider.dart';
 import '../../../data/artifacts/artifact_store_bundle.dart';
 import '../../../data/local/local_storage_service.dart';
 import '../../../data/remote/backend_config.dart';
@@ -158,11 +160,13 @@ final aiServiceProvider = Provider<AIService>((ref) {
       }
       return false;
     },
+    () => ref.read(betaAccessProvider),
   );
 });
 
 class AIService {
   final BackendConfig _config;
+  final bool Function() _betaAllowed;
   final http.Client? _injectedClient;
   final VideoProviderClient? _videoProvider;
   final VideoArtifactStore? _videoArtifactStore;
@@ -202,7 +206,9 @@ class AIService {
     ImageArtifactStore? imageArtifactStore,
     Future<void> Function(Uri)? imageSourceDestinationValidator,
     Future<bool> Function(String projectId)? isCloudWorkspaceProject,
+    bool Function()? betaAllowed,
   ]) : _config = config ?? const BackendConfig(),
+       _betaAllowed = betaAllowed ?? (() => hasBetaAccess(null)),
        _injectedClient = client,
        _isWeb = webOverride ?? kIsWeb,
        _videoProvider = videoProvider,
@@ -300,6 +306,9 @@ class AIService {
     Future<void>? abortTrigger,
     Duration timeout = const Duration(seconds: 90),
   }) async {
+    if (!_betaAllowed()) {
+      throw const AgentCliModelException('Beta access required.');
+    }
     final normalizedPrompt = prompt.trim();
     if (normalizedPrompt.isEmpty || normalizedPrompt.length > 4000) {
       throw const AgentCliModelException(
@@ -513,6 +522,7 @@ to approve it.''';
     List<CanvasNode> currentNodes, {
     bool retryThreeD = false,
   }) async {
+    if (!_betaAllowed()) return _failed(job, 'Beta access required.');
     final requestedProvider = _providerNameForJob(job);
     await refreshGovernance(job.projectId);
     job = await _authorizeAIJob(job);

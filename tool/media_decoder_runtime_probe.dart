@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:audio_decoder/audio_decoder.dart';
+import 'package:flutter/foundation.dart' show debugPrintSynchronously;
 import 'package:flutter/widgets.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -88,6 +89,11 @@ Future<void> main() async {
   }
 
   final report = jsonEncode(results);
+  if (Platform.isWindows) {
+    await File(
+      '${Directory.systemTemp.path}/varian-media-$pid.json',
+    ).writeAsString(report);
+  }
   stdout.writeln(report);
   if (Platform.isAndroid || Platform.isIOS) {
     final directory = await getApplicationSupportDirectory();
@@ -97,8 +103,16 @@ Future<void> main() async {
     await Future<void>.delayed(const Duration(milliseconds: 500));
   }
   final success = results.every(
-    (result) => result['status'] == 'passed' || result['expected'] == true,
+    (result) =>
+        result['expected'] == true ||
+        (result['status'] == 'passed' &&
+            (result['waveformSamples'] as int) > 0 &&
+            result['trimmedWav'] == true &&
+            result['transcodedWav'] == true),
   );
+  if (Platform.isAndroid) {
+    debugPrintSynchronously('R1_MEDIA ${success ? "PASS" : "FAIL"} $report');
+  }
   exit(success ? 0 : 1);
 }
 

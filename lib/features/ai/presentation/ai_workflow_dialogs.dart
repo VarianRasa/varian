@@ -7,7 +7,7 @@ import '../../../app/theme.dart';
 import '../../../app/widgets/ui_primitives.dart';
 import '../domain/ai_workflow_contract.dart';
 
-class AIMaskEditorDialog extends StatefulWidget {
+class AIMaskEditorDialog extends StatefulWidget implements UiDialogHost {
   final AIMaskDocument initialMask;
 
   const AIMaskEditorDialog({super.key, required this.initialMask});

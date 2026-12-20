@@ -10014,6 +10014,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<void> _openMermaidEditor(CanvasNode node) async {
+    if (!ref.read(betaAccessProvider)) return;
     if (!_canMutateCanvas || node.locked || node.payload is! MermaidPayload) {
       return;
     }
@@ -10595,42 +10596,55 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             height: node.height,
             child: Opacity(
               opacity: node.opacity,
-              child: Model3DNodeWidget(
-                artifactStore: _model3DArtifactStore,
-                payload: payload,
-                readOnly: _collaborationReadOnly,
-                canMove: !_collaborationReadOnly && selected,
-                selected: selected,
-                interactive: selected,
-                width: node.width,
-                height: node.height,
-                resetCommand: _model3DResetCommands[node.id] ?? 0,
-                retryCommand: _model3DRetryCommands[node.id] ?? 0,
-                canvasColor: renderTokens.canvas,
-                panelColor: renderTokens.canvas,
-                borderColor: selected
-                    ? renderTokens.accent
-                    : renderTokens.textMuted.withValues(alpha: 0.45),
-                textColor: renderTokens.text,
-                mutedColor: renderTokens.textMuted,
-                onSelect: () =>
-                    ref.read(selectionProvider.notifier).select(node.id),
-                onAutoRotateChanged: _collaborationReadOnly
-                    ? null
-                    : (value) => _setModel3DAutoRotate(node, value),
-                onCameraBookmarkCaptured: _collaborationReadOnly
-                    ? null
-                    : (bookmark) => _captureModel3DCamera(node, bookmark),
-                onSnapshotCaptured: _collaborationReadOnly
-                    ? null
-                    : (bytes, width, height) =>
-                          _captureModel3DSnapshot(node, bytes, width, height),
-                // The header receives deltas in the logical node space after
-                // the viewport transform, so it is already in world units.
-                onDragDelta: (delta) => _moveNodeByDelta(node, delta, 1.0),
-                onSecondaryTap: (globalPosition) =>
-                    _showModel3DContextMenu(globalPosition, node),
-              ),
+              child: !ref.read(betaAccessProvider)
+                  ? Center(
+                      child: Text(
+                        payload.fileName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    )
+                  : Model3DNodeWidget(
+                      artifactStore: _model3DArtifactStore,
+                      payload: payload,
+                      readOnly: _collaborationReadOnly,
+                      canMove: !_collaborationReadOnly && selected,
+                      selected: selected,
+                      interactive: selected,
+                      width: node.width,
+                      height: node.height,
+                      resetCommand: _model3DResetCommands[node.id] ?? 0,
+                      retryCommand: _model3DRetryCommands[node.id] ?? 0,
+                      canvasColor: renderTokens.canvas,
+                      panelColor: renderTokens.canvas,
+                      borderColor: selected
+                          ? renderTokens.accent
+                          : renderTokens.textMuted.withValues(alpha: 0.45),
+                      textColor: renderTokens.text,
+                      mutedColor: renderTokens.textMuted,
+                      onSelect: () =>
+                          ref.read(selectionProvider.notifier).select(node.id),
+                      onAutoRotateChanged: _collaborationReadOnly
+                          ? null
+                          : (value) => _setModel3DAutoRotate(node, value),
+                      onCameraBookmarkCaptured: _collaborationReadOnly
+                          ? null
+                          : (bookmark) => _captureModel3DCamera(node, bookmark),
+                      onSnapshotCaptured: _collaborationReadOnly
+                          ? null
+                          : (bytes, width, height) => _captureModel3DSnapshot(
+                              node,
+                              bytes,
+                              width,
+                              height,
+                            ),
+                      // The header receives deltas in the logical node space after
+                      // the viewport transform, so it is already in world units.
+                      onDragDelta: (delta) =>
+                          _moveNodeByDelta(node, delta, 1.0),
+                      onSecondaryTap: (globalPosition) =>
+                          _showModel3DContextMenu(globalPosition, node),
+                    ),
             ),
           ),
         ),
@@ -11580,6 +11594,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final colorTheme = ref.watch(appColorThemeProvider);
     final panelPreferences = ref.watch(canvasPanelPreferencesProvider);
     final isSignedIn = ref.watch(isSignedInProvider);
+    final betaAccess = ref.watch(betaAccessProvider);
     final tokens = context.appTokens;
     final designTokens = ref.watch(designTokenSetProvider);
     final focusMode = _navigationState.focusMode;
@@ -11618,7 +11633,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         const ValueKey('canvas-redo'),
       ],
       if (headerWidth >= AppBreakpoints.expanded) ...[
-        if (isSignedIn && widget.services.enableCollaboration)
+        if (isSignedIn && betaAccess && widget.services.enableCollaboration)
           const ValueKey('canvas-collab-status'),
         const ValueKey('canvas-settings-menu'),
       ],
@@ -11864,6 +11879,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     onPressed: _openSearchDialog,
                   ),
                 if (isSignedIn &&
+                    betaAccess &&
                     widget.services.enableCollaboration &&
                     expandedHeader)
                   _buildCollabStatusChip(
@@ -12236,7 +12252,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     data: blueprintChromeTheme,
                     child: CanvasToolbar(
                       aiActive: canUseAiComposer && _showAiComposer,
-                      showCollaborationTools: isSignedIn,
+                      showCollaborationTools: isSignedIn && betaAccess,
                       coveredByCompactPanel:
                           compactPanels || _activeDockedEditor != null,
                       panelTopInset:
@@ -12249,7 +12265,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                           setState(() => _toolbarOverlayOpen = open);
                         }
                       },
-                      onModel3dPressed: _importModel3DFromToolbar,
+                      onModel3dPressed: betaAccess
+                          ? _importModel3DFromToolbar
+                          : null,
                       onBulkStickyPressed: _collaborationReadOnly
                           ? null
                           : _openBulkStickyDialog,
@@ -30637,6 +30655,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     // inspect-gated (e.g. in non-Atelier studios).
     if (_stackiBlocksCreation(tool)) return;
     if (!_canMutateCanvas) return;
+    if ((tool == CanvasTool.mermaid ||
+            tool == CanvasTool.aiFlowNode ||
+            tool == CanvasTool.model3d) &&
+        !ref.read(betaAccessProvider)) {
+      return;
+    }
     final id = const Uuid().v4();
     CanvasNode? newNode;
     DocumentAsset? pendingAsset;

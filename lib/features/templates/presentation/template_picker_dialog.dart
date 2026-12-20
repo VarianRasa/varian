@@ -136,7 +136,7 @@ canvas_model.Viewport templatePreviewViewport(Rect bounds, Size size) {
 /// canvas workspace panel. Columns: bundled templates insert a fresh
 /// canvas; Community and Yours are coming-soon slots (disabled cards) until
 /// template sharing ships.
-class TemplatePickerDialog extends StatelessWidget {
+class TemplatePickerDialog extends StatelessWidget implements UiDialogHost {
   final ValueChanged<DiagramTemplateMetadata> onSelected;
   final VoidCallback? onOpenWizard;
 

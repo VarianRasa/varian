@@ -10,7 +10,7 @@ import 'package:varian/app/widgets/ui_primitives.dart';
 import '../../../../domain/models/node.dart';
 import '../../../../domain/models/node_payload.dart';
 
-class ColumnCardEditorModal extends StatefulWidget {
+class ColumnCardEditorModal extends StatefulWidget implements UiDialogHost {
   final CanvasNode node;
   final ValueChanged<CanvasNode> onUpdate;
   final bool embedded;
@@ -1473,10 +1473,10 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
                 addCardInput,
                 const SizedBox(height: AppSpacing.md),
                 if (detailsSection != null) ...[
-                  detailsSection,
+                  Flexible(flex: 2, child: detailsSection),
                   const SizedBox(height: AppSpacing.sm),
                 ],
-                Flexible(fit: FlexFit.tight, child: cardListContent),
+                Expanded(child: cardListContent),
               ],
             ],
           ),

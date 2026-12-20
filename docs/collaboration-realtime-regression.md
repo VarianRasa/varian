@@ -32,9 +32,12 @@ rooms and documents do not need to be deleted or recreated for this fix.
   real Supabase SDK clients and Riverpod controllers to a loopback HTTP/WebSocket
   test backend. It checks shape properties, geometry, insertion, deletion,
   connectors, combined text changes, and Drawing Paper movement.
+- [The R1 probe](../tool/benchmarks/r1_realtime.dart) uses private channels on
+  the local Supabase Realtime service. Windows and an Android emulator check
+  concurrent replacements, duplicate handling and replay from persisted operations.
+  See [the R1 report](varian-r1.md#kolaborasi-realtime-dan-windows) for results.
 
-The wire test uses a local test backend, not the linked Supabase project; it does
-not prove production RLS, network reliability, or a 24-hour session.
+Production RLS, network reliability and a 24-hour session remain unverified.
 
 ## Manual smoke test
 

@@ -58,7 +58,8 @@ async function confirmationLinkFor(request, email) {
       try {
         const url = new URL(candidate);
         return (
-          url.pathname.endsWith('/auth/v1/verify') &&
+          ['http://127.0.0.1:54331', 'http://localhost:54331'].includes(url.origin) &&
+          url.pathname === '/auth/v1/verify' &&
           url.searchParams.get('type') === 'signup'
         );
       } catch {
@@ -131,7 +132,7 @@ test('authenticates a disposable account and saves project edits through library
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole('button', { name: 'SKIP FOR NOW', exact: true }).click();
   await expect(page.getByText('All Spaces', { exact: true }).last()).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Sign out' })).toBeVisible();
+  await expect(page.getByRole('switch', { name: 'Sign out' })).toBeVisible();
   await page.getByRole('button', { name: 'CREATE A NEW SPACE', exact: true }).first().click();
   // GoRouter 18 intentionally keeps imperative push routes out of the URL by
   // default. Assert the opened project UI, then reload the library and reopen
@@ -196,7 +197,8 @@ test('authenticates a disposable account and saves project edits through library
   // Flutter web's semantics text input updates on keyboard events; `fill`
   // changes the proxy DOM value without reliably updating this TextField.
   await noteEditor.click();
-  await noteEditor.pressSequentially(canvasNodeText);
+  await expect(noteEditor).toBeFocused();
+  await page.keyboard.insertText(canvasNodeText);
   await expect(noteEditor).toHaveValue(canvasNodeText);
   // Same keyboard-event caveat as the note editor: fill() does not update
   // the Flutter semantics TextField value for the formula field either.
@@ -248,13 +250,86 @@ test('authenticates a disposable account and saves project edits through library
       body: JSON.stringify({ message: 'Injected local E2E service outage' }),
     });
   });
-  await page.getByRole('button', { name: 'Refresh projects' }).click();
+  await page.getByRole('switch', { name: 'Refresh projects' }).click();
   await expect(page.getByText('All Spaces', { exact: true }).last()).toBeVisible();
   await expect(createdProject).toBeVisible();
   expect(failedCatalogRequests).toBeGreaterThan(0);
 
   await page.unroute('**/rest/v1/**');
-  await page.getByRole('button', { name: 'Refresh projects' }).click();
+  await page.getByRole('switch', { name: 'Refresh projects' }).click();
   await expect(page.getByText('All Spaces', { exact: true }).last()).toBeVisible();
   await expect(createdProject).toBeVisible();
+});
+
+test('expired session returns to guest controls before another account signs in', async ({
+  page, request,
+}) => {
+  const api = process.env.SUPABASE_URL;
+  expect(api).toBe('http://127.0.0.1:54331');
+  const apikey = process.env.SUPABASE_PUBLISHABLE_KEY;
+  const unique = Date.now();
+  const signOut = page.getByRole('switch', { name: 'Sign out', exact: true });
+  const guest = page.getByRole('switch', { name: /Sign in to collaborate/i });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  for (const account of [1, 2]) {
+    const email = `varian-r1-${unique}-${account}@example.test`;
+    const password = `QaR1-${unique}-${account}!`;
+    const signup = await request.post(`${api}/auth/v1/signup`, {
+      headers: { apikey }, data: { email, password },
+    });
+    expect(signup.ok()).toBe(true);
+    let link;
+    await expect.poll(async () => {
+      link = await confirmationLinkFor(request, email);
+      return Boolean(link);
+    }).toBe(true);
+    const verified = await request.get(link, { maxRedirects: 0 });
+    expect([302, 303]).toContain(verified.status());
+    await page.goto('/auth');
+    await enableFlutterAccessibility(page);
+    for (const [name, value] of [['Email', email], ['Password', password]]) {
+      const field = page.getByRole('textbox', { name, exact: true });
+      await field.click();
+      await field.fill(value);
+    }
+    await page.getByRole('button', { name: 'SIGN IN', exact: true }).click();
+    await expect.poll(() => page.evaluate((expected) =>
+      Object.keys(localStorage).some(key =>
+        /^sb-.*-auth-token$/i.test(key) &&
+        JSON.parse(localStorage.getItem(key))?.user?.email === expected,
+      ), email)).toBe(true);
+    await page.goto('/library');
+    await enableFlutterAccessibility(page);
+    const skip = page.getByRole('button', { name: 'SKIP FOR NOW', exact: true });
+    await expect(skip.or(signOut).first()).toBeVisible();
+    if (await skip.isVisible()) await skip.click();
+    await expect(signOut).toBeVisible();
+    if (account === 1) {
+      // Advance only this browser. Simulate GoTrue rejecting the expired refresh
+      // token without touching server time, global auth policy or other clients.
+      let rejected = false;
+      const refresh = '**/auth/v1/token?grant_type=refresh_token*';
+      await page.route(refresh, async route => {
+        if (route.request().method() !== 'POST') return route.fallback();
+        rejected = true;
+        await route.fulfill({
+          status: 400, json: { error_code: 'refresh_token_not_found', msg: 'Refresh Token Not Found' },
+        });
+      });
+      await page.clock.setFixedTime(new Date(Date.now() + 2 * 3600_000));
+      await page.reload();
+      await enableFlutterAccessibility(page);
+      await expect.poll(() => rejected).toBe(true);
+      await expect(guest).toBeVisible();
+      await page.unroute(refresh);
+      await page.clock.setFixedTime(new Date());
+    } else {
+      await signOut.click();
+      await expect(guest).toBeVisible();
+    }
+    await expect(signOut).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() =>
+      Object.keys(localStorage).some(key => /^sb-.*-auth-token$/i.test(key)),
+    )).toBe(false);
+  }
 });

@@ -942,6 +942,9 @@ abstract final class AppTypography {
   static const double exhibitEyebrowTracking = 1.4;
   static const double trayHeaderTracking = 1.2;
   static const double sidebarBrandTracking = 1.0;
+  static const double bezelLabelTracking = 0.85;
+  static const double badgeTracking = 0.6;
+  static const double documentHeadingTracking = -0.4;
   static const double spacedCtaTracking = 0.65;
   static const double headingTracking = -0.35;
   static const double compactHeadingTracking = -0.18;

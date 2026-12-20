@@ -50,6 +50,12 @@ android {
     }
 
     buildTypes {
+        configureEach {
+            if (name in setOf("debug", "profile") &&
+                providers.environmentVariable("VARIAN_R1_QA").orNull == "true") {
+                applicationIdSuffix = ".r1qa"
+            }
+        }
         release {
             signingConfig = if (hasReleaseSigning) {
                 signingConfigs.getByName("release")

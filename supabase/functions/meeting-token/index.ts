@@ -1,6 +1,7 @@
 import { createClient, type SupabaseClient } from 'npm:@supabase/supabase-js@2';
 import { AccessToken, RoomServiceClient } from 'npm:livekit-server-sdk@2.15.0';
 import { TrackSource } from 'npm:@livekit/protocol@1.34.0';
+import { canUseBeta } from '../_shared/beta_access.ts';
 
 const MAX_BODY_BYTES = 16 * 1024;
 const TOKEN_TTL_SECONDS = 600;
@@ -18,6 +19,7 @@ export interface MeetingConfig {
 
 export interface MeetingUser {
   id: string;
+  beta: boolean;
   userMetadata?: Record<string, unknown>;
 }
 
@@ -44,6 +46,7 @@ export interface MeetingTokenGrant {
 
 export interface MeetingTokenDependencies {
   config: () => MeetingConfig | null;
+  reserveMeeting: (userId: string, bearerToken: string) => Promise<string>;
   authenticate: (bearerToken: string) => Promise<MeetingUser | null>;
   joinSession: (meetingId: string, userId: string, bearerToken: string) => Promise<unknown>;
   projectRole: (projectId: string, userId: string, bearerToken: string) => Promise<unknown>;
@@ -293,7 +296,15 @@ function createProductionDependencies(): MeetingTokenDependencies {
       const client = productionClient(config, bearerToken);
       const { data, error } = await client.auth.getUser(bearerToken);
       if (error || data.user === null) return null;
-      return { id: data.user.id, userMetadata: data.user.user_metadata as Record<string, unknown> | undefined };
+      return { id: data.user.id, beta: canUseBeta(data.user), userMetadata: data.user.user_metadata as Record<string, unknown> | undefined };
+    },
+    reserveMeeting: async (userId, bearerToken) => {
+      const config = readConfigFromEnvironment();
+      if (config === null) throw new DependencyError('configuration');
+      const { data, error } = await productionClient(config, bearerToken).rpc('reserve_beta_operation', {
+        p_service: 'meeting', p_subject: userId,
+      });
+      return error ? 'paused' : data;
     },
     joinSession: async (meetingId, _userId, bearerToken) => {
       const config = readConfigFromEnvironment();
@@ -368,6 +379,7 @@ export function createMeetingTokenHandler(overrides: Partial<MeetingTokenDepende
       const meetingId = meetingIdFromBody(body);
       const user = await dependencies.authenticate(bearerToken);
       if (user === null || !UUID_PATTERN.test(user.id)) throw new HttpError(401, 'authorization_error', 'Authentication is required.');
+      if (!user.beta) throw new HttpError(403, 'authorization_error', 'Beta access required.');
       let joined: unknown;
       try { joined = await dependencies.joinSession(meetingId, user.id, bearerToken); } catch (_) {
         throw new HttpError(404, 'unavailable', 'Meeting is unavailable.');
@@ -382,6 +394,9 @@ export function createMeetingTokenHandler(overrides: Partial<MeetingTokenDepende
       }
       const role = typeof roleValue === 'string' ? roleValue : '';
       if (!ALLOWED_ROLES.has(role)) throw new HttpError(403, 'authorization_error', 'Meeting access denied.');
+      const admission = await dependencies.reserveMeeting(user.id, bearerToken);
+      if (admission === 'rate_limited') throw new HttpError(429, 'rate_limited', 'Request limit reached.');
+      if (admission !== 'allowed') throw new HttpError(503, 'provider_unavailable', 'Meetings are temporarily paused.');
       let participants: unknown[];
       try {
         await dependencies.ensureRoom(
