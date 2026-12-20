@@ -15,6 +15,7 @@ class TactileKeycapButton extends StatefulWidget {
     this.active = false,
     this.accent = false,
     this.ledColor,
+    this.forceDark = false,
     this.height = 28,
     this.horizontalPadding = 10,
     this.fontSize = AppTypography.compactMetadataSize,
@@ -28,6 +29,7 @@ class TactileKeycapButton extends StatefulWidget {
   final bool active;
   final bool accent;
   final Color? ledColor;
+  final bool forceDark;
   final double height;
   final double horizontalPadding;
   final double fontSize;
@@ -44,22 +46,33 @@ class _TactileKeycapButtonState extends State<TactileKeycapButton> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isDark =
+        widget.forceDark || Theme.of(context).brightness == Brightness.dark;
     final enabled = widget.onPressed != null;
     final depressed = _pressed && enabled;
 
+    final darkPanel = const Color(0xFF1E293B);
+    final accentFill = widget.forceDark
+        ? const Color(0xFF2563EB)
+        : tokens.accent;
+    final accentFg = widget.forceDark ? Colors.white : tokens.accentForeground;
+    final textMain = widget.forceDark ? const Color(0xFFE2E8F0) : tokens.text;
+    final textMuted = widget.forceDark
+        ? const Color(0xFF94A3B8)
+        : tokens.textMuted;
+
     final baseFace = widget.accent
-        ? tokens.accent
+        ? accentFill
         : widget.active
         ? Color.alphaBlend(
-            tokens.accent.withValues(alpha: isDark ? 0.24 : 0.14),
-            tokens.panelElevated,
+            accentFill.withValues(alpha: isDark ? 0.24 : 0.14),
+            widget.forceDark ? darkPanel : tokens.panelElevated,
           )
         : isDark
         ? Color.lerp(
-            tokens.panelElevated,
+            widget.forceDark ? darkPanel : tokens.panelElevated,
             Colors.white,
-            _hovered ? 0.14 : 0.09,
+            _hovered ? 0.16 : 0.09,
           )!
         : Color.lerp(
             tokens.panelElevated,
@@ -70,26 +83,28 @@ class _TactileKeycapButtonState extends State<TactileKeycapButton> {
     final topFace = Color.lerp(
       baseFace,
       Colors.white,
-      widget.accent ? (isDark ? 0.16 : 0.18) : (isDark ? 0.08 : 0.65),
+      widget.accent ? (isDark ? 0.16 : 0.18) : (isDark ? 0.09 : 0.65),
     )!;
     final bottomFace = Color.lerp(
       baseFace,
       const Color(0xFF020617),
-      widget.accent ? 0.18 : (isDark ? 0.22 : 0.07),
+      widget.accent ? 0.18 : (isDark ? 0.26 : 0.07),
     )!;
     final lipColor = widget.accent
-        ? Color.lerp(tokens.accent, const Color(0xFF020617), 0.44)!
+        ? Color.lerp(accentFill, const Color(0xFF020617), 0.44)!
         : isDark
-        ? Color.lerp(tokens.panelElevated, Colors.black, 0.58)!
+        ? const Color(0xFF090D16)
         : Color.lerp(tokens.text, Colors.white, 0.72)!;
     final rimColor = widget.accent
-        ? Color.lerp(tokens.accent, const Color(0xFF020617), 0.28)!
+        ? Color.lerp(accentFill, const Color(0xFF020617), 0.28)!
+        : widget.forceDark
+        ? Colors.white.withValues(alpha: 0.14)
         : tokens.text.withValues(alpha: isDark ? 0.24 : 0.18);
     final labelColor = widget.accent
-        ? tokens.accentForeground
+        ? accentFg
         : enabled
-        ? tokens.text
-        : tokens.textMuted.withValues(alpha: 0.5);
+        ? textMain
+        : textMuted.withValues(alpha: 0.5);
 
     final currentLip = depressed ? 0.5 : widget.lipDepth;
     final shiftY = depressed ? (widget.lipDepth - 0.5) : 0.0;

@@ -394,10 +394,16 @@ class _PlannerNodeState extends ConsumerState<PlannerNode> {
                                     ),
                                     decoration: InputDecoration(
                                       isDense: true,
+                                      filled: false,
+                                      fillColor: Colors.transparent,
+                                      hoverColor: Colors.transparent,
                                       hintText: view.label,
                                       border: InputBorder.none,
                                       enabledBorder: InputBorder.none,
                                       focusedBorder: InputBorder.none,
+                                      errorBorder: InputBorder.none,
+                                      focusedErrorBorder: InputBorder.none,
+                                      disabledBorder: InputBorder.none,
                                       contentPadding: EdgeInsets.zero,
                                     ),
                                   )

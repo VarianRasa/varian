@@ -796,6 +796,10 @@ class _PlannerInlineTaskEditorState extends State<PlannerInlineTaskEditor> {
   InputDecoration _bareInputDecoration({required String hint}) =>
       InputDecoration(
         isDense: true,
+        filled: false,
+        fillColor: Colors.transparent,
+        hoverColor: Colors.transparent,
+        focusColor: Colors.transparent,
         hintText: hint,
         hintStyle: TextStyle(
           color: widget.tokens.textMuted.withValues(alpha: 0.72),
@@ -1151,134 +1155,99 @@ class _PlannerInlineTaskEditorState extends State<PlannerInlineTaskEditor> {
             Divider(height: 1, color: palette.divider),
             const SizedBox(height: AppSpacing.sm),
 
-            // Overflow-safe footer actions for narrow Kanban lanes & compact cards.
+            // Single-row compact footer actions.
             if (_confirmDelete)
-              Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 4,
-                runSpacing: 4,
+              Row(
                 children: [
-                  Text(
-                    'Delete task?',
-                    style: TextStyle(
-                      fontSize: AppTypography.labelSize,
-                      fontWeight: FontWeight.w600,
-                      color: tokens.danger,
+                  Expanded(
+                    child: Text(
+                      'Delete?',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: AppTypography.compactMetadataSize,
+                        fontWeight: FontWeight.w700,
+                        color: tokens.danger,
+                      ),
                     ),
                   ),
-                  Wrap(
-                    spacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      TextButton(
-                        style: TextButton.styleFrom(
-                          minimumSize: const Size(36, 28),
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        onPressed: () => setState(() => _confirmDelete = false),
-                        child: Text(
-                          'Keep',
-                          style: TextStyle(
-                            fontSize: AppTypography.metadataSize,
-                            color: tokens.textMuted,
-                          ),
-                        ),
+                  TactileKeycapButton(
+                    label: 'Keep',
+                    height: 24,
+                    horizontalPadding: 7,
+                    fontSize: 10,
+                    onPressed: () => setState(() => _confirmDelete = false),
+                  ),
+                  const SizedBox(width: 4),
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: tokens.danger,
+                      foregroundColor: Colors.white,
+                      minimumSize: const Size(44, 26),
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(6),
                       ),
-                      FilledButton(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: tokens.danger,
-                          foregroundColor: Colors.white,
-                          minimumSize: const Size(44, 28),
-                          padding: const EdgeInsets.symmetric(horizontal: 8),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(
-                              AppRadius.control,
-                            ),
-                          ),
-                        ),
-                        onPressed: widget.onDelete,
-                        child: const Text(
-                          'Delete',
-                          style: TextStyle(
-                            fontSize: AppTypography.metadataSize,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
+                    ),
+                    onPressed: widget.onDelete,
+                    child: const Text(
+                      'Delete',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
                       ),
-                    ],
+                    ),
                   ),
                 ],
               )
             else
-              Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 4,
-                runSpacing: 4,
+              Row(
                 children: [
                   if (!widget.creating && widget.onDelete != null)
-                    IconButton(
-                      tooltip: 'Delete task',
-                      visualDensity: VisualDensity.compact,
-                      constraints: const BoxConstraints(
-                        minWidth: 28,
-                        minHeight: 28,
-                      ),
-                      padding: EdgeInsets.zero,
-                      onPressed: () => setState(() => _confirmDelete = true),
-                      icon: Icon(
-                        LucideIcons.trash2,
-                        size: AppIconSize.small,
-                        color: tokens.textMuted,
-                      ),
-                    )
-                  else
-                    const SizedBox.shrink(),
-                  Wrap(
-                    spacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      TextButton(
-                        style: TextButton.styleFrom(
-                          minimumSize: const Size(36, 28),
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                        onPressed: widget.onCancel,
-                        child: Text(
-                          'Cancel',
-                          style: TextStyle(
-                            fontSize: AppTypography.metadataSize,
+                    Tooltip(
+                      message: 'Delete task',
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(6),
+                        onTap: () => setState(() => _confirmDelete = true),
+                        child: Padding(
+                          padding: const EdgeInsets.all(4),
+                          child: Icon(
+                            LucideIcons.trash2,
+                            size: AppIconSize.small,
                             color: tokens.textMuted,
                           ),
                         ),
                       ),
-                      FilledButton(
-                        style: FilledButton.styleFrom(
-                          backgroundColor: tokens.accent,
-                          foregroundColor: tokens.accentForeground,
-                          minimumSize: const Size(44, 28),
-                          padding: const EdgeInsets.symmetric(horizontal: 10),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(
-                              AppRadius.control,
-                            ),
-                          ),
-                        ),
-                        onPressed: _submit,
-                        child: Text(
-                          widget.creating ? 'Add' : 'Save',
-                          style: const TextStyle(
-                            fontSize: AppTypography.metadataSize,
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
+                    ),
+                  const Spacer(),
+                  TactileKeycapButton(
+                    label: 'Cancel',
+                    height: 24,
+                    horizontalPadding: 5,
+                    fontSize: 9.5,
+                    onPressed: widget.onCancel,
+                  ),
+                  const SizedBox(width: 4),
+                  FilledButton(
+                    style: FilledButton.styleFrom(
+                      backgroundColor: tokens.accent,
+                      foregroundColor: tokens.accentForeground,
+                      minimumSize: const Size(36, 26),
+                      padding: const EdgeInsets.symmetric(horizontal: 7),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(6),
                       ),
-                    ],
+                    ),
+                    onPressed: _submit,
+                    child: Text(
+                      widget.creating ? 'Add' : 'Save',
+                      style: const TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
                   ),
                 ],
               ),

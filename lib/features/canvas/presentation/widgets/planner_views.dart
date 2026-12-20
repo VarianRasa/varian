@@ -350,6 +350,9 @@ extension _PlannerViews on _PlannerNodeState {
                   ),
                   decoration: InputDecoration(
                     isDense: true,
+                    filled: false,
+                    fillColor: Colors.transparent,
+                    hoverColor: Colors.transparent,
                     hintText: 'Add task and press Enter',
                     hintStyle: TextStyle(
                       fontSize: AppTypography.bodySmallSize,
@@ -358,6 +361,9 @@ extension _PlannerViews on _PlannerNodeState {
                     border: InputBorder.none,
                     enabledBorder: InputBorder.none,
                     focusedBorder: InputBorder.none,
+                    errorBorder: InputBorder.none,
+                    focusedErrorBorder: InputBorder.none,
+                    disabledBorder: InputBorder.none,
                     contentPadding: const EdgeInsets.symmetric(vertical: 6),
                   ),
                 ),

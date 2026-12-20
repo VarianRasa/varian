@@ -8,9 +8,30 @@ import 'package:varian/domain/models/rich_text.dart';
 import '../../utils/brush_path_smoother.dart';
 import 'planner_skeuo_controls.dart';
 
-/// Inline Code Block editor rendered directly inside the canvas card chrome
-/// (traffic-light header bar, editable title, language pill menu, line-number
-/// toggle, copy button, and monospace code editor with live line gutter).
+InputDecoration _transparentBareDecoration({
+  required String hint,
+  Color? hintColor,
+}) => InputDecoration(
+  isDense: true,
+  filled: false,
+  fillColor: Colors.transparent,
+  hoverColor: Colors.transparent,
+  focusColor: Colors.transparent,
+  hintText: hint,
+  hintStyle: TextStyle(color: hintColor ?? const Color(0xFF64748B)),
+  border: InputBorder.none,
+  enabledBorder: InputBorder.none,
+  focusedBorder: InputBorder.none,
+  errorBorder: InputBorder.none,
+  focusedErrorBorder: InputBorder.none,
+  disabledBorder: InputBorder.none,
+  contentPadding: EdgeInsets.zero,
+  counterText: '',
+);
+
+/// Inline Code Block editor rendered seamlessly inside the dark skeuomorphic
+/// Code Block card chrome (zero white light-theme bleed, full-height line
+/// gutter, machined dark keycaps, and single-row action bar).
 class CodeBlockInlineEditor extends StatefulWidget {
   const CodeBlockInlineEditor({
     super.key,
@@ -93,12 +114,13 @@ class _CodeBlockInlineEditorState extends State<CodeBlockInlineEditor> {
   @override
   Widget build(BuildContext context) {
     final lineCount = '\n'.allMatches(_codeController.text).length + 1;
-    final headerBg = const Color(0xFF1E293B);
-    final bodyBg = const Color(0xFF090D16);
-    final gutterBg = const Color(0xFF0F172A);
-    final border = const Color(0xFF334155);
-    final textMain = const Color(0xFFF1F5F9);
-    final textMuted = const Color(0xFF94A3B8);
+    const headerTop = Color(0xFF283448);
+    const headerBottom = Color(0xFF1B2434);
+    const bodyBg = Color(0xFF0A0F1A);
+    const gutterBg = Color(0xFF0F1726);
+    const border = Color(0xFF2D3B52);
+    const textMain = Color(0xFFF1F5F9);
+    const textMuted = Color(0xFF64748B);
 
     return Focus(
       onKeyEvent: (_, event) {
@@ -116,256 +138,333 @@ class _CodeBlockInlineEditorState extends State<CodeBlockInlineEditor> {
         }
         return KeyEventResult.ignored;
       },
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          color: bodyBg,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: context.appTokens.accent, width: 1.6),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.45),
-              offset: const Offset(0, 8),
-              blurRadius: 18,
-            ),
-          ],
+      child: Theme(
+        data: Theme.of(context).copyWith(
+          brightness: Brightness.dark,
+          inputDecorationTheme: const InputDecorationTheme(
+            filled: false,
+            fillColor: Colors.transparent,
+            border: InputBorder.none,
+            enabledBorder: InputBorder.none,
+            focusedBorder: InputBorder.none,
+            errorBorder: InputBorder.none,
+            focusedErrorBorder: InputBorder.none,
+            disabledBorder: InputBorder.none,
+          ),
+          textSelectionTheme: const TextSelectionThemeData(
+            cursorColor: Color(0xFF38BDF8),
+            selectionColor: Color(0x5538BDF8),
+            selectionHandleColor: Color(0xFF38BDF8),
+          ),
         ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(12.5),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              // Traffic-light header matching the skeuomorphic Code Block card.
-              Container(
-                height: 36,
-                padding: const EdgeInsets.symmetric(horizontal: 10),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [const Color(0xFF283548), headerBg],
-                  ),
-                  border: Border(bottom: BorderSide(color: border)),
-                ),
-                child: Row(
-                  children: [
-                    for (final c in const [
-                      Color(0xFFFF5F56),
-                      Color(0xFFFFBD2E),
-                      Color(0xFF27C93F),
-                    ])
-                      Container(
-                        width: 9,
-                        height: 9,
-                        margin: const EdgeInsets.only(right: 5),
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: c,
-                        ),
-                      ),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: TextField(
-                        key: const ValueKey('code-inline-title'),
-                        controller: _titleController,
-                        style: TextStyle(
-                          color: textMain,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w600,
-                        ),
-                        decoration: const InputDecoration(
-                          isDense: true,
-                          hintText: 'Code Block',
-                          hintStyle: TextStyle(color: Color(0xFF64748B)),
-                          border: InputBorder.none,
-                          enabledBorder: InputBorder.none,
-                          focusedBorder: InputBorder.none,
-                          contentPadding: EdgeInsets.zero,
-                        ),
-                      ),
-                    ),
-                    PopupMenuButton<String>(
-                      tooltip: 'Language',
-                      initialValue: _language,
-                      onSelected: (v) => setState(() => _language = v),
-                      itemBuilder: (_) => [
-                        for (final lang in {
-                          ...CodeBlockInlineEditor.languages,
-                          _language,
-                        })
-                          PopupMenuItem(
-                            value: lang,
-                            height: 32,
-                            child: Text(lang.toUpperCase()),
-                          ),
-                      ],
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 7,
-                          vertical: 2.5,
-                        ),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF0F172A),
-                          borderRadius: BorderRadius.circular(5),
-                          border: Border.all(color: border),
-                        ),
-                        child: Text(
-                          _language.toUpperCase(),
-                          style: const TextStyle(
-                            color: Color(0xFF93C5FD),
-                            fontSize: 10,
-                            fontWeight: FontWeight.w700,
-                            letterSpacing: 0.4,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: bodyBg,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(
+              color: const Color(0xFF38BDF8).withValues(alpha: 0.72),
+              width: 1.4,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.42),
+                offset: const Offset(0, 10),
+                blurRadius: 22,
               ),
-              // Live editable code body with synchronized line-number gutter.
-              Expanded(
-                child: SingleChildScrollView(
-                  child: IntrinsicHeight(
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (_showLineNumbers)
-                          Container(
-                            width: 34,
-                            padding: const EdgeInsets.fromLTRB(4, 10, 8, 10),
-                            decoration: BoxDecoration(
-                              color: gutterBg,
-                              border: Border(right: BorderSide(color: border)),
+              BoxShadow(
+                color: Colors.white.withValues(alpha: 0.08),
+                offset: const Offset(0, 1),
+              ),
+            ],
+          ),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(12.6),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Traffic-light header matching the resting skeuomorphic card.
+                Container(
+                  height: 36,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [headerTop, headerBottom],
+                    ),
+                    border: Border(bottom: BorderSide(color: border)),
+                  ),
+                  child: Row(
+                    children: [
+                      for (final c in const [
+                        Color(0xFFFF5F56),
+                        Color(0xFFFFBD2E),
+                        Color(0xFF27C93F),
+                      ])
+                        Container(
+                          width: 9,
+                          height: 9,
+                          margin: const EdgeInsets.only(right: 5),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            gradient: RadialGradient(
+                              center: const Alignment(-0.3, -0.3),
+                              colors: [Color.lerp(c, Colors.white, 0.35)!, c],
                             ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                for (var i = 1; i <= lineCount; i++)
-                                  Text(
-                                    '$i',
-                                    style: TextStyle(
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.3),
+                                offset: const Offset(0, 0.8),
+                                blurRadius: 1,
+                              ),
+                            ],
+                          ),
+                        ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          key: const ValueKey('code-inline-title'),
+                          controller: _titleController,
+                          style: const TextStyle(
+                            color: textMain,
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            letterSpacing: -0.1,
+                          ),
+                          decoration: _transparentBareDecoration(
+                            hint: 'Code Block',
+                            hintColor: textMuted,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      PopupMenuButton<String>(
+                        tooltip: 'Language',
+                        initialValue: _language,
+                        onSelected: (v) => setState(() => _language = v),
+                        itemBuilder: (_) => [
+                          for (final lang in {
+                            ...CodeBlockInlineEditor.languages,
+                            _language,
+                          })
+                            PopupMenuItem(
+                              value: lang,
+                              height: 32,
+                              child: Text(lang.toUpperCase()),
+                            ),
+                        ],
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0B1220),
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.14),
+                            ),
+                          ),
+                          child: Text(
+                            _language.toUpperCase(),
+                            style: const TextStyle(
+                              color: Color(0xFF93C5FD),
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.5,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+
+                // Full-height code body with seamless vertical gutter.
+                Expanded(
+                  child: LayoutBuilder(
+                    builder: (context, viewport) => SingleChildScrollView(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(
+                          minHeight: viewport.maxHeight,
+                        ),
+                        child: IntrinsicHeight(
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (_showLineNumbers)
+                                Container(
+                                  width: 38,
+                                  padding: const EdgeInsets.fromLTRB(
+                                    4,
+                                    10,
+                                    9,
+                                    10,
+                                  ),
+                                  decoration: const BoxDecoration(
+                                    color: gutterBg,
+                                    border: Border(
+                                      right: BorderSide(color: border),
+                                    ),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.end,
+                                    children: [
+                                      for (var i = 1; i <= lineCount; i++)
+                                        Text(
+                                          '$i',
+                                          style: TextStyle(
+                                            fontFamily: 'SF Mono',
+                                            fontFamilyFallback: const [
+                                              'Consolas',
+                                              'Menlo',
+                                              'monospace',
+                                            ],
+                                            fontSize: 12,
+                                            height: 1.5,
+                                            color: const Color(
+                                              0xFF64748B,
+                                            ).withValues(alpha: 0.8),
+                                            fontFeatures: const [
+                                              FontFeature.tabularFigures(),
+                                            ],
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              Expanded(
+                                child: Padding(
+                                  padding: const EdgeInsets.fromLTRB(
+                                    12,
+                                    10,
+                                    12,
+                                    10,
+                                  ),
+                                  child: TextField(
+                                    key: const ValueKey('code-inline-body'),
+                                    controller: _codeController,
+                                    focusNode: _codeFocus,
+                                    maxLines: null,
+                                    minLines: 4,
+                                    autocorrect: false,
+                                    enableSuggestions: false,
+                                    keyboardType: TextInputType.multiline,
+                                    cursorColor: const Color(0xFF38BDF8),
+                                    style: const TextStyle(
                                       fontFamily: 'SF Mono',
-                                      fontFamilyFallback: const [
+                                      fontFamilyFallback: [
                                         'Consolas',
                                         'Menlo',
                                         'monospace',
                                       ],
                                       fontSize: 12,
-                                      height: 1.48,
-                                      color: textMuted.withValues(alpha: 0.72),
-                                      fontFeatures: const [
-                                        FontFeature.tabularFigures(),
-                                      ],
+                                      height: 1.5,
+                                      color: Color(0xFFE2E8F0),
+                                    ),
+                                    decoration: _transparentBareDecoration(
+                                      hint: '// Type code directly on card...',
+                                      hintColor: const Color(0xFF475569),
                                     ),
                                   ),
-                              ],
-                            ),
-                          ),
-                        Expanded(
-                          child: Padding(
-                            padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
-                            child: TextField(
-                              key: const ValueKey('code-inline-body'),
-                              controller: _codeController,
-                              focusNode: _codeFocus,
-                              maxLines: null,
-                              minLines: 4,
-                              autocorrect: false,
-                              enableSuggestions: false,
-                              keyboardType: TextInputType.multiline,
-                              cursorColor: const Color(0xFF38BDF8),
-                              style: const TextStyle(
-                                fontFamily: 'SF Mono',
-                                fontFamilyFallback: [
-                                  'Consolas',
-                                  'Menlo',
-                                  'monospace',
-                                ],
-                                fontSize: 12,
-                                height: 1.48,
-                                color: Color(0xFFE2E8F0),
+                                ),
                               ),
-                              decoration: const InputDecoration(
-                                isDense: true,
-                                hintText: '// Type code directly on card...',
-                                hintStyle: TextStyle(color: Color(0xFF475569)),
-                                border: InputBorder.none,
-                                enabledBorder: InputBorder.none,
-                                focusedBorder: InputBorder.none,
-                                contentPadding: EdgeInsets.zero,
-                              ),
-                            ),
+                            ],
                           ),
                         ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
-              ),
-              // Compact bottom tactile action bar inside the card frame.
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
-                decoration: BoxDecoration(
-                  color: headerBg,
-                  border: Border(top: BorderSide(color: border)),
-                ),
-                child: Wrap(
-                  alignment: WrapAlignment.spaceBetween,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  spacing: 4,
-                  runSpacing: 4,
-                  children: [
-                    Wrap(
-                      spacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        TactileKeycapButton(
-                          label: _showLineNumbers ? 'Lines ON' : 'Lines',
-                          active: _showLineNumbers,
-                          ledColor: const Color(0xFF38BDF8),
-                          height: 22,
-                          horizontalPadding: 7,
-                          fontSize: 10,
-                          onPressed: () => setState(
-                            () => _showLineNumbers = !_showLineNumbers,
+
+                // Single-row dark machined keycap footer bar.
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 7,
+                  ),
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [headerBottom, Color(0xFF141B27)],
+                    ),
+                    border: Border(top: BorderSide(color: border)),
+                  ),
+                  child: LayoutBuilder(
+                    builder: (_, box) {
+                      final tight = box.maxWidth < 250;
+                      final left = Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          TactileKeycapButton(
+                            label: _showLineNumbers ? 'Lines' : 'No lines',
+                            active: _showLineNumbers,
+                            forceDark: true,
+                            ledColor: const Color(0xFF38BDF8),
+                            height: 24,
+                            horizontalPadding: tight ? 6 : 8,
+                            fontSize: 10,
+                            onPressed: () => setState(
+                              () => _showLineNumbers = !_showLineNumbers,
+                            ),
                           ),
-                        ),
-                        TactileKeycapButton(
-                          label: _copied ? 'Copied' : 'Copy',
-                          active: _copied,
-                          ledColor: const Color(0xFF34D399),
-                          height: 22,
-                          horizontalPadding: 7,
-                          fontSize: 10,
-                          onPressed: _copy,
-                        ),
-                      ],
-                    ),
-                    Wrap(
-                      spacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        TactileKeycapButton(
-                          label: 'Cancel',
-                          height: 22,
-                          horizontalPadding: 7,
-                          fontSize: 10,
-                          onPressed: widget.onCancel,
-                        ),
-                        TactileKeycapButton(
-                          label: 'Save',
-                          accent: true,
-                          height: 22,
-                          horizontalPadding: 9,
-                          fontSize: 10,
-                          onPressed: _commit,
-                        ),
-                      ],
-                    ),
-                  ],
+                          const SizedBox(width: 6),
+                          TactileKeycapButton(
+                            label: _copied ? 'Copied' : 'Copy',
+                            active: _copied,
+                            forceDark: true,
+                            ledColor: const Color(0xFF34D399),
+                            height: 24,
+                            horizontalPadding: tight ? 6 : 8,
+                            fontSize: 10,
+                            onPressed: _copy,
+                          ),
+                        ],
+                      );
+                      final right = Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          TactileKeycapButton(
+                            label: 'Cancel',
+                            forceDark: true,
+                            height: 24,
+                            horizontalPadding: tight ? 6 : 8,
+                            fontSize: 10,
+                            onPressed: widget.onCancel,
+                          ),
+                          const SizedBox(width: 6),
+                          TactileKeycapButton(
+                            label: 'Save',
+                            accent: true,
+                            forceDark: true,
+                            height: 24,
+                            horizontalPadding: tight ? 8 : 11,
+                            fontSize: 10,
+                            onPressed: _commit,
+                          ),
+                        ],
+                      );
+                      if (tight) {
+                        return Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            left,
+                            const SizedBox(height: 5),
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: right,
+                            ),
+                          ],
+                        );
+                      }
+                      return Row(children: [left, const Spacer(), right]);
+                    },
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -445,10 +544,14 @@ class _ColorSwatchInlineEditorState extends State<ColorSwatchInlineEditor> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final inputBg = isDark
+        ? Colors.black.withValues(alpha: 0.24)
+        : tokens.text.withValues(alpha: 0.04);
     return DecoratedBox(
       decoration: BoxDecoration(
         color: tokens.panelElevated,
-        borderRadius: BorderRadius.circular(10),
+        borderRadius: BorderRadius.circular(12),
         border: Border.all(color: tokens.accent, width: 1.5),
         boxShadow: [
           BoxShadow(
@@ -510,33 +613,60 @@ class _ColorSwatchInlineEditorState extends State<ColorSwatchInlineEditor> {
                 fontSize: 11,
                 fontFeatures: const [FontFeature.tabularFigures()],
               ),
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 isDense: true,
+                filled: true,
+                fillColor: inputBg,
                 labelText: 'Hex',
-                contentPadding: EdgeInsets.symmetric(
-                  horizontal: 6,
-                  vertical: 5,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 6,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(6),
+                  borderSide: BorderSide(color: tokens.panelBorder),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(6),
+                  borderSide: BorderSide(color: tokens.panelBorder),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(6),
+                  borderSide: BorderSide(color: tokens.accent),
                 ),
               ),
             ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 5),
             TextField(
               controller: _labelController,
               style: TextStyle(color: tokens.text, fontSize: 11),
               onSubmitted: (_) => _save(),
-              decoration: const InputDecoration(
+              decoration: InputDecoration(
                 isDense: true,
+                filled: true,
+                fillColor: inputBg,
                 labelText: 'Label',
-                contentPadding: EdgeInsets.symmetric(
-                  horizontal: 6,
-                  vertical: 5,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 6,
+                ),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(6),
+                  borderSide: BorderSide(color: tokens.panelBorder),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(6),
+                  borderSide: BorderSide(color: tokens.panelBorder),
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(6),
+                  borderSide: BorderSide(color: tokens.accent),
                 ),
               ),
             ),
-            const SizedBox(height: 6),
-            Wrap(
-              alignment: WrapAlignment.end,
-              spacing: 4,
+            const SizedBox(height: 7),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
               children: [
                 TactileKeycapButton(
                   label: 'Cancel',
@@ -545,11 +675,12 @@ class _ColorSwatchInlineEditorState extends State<ColorSwatchInlineEditor> {
                   fontSize: 10,
                   onPressed: widget.onCancel,
                 ),
+                const SizedBox(width: 5),
                 TactileKeycapButton(
                   label: 'Save',
                   accent: true,
                   height: 22,
-                  horizontalPadding: 8,
+                  horizontalPadding: 9,
                   fontSize: 10,
                   onPressed: _save,
                 ),
@@ -649,8 +780,11 @@ class _SketchCardInlineEditorState extends State<SketchCardInlineEditor> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-              color: tokens.panelElevated,
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+              decoration: BoxDecoration(
+                color: tokens.panelElevated,
+                border: Border(bottom: BorderSide(color: tokens.panelBorder)),
+              ),
               child: Wrap(
                 spacing: 4,
                 runSpacing: 4,
@@ -730,47 +864,44 @@ class _SketchCardInlineEditorState extends State<SketchCardInlineEditor> {
               ),
             ),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-              color: tokens.panelElevated,
-              child: Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 4,
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 5),
+              decoration: BoxDecoration(
+                color: tokens.panelElevated,
+                border: Border(top: BorderSide(color: tokens.panelBorder)),
+              ),
+              child: Row(
                 children: [
                   TactileKeycapButton(
                     label: _smooth ? 'Smooth' : 'Raw',
                     active: _smooth,
-                    height: 20,
+                    height: 22,
                     horizontalPadding: 6,
                     fontSize: 9.5,
                     onPressed: () => setState(() => _smooth = !_smooth),
                   ),
-                  Wrap(
-                    spacing: 4,
-                    children: [
-                      TactileKeycapButton(
-                        label: 'Cancel',
-                        height: 20,
-                        horizontalPadding: 6,
-                        fontSize: 9.5,
-                        onPressed: widget.onCancel,
+                  const Spacer(),
+                  TactileKeycapButton(
+                    label: 'Cancel',
+                    height: 22,
+                    horizontalPadding: 7,
+                    fontSize: 9.5,
+                    onPressed: widget.onCancel,
+                  ),
+                  const SizedBox(width: 4),
+                  TactileKeycapButton(
+                    label: 'Save',
+                    accent: true,
+                    height: 22,
+                    horizontalPadding: 9,
+                    fontSize: 9.5,
+                    onPressed: () => widget.onSave(
+                      _initial.copyWith(
+                        strokes: _strokes,
+                        strokeColor: _color,
+                        strokeWidth: _width,
+                        smoothCurves: _smooth,
                       ),
-                      TactileKeycapButton(
-                        label: 'Save',
-                        accent: true,
-                        height: 20,
-                        horizontalPadding: 8,
-                        fontSize: 9.5,
-                        onPressed: () => widget.onSave(
-                          _initial.copyWith(
-                            strokes: _strokes,
-                            strokeColor: _color,
-                            strokeWidth: _width,
-                            smoothCurves: _smooth,
-                          ),
-                        ),
-                      ),
-                    ],
+                    ),
                   ),
                 ],
               ),
@@ -870,7 +1001,7 @@ class _MermaidInlineEditorState extends State<MermaidInlineEditor> {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Padding(
-            padding: const EdgeInsets.fromLTRB(10, 6, 8, 4),
+            padding: const EdgeInsets.fromLTRB(10, 6, 8, 5),
             child: Row(
               children: [
                 Text(
@@ -895,7 +1026,7 @@ class _MermaidInlineEditorState extends State<MermaidInlineEditor> {
                   label: 'Save',
                   accent: true,
                   height: 22,
-                  horizontalPadding: 8,
+                  horizontalPadding: 9,
                   fontSize: 10,
                   onPressed: () => widget.onSave(
                     widget.payload.updateSource(_controller.text),
@@ -907,7 +1038,7 @@ class _MermaidInlineEditorState extends State<MermaidInlineEditor> {
           Divider(height: 1, color: tokens.panelBorder),
           Expanded(
             child: Padding(
-              padding: const EdgeInsets.all(8),
+              padding: const EdgeInsets.all(10),
               child: TextField(
                 controller: _controller,
                 autofocus: true,
@@ -919,15 +1050,12 @@ class _MermaidInlineEditorState extends State<MermaidInlineEditor> {
                   fontFamily: 'SF Mono',
                   fontFamilyFallback: const ['Consolas', 'Menlo', 'monospace'],
                   fontSize: 11.5,
-                  height: 1.4,
+                  height: 1.45,
                   color: tokens.text,
                 ),
-                decoration: const InputDecoration(
-                  isDense: true,
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  hintText: 'flowchart TD\n  A --> B',
+                decoration: _transparentBareDecoration(
+                  hint: 'flowchart TD\n  A --> B',
+                  hintColor: tokens.textMuted,
                 ),
               ),
             ),
@@ -989,7 +1117,7 @@ class _AiFlowNodeInlineEditorState extends State<AiFlowNodeInlineEditor> {
         border: Border.all(color: tokens.accent, width: 1.5),
       ),
       child: Padding(
-        padding: const EdgeInsets.all(8),
+        padding: const EdgeInsets.all(10),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
@@ -1000,16 +1128,12 @@ class _AiFlowNodeInlineEditorState extends State<AiFlowNodeInlineEditor> {
                 fontSize: 12.5,
                 fontWeight: FontWeight.w700,
               ),
-              decoration: const InputDecoration(
-                isDense: true,
-                hintText: 'Flow title',
-                border: InputBorder.none,
-                enabledBorder: InputBorder.none,
-                focusedBorder: InputBorder.none,
-                contentPadding: EdgeInsets.zero,
+              decoration: _transparentBareDecoration(
+                hint: 'Flow title',
+                hintColor: tokens.textMuted,
               ),
             ),
-            const SizedBox(height: 6),
+            Divider(height: 10, color: tokens.panelBorder),
             Expanded(
               child: TextField(
                 controller: _prompt,
@@ -1017,14 +1141,9 @@ class _AiFlowNodeInlineEditorState extends State<AiFlowNodeInlineEditor> {
                 maxLines: null,
                 expands: true,
                 style: TextStyle(color: tokens.text, fontSize: 11.5),
-                decoration: InputDecoration(
-                  isDense: true,
-                  hintText: 'Describe prompt...',
-                  hintStyle: TextStyle(color: tokens.textMuted),
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  contentPadding: EdgeInsets.zero,
+                decoration: _transparentBareDecoration(
+                  hint: 'Describe prompt...',
+                  hintColor: tokens.textMuted,
                 ),
               ),
             ),
@@ -1050,9 +1169,8 @@ class _AiFlowNodeInlineEditorState extends State<AiFlowNodeInlineEditor> {
               ],
             ),
             const SizedBox(height: 6),
-            Wrap(
-              alignment: WrapAlignment.end,
-              spacing: 4,
+            Row(
+              mainAxisAlignment: MainAxisAlignment.end,
               children: [
                 TactileKeycapButton(
                   label: 'Cancel',
@@ -1061,6 +1179,7 @@ class _AiFlowNodeInlineEditorState extends State<AiFlowNodeInlineEditor> {
                   fontSize: 10,
                   onPressed: widget.onCancel,
                 ),
+                const SizedBox(width: 4),
                 TactileKeycapButton(
                   label: 'Save',
                   height: 22,
@@ -1068,11 +1187,12 @@ class _AiFlowNodeInlineEditorState extends State<AiFlowNodeInlineEditor> {
                   fontSize: 10,
                   onPressed: () => widget.onSave(_draft()),
                 ),
+                const SizedBox(width: 4),
                 TactileKeycapButton(
                   label: 'Run',
                   accent: true,
                   height: 22,
-                  horizontalPadding: 8,
+                  horizontalPadding: 9,
                   fontSize: 10,
                   onPressed: () => widget.onRun(_draft()),
                 ),
@@ -1155,16 +1275,13 @@ class _DocumentInlineEditorState extends State<DocumentInlineEditor> {
                       fontSize: 13.5,
                       fontWeight: FontWeight.w700,
                     ),
-                    decoration: const InputDecoration(
-                      isDense: true,
-                      hintText: 'Document title',
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      contentPadding: EdgeInsets.zero,
+                    decoration: _transparentBareDecoration(
+                      hint: 'Document title',
+                      hintColor: tokens.textMuted,
                     ),
                   ),
                 ),
+                const SizedBox(width: 6),
                 TactileKeycapButton(
                   label: 'Cancel',
                   height: 22,
@@ -1177,7 +1294,7 @@ class _DocumentInlineEditorState extends State<DocumentInlineEditor> {
                   label: 'Save',
                   accent: true,
                   height: 22,
-                  horizontalPadding: 8,
+                  horizontalPadding: 9,
                   fontSize: 10,
                   onPressed: _save,
                 ),
@@ -1195,14 +1312,9 @@ class _DocumentInlineEditorState extends State<DocumentInlineEditor> {
                   fontSize: 12,
                   height: 1.45,
                 ),
-                decoration: InputDecoration(
-                  isDense: true,
-                  hintText: 'Write directly on this document card...',
-                  hintStyle: TextStyle(color: tokens.textMuted),
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  contentPadding: EdgeInsets.zero,
+                decoration: _transparentBareDecoration(
+                  hint: 'Write directly on this document card...',
+                  hintColor: tokens.textMuted,
                 ),
               ),
             ),
