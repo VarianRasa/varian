@@ -2,6 +2,7 @@ import 'dart:ui';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:varian/app/theme.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/domain/models/drawing_payload.dart';
@@ -128,7 +129,31 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Bristles-2 Flat Rough'), findsOneWidget);
 
-      await tester.enterText(find.byType(TextField), 'Dry Roller');
+      // Search input uses the design-system UiTextField (never a nested
+      // Material TextField inside a second bordered box).
+      expect(find.byType(TextField), findsNothing);
+      final searchField = find.byKey(
+        const ValueKey('krita-brush-search-field'),
+      );
+      expect(searchField, findsOneWidget);
+      final editableFinder = find.descendant(
+        of: searchField,
+        matching: find.byType(EditableText),
+      );
+      final searchIconFinder = find.descendant(
+        of: searchField,
+        matching: find.byIcon(LucideIcons.search),
+      );
+      expect(editableFinder, findsOneWidget);
+      expect(searchIconFinder, findsOneWidget);
+      expect(
+        (tester.getCenter(editableFinder).dy -
+                tester.getCenter(searchIconFinder).dy)
+            .abs(),
+        lessThanOrEqualTo(2.0),
+      );
+
+      await tester.enterText(editableFinder, 'Dry Roller');
       await tester.pumpAndSettle();
       final dryRollerButton = find.byKey(
         const ValueKey('krita-brush-dryRoller'),
@@ -138,6 +163,53 @@ void main() {
       await tester.tap(dryRollerButton);
       await tester.pumpAndSettle();
       expect(picked?.studioBrush, StudioBrushCategory.dryRoller);
+
+      // Clear button appears while searching and restores the filtered family.
+      final clearButton = find.descendant(
+        of: searchField,
+        matching: find.byIcon(LucideIcons.x),
+      );
+      expect(clearButton, findsOneWidget);
+      await tester.tap(clearButton);
+      await tester.pumpAndSettle();
+      expect(find.text('Bristles-2 Flat Rough'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'KritaBrushPicker search field renders cleanly at narrow panel width in dark mode',
+    (tester) async {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.darkTheme,
+          home: Scaffold(
+            body: SizedBox(
+              width: 240,
+              child: KritaBrushPicker(
+                presets: KritaBrushCatalog.presets,
+                families: KritaBrushCatalog.studioFamilies,
+                activeBrush: StudioBrushCategory.gPen,
+                inkColor: Colors.white,
+                surfaceColor: const Color(0xFF1E293B),
+                onSelected: (_) {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final searchField = find.byKey(
+        const ValueKey('krita-brush-search-field'),
+      );
+      final editableFinder = find.descendant(
+        of: searchField,
+        matching: find.byType(EditableText),
+      );
+      await tester.tap(editableFinder);
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );

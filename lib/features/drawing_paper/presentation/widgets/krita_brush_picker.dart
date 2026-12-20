@@ -109,56 +109,24 @@ class _KritaBrushPickerState extends State<KritaBrushPicker> {
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Container(
-          height: 32,
-          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
-          decoration: BoxDecoration(
-            color: tokens.panel,
-            borderRadius: BorderRadius.circular(tokens.controlRadius),
-            border: Border.all(
-              color: tokens.panelBorder,
-              width: AppBorder.thin,
-            ),
+        UiTextField(
+          key: const ValueKey('krita-brush-search-field'),
+          controller: _searchController,
+          hint: 'Search ${widget.presets.length} Krita brushes',
+          clearable: _query.isNotEmpty,
+          textStyle: Theme.of(
+            context,
+          ).textTheme.bodySmall?.copyWith(fontSize: 12),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.md,
+            vertical: AppSpacing.sm,
           ),
-          child: Row(
-            children: [
-              Icon(LucideIcons.search, size: 13, color: tokens.textMuted),
-              const SizedBox(width: 6),
-              Expanded(
-                child: TextField(
-                  controller: _searchController,
-                  style: TextStyle(color: tokens.text, fontSize: 11.5),
-                  decoration: InputDecoration(
-                    isDense: true,
-                    border: InputBorder.none,
-                    contentPadding: EdgeInsets.zero,
-                    hintText: 'Search ${widget.presets.length} Krita brushes',
-                    hintStyle: TextStyle(
-                      color: tokens.textMuted,
-                      fontSize: 11.5,
-                    ),
-                  ),
-                  onChanged: (value) => setState(() => _query = value.trim()),
-                ),
-              ),
-              if (_query.isNotEmpty)
-                UiPressable(
-                  borderRadius: BorderRadius.circular(tokens.controlRadius),
-                  onTap: () {
-                    _searchController.clear();
-                    setState(() => _query = '');
-                  },
-                  child: Padding(
-                    padding: const EdgeInsets.all(4),
-                    child: Icon(
-                      LucideIcons.x,
-                      size: 12,
-                      color: tokens.textMuted,
-                    ),
-                  ),
-                ),
-            ],
+          prefix: Icon(
+            LucideIcons.search,
+            size: AppIconSize.compact,
+            color: tokens.textMuted,
           ),
+          onChanged: (value) => setState(() => _query = value.trim()),
         ),
         const SizedBox(height: AppSpacing.xs),
         SizedBox(
