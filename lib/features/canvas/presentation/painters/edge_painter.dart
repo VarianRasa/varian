@@ -50,6 +50,7 @@ class EdgePainter {
     );
 
     final safeZoom = zoom.isFinite && zoom > 0 ? zoom : 1.0;
+    final isLightCanvas = renderTokens.canvas.computeLuminance() > 0.5;
     if (isSelected) {
       final selectionGlow = Paint()
         ..color = renderTokens.selection.withValues(alpha: 0.25)
@@ -62,8 +63,40 @@ class EdgePainter {
       canvas.drawPath(path, selectionGlow);
     }
 
+    // Soft atmospheric fiber-optic halo hugging the connector curve.
+    final haloPaint = Paint()
+      ..color = edge.strokeColor.withValues(alpha: isLightCanvas ? 0.18 : 0.24)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = max(4.2, edge.strokeWidth * 3.6)
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..maskFilter = MaskFilter.blur(
+        BlurStyle.normal,
+        max(2.4, edge.strokeWidth * 1.45),
+      );
+    canvas.drawPath(shaftPath, haloPaint);
+
+    // Optical light-pipe gradient: vivid at both ports, airy across the middle.
+    final midColor = Color.lerp(
+      edge.strokeColor,
+      isLightCanvas ? const Color(0xFF93C5FD) : Colors.white,
+      isLightCanvas ? 0.28 : 0.14,
+    )!;
+    final span = (points.last - points.first).distance;
     final linePaint = Paint()
       ..color = edge.strokeColor
+      ..shader = edge.strokeStyle == StrokeStyle.solid && span > 4.0
+          ? LinearGradient(
+              colors: [
+                edge.strokeColor.withValues(alpha: 0.94),
+                midColor.withValues(alpha: isLightCanvas ? 0.56 : 0.62),
+                edge.strokeColor.withValues(alpha: 0.96),
+              ],
+              stops: const [0.0, 0.5, 1.0],
+            ).createShader(
+              Rect.fromPoints(points.first, points.last).inflate(1.0),
+            )
+          : null
       ..style = PaintingStyle.stroke
       ..strokeWidth = edge.strokeWidth
       ..strokeCap = StrokeCap.round
@@ -86,6 +119,16 @@ class EdgePainter {
       );
     } else {
       canvas.drawPath(shaftPath, linePaint);
+      // Hairline specular core filament along solid fiber-optic shafts.
+      canvas.drawPath(
+        shaftPath,
+        Paint()
+          ..color = Colors.white.withValues(alpha: isLightCanvas ? 0.36 : 0.44)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = max(0.55, edge.strokeWidth * 0.42)
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      );
     }
 
     final fallbackStartAngle = _segmentAngle(points.first, points[1]);
@@ -109,14 +152,25 @@ class EdgePainter {
             fallback: fallbackEndAngle,
           )
         : fallbackEndAngle;
-    paintLineMarker(
-      canvas,
-      points.first,
-      startAngle,
-      edge.startMarker,
-      edge.strokeColor,
-      edge.strokeWidth,
-    );
+    if (edge.startMarker == LineMarker.none &&
+        edge.endMarker == LineMarker.arrow &&
+        source != null) {
+      ArrowheadPainter.paintSourcePort(
+        canvas,
+        point: points.first,
+        color: edge.strokeColor,
+        strokeWidth: edge.strokeWidth,
+      );
+    } else {
+      paintLineMarker(
+        canvas,
+        points.first,
+        startAngle,
+        edge.startMarker,
+        edge.strokeColor,
+        edge.strokeWidth,
+      );
+    }
     paintLineMarker(
       canvas,
       points.last,

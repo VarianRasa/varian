@@ -1734,6 +1734,23 @@ class NodePainter {
     if (payload.strokeWidth <= 0) {
       // The label remains visible when the line stroke is disabled.
     } else {
+      if (isArrowDefault ||
+          endM == LineMarker.arrow ||
+          startM == LineMarker.arrow) {
+        canvas.drawPath(
+          shaftPath,
+          Paint()
+            ..color = payload.stroke.withValues(alpha: 0.22)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = math.max(4.0, strokePaint.strokeWidth * 3.4)
+            ..strokeCap = StrokeCap.round
+            ..strokeJoin = StrokeJoin.round
+            ..maskFilter = MaskFilter.blur(
+              BlurStyle.normal,
+              math.max(2.2, strokePaint.strokeWidth * 1.4),
+            ),
+        );
+      }
       _paintStyledPath(
         canvas,
         shaftPath,
@@ -1741,6 +1758,20 @@ class NodePainter {
         payload.strokeStyle,
         seed: node.id.hashCode,
       );
+      if (payload.strokeStyle == StrokeStyle.solid &&
+          (isArrowDefault ||
+              endM == LineMarker.arrow ||
+              startM == LineMarker.arrow)) {
+        canvas.drawPath(
+          shaftPath,
+          Paint()
+            ..color = Colors.white.withValues(alpha: 0.36)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = math.max(0.55, strokePaint.strokeWidth * 0.42)
+            ..strokeCap = StrokeCap.round
+            ..strokeJoin = StrokeJoin.round,
+        );
+      }
     }
 
     void drawMarker(Offset tip, double angle, LineMarker marker) {
