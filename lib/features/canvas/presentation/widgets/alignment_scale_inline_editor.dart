@@ -178,312 +178,342 @@ class _AlignmentScaleInlineEditorState
         activeQuestion.markersByUser[widget.currentUserId.trim()] ?? 0.5;
     final average = activeQuestion.averagePosition;
     final responseCount = activeQuestion.markersByUser.length;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Material(
-      color: tokens.panelElevated,
+      color: Colors.transparent,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
-          borderRadius: BorderRadius.circular(AppRadius.panel),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.sm,
-                vertical: AppSpacing.xs,
-              ),
-              decoration: BoxDecoration(
-                color: Color.lerp(tokens.panelElevated, tokens.text, 0.06),
-                borderRadius: const BorderRadius.vertical(
-                  top: Radius.circular(AppRadius.panel - AppBorder.thin),
-                ),
-                border: Border(
-                  bottom: BorderSide(
-                    color: tokens.panelBorder,
-                    width: AppBorder.thin,
-                  ),
-                ),
-              ),
-              child: Row(
-                children: [
-                  const ExcludeSemantics(
-                    child: Icon(
-                      LucideIcons.slidersHorizontal,
-                      size: AppIconSize.regular,
-                    ),
-                  ),
-                  const SizedBox(width: AppSpacing.xs),
-                  Expanded(
-                    child: UiTextField(
-                      key: const ValueKey('alignment-inline-title'),
-                      controller: _titleController,
-                      hint: 'Alignment Scale',
-                      onChanged: (_) => _emit(),
-                    ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.sm,
-                      vertical: AppSpacing.xs,
-                    ),
-                    decoration: BoxDecoration(
-                      color: tokens.panelBorder,
-                      borderRadius: BorderRadius.circular(AppRadius.pill),
-                    ),
-                    child: Text(
-                      '$responseCount ${responseCount == 1 ? 'marker' : 'markers'}',
-                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: tokens.textMuted,
-                        fontFeatures: const [FontFeature.tabularFigures()],
-                      ),
-                    ),
-                  ),
-                  UiIconButton(
-                    icon: LucideIcons.check,
-                    tooltip: 'Save alignment scale',
-                    onPressed: widget.onSave,
-                  ),
-                  UiIconButton(
-                    icon: LucideIcons.x,
-                    tooltip: 'Cancel alignment scale changes',
-                    onPressed: widget.onCancel,
-                  ),
-                ],
-              ),
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: isDark
+                ? const [Color(0xFF283244), Color(0xFF171E2A)]
+                : const [Color(0xFFF6F5F1), Color(0xFFE6E2D9)],
+          ),
+          border: Border.all(
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.14)
+                : const Color(0xFFB8B2A6),
+            width: 1.2,
+          ),
+          borderRadius: BorderRadius.circular(14),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: isDark ? 0.5 : 0.18),
+              offset: const Offset(0, 8),
+              blurRadius: 18,
             ),
-            Expanded(
-              child: Padding(
-                padding: const EdgeInsets.all(AppSpacing.sm),
-                child: SingleChildScrollView(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Semantics(
-                        button: true,
-                        label: 'Add alignment question',
-                        sortKey: const OrdinalSortKey(4),
-                        child: UiButton(
-                          key: const ValueKey('alignment-add-question'),
-                          variant: UiButtonVariant.outline,
-                          prefix: const ExcludeSemantics(
-                            child: Icon(LucideIcons.plus),
-                          ),
-                          onPressed: _addQuestion,
-                          child: const Text('Add question'),
-                        ),
+            BoxShadow(
+              color: Colors.black.withValues(alpha: isDark ? 0.42 : 0.16),
+              offset: const Offset(0, 4),
+              blurRadius: 0,
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(13),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.sm,
+                  vertical: AppSpacing.xs,
+                ),
+                decoration: BoxDecoration(
+                  color: Color.lerp(tokens.panelElevated, tokens.text, 0.06),
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(AppRadius.panel - AppBorder.thin),
+                  ),
+                  border: Border(
+                    bottom: BorderSide(
+                      color: tokens.panelBorder,
+                      width: AppBorder.thin,
+                    ),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    const ExcludeSemantics(
+                      child: Icon(
+                        LucideIcons.slidersHorizontal,
+                        size: AppIconSize.regular,
                       ),
-                      const SizedBox(height: AppSpacing.md),
-                      UiTextField(
-                        key: ValueKey(
-                          'alignment-inline-prompt-${activeQuestion.id}',
-                        ),
-                        controller: _controllerFor(
-                          _promptControllers,
-                          activeQuestion.id,
-                        ),
-                        hint: 'Question',
+                    ),
+                    const SizedBox(width: AppSpacing.xs),
+                    Expanded(
+                      child: UiTextField(
+                        key: const ValueKey('alignment-inline-title'),
+                        controller: _titleController,
+                        hint: 'Alignment Scale',
                         onChanged: (_) => _emit(),
                       ),
-                      if (widget.payload.questions.length > 1) ...[
-                        const SizedBox(height: AppSpacing.sm),
-                        Wrap(
-                          spacing: AppSpacing.xs,
-                          runSpacing: AppSpacing.xs,
-                          children: [
-                            for (
-                              var i = 0;
-                              i < widget.payload.questions.length;
-                              i++
-                            )
-                              Semantics(
-                                button: true,
-                                label: 'Select question ${i + 1}',
-                                value:
-                                    widget.payload.questions[i].id ==
-                                        activeQuestion.id
-                                    ? 'Selected'
-                                    : 'Not selected',
-                                sortKey: OrdinalSortKey(10 + i.toDouble()),
-                                child: UiButton(
-                                  key: ValueKey(
-                                    'alignment-select-question-${widget.payload.questions[i].id}',
-                                  ),
-                                  size: UiButtonSize.sm,
-                                  variant:
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.sm,
+                        vertical: AppSpacing.xs,
+                      ),
+                      decoration: BoxDecoration(
+                        color: tokens.panelBorder,
+                        borderRadius: BorderRadius.circular(AppRadius.pill),
+                      ),
+                      child: Text(
+                        '$responseCount ${responseCount == 1 ? 'marker' : 'markers'}',
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: tokens.textMuted,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                    UiIconButton(
+                      icon: LucideIcons.check,
+                      tooltip: 'Save alignment scale',
+                      onPressed: widget.onSave,
+                    ),
+                    UiIconButton(
+                      icon: LucideIcons.x,
+                      tooltip: 'Cancel alignment scale changes',
+                      onPressed: widget.onCancel,
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.all(AppSpacing.sm),
+                  child: SingleChildScrollView(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Semantics(
+                          button: true,
+                          label: 'Add alignment question',
+                          sortKey: const OrdinalSortKey(4),
+                          child: UiButton(
+                            key: const ValueKey('alignment-add-question'),
+                            variant: UiButtonVariant.outline,
+                            prefix: const ExcludeSemantics(
+                              child: Icon(LucideIcons.plus),
+                            ),
+                            onPressed: _addQuestion,
+                            child: const Text('Add question'),
+                          ),
+                        ),
+                        const SizedBox(height: AppSpacing.md),
+                        UiTextField(
+                          key: ValueKey(
+                            'alignment-inline-prompt-${activeQuestion.id}',
+                          ),
+                          controller: _controllerFor(
+                            _promptControllers,
+                            activeQuestion.id,
+                          ),
+                          hint: 'Question',
+                          onChanged: (_) => _emit(),
+                        ),
+                        if (widget.payload.questions.length > 1) ...[
+                          const SizedBox(height: AppSpacing.sm),
+                          Wrap(
+                            spacing: AppSpacing.xs,
+                            runSpacing: AppSpacing.xs,
+                            children: [
+                              for (
+                                var i = 0;
+                                i < widget.payload.questions.length;
+                                i++
+                              )
+                                Semantics(
+                                  button: true,
+                                  label: 'Select question ${i + 1}',
+                                  value:
                                       widget.payload.questions[i].id ==
                                           activeQuestion.id
-                                      ? UiButtonVariant.primary
-                                      : UiButtonVariant.outline,
-                                  onPressed: () => _selectQuestion(
-                                    widget.payload.questions[i].id,
+                                      ? 'Selected'
+                                      : 'Not selected',
+                                  sortKey: OrdinalSortKey(10 + i.toDouble()),
+                                  child: UiButton(
+                                    key: ValueKey(
+                                      'alignment-select-question-${widget.payload.questions[i].id}',
+                                    ),
+                                    size: UiButtonSize.sm,
+                                    variant:
+                                        widget.payload.questions[i].id ==
+                                            activeQuestion.id
+                                        ? UiButtonVariant.primary
+                                        : UiButtonVariant.outline,
+                                    onPressed: () => _selectQuestion(
+                                      widget.payload.questions[i].id,
+                                    ),
+                                    child: Text('Q${i + 1}'),
                                   ),
-                                  child: Text('Q${i + 1}'),
+                                ),
+                            ],
+                          ),
+                        ],
+                        const SizedBox(height: AppSpacing.lg),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: UiTextField(
+                                key: ValueKey(
+                                  'alignment-inline-min-label-${activeQuestion.id}',
+                                ),
+                                controller: minController,
+                                hint: 'Left label',
+                                onChanged: (_) => _emit(),
+                              ),
+                            ),
+                            const SizedBox(width: AppSpacing.xs),
+                            Expanded(
+                              child: UiTextField(
+                                key: ValueKey(
+                                  'alignment-inline-max-label-${activeQuestion.id}',
+                                ),
+                                controller: maxController,
+                                hint: 'Right label',
+                                onChanged: (_) => _emit(),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: AppSpacing.md),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                'Your position',
+                                style: Theme.of(context).textTheme.labelMedium
+                                    ?.copyWith(color: tokens.text),
+                              ),
+                            ),
+                            Text(
+                              '${(position * 100).round()}%',
+                              style: Theme.of(context).textTheme.labelMedium
+                                  ?.copyWith(
+                                    color: tokens.text,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                            ),
+                            if (widget.payload.questions.length > 1)
+                              Semantics(
+                                button: true,
+                                label: 'Remove active alignment question',
+                                sortKey: const OrdinalSortKey(5),
+                                child: IconButton(
+                                  key: const ValueKey(
+                                    'alignment-remove-question',
+                                  ),
+                                  tooltip: 'Remove question',
+                                  onPressed: () =>
+                                      _removeQuestion(activeQuestion.id),
+                                  icon: const ExcludeSemantics(
+                                    child: Icon(LucideIcons.trash2),
+                                  ),
                                 ),
                               ),
+                          ],
+                        ),
+                        Semantics(
+                          container: true,
+                          label: 'Your alignment position',
+                          value: '${(position * 100).round()} percent',
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Slider(
+                                  key: const ValueKey(
+                                    'alignment-inline-slider',
+                                  ),
+                                  value: position,
+                                  min: 0,
+                                  max: 1,
+                                  divisions: 100,
+                                  label: '${(position * 100).round()}%',
+                                  onChanged: _setMarker,
+                                ),
+                              ),
+                              Semantics(
+                                button: true,
+                                label: 'Move alignment marker left',
+                                sortKey: const OrdinalSortKey(0),
+                                child: IconButton(
+                                  tooltip: 'Move marker left',
+                                  onPressed: () =>
+                                      _setMarkerAtFraction(position - 0.01),
+                                  icon: const ExcludeSemantics(
+                                    child: Icon(LucideIcons.chevronLeft),
+                                  ),
+                                ),
+                              ),
+                              Semantics(
+                                button: true,
+                                label: 'Move alignment marker right',
+                                sortKey: const OrdinalSortKey(1),
+                                child: IconButton(
+                                  tooltip: 'Move marker right',
+                                  onPressed: () =>
+                                      _setMarkerAtFraction(position + 0.01),
+                                  icon: const ExcludeSemantics(
+                                    child: Icon(LucideIcons.chevronRight),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                minController.text.trim().isEmpty
+                                    ? 'Strongly Disagree'
+                                    : minController.text,
+                                style: Theme.of(context).textTheme.labelSmall
+                                    ?.copyWith(
+                                      color: tokens.textMuted,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                              ),
+                            ),
+                            Text(
+                              '${average == null ? 'No responses' : 'Average ${(average * 100).round()}%'} ? $responseCount ${responseCount == 1 ? 'marker' : 'markers'}',
+                              style: Theme.of(context).textTheme.labelSmall
+                                  ?.copyWith(
+                                    color: tokens.textMuted,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                            ),
+                            Expanded(
+                              child: Text(
+                                maxController.text.trim().isEmpty
+                                    ? 'Strongly Agree'
+                                    : maxController.text,
+                                textAlign: TextAlign.end,
+                                style: Theme.of(context).textTheme.labelSmall
+                                    ?.copyWith(
+                                      color: tokens.textMuted,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                              ),
+                            ),
                           ],
                         ),
                       ],
-                      const SizedBox(height: AppSpacing.lg),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: UiTextField(
-                              key: ValueKey(
-                                'alignment-inline-min-label-${activeQuestion.id}',
-                              ),
-                              controller: minController,
-                              hint: 'Left label',
-                              onChanged: (_) => _emit(),
-                            ),
-                          ),
-                          const SizedBox(width: AppSpacing.xs),
-                          Expanded(
-                            child: UiTextField(
-                              key: ValueKey(
-                                'alignment-inline-max-label-${activeQuestion.id}',
-                              ),
-                              controller: maxController,
-                              hint: 'Right label',
-                              onChanged: (_) => _emit(),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: AppSpacing.md),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              'Your position',
-                              style: Theme.of(context).textTheme.labelMedium
-                                  ?.copyWith(color: tokens.text),
-                            ),
-                          ),
-                          Text(
-                            '${(position * 100).round()}%',
-                            style: Theme.of(context).textTheme.labelMedium
-                                ?.copyWith(
-                                  color: tokens.text,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                          ),
-                          if (widget.payload.questions.length > 1)
-                            Semantics(
-                              button: true,
-                              label: 'Remove active alignment question',
-                              sortKey: const OrdinalSortKey(5),
-                              child: IconButton(
-                                key: const ValueKey(
-                                  'alignment-remove-question',
-                                ),
-                                tooltip: 'Remove question',
-                                onPressed: () =>
-                                    _removeQuestion(activeQuestion.id),
-                                icon: const ExcludeSemantics(
-                                  child: Icon(LucideIcons.trash2),
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                      Semantics(
-                        container: true,
-                        label: 'Your alignment position',
-                        value: '${(position * 100).round()} percent',
-                        child: Row(
-                          children: [
-                            Expanded(
-                              child: Slider(
-                                key: const ValueKey('alignment-inline-slider'),
-                                value: position,
-                                min: 0,
-                                max: 1,
-                                divisions: 100,
-                                label: '${(position * 100).round()}%',
-                                onChanged: _setMarker,
-                              ),
-                            ),
-                            Semantics(
-                              button: true,
-                              label: 'Move alignment marker left',
-                              sortKey: const OrdinalSortKey(0),
-                              child: IconButton(
-                                tooltip: 'Move marker left',
-                                onPressed: () =>
-                                    _setMarkerAtFraction(position - 0.01),
-                                icon: const ExcludeSemantics(
-                                  child: Icon(LucideIcons.chevronLeft),
-                                ),
-                              ),
-                            ),
-                            Semantics(
-                              button: true,
-                              label: 'Move alignment marker right',
-                              sortKey: const OrdinalSortKey(1),
-                              child: IconButton(
-                                tooltip: 'Move marker right',
-                                onPressed: () =>
-                                    _setMarkerAtFraction(position + 0.01),
-                                icon: const ExcludeSemantics(
-                                  child: Icon(LucideIcons.chevronRight),
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              minController.text.trim().isEmpty
-                                  ? 'Strongly Disagree'
-                                  : minController.text,
-                              style: Theme.of(context).textTheme.labelSmall
-                                  ?.copyWith(
-                                    color: tokens.textMuted,
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
-                            ),
-                          ),
-                          Text(
-                            '${average == null ? 'No responses' : 'Average ${(average * 100).round()}%'} ? $responseCount ${responseCount == 1 ? 'marker' : 'markers'}',
-                            style: Theme.of(context).textTheme.labelSmall
-                                ?.copyWith(
-                                  color: tokens.textMuted,
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                          ),
-                          Expanded(
-                            child: Text(
-                              maxController.text.trim().isEmpty
-                                  ? 'Strongly Agree'
-                                  : maxController.text,
-                              textAlign: TextAlign.end,
-                              style: Theme.of(context).textTheme.labelSmall
-                                  ?.copyWith(
-                                    color: tokens.textMuted,
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ],
+                    ),
                   ),
                 ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

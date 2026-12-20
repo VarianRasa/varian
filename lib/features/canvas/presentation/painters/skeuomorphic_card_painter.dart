@@ -559,13 +559,24 @@ abstract final class SkeuomorphicCardPainter {
   }) {
     if (rect.width < 12 || rect.height < 12) return;
     if (type == NodeType.stickyNote ||
+        type == NodeType.stickyStack ||
         type == NodeType.spinnerWheel ||
         type == NodeType.actionButton ||
         type == NodeType.codeBlock ||
         type == NodeType.flipCard ||
         type == NodeType.poll ||
         type == NodeType.alignmentScale ||
-        type == NodeType.colorSwatch) {
+        type == NodeType.colorSwatch ||
+        type == NodeType.audioCard ||
+        type == NodeType.mapCard ||
+        type == NodeType.videoCard ||
+        type == NodeType.fileCard ||
+        type == NodeType.linkCard ||
+        type == NodeType.sketchCard ||
+        type == NodeType.document ||
+        type == NodeType.embed ||
+        type == NodeType.matrix2x2 ||
+        type == NodeType.timeline) {
       return;
     }
 

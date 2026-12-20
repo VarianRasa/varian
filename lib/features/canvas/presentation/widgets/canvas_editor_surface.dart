@@ -10767,43 +10767,47 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           angle: node.rotation,
           child: Opacity(
             opacity: node.opacity,
-            child: InlineVideoCardWidget(
+            child: SkeuomorphicCardSurface(
               selected: selected,
-              loop: payload.isLooping,
-              onLoopChanged: (loop) {
-                if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
-                final current = ref
-                    .read(documentNodesProvider)
-                    .where((n) => n.id == node.id)
-                    .firstOrNull;
-                if (current == null || current.locked) return;
-                final video = current.payload;
-                if (video is VideoPayload) {
-                  ref
-                      .read(documentNodesProvider.notifier)
-                      .updateNode(
-                        current.copyWith(
-                          payload: video.copyWith(isLooping: loop),
-                        ),
-                      );
-                }
-              },
-              sourcePath: payload.videoPath ?? '',
-              networkUrl: payload.videoUrl,
-              storagePath: payload.storagePath,
-              artifactReference: payload.videoArtifactReference,
-              sourceResolver: _mediaSourceResolver,
-              onOpenPlayer: () => _openVideoPlayer(node),
-              onDownload: () => _downloadVideo(node),
-              caption: payload.caption,
-              posterPath: payload.posterPath,
-              timeline: payload.mediaTimeline,
-              onDragDelta: (delta) =>
-                  _moveNodeByDelta(node, delta, viewport.zoom),
-              onSecondaryTap: (screenPosition) => _showNodeContextMenu(
-                screenPosition,
-                node,
-                Offset(node.x, node.y),
+              borderRadius: 14.0,
+              child: InlineVideoCardWidget(
+                selected: selected,
+                loop: payload.isLooping,
+                onLoopChanged: (loop) {
+                  if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
+                  final current = ref
+                      .read(documentNodesProvider)
+                      .where((n) => n.id == node.id)
+                      .firstOrNull;
+                  if (current == null || current.locked) return;
+                  final video = current.payload;
+                  if (video is VideoPayload) {
+                    ref
+                        .read(documentNodesProvider.notifier)
+                        .updateNode(
+                          current.copyWith(
+                            payload: video.copyWith(isLooping: loop),
+                          ),
+                        );
+                  }
+                },
+                sourcePath: payload.videoPath ?? '',
+                networkUrl: payload.videoUrl,
+                storagePath: payload.storagePath,
+                artifactReference: payload.videoArtifactReference,
+                sourceResolver: _mediaSourceResolver,
+                onOpenPlayer: () => _openVideoPlayer(node),
+                onDownload: () => _downloadVideo(node),
+                caption: payload.caption,
+                posterPath: payload.posterPath,
+                timeline: payload.mediaTimeline,
+                onDragDelta: (delta) =>
+                    _moveNodeByDelta(node, delta, viewport.zoom),
+                onSecondaryTap: (screenPosition) => _showNodeContextMenu(
+                  screenPosition,
+                  node,
+                  Offset(node.x, node.y),
+                ),
               ),
             ),
           ),
@@ -18790,20 +18794,26 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       insetTop = 0;
       insetBottom = 0;
     } else if (isStickyNoteNode) {
-      insetLeft = 10.0;
-      insetRight = 10.0;
+      insetLeft = 8.0;
+      insetRight = 8.0;
       insetTop = 8.0;
       insetBottom = 8.0;
     } else if (isFlipCardNode) {
-      insetLeft = 14.0;
-      insetRight = 14.0;
-      insetTop = 28.0;
-      insetBottom = 12.0;
+      insetLeft = 16.0;
+      insetRight = 16.0;
+      insetTop = 34.0;
+      insetBottom = 14.0;
     } else if (isShapeNode) {
       insetLeft = 8.0;
       insetRight = 8.0;
       insetTop = 0.0;
       insetBottom = 0.0;
+    } else if (isTextNode && textPayload?.backgroundColor != null) {
+      final pad = textPayload!.backgroundPadding;
+      insetLeft = pad;
+      insetRight = pad;
+      insetTop = pad;
+      insetBottom = pad;
     } else {
       insetLeft = 0.0;
       insetRight = 0.0;
@@ -18872,10 +18882,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         node.payload is MindMapPayload || node.payload is MindMapNodePayload;
     final TextAlign inlineTextAlign =
         textPayload?.textAlign ??
-        (stickyPayload?.textAlign ??
-            ((isShapeNode || isFlipCardNode || isMindMapNode)
-                ? TextAlign.center
-                : TextAlign.left));
+        stickyPayload?.textAlign ??
+        shapePayload?.labelTextAlign ??
+        ((isFlipCardNode || isMindMapNode) ? TextAlign.center : TextAlign.left);
     final TextAlignVertical seamlessTextAlignVertical = textPayload == null
         ? (isStickyNoteNode ? TextAlignVertical.top : TextAlignVertical.center)
         : switch (textPayload.verticalAlign) {
@@ -18884,13 +18893,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             TextVerticalAlign.bottom => TextAlignVertical.bottom,
           };
     final bool useSeamlessBorderlessField =
-        !_editingFrameLabel &&
-        (isShapeNode ||
-            isStickyNoteNode ||
-            isFlipCardNode ||
-            isTextNode ||
-            isMindMapNode);
-    final Color seamlessTextColor = isShapeNode
+        _editingFrameLabel ||
+        isShapeNode ||
+        isStickyNoteNode ||
+        isFlipCardNode ||
+        isTextNode ||
+        isMindMapNode;
+    final Color seamlessTextColor = _editingFrameLabel
+        ? tokens.blueprintInk
+        : isShapeNode
         ? ((node.type == NodeType.line || node.type == NodeType.arrow)
               ? ensureWcagTextContrast(
                   shapePayload!.labelColor,
@@ -18922,14 +18933,34 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           )
         : tokens.text;
     final double seamlessFontSize =
-        (isShapeNode
+        (_editingFrameLabel
+            ? 12.0
+            : isShapeNode
             ? shapePayload!.labelFontSize
             : isStickyNoteNode
             ? stickyPayload!.fontSize
             : isTextNode
             ? textPayload!.fontSize
+            : isFlipCardNode
+            ? 15.0
             : 14.0) *
         zoom;
+    final String? seamlessFontFamily =
+        textPayload?.fontFamily ??
+        stickyPayload?.fontFamily ??
+        shapePayload?.labelFontFamily;
+    final FontWeight seamlessFontWeight = _editingFrameLabel
+        ? FontWeight.w600
+        : isFlipCardNode
+        ? FontWeight.w600
+        : node.type == NodeType.diamond
+        ? FontWeight.w600
+        : node.type == NodeType.cylinder
+        ? FontWeight.bold
+        : (textPayload?.fontWeight ?? FontWeight.w500);
+    final double seamlessLineHeight = isFlipCardNode
+        ? 1.35
+        : (textPayload?.lineHeight ?? 1.25);
     return [
       // Floating Flip Card side-toggle bar above active Flip Card editor
       if (isFlipCardNode && flipCardPayload != null)
@@ -19267,30 +19298,59 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     context,
                   ).copyWith(scrollbars: false),
                   child: TextField(
+                    key: ValueKey('inline-text-field-${node.id}'),
                     controller: _editController,
                     focusNode: _editFocusNode,
                     scrollController: _inlineTextScrollController,
                     scrollPhysics: const NeverScrollableScrollPhysics(),
                     autofocus: true,
-                    maxLines: null,
-                    expands: true,
-                    keyboardType: TextInputType.multiline,
-                    textInputAction: TextInputAction.newline,
+                    maxLines: _editingFrameLabel ? 1 : null,
+                    expands: !_editingFrameLabel,
+                    minLines: _editingFrameLabel ? 1 : null,
+                    keyboardType: _editingFrameLabel
+                        ? TextInputType.text
+                        : TextInputType.multiline,
+                    textInputAction: _editingFrameLabel
+                        ? TextInputAction.done
+                        : TextInputAction.newline,
                     textAlign: inlineTextAlign,
-                    textAlignVertical: seamlessTextAlignVertical,
-                    decoration: const InputDecoration.collapsed(hintText: null),
+                    textAlignVertical: _editingFrameLabel
+                        ? TextAlignVertical.bottom
+                        : seamlessTextAlignVertical,
+                    autocorrect: textPayload?.spellCheckEnabled ?? true,
+                    enableSuggestions: textPayload?.spellCheckEnabled ?? true,
+                    // Override every border slot explicitly so ThemeData's
+                    // focusedBorder never draws a thick outline box on canvas.
+                    decoration: const InputDecoration(
+                      isCollapsed: true,
+                      contentPadding: EdgeInsets.zero,
+                      filled: false,
+                      fillColor: Colors.transparent,
+                      hoverColor: Colors.transparent,
+                      focusColor: Colors.transparent,
+                      border: InputBorder.none,
+                      enabledBorder: InputBorder.none,
+                      focusedBorder: InputBorder.none,
+                      disabledBorder: InputBorder.none,
+                      errorBorder: InputBorder.none,
+                      focusedErrorBorder: InputBorder.none,
+                      hintText: null,
+                    ),
                     onChanged: _updateInlineEditTransient,
+                    onSubmitted: _editingFrameLabel
+                        ? (_) => _commitInlineEdit()
+                        : null,
                     style: TextStyle(
                       color: seamlessTextColor,
                       fontSize: seamlessFontSize.clamp(6.0, 200.0),
-                      fontFamily: textPayload?.fontFamily,
-                      fontWeight: textPayload?.fontWeight ?? FontWeight.w500,
+                      fontFamily: seamlessFontFamily,
+                      fontWeight: seamlessFontWeight,
                       fontStyle: textPayload?.fontStyle ?? FontStyle.normal,
-                      height: textPayload?.lineHeight ?? 1.3,
+                      height: seamlessLineHeight,
                       letterSpacing: textPayload?.letterSpacing,
                     ),
                     cursorColor: seamlessTextColor,
-                    cursorWidth: 2.0,
+                    cursorWidth: 1.8,
                     cursorRadius: const Radius.circular(1.0),
                     showCursor: true,
                   ),

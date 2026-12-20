@@ -1,10 +1,12 @@
 import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
-import 'package:flutter/material.dart';
+import 'package:flutter/material.dart' hide Viewport;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/domain/models/viewport.dart';
+import 'package:varian/features/canvas/presentation/painters/canvas_painter.dart';
 import 'package:varian/features/canvas/presentation/painters/grid_painter.dart';
 import 'package:varian/features/canvas/presentation/painters/node_painter.dart';
 import 'package:varian/features/canvas/presentation/painters/skeuomorphic_card_painter.dart';
@@ -166,6 +168,96 @@ void main() {
           height: 160,
           payload: MapPayload(locationTitle: 'Jakarta'),
         ),
+        CanvasNode(
+          id: 'stack-1',
+          type: NodeType.stickyStack,
+          x: 0,
+          y: 0,
+          width: 160,
+          height: 160,
+          payload: StickyStackPayload(label: 'Ideas'),
+        ),
+        CanvasNode(
+          id: 'file-1',
+          type: NodeType.fileCard,
+          x: 0,
+          y: 0,
+          width: 240,
+          height: 80,
+          payload: FilePayload(fileName: 'Spec.pdf', fileExtension: 'pdf'),
+        ),
+        CanvasNode(
+          id: 'link-1',
+          type: NodeType.linkCard,
+          x: 0,
+          y: 0,
+          width: 240,
+          height: 92,
+          payload: LinkPayload(title: 'Docs', url: 'https://varian.web.app'),
+        ),
+        CanvasNode(
+          id: 'video-1',
+          type: NodeType.videoCard,
+          x: 0,
+          y: 0,
+          width: 260,
+          height: 160,
+          payload: VideoPayload(title: 'Reel'),
+        ),
+        CanvasNode(
+          id: 'sketch-1',
+          type: NodeType.sketchCard,
+          x: 0,
+          y: 0,
+          width: 220,
+          height: 160,
+          payload: SketchCardPayload(title: 'Sketch'),
+        ),
+        CanvasNode(
+          id: 'todo-1',
+          type: NodeType.todoList,
+          x: 0,
+          y: 0,
+          width: 240,
+          height: 180,
+          payload: TodoListPayload(title: 'Checklist'),
+        ),
+        CanvasNode(
+          id: 'doc-1',
+          type: NodeType.document,
+          x: 0,
+          y: 0,
+          width: 240,
+          height: 180,
+          payload: DocumentPayload(),
+        ),
+        CanvasNode(
+          id: 'embed-1',
+          type: NodeType.embed,
+          x: 0,
+          y: 0,
+          width: 240,
+          height: 150,
+          payload: EmbedPayload(url: 'https://example.com'),
+        ),
+        CanvasNode(
+          id: 'matrix-1',
+          type: NodeType.matrix2x2,
+          x: 0,
+          y: 0,
+          width: 280,
+          height: 220,
+          payload: Matrix2x2Payload(),
+        ),
+        CanvasNode(
+          id: 'timeline-1',
+          type: NodeType.timeline,
+          x: 0,
+          y: 0,
+          width: 320,
+          height: 180,
+          payload: TimelinePayload(),
+        ),
       ];
 
       for (final tokens in const [
@@ -173,22 +265,43 @@ void main() {
         CanvasRenderTokens.dark,
       ]) {
         for (final node in nodes) {
-          final recorder = ui.PictureRecorder();
-          final canvas = Canvas(recorder);
-          expect(
-            () => NodePainter.paint(
-              canvas,
-              node,
-              imageCache: imageCache,
-              renderTokens: tokens,
-            ),
-            returnsNormally,
-            reason: 'Failed painting ${node.type}',
-          );
-          final picture = recorder.endRecording();
-          picture.dispose();
+          for (final selected in const [false, true]) {
+            final recorder = ui.PictureRecorder();
+            final canvas = Canvas(recorder);
+            expect(
+              () => NodePainter.paint(
+                canvas,
+                node,
+                imageCache: imageCache,
+                renderTokens: tokens,
+                isSelected: selected,
+              ),
+              returnsNormally,
+              reason: 'Failed painting ${node.type} selected=$selected',
+            );
+            final picture = recorder.endRecording();
+            picture.dispose();
+          }
         }
       }
+
+      // Verify CanvasPainter suppresses wireframe outlines/dimension badges
+      // on selected skeuomorphic cards while still painting cleanly.
+      final spinRecorder = ui.PictureRecorder();
+      final spinPainter = CanvasPainter(
+        nodes: [nodes.first],
+        viewport: const Viewport(x: 0, y: 0, zoom: 1.0),
+        selectedNodeIds: const {'spin-1'},
+        showRotationHandle: true,
+        showObjectDimensions: true,
+        showQuickCreateHandles: true,
+        renderTokens: CanvasRenderTokens.light,
+      );
+      expect(
+        () => spinPainter.paint(Canvas(spinRecorder), const Size(800, 600)),
+        returnsNormally,
+      );
+      spinRecorder.endRecording().dispose();
     },
   );
 

@@ -1164,7 +1164,21 @@ class _InlineMathNumberFieldState extends State<_InlineMathNumberField> {
         fontWeight: FontWeight.w500,
         fontFeatures: const [FontFeature.tabularFigures()],
       ),
-      decoration: const InputDecoration.collapsed(hintText: null),
+      decoration: const InputDecoration(
+        isCollapsed: true,
+        contentPadding: EdgeInsets.zero,
+        filled: false,
+        fillColor: Colors.transparent,
+        hoverColor: Colors.transparent,
+        focusColor: Colors.transparent,
+        border: InputBorder.none,
+        enabledBorder: InputBorder.none,
+        focusedBorder: InputBorder.none,
+        disabledBorder: InputBorder.none,
+        errorBorder: InputBorder.none,
+        focusedErrorBorder: InputBorder.none,
+        hintText: null,
+      ),
       cursorColor: widget.textColor,
       onChanged: (raw) {
         final trimmed = raw.trim();

@@ -63,6 +63,7 @@ class NodePainter {
     StackiStyle? stackiStyleOverride,
     double textZoomScale = 1.0,
     MoodboardPeekState moodboardPeekState = const MoodboardPeekState.idle(),
+    bool isSelected = false,
   }) {
     final cache = imageCache ?? CanvasImageCache.instance;
     if (!node.visible) return;
@@ -195,6 +196,7 @@ class NodePainter {
         node.type,
         nodeLocalRect,
         renderTokens: renderTokens,
+        isSelected: isSelected,
       );
     }
 
@@ -392,6 +394,7 @@ class NodePainter {
         node.type,
         nodeLocalRect,
         renderTokens: renderTokens,
+        isSelected: isSelected,
       );
     }
 
@@ -1944,6 +1947,7 @@ class NodePainter {
           color: payload.textColor,
         ),
       );
+      final textW = max(10.0, node.width - 16.0);
       final textPainter = TextPainter(
         text: textSpan,
         textAlign: payload.textAlign,
@@ -1951,7 +1955,7 @@ class NodePainter {
         maxLines: 15,
         ellipsis: '...',
       );
-      textPainter.layout(maxWidth: max(10.0, node.width - 16.0));
+      textPainter.layout(minWidth: textW, maxWidth: textW);
       textPainter.paint(canvas, const Offset(8, 8));
     }
 
@@ -1977,28 +1981,33 @@ class NodePainter {
     final hasItems = payload.items.isNotEmpty;
     final cardCount = hasItems ? min(3, payload.items.length) : 3;
     for (var card = cardCount - 1; card >= 0; card--) {
-      final inset = card * 4.0;
+      final inset = card * 3.5;
+      final shiftY = card * 2.5;
       final cardRect = Rect.fromLTWH(
         inset,
-        inset,
+        inset + shiftY,
         max(8.0, node.width - inset * 2),
         max(8.0, node.height - inset * 2),
       );
       final baseColor = hasItems
           ? payload.items[card].backgroundColor
-          : Color.lerp(payload.color, const Color(0xFF0F172A), card * 0.06) ??
+          : Color.lerp(payload.color, const Color(0xFF0F172A), card * 0.07) ??
                 payload.color;
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(cardRect, const Radius.circular(8)),
-        Paint()..color = baseColor,
+      SkeuomorphicCardPainter.paintMachinedChassis(
+        canvas,
+        cardRect,
+        radius: 6.0,
+        baseColor: baseColor,
+        isDark: baseColor.computeLuminance() < 0.45,
+        rimTint: const Color(0xFF1E293B).withValues(alpha: 0.22),
       );
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(cardRect, const Radius.circular(8)),
-        Paint()
-          ..color = const Color(0xFF1E293B).withValues(alpha: 0.18)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1,
-      );
+      if (card == 0) {
+        SkeuomorphicCardPainter.paintStickyPaperFinish3D(
+          canvas,
+          cardRect,
+          baseColor,
+        );
+      }
     }
 
     final nextItem = payload.nextItem;
@@ -3114,19 +3123,22 @@ class NodePainter {
     }
 
     if (payload.label.isNotEmpty) {
+      final maxW = max(0.0, w - 16.0);
       final tp = TextPainter(
         text: TextSpan(
           text: payload.label,
-          style: TextStyle(
-            color: _shapeLabelInkFor(payload, renderTokens),
+          style: _resolveTextStyle(
+            fontFamily: payload.labelFontFamily,
             fontSize: payload.labelFontSize,
             fontWeight: FontWeight.w600,
+            fontStyle: FontStyle.normal,
+            color: _shapeLabelInkFor(payload, renderTokens),
           ),
         ),
-        textAlign: TextAlign.center,
+        textAlign: payload.labelTextAlign,
         textDirection: TextDirection.ltr,
-      )..layout(maxWidth: max(0.0, w * 0.6));
-      tp.paint(canvas, Offset((w - tp.width) / 2, (h - tp.height) / 2));
+      )..layout(minWidth: maxW, maxWidth: maxW);
+      tp.paint(canvas, Offset(8.0, (h - tp.height) / 2));
     }
 
     void paintBranchBadge(String text, Offset pos) {
@@ -3298,22 +3310,22 @@ class NodePainter {
     }
 
     if (payload.label.isNotEmpty) {
+      final maxW = max(0.0, w - 16.0);
       final tp = TextPainter(
         text: TextSpan(
           text: payload.label,
-          style: TextStyle(
-            color: _shapeLabelInkFor(payload, renderTokens),
+          style: _resolveTextStyle(
+            fontFamily: payload.labelFontFamily,
             fontSize: payload.labelFontSize,
             fontWeight: FontWeight.bold,
+            fontStyle: FontStyle.normal,
+            color: _shapeLabelInkFor(payload, renderTokens),
           ),
         ),
-        textAlign: TextAlign.center,
+        textAlign: payload.labelTextAlign,
         textDirection: TextDirection.ltr,
-      )..layout(maxWidth: max(0.0, w - 16.0));
-      tp.paint(
-        canvas,
-        Offset((w - tp.width) / 2, (h - tp.height) / 2 + capHeight / 4),
-      );
+      )..layout(minWidth: maxW, maxWidth: maxW);
+      tp.paint(canvas, Offset(8.0, (h - tp.height) / 2 + capHeight / 4));
     }
 
     if (payload.badgeText.isNotEmpty) {
@@ -3517,16 +3529,14 @@ class NodePainter {
         );
       }
 
+      final maxW = max(10.0, w - 16.0);
       final labelPainter = TextPainter(
         text: TextSpan(children: textSpans),
-        textAlign: TextAlign.center,
+        textAlign: payload.labelTextAlign,
         textDirection: TextDirection.ltr,
-      )..layout(maxWidth: max(10.0, w * 0.75));
+      )..layout(minWidth: maxW, maxWidth: maxW);
 
-      labelPainter.paint(
-        canvas,
-        Offset((w - labelPainter.width) / 2, (h - labelPainter.height) / 2),
-      );
+      labelPainter.paint(canvas, Offset(8.0, (h - labelPainter.height) / 2));
     }
   }
 
@@ -5141,10 +5151,6 @@ class NodePainter {
   }) {
     final payload = node.payload as FilePayload;
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
-    final rrect = RRect.fromRectAndRadius(
-      rect,
-      Radius.circular(payload.cornerRadius),
-    );
     final isDarkCard = payload.backgroundColor.computeLuminance() < 0.45;
     final titleColor = isDarkCard
         ? const Color(0xFFF3F4F6)
@@ -5156,26 +5162,15 @@ class NodePainter {
         ? const Color(0xFFCBD5E1)
         : const Color(0xFF475569);
 
-    // Shadow
-    if (payload.hasShadow && payload.shadowBlur > 0) {
-      final shadowPaint = Paint()
-        ..color = payload.shadowColor
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, payload.shadowBlur);
-      canvas.drawRRect(rrect.shift(const Offset(0, 3)), shadowPaint);
-    }
-
-    // Background
-    final bgPaint = Paint()..color = payload.backgroundColor;
-    canvas.drawRRect(rrect, bgPaint);
-
-    // Border
-    if (payload.borderWidth > 0) {
-      final borderPaint = Paint()
-        ..color = payload.borderColor
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = payload.borderWidth;
-      canvas.drawRRect(rrect, borderPaint);
-    }
+    // Physical document jacket folder chassis with beveled tab.
+    SkeuomorphicCardPainter.paintMachinedChassis(
+      canvas,
+      rect,
+      radius: max(8.0, payload.cornerRadius),
+      baseColor: payload.backgroundColor,
+      isDark: isDarkCard,
+      rimTint: payload.borderWidth > 0 ? payload.borderColor : null,
+    );
 
     // Badge color
     final badgeColor =
@@ -5185,12 +5180,19 @@ class NodePainter {
     final badgeW = badgeH;
     const badgeMargin = 12.0;
 
-    final badgeRect = RRect.fromRectAndRadius(
-      Rect.fromLTWH(badgeMargin, (node.height - badgeH) / 2, badgeW, badgeH),
-      Radius.circular(max(4.0, payload.cornerRadius / 2)),
+    final badgeBox = Rect.fromLTWH(
+      badgeMargin,
+      (node.height - badgeH) / 2,
+      badgeW,
+      badgeH,
     );
-    final badgePaint = Paint()..color = badgeColor;
-    canvas.drawRRect(badgeRect, badgePaint);
+    SkeuomorphicCardPainter.paintRaisedKeycap(
+      canvas,
+      badgeBox,
+      radius: max(5.0, payload.cornerRadius / 2),
+      color: badgeColor,
+      skirtHeight: 2.2,
+    );
 
     // Badge Text (Extension)
     String extText = payload.fileExtension.toUpperCase().replaceAll('.', '');
@@ -5466,16 +5468,34 @@ class NodePainter {
       lightFallback: const Color(0xFFCBD5E1),
     );
 
+    final isDarkCard = cardBg.computeLuminance() < 0.45;
     if (style.backgroundColor == null) {
-      final bgPaint = Paint()..color = cardBg;
-      canvas.drawRRect(rrect, bgPaint);
+      SkeuomorphicCardPainter.paintMachinedChassis(
+        canvas,
+        rect,
+        radius: 10.0,
+        baseColor: cardBg,
+        isDark: isDarkCard,
+        rimTint: renderTokens.panelBorder,
+      );
+    } else {
+      canvas.drawRRect(rrect, Paint()..color = cardBg);
+      canvas.drawRRect(
+        rrect,
+        Paint()
+          ..color = renderTokens.panelBorder
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.2,
+      );
     }
-
-    final borderPaint = Paint()
-      ..color = renderTokens.panelBorder
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.2;
-    canvas.drawRRect(rrect, borderPaint);
+    if (node.width >= 90 && node.height >= 48) {
+      SkeuomorphicCardPainter.paintBrassGrommet(
+        canvas,
+        Offset(node.width - 15, 15),
+        5.0,
+        renderTokens.canvas,
+      );
+    }
 
     // Title
     final titleSpan = TextSpan(
@@ -5536,10 +5556,26 @@ class NodePainter {
   }) {
     final payload = node.payload as VideoPayload;
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
-    final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(6));
-
-    final bgPaint = Paint()..color = const Color(0xFF0F172A);
-    canvas.drawRRect(rrect, bgPaint);
+    // Machined cinema monitor bezel with recessed glass screen well.
+    SkeuomorphicCardPainter.paintMachinedChassis(
+      canvas,
+      rect,
+      radius: 14.0,
+      baseColor: const Color(0xFF1E293B),
+      isDark: true,
+      drawScrews: true,
+      screwInset: 7.5,
+      screwRadius: 2.3,
+    );
+    final screenWell = rect.deflate(6.0);
+    final rrect = RRect.fromRectAndRadius(screenWell, const Radius.circular(8));
+    SkeuomorphicCardPainter.paintRecessedWell(
+      canvas,
+      screenWell,
+      radius: 8.0,
+      fillColor: const Color(0xFF090F1A),
+      isDark: true,
+    );
 
     ui.Image? poster;
     final posterKey =
@@ -5985,8 +6021,39 @@ class NodePainter {
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
     final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(8));
 
-    // 1. Background
-    canvas.drawRRect(rrect, Paint()..color = payload.backgroundColor);
+    // Tactile spiral-bound drafting sketchbook card.
+    final isDarkCard = payload.backgroundColor.computeLuminance() < 0.45;
+    SkeuomorphicCardPainter.paintMachinedChassis(
+      canvas,
+      rect,
+      radius: 10.0,
+      baseColor: payload.backgroundColor,
+      isDark: isDarkCard,
+      rimTint: payload.strokeColor.withValues(alpha: 0.45),
+    );
+
+    // Metallic spiral wire coil rings along top edge.
+    final ringCount = max(3, ((node.width - 28) / 22).floor());
+    final spacingX = (node.width - 28) / max(1, ringCount - 1);
+    for (var i = 0; i < ringCount; i++) {
+      final rx = 14.0 + i * spacingX;
+      canvas.drawCircle(
+        Offset(rx, 8.0),
+        2.6,
+        Paint()..color = Colors.black.withValues(alpha: 0.42),
+      );
+      canvas.drawArc(
+        Rect.fromLTWH(rx - 3.0, -3.5, 6.0, 12.0),
+        0,
+        pi,
+        false,
+        Paint()
+          ..color = const Color(0xFFCBD5E1)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2.0
+          ..strokeCap = StrokeCap.round,
+      );
+    }
 
     // 2. Card Patterns (Dots or Grid)
     if (payload.cardPattern == 'dots') {
@@ -8018,36 +8085,63 @@ class NodePainter {
       }
     }
 
+    // Physical brushed-steel clipboard spring clip at top center of To-do pad.
+    if (node.width >= 96 && node.height >= 64) {
+      final clipRect = Rect.fromCenter(
+        center: Offset(node.width / 2, 4.0),
+        width: min(76.0, node.width * 0.36),
+        height: 11.0,
+      );
+      SkeuomorphicCardPainter.paintRaisedKeycap(
+        canvas,
+        clipRect,
+        radius: 5.0,
+        color: const Color(0xFF94A3B8),
+        skirtHeight: 2.2,
+      );
+      SkeuomorphicCardPainter.paintCornerScrew(
+        canvas,
+        Offset(clipRect.left + 8, clipRect.center.dy),
+        2.0,
+        const Color(0xFFE2E8F0),
+        angle: 0.3,
+      );
+      SkeuomorphicCardPainter.paintCornerScrew(
+        canvas,
+        Offset(clipRect.right - 8, clipRect.center.dy),
+        2.0,
+        const Color(0xFFE2E8F0),
+        angle: -0.5,
+      );
+    }
+
     canvas.restore();
   }
 
   static void _paintDocument(Canvas canvas, CanvasNode node) {
     final payload = node.payload as DocumentPayload;
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
-    final rrect = RRect.fromRectAndRadius(
-      rect,
-      Radius.circular(payload.cornerRadius),
+
+    // Layered physical paper folio stack + warm cotton sheet finish.
+    final isDarkDoc = payload.backgroundColor.computeLuminance() < 0.45;
+    final backEdge = rect.shift(const Offset(3, 4));
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(backEdge, Radius.circular(payload.cornerRadius)),
+      Paint()
+        ..color = Color.lerp(
+          payload.backgroundColor,
+          const Color(0xFF0F172A),
+          isDarkDoc ? 0.35 : 0.14,
+        )!,
     );
-
-    // Optional Drop Shadow
-    if (payload.hasShadow) {
-      final shadowPaint = Paint()
-        ..color = Colors.black.withValues(alpha: 0.18)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 8.0);
-      canvas.drawRRect(rrect.shift(const Offset(0, 4)), shadowPaint);
-    }
-
-    // Card background & border
-    canvas.drawRRect(rrect, Paint()..color = payload.backgroundColor);
-    if (payload.borderWidth > 0) {
-      canvas.drawRRect(
-        rrect,
-        Paint()
-          ..color = payload.borderColor
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = payload.borderWidth,
-      );
-    }
+    SkeuomorphicCardPainter.paintMachinedChassis(
+      canvas,
+      rect,
+      radius: max(8.0, payload.cornerRadius),
+      baseColor: payload.backgroundColor,
+      isDark: isDarkDoc,
+      rimTint: payload.borderWidth > 0 ? payload.borderColor : null,
+    );
 
     // Determine text colors based on card background brightness
     final isDarkCard = payload.backgroundColor.computeLuminance() < 0.5;
@@ -8227,19 +8321,35 @@ class NodePainter {
   static void _paintEmbed(Canvas canvas, CanvasNode node) {
     final payload = node.payload as EmbedPayload;
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
-    final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(6));
 
-    canvas.drawRRect(rrect, Paint()..color = const Color(0xFF111827));
-    canvas.drawRRect(
-      rrect,
-      Paint()
-        ..color = const Color(0xFFF59E0B).withValues(alpha: 0.6)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.2,
+    // Anodized hardware embed frame with corner screws and recessed glass bay.
+    SkeuomorphicCardPainter.paintMachinedChassis(
+      canvas,
+      rect,
+      radius: 12.0,
+      baseColor: const Color(0xFF1F2937),
+      isDark: true,
+      drawScrews: true,
+      screwInset: 8.0,
+      screwRadius: 2.4,
+      rimTint: const Color(0xFFF59E0B).withValues(alpha: 0.55),
+    );
+    final embedWell = rect.deflate(6.0);
+    SkeuomorphicCardPainter.paintRecessedWell(
+      canvas,
+      embedWell,
+      radius: 8.0,
+      fillColor: const Color(0xFF0B1120),
+      isDark: true,
     );
 
     final center = Offset(node.width / 2, node.height / 2 - 10);
-    canvas.drawCircle(center, 18, Paint()..color = const Color(0xFFF59E0B));
+    SkeuomorphicCardPainter.paintLedDome(
+      canvas,
+      center,
+      19.0,
+      const Color(0xFFF59E0B),
+    );
     final playPath = Path()
       ..moveTo(center.dx - 5, center.dy - 8)
       ..lineTo(center.dx + 8, center.dy)
@@ -9019,14 +9129,17 @@ class NodePainter {
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10),
     );
 
-    // Card surface + subtle border so white cards stay crisp on light canvases.
-    canvas.drawRRect(rrect, Paint()..color = const Color(0xFFFFFFFF));
-    canvas.drawRRect(
-      rrect,
-      Paint()
-        ..color = renderTokens.panelBorder
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.2,
+    // Framed 2x2 pinboard chassis with corner screws.
+    SkeuomorphicCardPainter.paintMachinedChassis(
+      canvas,
+      rect,
+      radius: 14.0,
+      baseColor: const Color(0xFFFFFFFF),
+      isDark: false,
+      drawScrews: true,
+      screwInset: 8.0,
+      screwRadius: 2.4,
+      rimTint: renderTokens.panelBorder,
     );
 
     canvas.save();
@@ -9241,16 +9354,17 @@ class NodePainter {
     final rect = Rect.fromLTWH(0, 0, width, height);
     final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(14));
 
-    // Soft drop shadow
-    canvas.drawRRect(
-      rrect.shift(const Offset(0, 4)),
-      Paint()
-        ..color = Colors.black.withValues(alpha: 0.08)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 10),
+    // Machined roadmap rail board with corner screws and recessed header.
+    SkeuomorphicCardPainter.paintMachinedChassis(
+      canvas,
+      rect,
+      radius: 14.0,
+      baseColor: const Color(0xFFFFFFFF),
+      isDark: false,
+      drawScrews: true,
+      screwInset: 8.0,
+      screwRadius: 2.4,
     );
-
-    // Card surface
-    canvas.drawRRect(rrect, Paint()..color = const Color(0xFFFFFFFF));
 
     canvas.save();
     canvas.clipRRect(rrect);
