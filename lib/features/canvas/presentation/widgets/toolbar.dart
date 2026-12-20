@@ -124,36 +124,36 @@ class _ToolbarToolArtworkState extends State<_ToolbarToolArtwork> {
     final tokens = context.appTokens;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isInstrument = CanvasToolArtwork.isDrawingInstrument(widget.tool);
-    final artworkWidth = isInstrument ? 46.0 : 60.0;
-    final artworkHeight = isInstrument ? 72.0 : 60.0;
+    final artworkWidth = isInstrument ? 54.0 : 74.0;
+    final artworkHeight = isInstrument ? 86.0 : 74.0;
     final inkColor = isDark ? tokens.text : const Color(0xFF182030);
     final restAngle = CanvasToolArtwork.restingAngleFor(widget.tool);
     final targetAngle = widget.isSelected
         ? 0.0
         : _isHovered
-        ? restAngle * 0.18
+        ? restAngle * 0.16
         : restAngle;
-    // Tools rest submerged/tucked into the bottom screen edge with no line or
-    // bar underneath; hover and selection pull them higher and larger so the
-    // active tool reads purely through scale and height.
-    final restLift = isInstrument ? 0.0 : 0.0;
-    final hoverLift = isInstrument ? -0.18 : -0.22;
+    // Miniatures grow upward from an anchored bottom edge that remains tucked
+    // deeply below the viewport rim across rest, hover, and selection so they
+    // break past the top of the toolbar without ever exposing their bottom edge.
+    const restLift = 0.0;
+    final hoverLift = isInstrument ? -0.035 : -0.04;
     final selectedLift = isInstrument
-        ? (_isHovered ? -0.34 : -0.28)
-        : (_isHovered ? -0.40 : -0.34);
+        ? (_isHovered ? -0.07 : -0.055)
+        : (_isHovered ? -0.08 : -0.06);
     final lift = widget.isSelected
         ? selectedLift
         : _isHovered
         ? hoverLift
         : restLift;
     final scale = widget.isSelected
-        ? (_isHovered ? 1.22 : 1.18)
+        ? (_isHovered ? 1.28 : 1.24)
         : _isHovered
-        ? 1.09
+        ? 1.14
         : 1.0;
     final baseBottom = isInstrument
-        ? -20.0
-        : -16.0 + (CanvasToolArtwork.restingLiftPxFor(widget.tool) * 0.6);
+        ? -24.0
+        : -20.0 + (CanvasToolArtwork.restingLiftPxFor(widget.tool) * 0.35);
 
     return MouseRegion(
       onEnter: (_) => _setHovered(true),
@@ -1126,6 +1126,9 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
           color: Colors.transparent,
           child: UiPressable(
             borderRadius: BorderRadius.circular(AppRadius.pill),
+            hoverColor: usesClassicIcon ? null : Colors.transparent,
+            highlightColor: usesClassicIcon ? null : Colors.transparent,
+            splashColor: usesClassicIcon ? null : Colors.transparent,
             onTap: () => _activateTool(item),
             child: toolButton,
           ),
@@ -1259,7 +1262,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
   static double _toolSlotWidth(CanvasTool tool) =>
       CanvasToolArtwork.usesClassicIcon(tool)
       ? AppControlSize.minimumHitTarget
-      : 66.0;
+      : 78.0;
 
   @override
   Widget build(BuildContext context) {
@@ -1349,7 +1352,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
               : 0.0;
           final totalToolsWidth = modeItemsWidth + atelierExtraWidth;
           final requestedToolWidth = math
-              .min(totalToolsWidth, 12 * 66.0)
+              .min(totalToolsWidth, 12 * 78.0)
               .toDouble();
           final initialToolViewportWidth = math
               .min(availableToolWidth, requestedToolWidth)
@@ -1532,7 +1535,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                             height: dockHeight - AppSpacing.xxs,
                             child: ClipRect(
                               clipper: const _HorizontalToolbarClipper(
-                                topOverflow: 108.0,
+                                topOverflow: 120.0,
                                 bottomOverflow: 0.0,
                               ),
                               child: NotificationListener<ScrollMetricsNotification>(
