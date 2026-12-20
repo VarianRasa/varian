@@ -125,23 +125,31 @@ class _ToolbarToolArtworkState extends State<_ToolbarToolArtwork> {
     final shadowColor = Theme.of(context).shadowColor;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final isInstrument = CanvasToolArtwork.isDrawingInstrument(widget.tool);
-    final artworkWidth = isInstrument ? 34.0 : 31.0;
-    final artworkHeight = isInstrument ? 48.0 : 31.0;
-    final inkColor = isDark ? tokens.text : const Color(0xFF14171F);
-    final restLift = isInstrument ? 0.08 : 0.0;
-    final hoverLift = isInstrument ? -0.08 : -0.14;
+    final artworkWidth = isInstrument ? 36.0 : 38.0;
+    final artworkHeight = isInstrument ? 54.0 : 38.0;
+    final inkColor = isDark ? tokens.text : const Color(0xFF182030);
+    final restAngle = CanvasToolArtwork.restingAngleFor(widget.tool);
+    final targetAngle = widget.isSelected
+        ? 0.0
+        : _isHovered
+        ? restAngle * 0.22
+        : restAngle;
+    // Both drawing instruments and sculpted object miniatures break cleanly
+    // upward past the top rim of the toolbar dock.
+    final restLift = isInstrument ? 0.06 : 0.0;
+    final hoverLift = isInstrument ? -0.10 : -0.16;
     final selectedLift = isInstrument
         ? (_isHovered ? -0.30 : -0.24)
-        : (_isHovered ? -0.32 : -0.26);
+        : (_isHovered ? -0.32 : -0.25);
     final lift = widget.isSelected
         ? selectedLift
         : _isHovered
         ? hoverLift
         : restLift;
     final scale = widget.isSelected
-        ? (_isHovered ? 1.07 : 1.05)
+        ? (_isHovered ? 1.09 : 1.06)
         : _isHovered
-        ? 1.03
+        ? 1.05
         : 1.0;
 
     return MouseRegion(
@@ -153,51 +161,51 @@ class _ToolbarToolArtworkState extends State<_ToolbarToolArtwork> {
           clipBehavior: Clip.none,
           children: [
             Positioned(
-              bottom: isInstrument ? -2 : 2,
+              bottom: isInstrument ? -2 : 3,
               child: AnimatedContainer(
                 duration: duration,
                 curve: Curves.easeOutCubic,
                 width: widget.isSelected
-                    ? 24
+                    ? 26
                     : _isHovered
-                    ? 18
-                    : 12,
+                    ? 20
+                    : 14,
                 height: widget.isSelected
-                    ? 4
+                    ? 4.5
                     : _isHovered
-                    ? 3
-                    : 2,
+                    ? 3.5
+                    : 2.5,
                 decoration: BoxDecoration(
                   color: shadowColor.withValues(
                     alpha: widget.isSelected
-                        ? 0.22
+                        ? 0.28
                         : _isHovered
-                        ? 0.14
-                        : 0.05,
+                        ? 0.16
+                        : 0.08,
                   ),
                   borderRadius: BorderRadius.circular(AppRadius.pill),
                   boxShadow: [
                     BoxShadow(
                       color: shadowColor.withValues(
                         alpha: widget.isSelected
-                            ? 0.20
+                            ? 0.24
                             : _isHovered
-                            ? 0.12
-                            : 0,
+                            ? 0.14
+                            : 0.04,
                       ),
                       blurRadius: widget.isSelected
-                          ? 6.0
+                          ? 7.0
                           : _isHovered
-                          ? 4.0
-                          : 1.0,
-                      offset: const Offset(0, 1),
+                          ? 4.5
+                          : 1.5,
+                      offset: const Offset(0, 1.5),
                     ),
                   ],
                 ),
               ),
             ),
             Positioned(
-              bottom: isInstrument ? -5.0 : 6.0,
+              bottom: isInstrument ? -5.0 : 10.0,
               child: AnimatedSlide(
                 offset: Offset(0, lift),
                 duration: duration,
@@ -207,14 +215,19 @@ class _ToolbarToolArtworkState extends State<_ToolbarToolArtwork> {
                   alignment: Alignment.bottomCenter,
                   duration: duration,
                   curve: AppMotion.snappyCurve,
-                  child: CanvasToolArtwork(
-                    tool: widget.tool,
-                    size: artworkWidth,
-                    height: artworkHeight,
-                    iconColor: inkColor,
-                    accentColor: tokens.accent,
-                    isSelected: widget.isSelected,
-                    dockAnchored: isInstrument,
+                  child: AnimatedRotation(
+                    turns: targetAngle / (2 * math.pi),
+                    alignment: Alignment.bottomCenter,
+                    duration: duration,
+                    curve: AppMotion.snappyCurve,
+                    child: CanvasToolArtwork(
+                      tool: widget.tool,
+                      size: artworkWidth,
+                      height: artworkHeight,
+                      iconColor: inkColor,
+                      isSelected: widget.isSelected,
+                      dockAnchored: isInstrument,
+                    ),
                   ),
                 ),
               ),
@@ -323,6 +336,10 @@ class CanvasToolbar extends ConsumerStatefulWidget {
   /// canvas bezel instead of floating with page padding.
   final double? bezelBottomInset;
 
+  /// Optional listener notified when any toolbar flyout, launcher, or Atelier
+  /// panel opens or closes so sibling bottom-dock overlays can yield space.
+  final ValueChanged<bool>? onOverlayOpenChanged;
+
   const CanvasToolbar({
     super.key,
     this.aiActive = false,
@@ -330,6 +347,7 @@ class CanvasToolbar extends ConsumerStatefulWidget {
     this.coveredByCompactPanel = false,
     this.panelTopInset = AppSpacing.md,
     this.bezelBottomInset,
+    this.onOverlayOpenChanged,
     this.onModel3dPressed,
     this.onBulkStickyPressed,
     this.onStudioModeChanged,
@@ -384,6 +402,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
   final ScrollController _toolsScrollController = ScrollController();
   bool _canScrollToolsLeft = false;
   bool _canScrollToolsRight = false;
+  bool? _lastOverlayOpenNotified;
 
   @override
   void initState() {
@@ -1414,6 +1433,15 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
           // Atelier dock panel (merge plan, batch 2): one follower branch
           // below launcher/flyout precedence; stays usable alongside docked AI.
           final showAtelierPanel = isAtelier && atelierPanel != null;
+          final anyOverlayOpen =
+              showLauncherPanel || hasFlyoutCategory || showAtelierPanel;
+          if (_lastOverlayOpenNotified != anyOverlayOpen &&
+              widget.onOverlayOpenChanged != null) {
+            _lastOverlayOpenNotified = anyOverlayOpen;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) widget.onOverlayOpenChanged?.call(anyOverlayOpen);
+            });
+          }
           final dockLeft = (constraints.maxWidth - dockWidth) / 2;
           final inserting =
               showAtelierPanel && atelierPanel == AtelierPanel.insert;
@@ -1507,7 +1535,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                           height: AppControlSize.minimumHitTarget,
                           child: ClipRect(
                             clipper: const _HorizontalToolbarClipper(
-                              topOverflow: 36.0,
+                              topOverflow: 46.0,
                             ),
                             child: NotificationListener<ScrollMetricsNotification>(
                               onNotification: (_) {

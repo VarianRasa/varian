@@ -18,6 +18,7 @@ import 'package:go_router/go_router.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'canvas_edge_context_menu.dart';
 import 'canvas_bezel_chrome.dart';
+import 'canvas_ai_dock_stack.dart';
 import 'canvas_empty_context_menu.dart';
 import 'stacki_insert_palette.dart';
 import 'atelier_heading_settings.dart';
@@ -532,6 +533,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   bool get _showAiComposer => _panelController.leftTab == StudioPanelTab.ai;
   StudioPanelTab _lastStudioTab = StudioPanelTab.layers;
   bool _minimapExpanded = false;
+  bool _toolbarOverlayOpen = false;
   bool _showFacilitationBar = false;
   StreamSubscription<Map<String, dynamic>>? _facilitationEventsSub;
   FacilitationNotifier? _facilitationNotifier;
@@ -12110,6 +12112,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       bezelBottomInset: bezelActive
                           ? CanvasBezelMetrics.thickness
                           : null,
+                      onOverlayOpenChanged: (open) {
+                        if (_toolbarOverlayOpen != open && mounted) {
+                          setState(() => _toolbarOverlayOpen = open);
+                        }
+                      },
                       onModel3dPressed: _importModel3DFromToolbar,
                       onBulkStickyPressed: _collaborationReadOnly
                           ? null
@@ -15311,6 +15318,42 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                               ),
                                                             );
                                                           },
+                                                        ),
+                                                      if (!_collaborationReadOnly &&
+                                                          canUseAiComposer)
+                                                        Positioned.fill(
+                                                          child: Theme(
+                                                            data:
+                                                                blueprintChromeTheme,
+                                                            child: CanvasAiDockStack(
+                                                              bottomOffset:
+                                                                  (bezelActive
+                                                                      ? CanvasBezelMetrics
+                                                                            .thickness
+                                                                      : AppResponsive.pagePadding(
+                                                                          context,
+                                                                        ).bottom) +
+                                                                  MediaQuery.paddingOf(
+                                                                    context,
+                                                                  ).bottom +
+                                                                  AppControlSize
+                                                                      .minimumHitTarget +
+                                                                  22.0,
+                                                              visible:
+                                                                  !_showAiComposer &&
+                                                                  !_toolbarOverlayOpen &&
+                                                                  !compactPanels &&
+                                                                  _activeDockedEditor ==
+                                                                      null &&
+                                                                  !focusMode,
+                                                              aiEnabled:
+                                                                  canUseAiComposer,
+                                                              onOpenAiPanel:
+                                                                  _focusAiComposer,
+                                                              onSubmitPrompt:
+                                                                  _focusAiComposer,
+                                                            ),
+                                                          ),
                                                         ),
                                                       if (!_collaborationReadOnly)
                                                         Positioned.fill(

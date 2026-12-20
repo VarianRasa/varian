@@ -228,6 +228,22 @@ class _AIPanelState extends ConsumerState<AIPanel> {
           .read(aiCreativeEngineProvider.notifier)
           .restoreJobHistory(widget.projectId),
     );
+    _schedulePendingQuickSubmitCheck();
+  }
+
+  void _schedulePendingQuickSubmitCheck() {
+    if (!ref.read(aiPendingQuickSubmitProvider)) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      if (!ref.read(aiPendingQuickSubmitProvider)) return;
+      ref.read(aiPendingQuickSubmitProvider.notifier).state = false;
+      final latestState = ref.read(aiCreativeEngineProvider);
+      if (latestState.prompt.trim().isEmpty) return;
+      _promptController.text = latestState.prompt;
+      unawaited(
+        _submitPrompt(latestState, ref.read(aiCreativeEngineProvider.notifier)),
+      );
+    });
   }
 
   @override
@@ -263,7 +279,17 @@ class _AIPanelState extends ConsumerState<AIPanel> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<int>(aiQuickSubmitSeqProvider, (_, _) {
+      _schedulePendingQuickSubmitCheck();
+    });
     ref.listen(aiCreativeEngineProvider, (previous, next) {
+      if (previous?.prompt != next.prompt &&
+          _promptController.text != next.prompt) {
+        _promptController.value = TextEditingValue(
+          text: next.prompt,
+          selection: TextSelection.collapsed(offset: next.prompt.length),
+        );
+      }
       if (previous?.jobs != next.jobs) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
           if (!mounted || !_conversationScrollController.hasClients) return;

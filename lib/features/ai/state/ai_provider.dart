@@ -999,3 +999,10 @@ final aiJobsProvider = StateNotifierProvider<AIJobsNotifier, List<AIJob>>((
 ) {
   return AIJobsNotifier(ref);
 });
+
+/// Incremented when the floating bottom AI prompt bar requests submission.
+final aiQuickSubmitSeqProvider = StateProvider<int>((ref) => 0);
+
+/// Cleared immediately by [AIPanel] once a floating-bar submission is consumed
+/// so manually reopening the panel never re-submits an older prompt.
+final aiPendingQuickSubmitProvider = StateProvider<bool>((ref) => false);
