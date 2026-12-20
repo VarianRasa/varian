@@ -315,10 +315,12 @@ void main() {
         findsOneWidget,
       );
 
-      // Switch to Drawing Studio: toolbar shows strictly 4 Drawing default pinned tools.
+      // Switch to Drawing Studio via the drum menu: toolbar shows strictly 4 Drawing default pinned tools.
       await tester.tap(
-        find.byKey(const ValueKey('workspace-studio-tab-drawing')),
+        find.byKey(const ValueKey('workspace-studio-drum-menu')),
       );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Drawing Studio').last);
       await tester.pumpAndSettle();
       for (final tool in const ['pen', 'brush', 'highlight', 'eraser']) {
         expect(

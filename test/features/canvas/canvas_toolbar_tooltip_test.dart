@@ -111,20 +111,35 @@ void main() {
         );
       }
 
-      // Right-side switcher hosts all 6 workspace studio tabs.
-      for (final tabId in const [
-        'canvas',
-        'drawing',
-        'motion',
-        'dev',
-        'decks',
-        'atelier',
+      // Right-side lottery drum switcher displays active mode and hosts all 6 studios in its menu.
+      expect(
+        find.byKey(const ValueKey('workspace-studio-tab-canvas')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('workspace-studio-step-prev')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('workspace-studio-step-next')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('workspace-studio-drum-menu')),
+      );
+      await tester.pumpAndSettle();
+      for (final label in const [
+        'Canvas',
+        'Drawing Studio',
+        'Motion Studio',
+        'Dev Studio',
+        'Canva & Decks',
+        'Atelier',
       ]) {
-        expect(
-          find.byKey(ValueKey('workspace-studio-tab-$tabId')),
-          findsOneWidget,
-        );
+        expect(find.text(label), findsOneWidget);
       }
+      await tester.tapAt(const Offset(10, 10));
+      await tester.pumpAndSettle();
 
       // Tapping unified Arrow directly activates CanvasTool.arrow without opening a flyout.
       await tester.tap(find.byKey(const ValueKey('canvas-toolbar-tool-arrow')));

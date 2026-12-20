@@ -284,12 +284,18 @@ void main() {
         findsNothing,
       );
 
+      Future<void> selectStudio(String label) async {
+        await tester.tap(
+          find.byKey(const ValueKey('workspace-studio-drum-menu')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(label).last);
+        await tester.pumpAndSettle();
+      }
+
       // Switching to Drawing keeps the live Canvas Page and dock mounted while
       // switching dock items to Drawing/Vector tools (Figma Draw style).
-      await tester.tap(
-        find.byKey(const ValueKey('workspace-studio-tab-drawing')),
-      );
-      await tester.pumpAndSettle();
+      await selectStudio('Drawing Studio');
       expect(
         container.read(workspaceStudioModeProvider),
         WorkspaceStudioMode.drawing,
@@ -313,8 +319,7 @@ void main() {
 
       // Switching to Dev keeps the live Canvas Page mounted and opens the right
       // Dev Inspector rail beside the canvas (Figma Dev Mode style).
-      await tester.tap(find.byKey(const ValueKey('workspace-studio-tab-dev')));
-      await tester.pumpAndSettle();
+      await selectStudio('Dev Studio');
       expect(
         find.byKey(const ValueKey('canvas-toolbar-sidebar-scroll')),
         findsOneWidget,
@@ -333,10 +338,7 @@ void main() {
       );
 
       // Switching to Motion keeps Canvas & dock above the bottom timeline strip.
-      await tester.tap(
-        find.byKey(const ValueKey('workspace-studio-tab-motion')),
-      );
-      await tester.pumpAndSettle();
+      await selectStudio('Motion Studio');
       final timeline = find.byKey(const ValueKey('motion-timeline-dock-strip'));
       expect(timeline, findsOneWidget);
       final dockRect = tester.getRect(
@@ -346,10 +348,7 @@ void main() {
       expect(dockRect.bottom, lessThanOrEqualTo(timelineRect.top));
 
       // Switching to Decks keeps Canvas & dock and lets user add Slide frames.
-      await tester.tap(
-        find.byKey(const ValueKey('workspace-studio-tab-decks')),
-      );
-      await tester.pumpAndSettle();
+      await selectStudio('Canva & Decks');
       expect(
         find.byKey(const ValueKey('decks-format-dock-strip')),
         findsOneWidget,
@@ -364,10 +363,7 @@ void main() {
       // page-first tool set (merge plan, batch 8): only the base
       // pointer tools stay in the dock — creation happens from the
       // Insert/Components panels, never Figma-style dock tools.
-      await tester.tap(
-        find.byKey(const ValueKey('workspace-studio-tab-atelier')),
-      );
-      await tester.pumpAndSettle();
+      await selectStudio('Atelier');
       expect(
         container.read(workspaceStudioModeProvider),
         WorkspaceStudioMode.atelier,
@@ -394,10 +390,7 @@ void main() {
       }
 
       // Returning to Canvas restores the default pinned Canvas dock and closes extra strips.
-      await tester.tap(
-        find.byKey(const ValueKey('workspace-studio-tab-canvas')),
-      );
-      await tester.pumpAndSettle();
+      await selectStudio('Canvas');
       expect(
         find.byKey(const ValueKey('canvas-toolbar-tool-frame')),
         findsOneWidget,
@@ -419,38 +412,28 @@ void main() {
   );
 
   testWidgets(
-    'WorkspaceStudioSwitcher tooltips show only category title without long description',
+    'WorkspaceStudioSwitcher lottery drum shows active tooltip and steps cleanly',
     (tester) async {
       tester.view.physicalSize = const Size(1280, 720);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.reset);
 
+      WorkspaceStudioMode selected = WorkspaceStudioMode.canvas;
       await tester.pumpWidget(
         testApp(
-          Center(
-            child: WorkspaceStudioSwitcher(
-              selectedMode: WorkspaceStudioMode.canvas,
-              onSelected: (_) {},
+          StatefulBuilder(
+            builder: (context, setState) => Center(
+              child: WorkspaceStudioSwitcher(
+                selectedMode: selected,
+                onSelected: (mode) => setState(() => selected = mode),
+              ),
             ),
           ),
         ),
       );
       await tester.pumpAndSettle();
 
-      final tooltips = tester
-          .widgetList<UiFollowerSafeTooltip>(find.byType(UiFollowerSafeTooltip))
-          .toList(growable: false);
-      expect(tooltips, hasLength(WorkspaceStudioMode.values.length));
-      for (var i = 0; i < WorkspaceStudioMode.values.length; i++) {
-        final mode = WorkspaceStudioMode.values[i];
-        expect(
-          tooltips[i].message,
-          mode.title,
-          reason: 'Expected short tooltip ${mode.title}',
-        );
-      }
-
-      // Hover over Canvas tab to confirm the rendered tooltip overlay shows only 'Canvas'.
+      // Hover over drum window to confirm tooltip shows title without description.
       final gesture = await tester.createGesture(kind: PointerDeviceKind.mouse);
       await gesture.addPointer(location: Offset.zero);
       addTearDown(gesture.removePointer);
@@ -460,11 +443,23 @@ void main() {
         ),
       );
       await tester.pump(const Duration(milliseconds: 600));
-      expect(find.text('Canvas'), findsOneWidget);
+      expect(find.textContaining('Canvas'), findsOneWidget);
       expect(
         find.textContaining(WorkspaceStudioMode.canvas.description),
         findsNothing,
       );
+
+      // Stepping down spins to Drawing; stepping up wraps back to Canvas.
+      await tester.tap(
+        find.byKey(const ValueKey('workspace-studio-step-next')),
+      );
+      await tester.pumpAndSettle();
+      expect(selected, WorkspaceStudioMode.drawing);
+      await tester.tap(
+        find.byKey(const ValueKey('workspace-studio-step-prev')),
+      );
+      await tester.pumpAndSettle();
+      expect(selected, WorkspaceStudioMode.canvas);
     },
   );
 }

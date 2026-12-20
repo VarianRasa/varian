@@ -263,12 +263,11 @@ void main() {
       find.byKey(const ValueKey('workspace-studio-tab-atelier')),
       findsNothing,
     );
-    for (final tabId in ['canvas', 'drawing', 'motion', 'dev', 'decks']) {
-      expect(
-        find.byKey(ValueKey('workspace-studio-tab-$tabId')),
-        findsOneWidget,
-      );
-    }
+    await tester.tap(find.byKey(const ValueKey('workspace-studio-drum-menu')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Canva & Decks'), findsOneWidget);
+    expect(find.text('Atelier'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

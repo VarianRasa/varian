@@ -7,17 +7,16 @@ import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 
-/// Tactile mechanical roller-drum studio switcher inspired by recessed
-/// odometer capsules.
+/// Single-slot mechanical lottery/odometer drum studio switcher matching the
+/// recessed cylindrical wheel capsule reference.
 ///
-/// - Displays all studio modes inside a recessed metallic-glass rail so any
-///   mode can be clicked directly (preserving all `workspace-studio-tab-*`
-///   semantics and tests).
-/// - The active indicator renders as a sculpted 3D cylindrical drum with curved
-///   specular shading, amber/accent flanged gear rings, brushed steel axle
-///   pins, and a vertical cylindrical roll transition whenever the mode changes.
-/// - Adjacent stacked up/down rocker buttons (and mouse-wheel scrolling) step
-///   through studio modes with a physical drum-tick roll.
+/// - Displays only the active studio inside a single recessed cylindrical drum
+///   with curved lighting, animated toothed gear flanges, and steel axle pins.
+/// - Adjacent stacked up/down rocker buttons and mouse-wheel scrolling spin the
+///   drum vertically (top-to-bottom / bottom-to-top) with cylindrical perspective
+///   and a mechanical detent settle.
+/// - Clicking the drum window opens a quick studio menu so any studio can also
+///   be picked directly in one step.
 class WorkspaceStudioSwitcher extends StatefulWidget {
   final WorkspaceStudioMode selectedMode;
   final ValueChanged<WorkspaceStudioMode> onSelected;
@@ -34,9 +33,9 @@ class WorkspaceStudioSwitcher extends StatefulWidget {
     this.modes = WorkspaceStudioMode.values,
   });
 
-  static const double slotWidth = 36.0;
-  static const double labeledSlotWidth = 86.0;
-  static const double slotHeight = 32.0;
+  static const double drumWidth = 48.0;
+  static const double labeledDrumWidth = 98.0;
+  static const double slotHeight = 36.0;
   static const double trackPadding = 3.0;
   static const double rightInset = 2.0;
   static const double stepperGap = 5.0;
@@ -48,8 +47,8 @@ class WorkspaceStudioSwitcher extends StatefulWidget {
     bool showLabels = false,
   }) {
     if (compact) return AppControlSize.minimumHitTarget;
-    final itemWidth = showLabels ? labeledSlotWidth : slotWidth;
-    return (itemWidth * count) +
+    final windowWidth = showLabels ? labeledDrumWidth : drumWidth;
+    return windowWidth +
         stepperGap +
         stepperWidth +
         (trackPadding * 2) +
@@ -64,63 +63,76 @@ class WorkspaceStudioSwitcher extends StatefulWidget {
 
 class _WorkspaceStudioSwitcherState extends State<WorkspaceStudioSwitcher>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _drumController;
-  int _rollDirection = 1;
-  int _previousIndex = 0;
+  late final AnimationController _spinController;
+  late Animation<double> _wheelAnimation;
+  double _wheelPosition = 0.0;
 
   @override
   void initState() {
     super.initState();
-    _previousIndex = widget.modes
-        .indexOf(widget.selectedMode)
-        .clamp(0, math.max(0, widget.modes.length - 1))
-        .toInt();
-    _drumController = AnimationController(
+    final initial = _indexOf(widget.selectedMode).toDouble();
+    _wheelPosition = initial;
+    _spinController = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 340),
+      duration: const Duration(milliseconds: 380),
       value: 1.0,
     );
+    _wheelAnimation = AlwaysStoppedAnimation<double>(initial);
+  }
+
+  int _indexOf(WorkspaceStudioMode mode) {
+    if (widget.modes.isEmpty) return 0;
+    final idx = widget.modes.indexOf(mode);
+    return idx < 0 ? 0 : idx;
   }
 
   @override
   void didUpdateWidget(covariant WorkspaceStudioSwitcher oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.selectedMode != widget.selectedMode) {
-      final nextIndex = widget.modes
-          .indexOf(widget.selectedMode)
-          .clamp(0, math.max(0, widget.modes.length - 1))
-          .toInt();
-      final oldIndex = widget.modes
-          .indexOf(oldWidget.selectedMode)
-          .clamp(0, math.max(0, widget.modes.length - 1))
-          .toInt();
-      _previousIndex = oldIndex;
-      if (nextIndex != oldIndex) {
-        _rollDirection = nextIndex > oldIndex ? 1 : -1;
-      }
-      if (MediaQuery.disableAnimationsOf(context)) {
-        _drumController.value = 1.0;
-      } else {
-        _drumController.forward(from: 0.0);
-      }
+    if (oldWidget.selectedMode != widget.selectedMode &&
+        widget.modes.isNotEmpty) {
+      final count = widget.modes.length;
+      final current = _wheelAnimation.value;
+      final targetIndex = _indexOf(widget.selectedMode);
+      final currentMod = ((current % count) + count) % count;
+      var delta = targetIndex - currentMod;
+      // Pick the shortest rotational direction around the drum unless a step
+      // command already set a directional spin.
+      if (delta > count / 2) delta -= count;
+      if (delta < -count / 2) delta += count;
+      _animateTo(current + delta);
     }
   }
 
-  @override
-  void dispose() {
-    _drumController.dispose();
-    super.dispose();
+  void _animateTo(double target) {
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _wheelPosition = target;
+      _wheelAnimation = AlwaysStoppedAnimation<double>(target);
+      _spinController.value = 1.0;
+      setState(() {});
+      return;
+    }
+    final from = _wheelAnimation.value;
+    _wheelPosition = target;
+    _wheelAnimation = Tween<double>(begin: from, end: target).animate(
+      CurvedAnimation(parent: _spinController, curve: Curves.easeOutBack),
+    );
+    _spinController.forward(from: 0.0);
   }
 
   void _step(int delta) {
     if (widget.modes.isEmpty) return;
-    final currentIndex = widget.modes
-        .indexOf(widget.selectedMode)
-        .clamp(0, widget.modes.length - 1);
-    final nextIndex =
-        (currentIndex + delta + widget.modes.length) % widget.modes.length;
-    setState(() => _rollDirection = delta >= 0 ? 1 : -1);
+    final count = widget.modes.length;
+    final nextTarget = (_wheelPosition.round() + delta).toDouble();
+    final nextIndex = ((nextTarget.round() % count) + count) % count;
+    _animateTo(nextTarget);
     widget.onSelected(widget.modes[nextIndex]);
+  }
+
+  @override
+  void dispose() {
+    _spinController.dispose();
+    super.dispose();
   }
 
   @override
@@ -131,20 +143,12 @@ class _WorkspaceStudioSwitcherState extends State<WorkspaceStudioSwitcher>
     }
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final itemWidth = widget.showLabels
-        ? WorkspaceStudioSwitcher.labeledSlotWidth
-        : WorkspaceStudioSwitcher.slotWidth;
-    final selectedIndex = widget.modes
-        .indexOf(widget.selectedMode)
-        .clamp(0, math.max(0, widget.modes.length - 1));
+    final windowWidth = widget.showLabels
+        ? WorkspaceStudioSwitcher.labeledDrumWidth
+        : WorkspaceStudioSwitcher.drumWidth;
     final flangeAccent = widget.selectedMode == WorkspaceStudioMode.dev
         ? tokens.success
         : const Color(0xFFEA580C);
-    final slideDuration = AppMotion.durationFor(
-      context,
-      const Duration(milliseconds: 280),
-    );
-    final disableMotion = MediaQuery.disableAnimationsOf(context);
 
     final housingGradient = isDark
         ? const LinearGradient(
@@ -198,80 +202,106 @@ class _WorkspaceStudioSwitcherState extends State<WorkspaceStudioSwitcher>
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              // Recessed cylindrical drum track containing all directly clickable modes.
-              Container(
-                width: itemWidth * widget.modes.length,
-                height: WorkspaceStudioSwitcher.slotHeight,
-                decoration: BoxDecoration(
-                  color: isDark
-                      ? const Color(0xFF0E131D)
-                      : const Color(0xFFDDE3EC),
-                  borderRadius: BorderRadius.circular(10),
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(
-                        alpha: isDark ? 0.50 : 0.14,
-                      ),
-                      blurRadius: 4,
-                      offset: const Offset(0, 1.5),
-                      blurStyle: BlurStyle.inner,
+              // Single recessed cylindrical drum window opening a direct picker menu on tap.
+              UiMenuButton<WorkspaceStudioMode>(
+                buttonKey: const ValueKey('workspace-studio-drum-menu'),
+                tooltip:
+                    '${widget.selectedMode.title} · Scroll or use arrows to spin',
+                onSelected: widget.onSelected,
+                items: [
+                  for (final mode in widget.modes)
+                    UiMenuAction<WorkspaceStudioMode>(
+                      value: mode,
+                      label: mode.title,
+                      icon: mode.icon,
+                      selected: mode == widget.selectedMode,
                     ),
-                  ],
-                ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(10),
-                  child: Stack(
-                    clipBehavior: Clip.none,
-                    children: [
-                      // Sculpted 3D cylindrical sliding drum indicator.
-                      AnimatedPositioned(
-                        duration: slideDuration,
-                        curve: disableMotion
-                            ? Curves.linear
-                            : Curves.easeOutBack,
-                        left: selectedIndex * itemWidth,
-                        top: 1,
-                        bottom: 1,
-                        width: itemWidth,
-                        child: IgnorePointer(
-                          child: AnimatedBuilder(
-                            animation: _drumController,
-                            builder: (context, _) {
-                              final rollT = _drumController.value;
-                              final gearPhase =
-                                  (rollT * _rollDirection) +
-                                  (_previousIndex * 0.2);
-                              return _CylindricalDrumHighlight(
-                                key: const ValueKey(
-                                  'workspace-studio-sliding-highlight',
-                                ),
-                                isDark: isDark,
-                                flangeAccent: flangeAccent,
-                                gearPhase: gearPhase,
-                              );
-                            },
-                          ),
+                ],
+                trigger: Container(
+                  key: ValueKey(
+                    'workspace-studio-tab-${widget.selectedMode.id}',
+                  ),
+                  width: windowWidth,
+                  height: WorkspaceStudioSwitcher.slotHeight,
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? const Color(0xFF0C111B)
+                        : const Color(0xFFD5DCE6),
+                    borderRadius: BorderRadius.circular(10),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(
+                          alpha: isDark ? 0.56 : 0.18,
                         ),
-                      ),
-                      // Clickable studio mode tabs layered above the rolling drum.
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          for (final mode in widget.modes)
-                            _buildStudioTab(
-                              context,
-                              mode: mode,
-                              isSelected: mode == widget.selectedMode,
-                              tokens: tokens,
-                              isDark: isDark,
-                              activeAccent: flangeAccent,
-                              width: itemWidth,
-                              duration: slideDuration,
-                              disableMotion: disableMotion,
-                            ),
-                        ],
+                        blurRadius: 4,
+                        offset: const Offset(0, 1.5),
+                        blurStyle: BlurStyle.inner,
                       ),
                     ],
+                  ),
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: AnimatedBuilder(
+                      animation: _spinController,
+                      builder: (context, _) {
+                        final wheelValue = _wheelAnimation.value;
+                        return Stack(
+                          key: const ValueKey(
+                            'workspace-studio-sliding-highlight',
+                          ),
+                          alignment: Alignment.center,
+                          children: [
+                            // Sculpted drum cylinder + animated gear teeth + steel axles.
+                            Positioned.fill(
+                              child: CustomPaint(
+                                painter: _CylindricalDrumPainter(
+                                  isDark: isDark,
+                                  flangeAccent: flangeAccent,
+                                  gearPhase: wheelValue,
+                                ),
+                              ),
+                            ),
+                            // Vertically rolling lottery reel of studio icons/labels.
+                            Positioned.fill(
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7.5,
+                                  vertical: 2.0,
+                                ),
+                                child: ClipRect(
+                                  child: _LotteryDrumReel(
+                                    modes: widget.modes,
+                                    wheelValue: wheelValue,
+                                    showLabels: widget.showLabels,
+                                    isDark: isDark,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            // Subtle curved top/bottom shadow veil for true cylinder wrap depth.
+                            Positioned.fill(
+                              child: IgnorePointer(
+                                child: DecoratedBox(
+                                  decoration: BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.topCenter,
+                                      end: Alignment.bottomCenter,
+                                      colors: [
+                                        Colors.black.withValues(alpha: 0.22),
+                                        Colors.transparent,
+                                        Colors.transparent,
+                                        Colors.black.withValues(alpha: 0.24),
+                                      ],
+                                      stops: const [0.0, 0.24, 0.76, 1.0],
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    ),
                   ),
                 ),
               ),
@@ -279,7 +309,6 @@ class _WorkspaceStudioSwitcherState extends State<WorkspaceStudioSwitcher>
               // Stacked mechanical up/down rocker stepper pill.
               _MechanicalStepperRocker(
                 isDark: isDark,
-                tokens: tokens,
                 onStepUp: () => _step(-1),
                 onStepDown: () => _step(1),
               ),
@@ -287,123 +316,6 @@ class _WorkspaceStudioSwitcherState extends State<WorkspaceStudioSwitcher>
           ),
         ),
       ),
-    );
-  }
-
-  Widget _buildStudioTab(
-    BuildContext context, {
-    required WorkspaceStudioMode mode,
-    required bool isSelected,
-    required AppTokens tokens,
-    required bool isDark,
-    required Color activeAccent,
-    required double width,
-    required Duration duration,
-    required bool disableMotion,
-  }) => UiFollowerSafeTooltip(
-    message: mode.title,
-    preferBelow: false,
-    child: Semantics(
-      button: true,
-      label: '${mode.title} studio',
-      selected: isSelected,
-      child: Material(
-        color: Colors.transparent,
-        child: UiPressable(
-          borderRadius: BorderRadius.circular(8),
-          hoverColor: isSelected
-              ? Colors.transparent
-              : tokens.text.withValues(alpha: 0.06),
-          highlightColor: Colors.transparent,
-          splashColor: activeAccent.withValues(alpha: 0.12),
-          onTap: () => widget.onSelected(mode),
-          child: SizedBox(
-            key: ValueKey('workspace-studio-tab-${mode.id}'),
-            width: width,
-            height: WorkspaceStudioSwitcher.slotHeight,
-            child: Center(
-              child: isSelected && !disableMotion
-                  ? AnimatedBuilder(
-                      animation: _drumController,
-                      builder: (context, child) {
-                        final t = Curves.easeOutCubic.transform(
-                          _drumController.value,
-                        );
-                        // Cylindrical pitch-roll into the drum face on selection.
-                        final tiltAngle = (1.0 - t) * _rollDirection * 1.15;
-                        final dy = (1.0 - t) * _rollDirection * 10.0;
-                        return Opacity(
-                          opacity: (0.25 + (0.75 * t)).clamp(0.0, 1.0),
-                          child: Transform(
-                            alignment: Alignment.center,
-                            transform: Matrix4.identity()
-                              ..setEntry(3, 2, 0.004)
-                              ..translateByDouble(0.0, dy, 0.0, 1.0)
-                              ..rotateX(tiltAngle),
-                            child: child,
-                          ),
-                        );
-                      },
-                      child: _buildTabContent(
-                        mode: mode,
-                        isSelected: true,
-                        tokens: tokens,
-                        isDark: isDark,
-                      ),
-                    )
-                  : _buildTabContent(
-                      mode: mode,
-                      isSelected: isSelected,
-                      tokens: tokens,
-                      isDark: isDark,
-                    ),
-            ),
-          ),
-        ),
-      ),
-    ),
-  );
-
-  Widget _buildTabContent({
-    required WorkspaceStudioMode mode,
-    required bool isSelected,
-    required AppTokens tokens,
-    required bool isDark,
-  }) {
-    final resolved = isSelected
-        ? (isDark ? const Color(0xFF0F172A) : const Color(0xFF111827))
-        : tokens.textMuted.withValues(alpha: isDark ? 0.78 : 0.85);
-
-    final visual = !widget.showLabels
-        ? Icon(mode.icon, size: isSelected ? 15.5 : 15, color: resolved)
-        : Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(mode.icon, size: 14.5, color: resolved),
-                const SizedBox(width: 4),
-                Flexible(
-                  child: Text(
-                    mode.shortLabel,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      fontWeight: isSelected
-                          ? FontWeight.w600
-                          : FontWeight.w500,
-                      color: resolved,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          );
-
-    return KeyedSubtree(
-      key: ValueKey('workspace-studio-visual-${mode.id}'),
-      child: visual,
     );
   }
 
@@ -465,29 +377,93 @@ class _WorkspaceStudioSwitcherState extends State<WorkspaceStudioSwitcher>
       );
 }
 
-/// Sculpted 3D cylindrical drum with glossy curved lighting, accent gear
-/// flanges, and brushed steel side axles echoing the Pinterest reference.
-class _CylindricalDrumHighlight extends StatelessWidget {
+/// Renders the vertically rotating cylinder reel of studio items, projecting
+/// each adjacent slot along a circular drum arc (top-to-bottom / bottom-to-top)
+/// like a physical lottery wheel or odometer counter.
+class _LotteryDrumReel extends StatelessWidget {
+  final List<WorkspaceStudioMode> modes;
+  final double wheelValue;
+  final bool showLabels;
   final bool isDark;
-  final Color flangeAccent;
-  final double gearPhase;
 
-  const _CylindricalDrumHighlight({
-    super.key,
+  const _LotteryDrumReel({
+    required this.modes,
+    required this.wheelValue,
+    required this.showLabels,
     required this.isDark,
-    required this.flangeAccent,
-    required this.gearPhase,
   });
 
   @override
   Widget build(BuildContext context) {
-    return CustomPaint(
-      painter: _CylindricalDrumPainter(
-        isDark: isDark,
-        flangeAccent: flangeAccent,
-        gearPhase: gearPhase,
-      ),
-    );
+    if (modes.isEmpty) return const SizedBox.shrink();
+    final count = modes.length;
+    final centerIndex = wheelValue.round();
+    const radius = 15.5;
+    final items = <Widget>[];
+
+    // Draw prev, current, and next slots wrapped seamlessly around the drum.
+    for (var offset = -1; offset <= 1; offset++) {
+      final slotIndex = centerIndex + offset;
+      final wrappedIndex = ((slotIndex % count) + count) % count;
+      final mode = modes[wrappedIndex];
+      final distance = slotIndex - wheelValue;
+      // Map slot distance onto radians around the cylinder front hemisphere.
+      final angle = (distance * (math.pi / 2.0)).clamp(
+        -math.pi / 2,
+        math.pi / 2,
+      );
+      final cosA = math.cos(angle);
+      if (cosA <= 0.08) continue;
+      final dy = math.sin(angle) * radius;
+      final isCenter = distance.abs() < 0.35;
+      final inkColor = const Color(
+        0xFF111827,
+      ).withValues(alpha: (cosA * (isCenter ? 1.0 : 0.72)).clamp(0.0, 1.0));
+
+      final content = showLabels
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(mode.icon, size: 14, color: inkColor),
+                const SizedBox(width: 4),
+                Flexible(
+                  child: Text(
+                    mode.shortLabel,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: inkColor,
+                    ),
+                  ),
+                ),
+              ],
+            )
+          : Icon(mode.icon, size: 17, color: inkColor);
+
+      items.add(
+        Transform(
+          alignment: Alignment.center,
+          transform: Matrix4.identity()
+            ..setEntry(3, 2, 0.005)
+            ..translateByDouble(0.0, dy, 0.0, 1.0)
+            ..rotateX(-angle * 0.85)
+            ..scaleByDouble(0.92 + (0.08 * cosA), cosA, 1.0, 1.0),
+          child: Opacity(
+            opacity: cosA.clamp(0.0, 1.0),
+            child: isCenter
+                ? KeyedSubtree(
+                    key: ValueKey('workspace-studio-visual-${mode.id}'),
+                    child: content,
+                  )
+                : content,
+          ),
+        ),
+      );
+    }
+
+    return Stack(alignment: Alignment.center, children: items);
   }
 }
 
@@ -507,7 +483,7 @@ class _CylindricalDrumPainter extends CustomPainter {
     final w = size.width;
     final h = size.height;
 
-    // 1. Brushed steel axle pins protruding into left & right housing walls.
+    // 1. Brushed steel axle pins seated into left & right housing walls.
     final axlePaint = Paint()
       ..shader = const LinearGradient(
         begin: Alignment.topCenter,
@@ -517,32 +493,32 @@ class _CylindricalDrumPainter extends CustomPainter {
       ).createShader(Rect.fromLTWH(0, h * 0.34, w, h * 0.32));
     canvas.drawRRect(
       RRect.fromRectAndRadius(
-        Rect.fromLTRB(0.0, h * 0.35, 3.0, h * 0.65),
+        Rect.fromLTRB(0.0, h * 0.35, 3.6, h * 0.65),
         const Radius.circular(1.0),
       ),
       axlePaint,
     );
     canvas.drawRRect(
       RRect.fromRectAndRadius(
-        Rect.fromLTRB(w - 3.0, h * 0.35, w, h * 0.65),
+        Rect.fromLTRB(w - 3.6, h * 0.35, w, h * 0.65),
         const Radius.circular(1.0),
       ),
       axlePaint,
     );
 
-    // 2. Soft recessed cast shadow behind the cylindrical drum.
-    final bodyRect = Rect.fromLTRB(4.6, 1.0, w - 4.6, h - 1.0);
+    // 2. Soft recessed shadow behind the drum body.
+    final bodyRect = Rect.fromLTRB(6.0, 1.0, w - 6.0, h - 1.0);
     canvas.drawRRect(
       RRect.fromRectAndRadius(
-        bodyRect.shift(const Offset(0, 1.4)),
-        const Radius.circular(4.2),
+        bodyRect.shift(const Offset(0, 1.2)),
+        const Radius.circular(4.4),
       ),
       Paint()
         ..color = Colors.black.withValues(alpha: isDark ? 0.55 : 0.24)
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.2),
     );
 
-    // 3. Left & right amber/accent toothed gear flanges.
+    // 3. Left & right amber/accent toothed gear flanges rotating with drum roll.
     final darkFlange = Color.lerp(flangeAccent, const Color(0xFF451A03), 0.48)!;
     final brightFlange = Color.lerp(flangeAccent, Colors.white, 0.38)!;
     final flangeGrad = LinearGradient(
@@ -552,18 +528,17 @@ class _CylindricalDrumPainter extends CustomPainter {
       stops: const [0.0, 0.28, 0.64, 1.0],
     );
     for (final rect in [
-      Rect.fromLTRB(2.2, 2.0, 5.6, h - 2.0),
-      Rect.fromLTRB(w - 5.6, 2.0, w - 2.2, h - 2.0),
+      Rect.fromLTRB(2.8, 2.2, 6.8, h - 2.2),
+      Rect.fromLTRB(w - 6.8, 2.2, w - 2.8, h - 2.2),
     ]) {
-      final rr = RRect.fromRectAndRadius(rect, const Radius.circular(2.0));
+      final rr = RRect.fromRectAndRadius(rect, const Radius.circular(2.2));
       canvas.drawRRect(rr, Paint()..shader = flangeGrad.createShader(rect));
-      // Animated toothed horizontal ribs matching gear wheel roll.
       final ribPaint = Paint()
-        ..color = Colors.black.withValues(alpha: 0.24)
-        ..strokeWidth = 0.85;
-      final phaseOffset = (gearPhase * 12.0) % 4.5;
+        ..color = Colors.black.withValues(alpha: 0.26)
+        ..strokeWidth = 0.9;
+      final phaseOffset = ((gearPhase * 18.0) % 4.5 + 4.5) % 4.5;
       for (
-        var y = rect.top + 1.5 + phaseOffset;
+        var y = rect.top + 1.0 + phaseOffset;
         y < rect.bottom - 1.0;
         y += 4.5
       ) {
@@ -578,7 +553,7 @@ class _CylindricalDrumPainter extends CustomPainter {
     // 4. Curved glossy cylindrical paper/enamel center drum.
     final drumRR = RRect.fromRectAndRadius(
       bodyRect,
-      const Radius.circular(4.2),
+      const Radius.circular(4.4),
     );
     canvas.drawRRect(
       drumRR,
@@ -587,42 +562,41 @@ class _CylindricalDrumPainter extends CustomPainter {
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
           colors: [
-            Color(0xFFC8D0DC),
+            Color(0xFFC2CBD8),
             Color(0xFFFDFEFF),
             Color(0xFFFFFFFF),
             Color(0xFFE7ECF3),
-            Color(0xFFAAB4C4),
+            Color(0xFFA2AEBE),
           ],
-          stops: [0.0, 0.20, 0.44, 0.78, 1.0],
+          stops: [0.0, 0.22, 0.45, 0.78, 1.0],
         ).createShader(bodyRect),
     );
 
-    // Subtle crisp inset label window rectangle on drum face.
+    // Subtle inset tile window framing the active rolled icon.
     final faceRect = Rect.fromLTRB(
-      bodyRect.left + 2.6,
-      bodyRect.top + 3.0,
-      bodyRect.right - 2.6,
-      bodyRect.bottom - 3.0,
+      bodyRect.left + 3.0,
+      bodyRect.top + 3.5,
+      bodyRect.right - 3.0,
+      bodyRect.bottom - 3.5,
     );
     canvas.drawRRect(
-      RRect.fromRectAndRadius(faceRect, const Radius.circular(2.4)),
+      RRect.fromRectAndRadius(faceRect, const Radius.circular(2.8)),
       Paint()
-        ..color = const Color(0xFF94A3B8).withValues(alpha: 0.32)
+        ..color = const Color(0xFF94A3B8).withValues(alpha: 0.30)
         ..style = PaintingStyle.stroke
         ..strokeWidth = 0.65,
     );
 
-    // Specular glossy band along upper-middle cylinder curve.
+    // Specular glossy band along upper cylinder ridge.
     canvas.drawLine(
-      Offset(bodyRect.left + 3.0, bodyRect.top + 4.4),
-      Offset(bodyRect.right - 3.0, bodyRect.top + 4.4),
+      Offset(bodyRect.left + 3.5, bodyRect.top + 5.0),
+      Offset(bodyRect.right - 3.5, bodyRect.top + 5.0),
       Paint()
-        ..color = Colors.white.withValues(alpha: 0.85)
-        ..strokeWidth = 1.2
+        ..color = Colors.white.withValues(alpha: 0.88)
+        ..strokeWidth = 1.25
         ..strokeCap = StrokeCap.round,
     );
 
-    // Subtle outer hairline separating cylinder from flanges.
     canvas.drawRRect(
       drumRR,
       Paint()
@@ -644,13 +618,11 @@ class _CylindricalDrumPainter extends CustomPainter {
 /// Stacked mechanical up/down rocker pill matching the Pinterest stepper wheel.
 class _MechanicalStepperRocker extends StatelessWidget {
   final bool isDark;
-  final AppTokens tokens;
   final VoidCallback onStepUp;
   final VoidCallback onStepDown;
 
   const _MechanicalStepperRocker({
     required this.isDark,
-    required this.tokens,
     required this.onStepUp,
     required this.onStepDown,
   });
