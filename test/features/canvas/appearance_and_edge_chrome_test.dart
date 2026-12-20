@@ -145,7 +145,7 @@ void main() {
       expect(container.read(appThemeScalingProvider), 1.0);
       expect(
         container.read(canvasPanelPreferencesProvider).keepBezelPanelsMaximized,
-        isFalse,
+        isTrue,
       );
       expect(tester.takeException(), isNull);
     },

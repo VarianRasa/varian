@@ -15,7 +15,7 @@ class CanvasPanelPreferences {
     this.showInspectorButton = true,
     this.showAiStudioButton = true,
     this.showWorkspaceButton = true,
-    this.keepBezelPanelsMaximized = false,
+    this.keepBezelPanelsMaximized = true,
   });
 
   CanvasPanelPreferences copyWith({
@@ -61,7 +61,7 @@ class CanvasPanelPreferencesNotifier
         showAiStudioButton: prefs.getBool(_aiStudioKey) ?? true,
         showWorkspaceButton: prefs.getBool(_workspaceKey) ?? true,
         keepBezelPanelsMaximized:
-            prefs.getBool(_alwaysMaximizePanelsKey) ?? false,
+            prefs.getBool(_alwaysMaximizePanelsKey) ?? true,
       );
     } catch (error) {
       debugPrint('[CanvasPanelPreferences] Could not load preferences: $error');

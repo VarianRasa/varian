@@ -3273,13 +3273,20 @@ void main() {
         findsOneWidget,
       );
 
-      // Default bezel mode keeps edge reveals auto-minimized until hovered/pinned.
+      // Default bezel mode keeps edge reveals always maximized.
       final rightReveal = tester.state<CanvasBezelLiquidRevealState>(
         find.byKey(const ValueKey('notes-bezel-reveal-right')),
       );
+      expect(rightReveal.isTargetExpanded, isTrue);
+
+      // Disabling keepBezelPanelsMaximized auto-minimizes bezel reveals again.
+      await container
+          .read(canvasPanelPreferencesProvider.notifier)
+          .setKeepBezelPanelsMaximized(false);
+      await tester.pumpAndSettle();
       expect(rightReveal.isTargetExpanded, isFalse);
 
-      // Enabling keepBezelPanelsMaximized expands bezel reveals automatically.
+      // Re-enabling keepBezelPanelsMaximized expands bezel reveals automatically.
       await container
           .read(canvasPanelPreferencesProvider.notifier)
           .setKeepBezelPanelsMaximized(true);

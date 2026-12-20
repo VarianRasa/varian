@@ -423,7 +423,7 @@ class AppAppearanceConfigurator extends ConsumerWidget {
                           if (showCanvasPanelsOption) {
                             ref
                                 .read(canvasPanelPreferencesProvider.notifier)
-                                .setKeepBezelPanelsMaximized(false);
+                                .setKeepBezelPanelsMaximized(true);
                           }
                         },
                   style: TextButton.styleFrom(
