@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:varian/app/theme.dart';
 import 'grid_painter.dart';
+import 'skeuomorphic_card_painter.dart';
 import 'package:varian/domain/models/component_payload.dart';
 import 'package:varian/domain/models/design_tokens.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
@@ -181,6 +182,19 @@ class NodePainter {
       canvas.saveLayer(
         boundedRect.isEmpty ? layerRect : boundedRect,
         Paint()..color = Color.fromRGBO(255, 255, 255, effectiveOpacity),
+      );
+    }
+
+    final isSkeuomorphicCard = SkeuomorphicCardPainter.isSkeuomorphicCardType(
+      node.type,
+    );
+    final nodeLocalRect = Rect.fromLTWH(0, 0, node.width, node.height);
+    if (isSkeuomorphicCard) {
+      SkeuomorphicCardPainter.paintCardBacking3D(
+        canvas,
+        node.type,
+        nodeLocalRect,
+        renderTokens: renderTokens,
       );
     }
 
@@ -370,6 +384,15 @@ class NodePainter {
       case NodeType.mindMapNode:
         _paintMindMapNode(canvas, node, renderTokens);
         break;
+    }
+
+    if (isSkeuomorphicCard) {
+      SkeuomorphicCardPainter.paintBevelOverlay3D(
+        canvas,
+        node.type,
+        nodeLocalRect,
+        renderTokens: renderTokens,
+      );
     }
 
     // Paint universal node pins if present (on any node type)
@@ -1931,6 +1954,12 @@ class NodePainter {
       textPainter.layout(maxWidth: max(10.0, node.width - 16.0));
       textPainter.paint(canvas, const Offset(8, 8));
     }
+
+    SkeuomorphicCardPainter.paintStickyPaperFinish3D(
+      canvas,
+      rect,
+      payload.backgroundColor,
+    );
   }
 
   static void _paintStickyStack(Canvas canvas, CanvasNode node) {

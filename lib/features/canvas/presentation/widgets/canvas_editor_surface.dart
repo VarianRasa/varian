@@ -19,6 +19,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'canvas_edge_context_menu.dart';
 import 'canvas_bezel_chrome.dart';
 import 'canvas_ai_dock_stack.dart';
+import 'skeuomorphic_card_surface.dart';
 import 'canvas_empty_context_menu.dart';
 import 'stacki_insert_palette.dart';
 import 'atelier_heading_settings.dart';
@@ -10478,21 +10479,24 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           angle: node.rotation,
           child: Opacity(
             opacity: node.opacity,
-            child: LinkCardWidget(
-              node: node,
+            child: SkeuomorphicCardSurface(
               selected: selected,
-              onSubmitUrl: (url) => _submitLinkUrl(node, url),
-              onRefresh: () => ref
-                  .read(linkPreviewControllerProvider.notifier)
-                  .refresh(node),
-              onOpenInApp: () => _openLinkInApp(node),
-              onOpenExternal: () => _openLinkExternal(node),
-              onDragDelta: (delta) =>
-                  _moveNodeByDelta(node, delta, viewport.zoom),
-              onSecondaryTap: (screenPosition) => _showNodeContextMenu(
-                screenPosition,
-                node,
-                Offset(node.x, node.y),
+              child: LinkCardWidget(
+                node: node,
+                selected: selected,
+                onSubmitUrl: (url) => _submitLinkUrl(node, url),
+                onRefresh: () => ref
+                    .read(linkPreviewControllerProvider.notifier)
+                    .refresh(node),
+                onOpenInApp: () => _openLinkInApp(node),
+                onOpenExternal: () => _openLinkExternal(node),
+                onDragDelta: (delta) =>
+                    _moveNodeByDelta(node, delta, viewport.zoom),
+                onSecondaryTap: (screenPosition) => _showNodeContextMenu(
+                  screenPosition,
+                  node,
+                  Offset(node.x, node.y),
+                ),
               ),
             ),
           ),
@@ -10507,27 +10511,32 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           angle: node.rotation,
           child: Opacity(
             opacity: node.opacity,
-            child: InlineAudioCardWidget(
-              sourcePath: payload.audioPath,
-              networkUrl: payload.audioUrl,
-              storagePath: payload.storagePath,
-              audioArtifactReference: payload.audioArtifactReference,
-              sourceResolver: _mediaSourceResolver,
-              title: payload.trackName,
-              artist: payload.artist,
-              description: payload.description,
-              durationText: payload.durationText,
-              looping: payload.isLooping,
-              playbackSpeed: payload.playbackSpeed,
-              timeline: payload.mediaTimeline,
-              onOpenPlayer: () => _openAudioPlayer(node),
-              onTap: () => ref.read(selectionProvider.notifier).select(node.id),
-              onDragDelta: (delta) =>
-                  _moveNodeByDelta(node, delta, viewport.zoom),
-              onSecondaryTap: () => _showNodeContextMenu(
-                Offset(screenPos.dx, screenPos.dy),
-                node,
-                Offset(node.x, node.y),
+            child: SkeuomorphicCardSurface(
+              selected: selected,
+              borderRadius: 14.0,
+              child: InlineAudioCardWidget(
+                sourcePath: payload.audioPath,
+                networkUrl: payload.audioUrl,
+                storagePath: payload.storagePath,
+                audioArtifactReference: payload.audioArtifactReference,
+                sourceResolver: _mediaSourceResolver,
+                title: payload.trackName,
+                artist: payload.artist,
+                description: payload.description,
+                durationText: payload.durationText,
+                looping: payload.isLooping,
+                playbackSpeed: payload.playbackSpeed,
+                timeline: payload.mediaTimeline,
+                onOpenPlayer: () => _openAudioPlayer(node),
+                onTap: () =>
+                    ref.read(selectionProvider.notifier).select(node.id),
+                onDragDelta: (delta) =>
+                    _moveNodeByDelta(node, delta, viewport.zoom),
+                onSecondaryTap: () => _showNodeContextMenu(
+                  Offset(screenPos.dx, screenPos.dy),
+                  node,
+                  Offset(node.x, node.y),
+                ),
               ),
             ),
           ),
@@ -10620,28 +10629,33 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                         Offset(node.x, node.y),
                       );
                     },
-              child: InlineFileCardWidget(
-                payload: payload,
-                nodeHeight: node.height,
-                sourceResolver: _mediaSourceResolver.fileResolver,
-                readOnly: _collaborationReadOnly || node.locked,
-                onSelect: () =>
-                    ref.read(selectionProvider.notifier).select(node.id),
-                onOpenFullPreview: () =>
-                    unawaited(_openFilePayload(node, payload)),
-                onPickFile: () => unawaited(_pickFileForExistingNode(node)),
-                onSubmitUrl: (url) => unawaited(_applyFileUrl(node, url)),
-                onToggleInlinePreview: (expand) {
-                  if (_collaborationReadOnly || node.locked) return;
-                  ref
-                      .read(documentNodesProvider.notifier)
-                      .updateNode(
-                        node.copyWith(
-                          width: expand ? math.max(node.width, 360.0) : 240.0,
-                          height: expand ? math.max(node.height, 440.0) : 70.0,
-                        ),
-                      );
-                },
+              child: SkeuomorphicCardSurface(
+                selected: selected,
+                child: InlineFileCardWidget(
+                  payload: payload,
+                  nodeHeight: node.height,
+                  sourceResolver: _mediaSourceResolver.fileResolver,
+                  readOnly: _collaborationReadOnly || node.locked,
+                  onSelect: () =>
+                      ref.read(selectionProvider.notifier).select(node.id),
+                  onOpenFullPreview: () =>
+                      unawaited(_openFilePayload(node, payload)),
+                  onPickFile: () => unawaited(_pickFileForExistingNode(node)),
+                  onSubmitUrl: (url) => unawaited(_applyFileUrl(node, url)),
+                  onToggleInlinePreview: (expand) {
+                    if (_collaborationReadOnly || node.locked) return;
+                    ref
+                        .read(documentNodesProvider.notifier)
+                        .updateNode(
+                          node.copyWith(
+                            width: expand ? math.max(node.width, 360.0) : 240.0,
+                            height: expand
+                                ? math.max(node.height, 440.0)
+                                : 70.0,
+                          ),
+                        );
+                  },
+                ),
               ),
             ),
           ),
@@ -10670,13 +10684,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                         Offset(node.x, node.y),
                       );
                     },
-              child: InlineEmbedCardWidget(
-                payload: payload,
-                readOnly: _collaborationReadOnly || node.locked,
-                onSelect: () =>
-                    ref.read(selectionProvider.notifier).select(node.id),
-                onSubmitUrl: (url) => _applyEmbedUrl(node, url),
-                onOpenViewer: () => _openEmbed(node),
+              child: SkeuomorphicCardSurface(
+                selected: selected,
+                child: InlineEmbedCardWidget(
+                  payload: payload,
+                  readOnly: _collaborationReadOnly || node.locked,
+                  onSelect: () =>
+                      ref.read(selectionProvider.notifier).select(node.id),
+                  onSubmitUrl: (url) => _applyEmbedUrl(node, url),
+                  onOpenViewer: () => _openEmbed(node),
+                ),
               ),
             ),
           ),
@@ -10713,18 +10730,21 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             angle: node.rotation,
             child: Opacity(
               opacity: node.opacity,
-              child: MapLocationPreview(
-                payload: payload,
-                onOpenMap: (_collaborationReadOnly || node.locked)
-                    ? null
-                    : () => _openMapViewer(node),
-                onUpdatePayload: (_collaborationReadOnly || node.locked)
-                    ? null
-                    : (updated) {
-                        ref
-                            .read(documentNodesProvider.notifier)
-                            .updateNode(node.copyWith(payload: updated));
-                      },
+              child: SkeuomorphicCardSurface(
+                selected: selected,
+                child: MapLocationPreview(
+                  payload: payload,
+                  onOpenMap: (_collaborationReadOnly || node.locked)
+                      ? null
+                      : () => _openMapViewer(node),
+                  onUpdatePayload: (_collaborationReadOnly || node.locked)
+                      ? null
+                      : (updated) {
+                          ref
+                              .read(documentNodesProvider.notifier)
+                              .updateNode(node.copyWith(payload: updated));
+                        },
+                ),
               ),
             ),
           ),
@@ -10875,9 +10895,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               child: SizedBox(
                 width: node.width,
                 height: node.height,
-                child: MathCardWidget(
-                  key: ValueKey('math-formula-card-${node.id}'),
-                  payload: payload,
+                child: SkeuomorphicCardSurface(
+                  selected: selected,
+                  child: MathCardWidget(
+                    key: ValueKey('math-formula-card-${node.id}'),
+                    payload: payload,
+                  ),
                 ),
               ),
             ),
