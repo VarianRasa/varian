@@ -14,7 +14,7 @@ void main() {
     test('apex and unrelated hosts are not plus hosts', () {
       expect(isPlusHostName('varian.app'), isFalse);
       expect(isPlusHostName('varian.web.app'), isFalse);
-      expect(isPlusHostName('varian-app.pages.dev'), isFalse);
+      expect(isPlusHostName('varian.pages.dev'), isFalse);
       expect(isPlusHostName('localhost'), isFalse);
       expect(isPlusHostName(''), isFalse);
     });
@@ -66,14 +66,14 @@ void main() {
       expect(target, isA<ExternalUrlTarget>());
       expect(
         (target as ExternalUrlTarget).uri,
-        Uri.parse('https://varian-app.pages.dev/'),
+        Uri.parse('https://varian.pages.dev/'),
       );
       expect(
-        landingUriForHost(Uri.parse('https://varian-app.pages.dev/studio')),
+        landingUriForHost(Uri.parse('https://varian.pages.dev/studio')),
         Uri.parse('https://plus-varian.pages.dev/'),
       );
       expect(
-        canvasEntryFor(Uri.parse('https://varian-app.pages.dev/')),
+        canvasEntryFor(Uri.parse('https://varian.pages.dev/')),
         isA<InAppRouteTarget>(),
       );
     });

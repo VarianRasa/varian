@@ -1,5 +1,5 @@
 param(
-    [string]$CanvasProject = "varian-app",
+    [string]$CanvasProject = "varian",
     [string]$LandingProject = "plus-varian",
     [string]$Branch = "main",
     [switch]$SkipChecks,

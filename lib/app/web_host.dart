@@ -84,7 +84,7 @@ Uri? landingUriForHost(Uri current) {
     // Live Firebase sites: apex canvas <-> plus landing.
     return Uri(scheme: 'https', host: 'plus-varian.web.app', path: '/');
   }
-  if (host == 'plus-varian.pages.dev' || host == 'varian-app.pages.dev') {
+  if (host == 'plus-varian.pages.dev' || host == 'varian.pages.dev') {
     // Cloudflare Pages projects: apex canvas <-> plus landing.
     return Uri(scheme: 'https', host: 'plus-varian.pages.dev', path: '/');
   }
@@ -113,7 +113,7 @@ UriOrString canvasEntryFor(Uri current) {
     return ExternalUrlTarget(
       Uri(
         scheme: current.scheme.isEmpty ? 'https' : current.scheme,
-        host: 'varian-app.pages.dev',
+        host: 'varian.pages.dev',
         path: '/',
       ),
     );

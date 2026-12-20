@@ -139,16 +139,14 @@ void main() {
     expect(index, contains('html.no-boot-splash #varian-boot-snapshot'));
     expect(
       index,
-      contains(
-        "if (host === 'varian.web.app' || host === 'varian-app.pages.dev')",
-      ),
+      contains("if (host === 'varian.web.app' || host === 'varian.pages.dev')"),
     );
     expect(index, contains("classList.add('no-boot-splash')"));
     expect(shellJs, contains('shouldHideBootSplashForHost'));
     expect(shellJs, contains('removeBootSnapshotNow'));
     expect(
       shellJs,
-      contains("host === 'varian.web.app' || host === 'varian-app.pages.dev'"),
+      contains("host === 'varian.web.app' || host === 'varian.pages.dev'"),
     );
   });
 

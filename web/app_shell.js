@@ -434,7 +434,7 @@
         host === 'plus-varian.pages.dev';
       var landingOrigin = isPlusHost
         ? origin
-        : (host === 'varian-app.pages.dev'
+        : (host === 'varian.pages.dev'
             ? 'https://plus-varian.pages.dev'
             : 'https://plus-varian.web.app');
       var canonical = document.querySelector('link[rel="canonical"]');
@@ -464,7 +464,7 @@
       var host = (window.location.hostname || window.location.host || '')
         .toLowerCase()
         .split(':')[0];
-      return host === 'varian.web.app' || host === 'varian-app.pages.dev';
+      return host === 'varian.web.app' || host === 'varian.pages.dev';
     } catch (_) {
       return false;
     }
