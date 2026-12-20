@@ -75,9 +75,7 @@ import 'package:varian/features/canvas/domain/dev_framework_codegen.dart';
 import 'package:varian/features/canvas/domain/motion_clip_exporter.dart';
 import 'package:varian/features/canvas/domain/motion_timeline_engine.dart';
 import 'package:varian/features/canvas/domain/sticky_clustering_engine.dart';
-import 'package:varian/features/canvas/presentation/widgets/ai_flow_node_dialog.dart';
 import 'package:varian/features/canvas/presentation/widgets/board_a11y_dialog.dart';
-import 'package:varian/features/canvas/presentation/widgets/color_picker_dialog.dart';
 import 'package:varian/features/canvas/domain/tldraw_editor_api.dart';
 import 'package:varian/features/canvas/presentation/widgets/math_card_widget.dart';
 import 'package:varian/features/canvas/presentation/widgets/sprint34_node_editors.dart';
@@ -189,7 +187,8 @@ import 'package:varian/features/drawing_paper/domain/services/drawing_paper_pers
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/drawing_studio_screen.dart';
 import 'package:varian/features/drawing_paper/presentation/dialogs/paper_template_dialog.dart';
-import 'package:varian/features/canvas/presentation/widgets/sketch_card_editor_dialog.dart';
+import 'package:varian/features/canvas/presentation/widgets/alignment_scale_inline_editor.dart';
+import 'package:varian/features/canvas/presentation/widgets/card_inline_editors.dart';
 import 'package:varian/features/canvas/presentation/widgets/annotation_pin_editor_dialog.dart';
 import 'package:varian/features/canvas/presentation/widgets/file_preview/file_preview_router.dart';
 import 'package:varian/features/canvas/presentation/widgets/file_preview/file_preview_type.dart';
@@ -199,11 +198,9 @@ import 'package:varian/features/canvas/presentation/widgets/canvas_editor_servic
 import 'package:varian/features/canvas/presentation/widgets/canvas_minimap.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_precision_dialog.dart';
 import 'package:varian/features/mermaid/domain/mermaid_conversion.dart';
-import 'package:varian/features/mermaid/presentation/mermaid_editor_dialog.dart';
 import 'package:varian/features/mermaid/presentation/mermaid_node_preview.dart';
 import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
 import 'package:varian/features/canvas/utils/minimap_geometry.dart';
-import 'package:varian/features/document/presentation/document_editor_screen.dart';
 import 'package:varian/features/diagrams/domain/diagram_shape_catalog.dart';
 import 'package:varian/features/export/data/export_file_saver.dart';
 import 'package:varian/features/export/domain/portable_asset_collector.dart';
@@ -559,6 +556,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   bool _editingTimeline = false;
   bool _editingChart = false;
   bool _editingMath = false;
+  bool _editingCodeBlock = false;
+  bool _editingPoll = false;
+  bool _editingAlignmentScale = false;
+  bool _editingSketchCard = false;
+  bool _editingColorSwatch = false;
+  bool _editingMermaid = false;
+  bool _editingAiFlow = false;
+  bool _editingDocument = false;
+  NodePayload? _inlineDraftPayload;
   final TextEditingController _editController = TextEditingController();
   final FocusNode _editFocusNode = FocusNode();
   final ScrollController _inlineTextScrollController = ScrollController();
@@ -9474,6 +9480,39 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     });
   }
 
+  void _resetInlineEditFlags() {
+    _editingTodoList = false;
+    _editingTableMatrix = false;
+    _editingColumn = false;
+    _editingNestedBoard = false;
+    _editingActionButton = false;
+    _editingComponent = false;
+    _editingMatrix2x2 = false;
+    _editingTimeline = false;
+    _editingChart = false;
+    _editingMath = false;
+    _editingCodeBlock = false;
+    _editingPoll = false;
+    _editingAlignmentScale = false;
+    _editingSketchCard = false;
+    _editingColorSwatch = false;
+    _editingMermaid = false;
+    _editingAiFlow = false;
+    _editingDocument = false;
+    _editingFrameLabel = false;
+    _inlineDraftPayload = null;
+  }
+
+  void _startCardInlineEdit(CanvasNode node, VoidCallback setFlag) {
+    if (!_canMutateCanvas || node.locked) return;
+    setState(() {
+      _editingNodeId = node.id;
+      _resetInlineEditFlags();
+      _inlineEditOriginalNode = node;
+      setFlag();
+    });
+  }
+
   void _finishCardEditOverlay() {
     final original = _inlineEditOriginalNode;
     if (original != null && !_canMutateCanvas) {
@@ -9493,16 +9532,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
     setState(() {
       _editingNodeId = null;
-      _editingTodoList = false;
-      _editingTableMatrix = false;
-      _editingColumn = false;
-      _editingNestedBoard = false;
-      _editingActionButton = false;
-      _editingComponent = false;
-      _editingMatrix2x2 = false;
-      _editingTimeline = false;
-      _editingChart = false;
-      _editingMath = false;
+      _resetInlineEditFlags();
       _inlineEditOriginalNode = null;
     });
   }
@@ -9527,44 +9557,18 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         );
     setState(() {
       _editingNodeId = null;
-      _editingTodoList = false;
-      _editingTableMatrix = false;
-      _editingColumn = false;
-      _editingNestedBoard = false;
-      _editingActionButton = false;
-      _editingComponent = false;
-      _editingMatrix2x2 = false;
-      _editingTimeline = false;
-      _editingChart = false;
-      _editingMath = false;
+      _resetInlineEditFlags();
       _inlineEditOriginalNode = null;
     });
   }
 
   Future<void> _openSketchCardEditor(CanvasNode node) async {
-    // Batch 12 round 7: combined predicate on entry + submit recheck.
-    if (!_canMutateCanvas || node.locked) return;
-    await _openDockedEditorPanel<void>(
-      title: 'Sketch Card',
-      icon: LucideIcons.penTool,
-      preferredWidth: 680,
-      preferredHeight: 480,
-      builder: (_) => SketchCardEditorDialog(
-        node: node,
-        onSave: (updatedPayload) {
-          // Round 8: re-read the stored node — the entry snapshot's
-          // lock state may be stale.
-          final stored = ref
-              .read(documentNodesProvider)
-              .where((candidate) => candidate.id == node.id)
-              .firstOrNull;
-          if (!_canMutateCanvas || stored == null || stored.locked) return;
-          ref
-              .read(documentNodesProvider.notifier)
-              .updateNode(node.copyWith(payload: updatedPayload));
-        },
-      ),
-    );
+    if (!_canMutateCanvas ||
+        node.locked ||
+        node.payload is! SketchCardPayload) {
+      return;
+    }
+    _startCardInlineEdit(node, () => _editingSketchCard = true);
   }
 
   void _openOrCreateDrawingPaperStudio() {
@@ -10017,31 +10021,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (!_canMutateCanvas || node.locked || node.payload is! MermaidPayload) {
       return;
     }
-    await _openDockedEditorPanel<void>(
-      title: 'Mermaid Diagram',
-      icon: LucideIcons.gitBranch,
-      preferredWidth: 760,
-      preferredHeight: 500,
-      builder: (_) => MermaidEditorDialog(
-        node: node,
-        readOnly: !_canMutateCanvas,
-        onSave: (updatedPayload) {
-          if (!_canMutateCanvas) return;
-          final current = ref
-              .read(documentNodesProvider)
-              .where((candidate) => candidate.id == node.id)
-              .firstOrNull;
-          if (current == null ||
-              current.locked ||
-              current.payload is! MermaidPayload) {
-            return;
-          }
-          ref
-              .read(documentNodesProvider.notifier)
-              .updateMermaidSource(current.id, updatedPayload);
-        },
-      ),
-    );
+    _startCardInlineEdit(node, () => _editingMermaid = true);
   }
 
   void _openChartDataEditor(CanvasNode node) {
@@ -10391,7 +10371,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             _editingMatrix2x2 ||
             _editingTimeline ||
             _editingChart ||
-            _editingMath)) {
+            _editingMath ||
+            _editingCodeBlock ||
+            _editingPoll ||
+            _editingAlignmentScale ||
+            _editingSketchCard ||
+            _editingColorSwatch ||
+            _editingMermaid ||
+            _editingAiFlow ||
+            _editingDocument)) {
       nodeToPaint = renderNode.copyWith(visible: false);
     } else if (renderNode.payload is SpinnerWheelPayload &&
         _spinnerAnimatedAngles.containsKey(renderNode.id)) {
@@ -17905,43 +17893,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<void> _openColorSwatchPicker(CanvasNode node) async {
-    // Round 10: combined predicate on entry + color callback.
-    if (node.locked || !_canMutateCanvas) return;
-    final payload = node.payload;
-    if (payload is! ColorSwatchPayload) return;
-    await showUiDialog<void>(
-      context: context,
-      builder: (dialogContext) => ColorPickerDialog(
-        dialogContext: dialogContext,
-        dialogLabel: 'Color Swatch Picker',
-        title: 'Color Swatch',
-        currentColor: payload.color,
-        onColorChanged: (color) {
-          final latest = ref
-              .read(documentNodesProvider)
-              .where((candidate) => candidate.id == node.id)
-              .firstOrNull;
-          if (latest == null ||
-              latest.locked ||
-              !_canMutateCanvas ||
-              latest.payload is! ColorSwatchPayload) {
-            return;
-          }
-          final current = latest.payload as ColorSwatchPayload;
-          ref
-              .read(documentNodesProvider.notifier)
-              .updateNode(
-                latest.copyWith(
-                  payload: ColorSwatchPayload(
-                    label: current.label,
-                    color: color,
-                    colorHex: formatSwatchColorHex(color),
-                  ),
-                ),
-              );
-        },
-      ),
-    );
+    if (node.locked ||
+        !_canMutateCanvas ||
+        node.payload is! ColorSwatchPayload) {
+      return;
+    }
+    _startCardInlineEdit(node, () => _editingColorSwatch = true);
   }
 
   Widget _buildBezelOverlayHeader(
@@ -18584,6 +18541,139 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       height: overlayHeight,
       child: child,
     );
+    if (_editingCodeBlock && node.payload is CodeBlockPayload) {
+      return [
+        positioned(
+          CodeBlockInlineEditor(
+            key: ValueKey('code-inline-editor-${node.id}'),
+            payload: node.payload as CodeBlockPayload,
+            onCancel: _finishCardEditOverlay,
+            onSave: (payload) => _finishCardInlineEdit(node, payload),
+          ),
+          'code-inline-position-${node.id}',
+        ),
+      ];
+    }
+    if (_editingPoll && node.payload is PollPayload) {
+      final draft = (_inlineDraftPayload is PollPayload
+          ? _inlineDraftPayload as PollPayload
+          : node.payload as PollPayload);
+      return [
+        positioned(
+          UiSurface(
+            padding: const EdgeInsets.all(AppSpacing.sm),
+            color: tokens.panelElevated,
+            child: SingleChildScrollView(
+              child: PollInlineEditor(
+                key: ValueKey('poll-inline-editor-${node.id}'),
+                payload: draft,
+                onChanged: (next) => _inlineDraftPayload = next,
+                onCancel: _finishCardEditOverlay,
+                onSave: () =>
+                    _finishCardInlineEdit(node, _inlineDraftPayload ?? draft),
+              ),
+            ),
+          ),
+          'poll-inline-position-${node.id}',
+        ),
+      ];
+    }
+    if (_editingAlignmentScale && node.payload is AlignmentScalePayload) {
+      final draft = (_inlineDraftPayload is AlignmentScalePayload
+          ? _inlineDraftPayload as AlignmentScalePayload
+          : node.payload as AlignmentScalePayload);
+      return [
+        positioned(
+          SingleChildScrollView(
+            child: AlignmentScaleInlineEditor(
+              key: ValueKey('alignment-scale-inline-editor-${node.id}'),
+              payload: draft,
+              currentUserId: _activeInteractiveUserId,
+              onChanged: (next) => setState(() => _inlineDraftPayload = next),
+              onCancel: _finishCardEditOverlay,
+              onSave: () =>
+                  _finishCardInlineEdit(node, _inlineDraftPayload ?? draft),
+            ),
+          ),
+          'alignment-scale-inline-position-${node.id}',
+        ),
+      ];
+    }
+    if (_editingSketchCard && node.payload is SketchCardPayload) {
+      return [
+        positioned(
+          SketchCardInlineEditor(
+            key: ValueKey('sketch-inline-editor-${node.id}'),
+            node: node,
+            onCancel: _finishCardEditOverlay,
+            onSave: (payload) => _finishCardInlineEdit(node, payload),
+          ),
+          'sketch-inline-position-${node.id}',
+        ),
+      ];
+    }
+    if (_editingColorSwatch && node.payload is ColorSwatchPayload) {
+      return [
+        positioned(
+          ColorSwatchInlineEditor(
+            key: ValueKey('swatch-inline-editor-${node.id}'),
+            payload: node.payload as ColorSwatchPayload,
+            onCancel: _finishCardEditOverlay,
+            onSave: (payload) => _finishCardInlineEdit(node, payload),
+          ),
+          'swatch-inline-position-${node.id}',
+        ),
+      ];
+    }
+    if (_editingMermaid && node.payload is MermaidPayload) {
+      return [
+        positioned(
+          MermaidInlineEditor(
+            key: ValueKey('mermaid-inline-editor-${node.id}'),
+            payload: node.payload as MermaidPayload,
+            onCancel: _finishCardEditOverlay,
+            onSave: (payload) => _finishCardInlineEdit(node, payload),
+          ),
+          'mermaid-inline-position-${node.id}',
+        ),
+      ];
+    }
+    if (_editingAiFlow && node.payload is AiFlowNodePayload) {
+      return [
+        positioned(
+          AiFlowNodeInlineEditor(
+            key: ValueKey('ai-flow-inline-editor-${node.id}'),
+            payload: node.payload as AiFlowNodePayload,
+            onCancel: _finishCardEditOverlay,
+            onSave: (payload) => _finishCardInlineEdit(node, payload),
+            onRun: (payload) {
+              _finishCardInlineEdit(node, payload);
+              final latest =
+                  ref
+                      .read(documentNodesProvider)
+                      .where((c) => c.id == node.id)
+                      .firstOrNull ??
+                  node.copyWith(payload: payload);
+              unawaited(_runAiFlowNode(latest));
+            },
+          ),
+          'ai-flow-inline-position-${node.id}',
+        ),
+      ];
+    }
+    if (_editingDocument && node.payload is DocumentPayload) {
+      return [
+        positioned(
+          DocumentInlineEditor(
+            key: ValueKey('document-inline-editor-${node.id}'),
+            payload: node.payload as DocumentPayload,
+            onCancel: _finishCardEditOverlay,
+            onSave: (payload) => _finishCardInlineEdit(node, payload),
+          ),
+          'document-inline-position-${node.id}',
+        ),
+      ];
+    }
     if (_editingTodoList && node.payload is TodoListPayload) {
       return [
         positioned(
@@ -24941,55 +25031,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<void> _openAiFlowNodeDialog(CanvasNode flowNode) async {
-    if (!mounted || flowNode.payload is! AiFlowNodePayload) return;
-    final payload = flowNode.payload as AiFlowNodePayload;
-    final allNodes = ref.read(documentNodesProvider);
-    final allEdges = ref.read(documentEdgesProvider);
-    final upstreamCount = AiFlowGraphRunner.collectUpstreamInputs(
-      flowNodeId: flowNode.id,
-      allNodes: allNodes,
-      allEdges: allEdges,
-    ).length;
-
-    final result = await _openDockedEditorPanel<AiFlowDialogResult>(
-      title: 'AI Flow',
-      icon: LucideIcons.sparkles,
-      preferredWidth: 620,
-      preferredHeight: 480,
-      builder: (_) => AiFlowNodeDialog(
-        initialPayload: payload,
-        upstreamInputCount: upstreamCount,
-        canRun: !_collaborationReadOnly && !flowNode.locked,
-      ),
-    );
-    if (!mounted || result == null) return;
-    if (_collaborationReadOnly || flowNode.locked) {
-      showUiToast(
-        context,
-        'Cannot edit this AI Flow node in read-only or locked mode.',
-        variant: UiToastVariant.warning,
-      );
+    if (!mounted ||
+        !_canMutateCanvas ||
+        flowNode.locked ||
+        flowNode.payload is! AiFlowNodePayload) {
       return;
     }
-
-    final currentNodes = ref.read(documentNodesProvider);
-    final currentNode = currentNodes
-        .where((node) => node.id == flowNode.id)
-        .firstOrNull;
-    if (currentNode == null || currentNode.locked) return;
-    final updatedNode = currentNode.copyWith(
-      name: result.payload.title,
-      payload: result.payload,
-    );
-    ref
-        .read(documentNodesProvider.notifier)
-        .executeCommand(
-          UpdateNodeCommand(oldNode: currentNode, newNode: updatedNode),
-        );
-
-    if (result.shouldRunNow) {
-      await _runAiFlowNode(updatedNode);
-    }
+    _startCardInlineEdit(flowNode, () => _editingAiFlow = true);
   }
 
   String get _activeInteractiveUserId {
@@ -25001,24 +25049,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     return candidate.trim().isEmpty ? 'local-user' : candidate;
   }
 
-  void _commitInteractiveNodePayload(
-    CanvasNode originalNode,
-    NodePayload updatedPayload,
-  ) {
-    if (!mounted || _collaborationReadOnly) return;
-    final currentNodes = ref.read(documentNodesProvider);
-    final currentNode = currentNodes
-        .where((node) => node.id == originalNode.id)
-        .firstOrNull;
-    if (currentNode == null || currentNode.locked) return;
-    final updatedNode = currentNode.copyWith(payload: updatedPayload);
-    ref
-        .read(documentNodesProvider.notifier)
-        .executeCommand(
-          UpdateNodeCommand(oldNode: currentNode, newNode: updatedNode),
-        );
-  }
-
   Future<void> _openCodeBlockEditorDialog(CanvasNode node) async {
     if (!mounted ||
         node.locked ||
@@ -25026,17 +25056,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         node.payload is! CodeBlockPayload) {
       return;
     }
-    final result = await _openDockedEditorPanel<CodeBlockPayload>(
-      title: 'Code Block',
-      icon: LucideIcons.code,
-      preferredWidth: 680,
-      preferredHeight: 480,
-      builder: (_) => CodeBlockEditorDialog(
-        initialPayload: node.payload as CodeBlockPayload,
-      ),
-    );
-    if (result == null) return;
-    _commitInteractiveNodePayload(node, result);
+    _startCardInlineEdit(node, () => _editingCodeBlock = true);
   }
 
   Future<void> _openPollInteractionDialog(CanvasNode node) async {
@@ -25046,18 +25066,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         node.payload is! PollPayload) {
       return;
     }
-    final result = await _openDockedEditorPanel<PollPayload>(
-      title: 'Poll',
-      icon: LucideIcons.chartColumn,
-      preferredWidth: 560,
-      preferredHeight: 460,
-      builder: (_) => PollInteractionDialog(
-        initialPayload: node.payload as PollPayload,
-        currentUserId: _activeInteractiveUserId,
-      ),
-    );
-    if (result == null) return;
-    _commitInteractiveNodePayload(node, result);
+    _startCardInlineEdit(node, () {
+      _editingPoll = true;
+      _inlineDraftPayload = node.payload;
+    });
   }
 
   Future<void> _openAlignmentScaleInteractionDialog(CanvasNode node) async {
@@ -25067,18 +25079,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         node.payload is! AlignmentScalePayload) {
       return;
     }
-    final result = await _openDockedEditorPanel<AlignmentScalePayload>(
-      title: 'Alignment Scale',
-      icon: LucideIcons.slidersHorizontal,
-      preferredWidth: 560,
-      preferredHeight: 440,
-      builder: (_) => AlignmentScaleInteractionDialog(
-        initialPayload: node.payload as AlignmentScalePayload,
-        currentUserId: _activeInteractiveUserId,
-      ),
-    );
-    if (result == null) return;
-    _commitInteractiveNodePayload(node, result);
+    _startCardInlineEdit(node, () {
+      _editingAlignmentScale = true;
+      _inlineDraftPayload = node.payload;
+    });
   }
 
   Future<void> _runSelectedAiFlowNode() async {
@@ -27586,62 +27590,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   };
 
   void _openDocumentEditor(CanvasNode node) {
-    // Batch 12 round 8: combined predicate on entry + saves.
-    if (!_canMutateCanvas || node.locked) return;
-    final payload = node.payload as DocumentPayload;
-    VoidCallback? flushDraft;
-    Widget buildEditor(
-      DocumentPayload initialPayload, {
-      ValueChanged<VoidCallback?>? onRegisterDraftFlush,
-    }) => DocumentEditorScreen(
-      initialPayload: initialPayload,
-      onRegisterDraftFlush: onRegisterDraftFlush,
-      onSave: (updated) {
-        final latestNode = ref
-            .read(documentNodesProvider)
-            .firstWhere((n) => n.id == node.id, orElse: () => node);
-        if (!_canMutateCanvas || latestNode.locked) return;
-        ref
-            .read(documentNodesProvider.notifier)
-            .updateNode(
-              latestNode.copyWith(name: updated.title, payload: updated),
-            );
-      },
-      onSaveAndExit: (updated) {
-        final latestNode = ref
-            .read(documentNodesProvider)
-            .firstWhere((n) => n.id == node.id, orElse: () => node);
-        if (!_canMutateCanvas || latestNode.locked) return;
-        ref
-            .read(documentNodesProvider.notifier)
-            .updateNode(
-              latestNode.copyWith(name: updated.title, payload: updated),
-            );
-      },
-    );
-    unawaited(
-      _openDockedEditorPanel<void>(
-        title: payload.title.isEmpty ? 'Document' : payload.title,
-        icon: LucideIcons.fileText,
-        preferredWidth: 780,
-        preferredHeight: 520,
-        builder: (_) =>
-            buildEditor(payload, onRegisterDraftFlush: (cb) => flushDraft = cb),
-        onExpandFullScreen: () {
-          flushDraft?.call();
-          final latestNode = ref
-              .read(documentNodesProvider)
-              .firstWhere((n) => n.id == node.id, orElse: () => node);
-          final latestPayload = latestNode.payload is DocumentPayload
-              ? latestNode.payload as DocumentPayload
-              : payload;
-          Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => buildEditor(latestPayload)),
-          );
-        },
-      ),
-    );
+    if (!_canMutateCanvas || node.locked || node.payload is! DocumentPayload) {
+      return;
+    }
+    _startCardInlineEdit(node, () => _editingDocument = true);
   }
 
   void _openVideoPlayer(CanvasNode node) {
