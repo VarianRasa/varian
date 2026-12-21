@@ -247,8 +247,11 @@ class _CurlPainter extends CustomPainter {
     const steps = 36;
     final step = w / steps;
     final extra = (_pad / step).ceil();
-    var x = 0.0;
-    var z = 0.0;
+    // Include the part of a sticker that crosses the gutter. Its extension
+    // follows the tangent at the spine without shifting the hinge itself.
+    final rootAngle = angle + .58 * lift;
+    var x = -extra * step * math.cos(rootAngle);
+    var z = -extra * step * math.sin(rootAngle);
     var positions = <Offset>[];
     var uv = <Offset>[];
     var colors = <Color>[];
@@ -295,8 +298,8 @@ class _CurlPainter extends CustomPainter {
       }
     }
 
-    for (var i = 0; i < steps + extra; i++) {
-      final fraction = math.min(1.0, (i + .5) / steps);
+    for (var i = -extra; i < steps + extra; i++) {
+      final fraction = ((i + .5) / steps).clamp(0.0, 1.0);
       final tangent = angle + .58 * lift * (1 - 2 * fraction);
       final nextX = x + step * math.cos(tangent);
       final nextZ = z + step * math.sin(tangent);

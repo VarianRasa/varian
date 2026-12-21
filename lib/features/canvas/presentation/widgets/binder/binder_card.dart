@@ -47,6 +47,7 @@ class _BinderNodeState extends ConsumerState<BinderNode>
   int? _localSpread;
   int? _destination;
   int? _dragBase;
+  int? _turnPointer;
   double _dragStart = 0;
   double _dragDistance = 0;
   double _travel = 1;
@@ -603,6 +604,21 @@ class _BinderNodeState extends ConsumerState<BinderNode>
         return KeyEventResult.handled;
       },
       child: Listener(
+        onPointerDown: (event) {
+          if (turning && event.buttons == kPrimaryButton) {
+            _turnPointer ??= event.pointer;
+          }
+        },
+        onPointerUp: (event) {
+          if (event.pointer == _turnPointer) _turnPointer = null;
+        },
+        onPointerCancel: (event) {
+          // A recognized drag can report an ordinary end on pointer loss.
+          // Restore the starting spread before the recognizer settles it.
+          if (event.pointer != _turnPointer) return;
+          _turnPointer = null;
+          _endDrag();
+        },
         onPointerSignal: (signal) {
           if (signal is PointerScrollEvent && widget.active && !sticking) {
             _adjustZoom(-signal.scrollDelta.dy * 0.0018);
@@ -1143,8 +1159,10 @@ class _BinderNodeState extends ConsumerState<BinderNode>
     final right = progress > 0 ? index + 1 : index;
     final coverW = _pageW + _rim;
     final coverH = _pageH + _rim * 2;
+    // Project both boards with one camera. At 90 degrees the outer edge
+    // reaches 8/7 of its resting height, inside the available stage.
     final matrix = Matrix4.identity()
-      ..setEntry(3, 2, -0.0009)
+      ..setEntry(3, 2, -1 / (8 * coverW))
       ..translateByDouble(_pan.dx, _pan.dy, 0, 1)
       ..scaleByDouble(_zoom, _zoom, 1, 1)
       ..rotateX(_pitch)
@@ -1322,6 +1340,9 @@ class _BinderNodeState extends ConsumerState<BinderNode>
   }
 
   Widget _buildHingedFrontCover(double opening) {
+    final angle = math.pi * opening;
+    final lift = math.sin(angle);
+    final coverW = _pageW + _rim;
     final inside = opening > 0.5;
     final face = inside
         ? Stack(
@@ -1354,20 +1375,53 @@ class _BinderNodeState extends ConsumerState<BinderNode>
             ),
           );
     return Positioned(
-      left: _pageW + _rim,
+      left: coverW,
       top: 0,
-      width: _pageW + _rim,
+      width: coverW,
       height: _pageH + _rim * 2,
       child: IgnorePointer(
-        child: Transform(
-          alignment: Alignment.centerLeft,
-          transform: Matrix4.identity()
-            ..setEntry(3, 2, -0.00075)
-            ..rotateY(-math.pi * opening),
-          child: Transform.flip(
-            flipX: inside,
-            child: RepaintBoundary(child: face),
-          ),
+        child: Stack(
+          clipBehavior: Clip.none,
+          fit: StackFit.expand,
+          children: [
+            Transform(
+              alignment: Alignment.centerLeft,
+              transform: Matrix4.identity()..rotateY(-angle),
+              child: Transform.flip(
+                flipX: inside,
+                child: RepaintBoundary(child: face),
+              ),
+            ),
+            // The padded edge stays visible when the cover is edge-on.
+            if (lift > 0)
+              Positioned(
+                left: 0,
+                top: 2,
+                bottom: 2,
+                width: 7 * lift,
+                child: Transform(
+                  transform: Matrix4.identity()
+                    ..translateByDouble(
+                      coverW * math.cos(angle) - 3.5 * lift,
+                      0,
+                      coverW * lift,
+                      1,
+                    ),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(AppRadius.control),
+                      gradient: LinearGradient(
+                        colors: [
+                          Color.lerp(payload.coverColor, Colors.black, .22)!,
+                          payload.coverColor,
+                          Color.lerp(payload.liningColor, Colors.white, .18)!,
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ],
         ),
       ),
     );

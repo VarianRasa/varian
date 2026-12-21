@@ -13,6 +13,7 @@ import 'package:varian/features/canvas/presentation/painters/canvas_painter.dart
 import 'package:varian/features/canvas/presentation/widgets/binder/binder_turning_leaf.dart';
 import 'package:varian/features/canvas/domain/tool_registry.dart';
 import 'package:varian/features/canvas/presentation/widgets/binder/binder_card.dart';
+import 'package:varian/features/canvas/presentation/widgets/binder/binder_cover_painter.dart';
 import 'package:varian/features/canvas/presentation/widgets/binder/binder_scrap_catalog.dart';
 import 'package:varian/features/canvas/presentation/widgets/binder/binder_scrap_painter.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
@@ -191,6 +192,35 @@ void main() {
       }
     });
 
+    testWidgets('cover stays inside a compact canvas node near mid-turn', (
+      tester,
+    ) async {
+      final node = makeNode();
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      container.read(documentNodesProvider.notifier).addNode(node);
+      await tester.pumpWidget(wrap(node, container, width: 480, height: 340));
+      final bounds = tester.getRect(find.byType(BinderNode));
+      final drag = await tester.startGesture(
+        bounds.center + const Offset(75, 0),
+      );
+      await drag.moveBy(const Offset(-126, 0));
+      await tester.pump();
+      final cover = find.byWidgetPredicate(
+        (w) => w is CustomPaint && w.painter is BinderPlushCoverPainter,
+      );
+      expect(tester.getTopRight(cover).dy, greaterThan(bounds.top));
+      expect(tester.getBottomRight(cover).dy, lessThan(bounds.bottom));
+      await drag.cancel();
+      await tester.pumpAndSettle();
+      expect(
+        (container.read(documentNodesProvider).first.payload as BinderPayload)
+            .isClosed,
+        isTrue,
+      );
+      expect(find.text('stick'), findsNothing);
+    });
+
     testWidgets(
       'reversal, cancel and fast second drag preserve the correct sheet',
       (tester) async {
@@ -213,6 +243,7 @@ void main() {
         );
         expect(leaf.front.id, 'spread-0');
         expect(leaf.back.id, 'spread-1');
+        expect(leaf.progress, greaterThan(0.4));
         await g.moveBy(const Offset(130, 0));
         await tester.pump();
         expect(
@@ -221,6 +252,7 @@ void main() {
               .progress,
           lessThan(leaf.progress),
         );
+        await g.moveBy(const Offset(-130, 0));
         await g.cancel();
         await tester.pumpAndSettle();
         expect(saved(), 1);
