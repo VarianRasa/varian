@@ -8,15 +8,17 @@ app_port: 7860
 pinned: false
 ---
 
-# Varian Chrome Engine (Hugging Face Spaces - Free 16 GB)
+# Varian Chrome Engine (Hugging Face Spaces - Requires HF PRO)
 
-This Space runs Varian's Docker Chrome Browser Engine on port `7860`.
+> Note: Verified against the live Hugging Face API (`402 Payment Required`): free accounts can only host **Static** Spaces. **Docker** Spaces on `cpu-basic` require a **Hugging Face PRO** subscription.
+
+If you have HF PRO, this Space runs Varian's Docker Chrome Browser Engine on port `7860`.
 
 ## Setup
-1. Create a new **Docker** Space at https://huggingface.co/new-space (CPU Basic **16 GB RAM**, free).
+1. Create a new **Docker** Space at https://huggingface.co/new-space (`cpu-basic`).
 2. Upload:
    - `Dockerfile` (from this folder)
-   - `server.mjs` (from `tool/chrome_browser_bridge/server.mjs`)
+   - `server.mjs` (from this folder)
    - `README.md` (this file)
 3. Go to **Space Settings > Variables and secrets > New secret**:
    - Name: `BRIDGE_TOKEN`

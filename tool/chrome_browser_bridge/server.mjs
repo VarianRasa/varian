@@ -732,6 +732,19 @@ export async function startChromeBridgeServer(options = {}) {
       return;
     }
     const parsed = new URL(req.url || '/', `http://${host}:${port}`);
+    // Unauthenticated liveness probe for Hugging Face Spaces / Docker hosts
+    // (exposes zero Chrome data, tabs, bookmarks, or profile paths).
+    if (
+      (parsed.pathname === '/' || parsed.pathname === '/healthz') &&
+      req.method === 'GET'
+    ) {
+      return sendJson(
+        res,
+        200,
+        { ok: true, service: 'varian-chrome-engine', authRequired: Boolean(authToken) },
+        req,
+      );
+    }
     if (!isAuthorized(req, parsed)) {
       return sendJson(res, 401, { error: 'Unauthorized: invalid BRIDGE_TOKEN.' }, req);
     }

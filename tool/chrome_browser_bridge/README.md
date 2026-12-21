@@ -4,12 +4,15 @@ Runs a real Chromium browser with a persistent user profile and streams live int
 
 > **Important security note:** This engine uses one persistent Chrome profile (`PROFILE_DIR`). Protect it with `BRIDGE_TOKEN` for personal/team use. Do **not** let untrusted public users log into personal Google accounts inside a shared container; for public users, keep the Hybrid mode (`Search` + `Live View` + `Paste`) and offer the Desktop `.exe` / Android `.apk` downloads.
 
-## Option 1: Hugging Face Spaces (Free 16 GB RAM, no credit card)
-Use the ready-made files in `hf_space/` (`README.md`, `Dockerfile`) plus `server.mjs`:
-1. Create a **Docker** Space on Hugging Face (`CPU Basic` 16 GB, free).
-2. Upload `hf_space/README.md`, `hf_space/Dockerfile`, and `server.mjs`.
-3. Add a secret named `BRIDGE_TOKEN` in **Space Settings > Variables and secrets**.
-4. Connect Varian Web to `https://<user>-<space>.hf.space` with that token.
+## Option 1: Local Docker + Cloudflare Tunnel (Free, no credit card)
+```powershell
+docker build -t varian-chrome-engine tool/chrome_browser_bridge
+docker run --rm -p 9333:9333 `
+  -e BRIDGE_TOKEN="change-me-secret-token" `
+  -v varian_chrome_profile:/data/chrome-profile `
+  varian-chrome-engine
+```
+Expose securely via `cloudflared tunnel --url http://127.0.0.1:9333`, then enter the printed `https://*.trycloudflare.com` URL and `BRIDGE_TOKEN` in Varian's **Browser > Remote Chrome Engine** settings.
 
 ## Option 2: Oracle Cloud Always Free (12 GB ARM VM, 24/7 Docker + HTTPS)
 1. Provision an Ubuntu ARM VM (Always Free) and install Docker + Docker Compose.
@@ -23,15 +26,10 @@ Use the ready-made files in `hf_space/` (`README.md`, `Dockerfile`) plus `server
    ```
 5. Connect Varian Web to `https://browser.yourdomain.com` with your `BRIDGE_TOKEN`.
 
-## Option 3: Local Docker + Cloudflare Tunnel (Free while PC is on)
-```powershell
-docker build -t varian-chrome-engine tool/chrome_browser_bridge
-docker run --rm -p 9333:9333 `
-  -e BRIDGE_TOKEN="change-me-secret-token" `
-  -v varian_chrome_profile:/data/chrome-profile `
-  varian-chrome-engine
-```
-Expose securely via `cloudflared tunnel --url http://127.0.0.1:9333`.
+## Option 3: Hugging Face Spaces (Requires HF PRO)
+> Verified via HF API (`402 Payment Required`): Hugging Face now allows only **Static** Spaces on the free tier; **Docker / Gradio** Spaces on `cpu-basic` require a **Hugging Face PRO** subscription.
+
+If you have HF PRO, use the ready-made files in `hf_space/` (`README.md`, `Dockerfile`, `server.mjs`) and set the `BRIDGE_TOKEN` secret in **Space Settings > Variables and secrets**.
 
 ## Option 4: Local Windows Dev (no Docker needed)
 ```powershell
