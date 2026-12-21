@@ -327,6 +327,20 @@ class CdpTabSession {
 
     await this.sendCdp('Page.enable');
     await this.sendCdp('Runtime.enable');
+    // Present the real installed Chrome version cleanly without the
+    // "HeadlessChrome/" token (which causes YouTube Live Chat and similar apps
+    // to falsely display "older version of your browser").
+    try {
+      const ver = await this.sendCdp('Browser.getVersion');
+      if (ver && typeof ver.userAgent === 'string' && ver.userAgent.includes('HeadlessChrome/')) {
+        const cleanUa = ver.userAgent.replaceAll('HeadlessChrome/', 'Chrome/');
+        await this.sendCdp('Emulation.setUserAgentOverride', {
+          userAgent: cleanUa,
+        });
+      }
+    } catch {
+      // Optional if Browser.getVersion is unavailable.
+    }
     try {
       const downloadsDir = path.join(os.homedir(), 'Downloads');
       fs.mkdirSync(downloadsDir, { recursive: true });
