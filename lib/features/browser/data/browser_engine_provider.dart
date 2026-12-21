@@ -6,11 +6,15 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'browser_state_service.dart';
 
 const String kDefaultChromeEngineUrl = 'http://127.0.0.1:9333';
+const String kVarianReleasesUrl =
+    'https://github.com/VarianRasa/varian/releases';
 const String _kChromeEngineUrlPrefKey = 'varian_chrome_engine_url_v1';
+const String _kChromeEngineTokenPrefKey = 'varian_chrome_engine_token_v1';
 
 @immutable
 class BrowserEngineState {
   final String httpUrl;
+  final String authToken;
   final bool connected;
   final bool checking;
   final String engineLabel;
@@ -19,6 +23,7 @@ class BrowserEngineState {
 
   const BrowserEngineState({
     this.httpUrl = kDefaultChromeEngineUrl,
+    this.authToken = '',
     this.connected = false,
     this.checking = false,
     this.engineLabel = '',
@@ -28,6 +33,7 @@ class BrowserEngineState {
 
   BrowserEngineState copyWith({
     String? httpUrl,
+    String? authToken,
     bool? connected,
     bool? checking,
     String? engineLabel,
@@ -35,6 +41,7 @@ class BrowserEngineState {
     Object? error = _engineSentinel,
   }) => BrowserEngineState(
     httpUrl: httpUrl ?? this.httpUrl,
+    authToken: authToken ?? this.authToken,
     connected: connected ?? this.connected,
     checking: checking ?? this.checking,
     engineLabel: engineLabel ?? this.engineLabel,
@@ -45,11 +52,13 @@ class BrowserEngineState {
 
 const Object _engineSentinel = Object();
 
-/// Converts an HTTP(S) Chrome Bridge base URL into a WebSocket `/session` URL.
+/// Converts an HTTP(S) Chrome Bridge base URL into a WebSocket `/session` URL,
+/// attaching [authToken] when connecting to a secured remote Docker engine.
 String buildChromeSessionWsUrl(
   String httpBase, {
   required String url,
   String? tabId,
+  String? authToken,
   required int width,
   required int height,
 }) {
@@ -60,6 +69,8 @@ String buildChromeSessionWsUrl(
     'w': width.clamp(240, 1920).toString(),
     'h': height.clamp(200, 1280).toString(),
     if (tabId != null && tabId.isNotEmpty) 'tabId': tabId,
+    if (authToken != null && authToken.trim().isNotEmpty)
+      'token': authToken.trim(),
   };
   return base
       .replace(scheme: wsScheme, path: '/session', queryParameters: qp)
@@ -77,18 +88,26 @@ class BrowserEngineNotifier extends StateNotifier<BrowserEngineState> {
     }
   }
 
+  Map<String, String> get _authHeaders => state.authToken.trim().isEmpty
+      ? const {}
+      : {'Authorization': 'Bearer ${state.authToken.trim()}'};
+
   Future<void> _hydrateAndProbe() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final saved = prefs.getString(_kChromeEngineUrlPrefKey);
-      if (saved != null && saved.trim().isNotEmpty) {
-        state = state.copyWith(httpUrl: saved.trim());
-      }
+      final savedUrl = prefs.getString(_kChromeEngineUrlPrefKey);
+      final savedToken = prefs.getString(_kChromeEngineTokenPrefKey);
+      state = state.copyWith(
+        httpUrl: (savedUrl != null && savedUrl.trim().isNotEmpty)
+            ? savedUrl.trim()
+            : state.httpUrl,
+        authToken: savedToken?.trim() ?? '',
+      );
     } catch (_) {}
     await probe();
   }
 
-  Future<void> setEngineUrl(String rawUrl) async {
+  Future<void> setEngineConfig(String rawUrl, {String? authToken}) async {
     var normalized = rawUrl.trim().replaceAll(RegExp(r'/+$'), '');
     if (normalized.isEmpty) return;
     if (!normalized.contains('://')) {
@@ -102,19 +121,29 @@ class BrowserEngineNotifier extends StateNotifier<BrowserEngineState> {
       );
       return;
     }
-    state = state.copyWith(httpUrl: normalized, error: null);
+    final nextToken = authToken?.trim() ?? state.authToken;
+    state = state.copyWith(
+      httpUrl: normalized,
+      authToken: nextToken,
+      error: null,
+    );
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_kChromeEngineUrlPrefKey, normalized);
+      await prefs.setString(_kChromeEngineTokenPrefKey, nextToken);
     } catch (_) {}
     await probe();
   }
+
+  Future<void> setEngineUrl(String rawUrl) => setEngineConfig(rawUrl);
 
   Future<bool> probe() async {
     state = state.copyWith(checking: true, error: null);
     try {
       final uri = Uri.parse('${state.httpUrl}/health');
-      final resp = await _client.get(uri).timeout(const Duration(seconds: 2));
+      final resp = await _client
+          .get(uri, headers: _authHeaders)
+          .timeout(const Duration(seconds: 2));
       if (resp.statusCode == 200) {
         final map = jsonDecode(resp.body) as Map<String, dynamic>;
         if (map['ok'] == true) {
@@ -128,6 +157,14 @@ class BrowserEngineNotifier extends StateNotifier<BrowserEngineState> {
           return true;
         }
       }
+      if (resp.statusCode == 401) {
+        state = state.copyWith(
+          connected: false,
+          checking: false,
+          error: 'Unauthorized. Check your Chrome Engine Access Token.',
+        );
+        return false;
+      }
       state = state.copyWith(
         connected: false,
         checking: false,
@@ -138,7 +175,7 @@ class BrowserEngineNotifier extends StateNotifier<BrowserEngineState> {
       state = state.copyWith(
         connected: false,
         checking: false,
-        error: 'Local Chrome Engine not running at ${state.httpUrl}.',
+        error: 'Chrome Engine not reachable at ${state.httpUrl}.',
       );
       return false;
     }
@@ -148,7 +185,9 @@ class BrowserEngineNotifier extends StateNotifier<BrowserEngineState> {
   Future<List<BrowserBookmark>> fetchProfileBookmarks() async {
     try {
       final uri = Uri.parse('${state.httpUrl}/bookmarks');
-      final resp = await _client.get(uri).timeout(const Duration(seconds: 3));
+      final resp = await _client
+          .get(uri, headers: _authHeaders)
+          .timeout(const Duration(seconds: 3));
       if (resp.statusCode != 200) return const [];
       final map = jsonDecode(resp.body) as Map<String, dynamic>;
       final raw = (map['bookmarks'] as List?) ?? const [];

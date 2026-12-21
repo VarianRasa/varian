@@ -29,6 +29,7 @@ class InlineEmbedCardWidget extends StatefulWidget {
   final ValueChanged<String> onSubmitUrl;
   final VoidCallback onOpenViewer;
   final String? chromeEngineUrl;
+  final String? chromeEngineToken;
   final ValueChanged<String>? onOpenInSideBrowser;
 
   const InlineEmbedCardWidget({
@@ -39,6 +40,7 @@ class InlineEmbedCardWidget extends StatefulWidget {
     required this.onSubmitUrl,
     required this.onOpenViewer,
     this.chromeEngineUrl,
+    this.chromeEngineToken,
     this.onOpenInSideBrowser,
   });
 
@@ -446,6 +448,7 @@ class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
                         : useChromeStream
                         ? ChromiumStreamView(
                             engineHttpUrl: widget.chromeEngineUrl!,
+                            engineAuthToken: widget.chromeEngineToken,
                             url: launchUrlStr,
                             controller: _chromeCtrl,
                             onMetaChanged: ({url, title}) {

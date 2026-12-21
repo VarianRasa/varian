@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
@@ -61,6 +60,7 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
   final TextEditingController _omniboxCtrl = TextEditingController();
   final TextEditingController _homeSearchCtrl = TextEditingController();
   final TextEditingController _engineUrlCtrl = TextEditingController();
+  final TextEditingController _engineTokenCtrl = TextEditingController();
   final FocusNode _omniboxFocus = FocusNode();
   Timer? _autoProbeTimer;
 
@@ -80,7 +80,9 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
   @override
   void initState() {
     super.initState();
-    _engineUrlCtrl.text = ref.read(browserEngineProvider).httpUrl;
+    final engine = ref.read(browserEngineProvider);
+    _engineUrlCtrl.text = engine.httpUrl;
+    _engineTokenCtrl.text = engine.authToken;
   }
 
   @override
@@ -89,6 +91,7 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
     _omniboxCtrl.dispose();
     _homeSearchCtrl.dispose();
     _engineUrlCtrl.dispose();
+    _engineTokenCtrl.dispose();
     _omniboxFocus.dispose();
     super.dispose();
   }
@@ -399,7 +402,7 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
                                     ? 'Chrome Live'
                                     : (BrowserLiveView.isNativeChromium
                                           ? 'Chromium'
-                                          : 'Connect Chrome'),
+                                          : 'Hybrid'),
                                 style: TextStyle(
                                   fontSize: 9.5,
                                   fontWeight: FontWeight.w600,
@@ -833,7 +836,7 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
           Text(
             engine.connected
                 ? 'Persistent profile active (${engine.profileDir}). Full Google login, Pinterest, saved passwords, bookmarks, downloads, and chrome://settings are live.'
-                : 'Run the local Chrome Bridge on your machine so Pinterest, Google Login, saved passwords, downloads, and chrome://settings work live inside this web app:',
+                : 'For zero-setup full Chrome inside Varian, download the Desktop (.exe) or Android (.apk) app. Power users can also connect a self-hosted Docker Remote Chrome Engine below.',
             style: TextStyle(
               fontSize: 10,
               height: 1.35,
@@ -843,49 +846,69 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
           if (!engine.connected) ...[
             const SizedBox(height: 6),
             InkWell(
-              onTap: () {
-                Clipboard.setData(
-                  const ClipboardData(text: r'.\tool\run_chrome_bridge.ps1'),
-                );
-                setState(() => _statusNotice = 'Copied Chrome Bridge command.');
-              },
+              key: const ValueKey('browser-download-app-button'),
+              onTap: () => _openInExternalBrowser(kVarianReleasesUrl),
               borderRadius: BorderRadius.circular(6),
               child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
                 decoration: BoxDecoration(
-                  color: tokens.panelElevated,
+                  color: tokens.accentSoft,
                   borderRadius: BorderRadius.circular(6),
                 ),
                 child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Expanded(
-                      child: Text(
-                        r'.\tool\run_chrome_bridge.ps1',
-                        style: TextStyle(
-                          fontFamily: 'Fira Code',
-                          fontSize: 10,
-                          color: tokens.text,
-                        ),
+                    Icon(LucideIcons.download, size: 12, color: tokens.accent),
+                    const SizedBox(width: 5),
+                    Text(
+                      'Download Desktop (.exe) / Android (.apk)',
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: tokens.accent,
                       ),
                     ),
-                    Icon(LucideIcons.copy, size: 12, color: tokens.accent),
                   ],
                 ),
               ),
             ),
           ],
           const SizedBox(height: 6),
+          SizedBox(
+            height: 28,
+            child: TextField(
+              key: const ValueKey('browser-engine-url-input'),
+              controller: _engineUrlCtrl,
+              style: TextStyle(fontSize: 10.5, color: tokens.text),
+              decoration: InputDecoration(
+                hintText: 'https://browser.yourdomain.com',
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(
+                  horizontal: 8,
+                  vertical: 6,
+                ),
+                filled: true,
+                fillColor: tokens.panelElevated,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(6),
+                  borderSide: BorderSide.none,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 5),
           Row(
             children: [
               Expanded(
                 child: SizedBox(
                   height: 28,
                   child: TextField(
-                    key: const ValueKey('browser-engine-url-input'),
-                    controller: _engineUrlCtrl,
+                    key: const ValueKey('browser-engine-token-input'),
+                    controller: _engineTokenCtrl,
+                    obscureText: true,
                     style: TextStyle(fontSize: 10.5, color: tokens.text),
                     decoration: InputDecoration(
-                      hintText: 'http://127.0.0.1:9333',
+                      hintText: 'Access token (optional)',
                       isDense: true,
                       contentPadding: const EdgeInsets.symmetric(
                         horizontal: 8,
@@ -909,7 +932,10 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
                     : () async {
                         await ref
                             .read(browserEngineProvider.notifier)
-                            .setEngineUrl(_engineUrlCtrl.text);
+                            .setEngineConfig(
+                              _engineUrlCtrl.text,
+                              authToken: _engineTokenCtrl.text,
+                            );
                         if (!mounted) return;
                         final latest = ref.read(browserEngineProvider);
                         setState(() {
@@ -949,7 +975,7 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
           if (!engine.connected && engine.error != null) ...[
             const SizedBox(height: 6),
             Text(
-              '${engine.error!} Start it in PowerShell, this panel auto-connects every 4s.',
+              engine.error!,
               key: const ValueKey('browser-engine-error-text'),
               style: const TextStyle(
                 fontSize: 9.5,
@@ -1145,8 +1171,8 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
                 fullChromium
                     ? (engine.connected
                           ? 'Chrome Engine connected (${engine.engineLabel}). Google login, Pinterest, saved passwords, downloads, and chrome://settings work live inside this panel and every canvas Browser card.'
-                          : 'Running embedded Chromium WebView2 with persistent profile. Sign in to Google or Pinterest, copy images, or use Grab Images.')
-                    : 'Start local Chrome Bridge (.\\tool\\run_chrome_bridge.ps1) to unlock full live Chrome (Pinterest, Google Login, saved passwords, chrome://settings) inside Web, or run the Windows desktop app.',
+                          : 'Running embedded Chromium WebView with persistent profile. Sign in to Google or Pinterest, copy images, or use Grab Images.')
+                    : 'Search Images, Wikipedia, and Logos directly with drag-to-canvas, or preview embeddable sites in Live View. For full built-in Chrome with login and saved passwords, get Varian Desktop (.exe) / Android (.apk) or connect a Remote Chrome Engine.',
                 style: TextStyle(
                   fontSize: 10,
                   height: 1.35,
@@ -1154,17 +1180,56 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
                 ),
               ),
               if (!fullChromium) ...[
-                const SizedBox(height: 6),
-                InkWell(
-                  onTap: () => setState(() => _showEngineSetup = true),
-                  child: Text(
-                    'Configure Chrome Engine ->',
-                    style: TextStyle(
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w700,
-                      color: tokens.accent,
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    InkWell(
+                      onTap: () => _openInExternalBrowser(kVarianReleasesUrl),
+                      borderRadius: BorderRadius.circular(6),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: tokens.text,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          'Download .exe / .apk',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: tokens.panelElevated,
+                          ),
+                        ),
+                      ),
                     ),
-                  ),
+                    InkWell(
+                      onTap: () => setState(() => _showEngineSetup = true),
+                      borderRadius: BorderRadius.circular(6),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          color: tokens.panelElevated,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          'Remote Chrome Engine',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w600,
+                            color: tokens.accent,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ],
@@ -1233,6 +1298,7 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
         ChromiumStreamView(
           key: ValueKey('chrome-stream-${tab.id}'),
           engineHttpUrl: engine.httpUrl,
+          engineAuthToken: engine.authToken,
           url: tab.url,
           controller: _liveController,
           onMetaChanged: ({url, title}) =>
@@ -1435,7 +1501,7 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'Web browsers block embedding Google, Pinterest, Figma, and chrome:// pages inside iframes. Connect the local Chrome Bridge (.\\tool\\run_chrome_bridge.ps1) to browse, log in, and save passwords live here.',
+                            'Web browsers block embedding Google, Pinterest, Figma, and chrome:// pages inside iframes. Download Varian Desktop (.exe) / Android (.apk) for built-in Chrome, or connect a Remote Chrome Engine.',
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               fontSize: 10.5,
@@ -1451,9 +1517,18 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
                             children: [
                               FilledButton.icon(
                                 onPressed: () =>
+                                    _openInExternalBrowser(kVarianReleasesUrl),
+                                icon: const Icon(
+                                  LucideIcons.download,
+                                  size: 13,
+                                ),
+                                label: const Text('Get App (.exe/.apk)'),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: () =>
                                     setState(() => _showEngineSetup = true),
                                 icon: const Icon(LucideIcons.plug, size: 13),
-                                label: const Text('Connect Chrome'),
+                                label: const Text('Remote Engine'),
                               ),
                               if (!isChromeInternalUrl(tab.url))
                                 OutlinedButton.icon(

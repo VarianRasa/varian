@@ -73,6 +73,24 @@ async function run() {
     fs.rmSync(tmpProfile, { recursive: true, force: true });
   }
 
+  // 4. Token auth test (for public/Docker remote deployments)
+  const authedHandle = await startChromeBridgeServer({
+    port: 19340,
+    profileDir: tmpProfile,
+    authToken: 'secret-token-123',
+    skipChromeLaunch: true,
+  });
+  try {
+    const unauth = await fetch('http://127.0.0.1:19340/health');
+    assert.equal(unauth.status, 401);
+    const okAuth = await fetch('http://127.0.0.1:19340/health', {
+      headers: { Authorization: 'Bearer secret-token-123' },
+    });
+    assert.equal(okAuth.status, 200);
+  } finally {
+    await authedHandle.close();
+  }
+
   console.log('chrome_browser_bridge tests passed!');
 }
 

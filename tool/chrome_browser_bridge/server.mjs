@@ -617,13 +617,23 @@ class CdpTabSession {
 }
 
 export async function startChromeBridgeServer(options = {}) {
-  const host = options.host || '127.0.0.1';
-  const port = Number(options.port || 9333);
-  const cdpPort = Number(options.cdpPort || 9222);
-  const profileDir = options.profileDir || defaultProfileDir();
+  const host = options.host || process.env.HOST || '127.0.0.1';
+  const port = Number(options.port || process.env.PORT || 9333);
+  const cdpPort = Number(options.cdpPort || process.env.CDP_PORT || 9222);
+  const profileDir =
+    options.profileDir || process.env.PROFILE_DIR || defaultProfileDir();
+  const authToken = String(options.authToken ?? process.env.BRIDGE_TOKEN ?? '').trim();
   const visible = Boolean(options.visible);
   const skipChromeLaunch = Boolean(options.skipChromeLaunch);
   let chromeProc = null;
+
+  function isAuthorized(req, parsedUrl) {
+    if (!authToken) return true;
+    const header = String(req?.headers?.authorization || '');
+    const bearer = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+    const queryToken = parsedUrl?.searchParams?.get('token') || '';
+    return bearer === authToken || queryToken === authToken;
+  }
 
   async function cdpFetch(endpoint, method = 'GET') {
     const resp = await fetch(`http://127.0.0.1:${cdpPort}${endpoint}`, {
@@ -652,12 +662,16 @@ export async function startChromeBridgeServer(options = {}) {
       );
     }
     fs.mkdirSync(profileDir, { recursive: true });
+    const isContainerLinux = process.platform === 'linux';
     const args = [
       `--remote-debugging-port=${cdpPort}`,
       `--user-data-dir=${profileDir}`,
       '--no-first-run',
       '--no-default-browser-check',
       '--window-size=1280,840',
+      ...(isContainerLinux
+        ? ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu']
+        : []),
       ...(visible ? [] : ['--headless=new']),
       'https://www.google.com',
     ];
@@ -718,6 +732,9 @@ export async function startChromeBridgeServer(options = {}) {
       return;
     }
     const parsed = new URL(req.url || '/', `http://${host}:${port}`);
+    if (!isAuthorized(req, parsed)) {
+      return sendJson(res, 401, { error: 'Unauthorized: invalid BRIDGE_TOKEN.' }, req);
+    }
     try {
       if (parsed.pathname === '/health' && req.method === 'GET') {
         if (!skipChromeLaunch) {
@@ -825,6 +842,11 @@ export async function startChromeBridgeServer(options = {}) {
 
     const wsClient = new MinimalWsClient(socket);
     const parsed = new URL(req.url || '/', `http://${host}:${port}`);
+    if (!isAuthorized(req, parsed)) {
+      wsClient.sendJson({ type: 'error', message: 'Unauthorized: invalid token.' });
+      wsClient.close();
+      return;
+    }
     if (parsed.pathname !== '/session') {
       wsClient.sendJson({ type: 'error', message: 'Unknown WS route' });
       wsClient.close();

@@ -1,23 +1,29 @@
-# Varian Chrome Browser Bridge
+# Varian Chrome Browser Engine (Remote / Docker)
 
-Runs a real Google Chrome / Microsoft Edge browser engine with a persistent user profile (`--user-data-dir`) and streams live interactive tabs to Varian's Built-in Browser panel and canvas Browser cards over local loopback (`127.0.0.1:9333`) using the official Chrome DevTools Protocol (CDP).
+Runs a real Chromium browser with a persistent user profile and streams live interactive tabs to Varian's **Built-in Browser** panel and canvas **Browser** cards over HTTP + WebSocket (Chrome DevTools Protocol).
 
-## Why this exists
-Standard web browsers block third-party sites (Google Sign-In, Pinterest, Figma, GitHub) from rendering inside HTML `<iframe>` elements via `X-Frame-Options` and `CSP`. Running this local Chromium bridge (or running the native Windows desktop Varian app with Edge WebView2) gives Varian a genuine Chrome engine with persistent cookies, saved passwords, bookmarks, downloads, and `chrome://settings`.
+## Option 1: Docker on your own PC (free)
 
-## Quick start (zero npm install required)
+```powershell
+docker build -t varian-chrome-engine tool/chrome_browser_bridge
+docker run --rm -p 9333:9333 `
+  -e BRIDGE_TOKEN="change-me-secret-token" `
+  -v varian_chrome_profile:/data/chrome-profile `
+  varian-chrome-engine
+```
+
+Expose it securely with HTTPS/WSS using **Cloudflare Tunnel** (`cloudflared tunnel --url http://127.0.0.1:9333`), then paste the tunnel URL and `BRIDGE_TOKEN` in Varian's **Browser > Remote Chrome Engine** settings.
+
+## Option 2: Deploy Docker to a Cloud VPS
+Deploy `tool/chrome_browser_bridge/Dockerfile` to any Docker host (e.g. Oracle Cloud Always Free ARM VM, Fly.io, Railway, DigitalOcean). Always set `BRIDGE_TOKEN` and serve behind HTTPS/WSS so strangers cannot control your browser.
+
+## Option 3: Native Windows Desktop / Local Dev (no Docker needed)
 
 ```powershell
 .\tool\run_chrome_bridge.ps1
 ```
 
-To also show the desktop Chrome window (useful for passkeys or OS download dialogs):
-
-```powershell
-.\tool\run_chrome_bridge.ps1 -Visible
-```
-
 ## Security
-- Listens only on loopback `127.0.0.1:9333` by default.
-- Uses a dedicated persistent Chrome profile (`%LOCALAPPDATA%\Varian\ChromeProfile`).
+- Always set `BRIDGE_TOKEN` when binding to `0.0.0.0` or exposing behind a tunnel/domain.
+- Dedicated persistent profile (`/data/chrome-profile` in Docker, `%LOCALAPPDATA%\Varian\ChromeProfile` on Windows).
 - Allows only `http://`, `https://`, `about:blank`, and safe `chrome://` settings/bookmarks/downloads/history/password-manager URLs.

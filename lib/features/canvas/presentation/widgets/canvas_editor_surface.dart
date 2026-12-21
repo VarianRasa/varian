@@ -10827,6 +10827,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   chromeEngineUrl: ref.watch(browserEngineProvider).connected
                       ? ref.watch(browserEngineProvider).httpUrl
                       : null,
+                  chromeEngineToken: ref.watch(browserEngineProvider).connected
+                      ? ref.watch(browserEngineProvider).authToken
+                      : null,
                   onOpenInSideBrowser: _openUrlInSideBrowser,
                   onSelect: () =>
                       ref.read(selectionProvider.notifier).select(node.id),

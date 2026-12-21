@@ -17,6 +17,7 @@ import 'browser_live_view_controller.dart';
 /// real Chrome.
 class ChromiumStreamView extends StatefulWidget {
   final String engineHttpUrl;
+  final String? engineAuthToken;
   final String url;
   final BrowserLiveController controller;
   final void Function({String? url, String? title})? onMetaChanged;
@@ -27,6 +28,7 @@ class ChromiumStreamView extends StatefulWidget {
   const ChromiumStreamView({
     super.key,
     required this.engineHttpUrl,
+    this.engineAuthToken,
     required this.url,
     required this.controller,
     this.onMetaChanged,
@@ -96,6 +98,7 @@ class _ChromiumStreamViewState extends State<ChromiumStreamView> {
       final wsUrl = buildChromeSessionWsUrl(
         widget.engineHttpUrl,
         url: widget.url,
+        authToken: widget.engineAuthToken,
         width: _viewportSize.width.round(),
         height: _viewportSize.height.round(),
       );
