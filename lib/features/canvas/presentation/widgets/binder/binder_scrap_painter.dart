@@ -382,18 +382,27 @@ class BinderScrapPainter extends CustomPainter {
   void _paintSeasonsCard(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
     _paintShadowBox(canvas, rect, const Color(0xFFF3F2F0), radius: 1.5);
-    // Vertical header text matching f_013 overhanging card
     canvas.save();
-    canvas.translate(size.width * 0.72, size.height * 0.10);
+    canvas.clipRect(rect.deflate(2));
+    final titleFont = (size.height * 0.068).clamp(6.0, 10.5);
+    final subFont = (size.height * 0.055).clamp(5.0, 8.5);
+    // Vertical header text scaled cleanly inside card bounds
+    canvas.save();
+    canvas.translate(size.width * 0.72, size.height * 0.07);
     canvas.rotate(math.pi / 2);
     _drawText(
       canvas,
       scrap.text.isEmpty ? "Season's Greetings" : scrap.text,
-      const Rect.fromLTWH(0, -18, 92, 34),
-      const TextStyle(
-        fontSize: 10.5,
+      Rect.fromLTWH(
+        0,
+        -size.width * 0.14,
+        size.height * 0.44,
+        size.width * 0.24,
+      ),
+      TextStyle(
+        fontSize: titleFont,
         fontWeight: FontWeight.w700,
-        color: Color(0xFF1F1F23),
+        color: const Color(0xFF1F1F23),
         height: 1.05,
         fontFamily: 'Georgia',
       ),
@@ -402,20 +411,26 @@ class BinderScrapPainter extends CustomPainter {
 
     if (scrap.subtext.isNotEmpty) {
       canvas.save();
-      canvas.translate(size.width * 0.50, size.height * 0.12);
+      canvas.translate(size.width * 0.50, size.height * 0.08);
       canvas.rotate(math.pi / 2);
       _drawText(
         canvas,
         scrap.subtext,
-        const Rect.fromLTWH(0, -10, 74, 20),
-        const TextStyle(
-          fontSize: 8.5,
+        Rect.fromLTWH(
+          0,
+          -size.width * 0.10,
+          size.height * 0.42,
+          size.width * 0.18,
+        ),
+        TextStyle(
+          fontSize: subFont,
           fontWeight: FontWeight.w600,
-          color: Color(0xFF444449),
+          color: const Color(0xFF444449),
         ),
       );
       canvas.restore();
     }
+    canvas.restore();
 
     // Geometric pink/yellow layered triangle tree on pale blue panel
     final box = Rect.fromLTWH(

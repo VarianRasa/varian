@@ -12910,6 +12910,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                   is DiagramShapeDefinition ||
                                               details.data is ChartType ||
                                               details.data is CanvasTool ||
+                                              details.data
+                                                  is SelectedStickerInsert ||
                                               // Atelier palette/component
                                               // drags (merge plan, batch 8);
                                               // vetoed explicitly in the
@@ -16948,6 +16950,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       } else {
         unawaited(_spawnNodeAt(data, worldPosition));
       }
+    } else if (data is SelectedStickerInsert) {
+      _insertGlobalSticker(data, worldPosition: worldPosition);
     } else if (data is AtelierDragPayload) {
       if (data.actionName != null) {
         // Security review (batch 8 follow-up): resolve against the
@@ -18260,21 +18264,37 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     );
   }
 
-  void _insertGlobalSticker(SelectedStickerInsert insert) {
+  void _insertGlobalSticker(
+    SelectedStickerInsert insert, {
+    Offset? worldPosition,
+  }) {
     if (!_canMutateCanvas) return;
     final nodes = ref.read(documentNodesProvider);
     final selectedIds = ref.read(selectionProvider);
-    final activeBinder = selectedIds.length == 1
-        ? nodes
-              .where(
-                (n) =>
-                    n.id == selectedIds.first &&
-                    n.type == NodeType.binder &&
-                    n.payload is BinderPayload &&
-                    !(n.payload as BinderPayload).isClosed,
-              )
-              .firstOrNull
-        : null;
+    // When dropped via drag-and-drop over an open Binder, place inside that spread.
+    CanvasNode? activeBinder;
+    if (worldPosition != null) {
+      for (final n in nodes.reversed) {
+        if (n.visible &&
+            n.type == NodeType.binder &&
+            n.payload is BinderPayload &&
+            !(n.payload as BinderPayload).isClosed &&
+            n.bounds.contains(worldPosition)) {
+          activeBinder = n;
+          break;
+        }
+      }
+    } else if (selectedIds.length == 1) {
+      activeBinder = nodes
+          .where(
+            (n) =>
+                n.id == selectedIds.first &&
+                n.type == NodeType.binder &&
+                n.payload is BinderPayload &&
+                !(n.payload as BinderPayload).isClosed,
+          )
+          .firstOrNull;
+    }
 
     if (activeBinder != null) {
       final bp = activeBinder.payload as BinderPayload;
@@ -18283,13 +18303,24 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       final maxZ = page.scraps.isEmpty
           ? 0
           : page.scraps.map((s) => s.zIndex).reduce(math.max) + 1;
+      BinderPageSide side = BinderPageSide.right;
+      double pageX = 0.5;
+      double pageY = 0.5;
+      if (worldPosition != null) {
+        final relX = (worldPosition.dx - activeBinder.x) / activeBinder.width;
+        final relY = (worldPosition.dy - activeBinder.y) / activeBinder.height;
+        side = relX < 0.5 ? BinderPageSide.left : BinderPageSide.right;
+        pageX = (side == BinderPageSide.left ? relX * 2.0 : (relX - 0.5) * 2.0)
+            .clamp(-0.2, 1.2);
+        pageY = relY.clamp(-0.2, 1.2);
+      }
       final BinderScrap scrap;
       if (insert.builtInTemplate != null) {
         scrap = insert.builtInTemplate!.instantiate(
           id: 'sc-${const Uuid().v4().substring(0, 8)}',
-          side: BinderPageSide.right,
-          x: 0.5,
-          y: 0.5,
+          side: side,
+          x: pageX,
+          y: pageY,
           zIndex: maxZ,
         );
       } else {
@@ -18298,9 +18329,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           id: 'cs-${const Uuid().v4().substring(0, 8)}',
           kind: 'polaroid_portrait',
           category: cs.category,
-          side: BinderPageSide.right,
-          x: 0.5,
-          y: 0.5,
+          side: side,
+          x: pageX,
+          y: pageY,
           baseWidth: 112,
           baseHeight: 112,
           zIndex: maxZ,
@@ -18319,9 +18350,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
 
     final size = MediaQuery.sizeOf(context);
-    final worldCenter = ref
-        .read(viewportProvider.notifier)
-        .toWorld(Offset(size.width * 0.45, size.height * 0.48));
+    final worldCenter =
+        worldPosition ??
+        ref
+            .read(viewportProvider.notifier)
+            .toWorld(Offset(size.width * 0.45, size.height * 0.48));
     final id = const Uuid().v4();
     final CanvasNode node;
     if (insert.builtInTemplate != null) {

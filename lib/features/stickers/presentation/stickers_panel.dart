@@ -9,6 +9,7 @@ import 'package:varian/app/theme.dart';
 import 'package:varian/domain/models/binder_payload.dart';
 import 'package:varian/features/canvas/presentation/widgets/binder/binder_scrap_catalog.dart';
 import 'package:varian/features/canvas/presentation/widgets/binder/binder_scrap_painter.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_wind_drag_preview.dart';
 import '../data/community_stickers_service.dart';
 
 enum StickerScope { all, community, myUploads }
@@ -316,7 +317,9 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Stickers & Elements',
+                        isEmbedded ? 'Stickers' : 'Stickers & Elements',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: TextStyle(
                           fontSize: 13.5,
                           fontWeight: FontWeight.w700,
@@ -804,8 +807,13 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
       x: 0.5,
       y: 0.5,
     );
-    return InkWell(
-      onTap: () => widget.onInsert(SelectedStickerInsert.builtIn(tpl)),
+    final payload = SelectedStickerInsert.builtIn(tpl);
+    final previewGraphic = AspectRatio(
+      aspectRatio: (tpl.width / tpl.height).clamp(0.55, 2.0),
+      child: CustomPaint(painter: BinderScrapPainter(scrap: sample)),
+    );
+    final card = InkWell(
+      onTap: () => widget.onInsert(payload),
       borderRadius: BorderRadius.circular(AppRadius.control),
       child: Container(
         padding: const EdgeInsets.all(6),
@@ -815,16 +823,7 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
         ),
         child: Column(
           children: [
-            Expanded(
-              child: Center(
-                child: AspectRatio(
-                  aspectRatio: (tpl.width / tpl.height).clamp(0.55, 2.0),
-                  child: CustomPaint(
-                    painter: BinderScrapPainter(scrap: sample),
-                  ),
-                ),
-              ),
-            ),
+            Expanded(child: Center(child: previewGraphic)),
             const SizedBox(height: 4),
             Text(
               tpl.label,
@@ -835,6 +834,42 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
             ),
           ],
         ),
+      ),
+    );
+    final feedbackW = tpl.width.clamp(68.0, 128.0);
+    final feedbackH = tpl.height.clamp(56.0, 128.0);
+    return MouseRegion(
+      cursor: SystemMouseCursors.grab,
+      child: Draggable<SelectedStickerInsert>(
+        data: payload,
+        dragAnchorStrategy: pointerDragAnchorStrategy,
+        feedback: CanvasWindDragPreview(
+          offset: Offset(-feedbackW * 0.5, -14),
+          child: Transform.scale(
+            scale: 1.06,
+            child: SizedBox(
+              width: feedbackW,
+              height: feedbackH,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.16),
+                      offset: const Offset(0, 12),
+                      blurRadius: 24,
+                    ),
+                  ],
+                ),
+                child: CustomPaint(painter: BinderScrapPainter(scrap: sample)),
+              ),
+            ),
+          ),
+        ),
+        childWhenDragging: Opacity(
+          opacity: 0.32,
+          child: Transform.scale(scale: 0.94, child: card),
+        ),
+        child: card,
       ),
     );
   }
@@ -858,12 +893,13 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
       );
     }
 
-    return InkWell(
+    final payload = SelectedStickerInsert.community(item);
+    final card = InkWell(
       onTap: () {
         if (!item.isLocalOnly) {
           service.recordUse(item.id);
         }
-        widget.onInsert(SelectedStickerInsert.community(item));
+        widget.onInsert(payload);
       },
       borderRadius: BorderRadius.circular(AppRadius.control),
       child: Container(
@@ -923,6 +959,45 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
               ),
           ],
         ),
+      ),
+    );
+    return MouseRegion(
+      cursor: SystemMouseCursors.grab,
+      child: Draggable<SelectedStickerInsert>(
+        data: payload,
+        dragAnchorStrategy: pointerDragAnchorStrategy,
+        feedback: CanvasWindDragPreview(
+          offset: const Offset(-54, -14),
+          child: Transform.scale(
+            scale: 1.06,
+            child: SizedBox(
+              width: 108,
+              height: 108,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.16),
+                      offset: const Offset(0, 12),
+                      blurRadius: 24,
+                    ),
+                  ],
+                ),
+                child: preview,
+              ),
+            ),
+          ),
+        ),
+        childWhenDragging: Opacity(
+          opacity: 0.32,
+          child: Transform.scale(scale: 0.94, child: card),
+        ),
+        onDragCompleted: () {
+          if (!item.isLocalOnly) {
+            service.recordUse(item.id);
+          }
+        },
+        child: card,
       ),
     );
   }

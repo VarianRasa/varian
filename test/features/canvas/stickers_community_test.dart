@@ -128,6 +128,9 @@ void main() {
       expect(inserted, isNotNull);
       expect(inserted!.builtInTemplate?.kind, 'strawberry_puffy');
 
+      // Sticker tile supports real Draggable<SelectedStickerInsert> drag-and-drop
+      expect(find.byType(Draggable<SelectedStickerInsert>), findsWidgets);
+
       // Upload toggles inline form with zero AlertDialog
       await tester.tap(find.text('Upload'));
       await tester.pumpAndSettle();
