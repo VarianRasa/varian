@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/features/browser/data/browser_engine_provider.dart';
 import 'package:varian/features/browser/data/browser_state_service.dart';
+import 'package:varian/features/browser/data/browser_video_recorder.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_wind_drag_preview.dart';
 import 'package:varian/features/stickers/data/community_stickers_service.dart';
 import 'package:varian/features/stickers/data/third_party_plugins_service.dart';
@@ -41,6 +42,8 @@ class BrowserPanel extends ConsumerStatefulWidget {
   final void Function(String url, String title) onSendLinkToCanvas;
   final void Function(String url, String title) onSendEmbedToCanvas;
   final void Function(SelectedStickerInsert insert) onInsertImageToCanvas;
+  final void Function(BrowserRecordingResult recording, String title)?
+  onInsertRecordingToCanvas;
   final VoidCallback onPasteFromClipboard;
 
   const BrowserPanel({
@@ -55,6 +58,7 @@ class BrowserPanel extends ConsumerStatefulWidget {
     required this.onSendLinkToCanvas,
     required this.onSendEmbedToCanvas,
     required this.onInsertImageToCanvas,
+    this.onInsertRecordingToCanvas,
     required this.onPasteFromClipboard,
   });
 
@@ -78,6 +82,15 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
   bool _hoveringWidthHandle = false;
   bool _hoveringHeightHandle = false;
   bool _draggingResize = false;
+  bool _selectingSnapArea = false;
+  Offset? _snapDragStart;
+  Offset? _snapDragEnd;
+  bool _isRecording = false;
+  int _recordSeconds = 0;
+  Timer? _recordTicker;
+  Timer? _recordPollTimer;
+  StreamSubscription<Uint8List>? _recordFrameSub;
+  final BrowserVideoRecorder _recorder = createBrowserVideoRecorder();
   BrowserDiscoveryTab _discoveryTab = BrowserDiscoveryTab.images;
   bool _searching = false;
   List<BrowserWebResult> _searchResults = const [];
@@ -99,6 +112,10 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
   @override
   void dispose() {
     _autoProbeTimer?.cancel();
+    _recordTicker?.cancel();
+    _recordPollTimer?.cancel();
+    _recordFrameSub?.cancel();
+    _recorder.dispose();
     _omniboxCtrl.dispose();
     _homeSearchCtrl.dispose();
     _engineUrlCtrl.dispose();
@@ -294,20 +311,58 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
     });
   }
 
-  Future<void> _capturePageSnapshot(BrowserTab tab) async {
-    final bytes = await _liveController.captureScreenshot();
+  Future<void> _capturePageSnapshot(BrowserTab tab, {Rect? clip}) async {
+    final bytes = await _liveController.captureScreenshot(clip: clip);
     if (!mounted) return;
     if (bytes == null || bytes.isEmpty) {
       setState(
-        () => _statusNotice = 'Snapshot requires the live Chrome Engine.',
+        () => _statusNotice = 'Snapshot requires a live Chromium browser view.',
       );
       return;
     }
+    _emitSnapshotImage(
+      bytes,
+      title: clip != null
+          ? '${tab.title.isNotEmpty ? tab.title : 'Web'} (Area)'
+          : (tab.title.isNotEmpty ? tab.title : 'Web Snapshot'),
+    );
+    setState(() {
+      _selectingSnapArea = false;
+      _snapDragStart = null;
+      _snapDragEnd = null;
+      _statusNotice = clip != null
+          ? 'Selected area placed on canvas.'
+          : 'Page snapshot placed on canvas.';
+    });
+  }
+
+  Future<void> _captureFullPageSnapshot(BrowserTab tab) async {
+    setState(() => _statusNotice = 'Capturing full scrollable page...');
+    final shot = await _liveController.captureFullPageScreenshot();
+    if (!mounted) return;
+    if (shot == null || shot.bytes.isEmpty) {
+      setState(
+        () => _statusNotice = 'Full-page snap requires the live Chrome Engine.',
+      );
+      return;
+    }
+    _emitSnapshotImage(
+      shot.bytes,
+      title: '${tab.title.isNotEmpty ? tab.title : 'Web'} (Full Page)',
+    );
+    setState(() {
+      _statusNotice = shot.fullPage
+          ? 'Full-page snapshot (${shot.width}×${shot.height}) placed on canvas.'
+          : 'Visible snapshot placed on canvas.';
+    });
+  }
+
+  void _emitSnapshotImage(Uint8List bytes, {required String title}) {
     final dataUrl = 'data:image/png;base64,${base64Encode(bytes)}';
     final snap = CommunitySticker(
       id: 'snap-${DateTime.now().millisecondsSinceEpoch}',
       ownerUserId: 'local',
-      title: tab.title.isNotEmpty ? tab.title : 'Web Snapshot',
+      title: title,
       category: ElementCategory.photos,
       elementKind: ElementKind.image,
       mimeType: 'image/png',
@@ -317,7 +372,91 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
       createdAt: DateTime.now(),
     );
     widget.onInsertImageToCanvas(SelectedStickerInsert.community(snap));
-    setState(() => _statusNotice = 'Page snapshot placed on canvas.');
+  }
+
+  Future<void> _toggleRecording(BrowserTab tab) async {
+    if (_isRecording) {
+      _recordTicker?.cancel();
+      _recordPollTimer?.cancel();
+      await _recordFrameSub?.cancel();
+      _recordTicker = null;
+      _recordPollTimer = null;
+      _recordFrameSub = null;
+      final result = await _recorder.stop();
+      if (!mounted) return;
+      setState(() {
+        _isRecording = false;
+        _recordSeconds = 0;
+      });
+      if (result == null) {
+        setState(() => _statusNotice = 'Recording was empty. Try again.');
+        return;
+      }
+      final title = '${tab.title.isNotEmpty ? tab.title : 'Browser'} recording';
+      if (widget.onInsertRecordingToCanvas != null) {
+        widget.onInsertRecordingToCanvas!(result, title);
+      } else if (result.bytes.isNotEmpty && result.mimeType == 'image/gif') {
+        final dataUrl = 'data:image/gif;base64,${base64Encode(result.bytes)}';
+        widget.onInsertImageToCanvas(
+          SelectedStickerInsert.community(
+            CommunitySticker(
+              id: 'rec-${DateTime.now().millisecondsSinceEpoch}',
+              ownerUserId: 'local',
+              title: title,
+              category: ElementCategory.gifs,
+              elementKind: ElementKind.gif,
+              mimeType: 'image/gif',
+              sizeBytes: result.bytes.length,
+              publicUrl: '',
+              localDataUrl: dataUrl,
+              createdAt: DateTime.now(),
+            ),
+          ),
+        );
+      }
+      setState(() => _statusNotice = 'Recording added to canvas.');
+      return;
+    }
+
+    final engine = ref.read(browserEngineProvider);
+    _recorder.start(width: widget.width.round(), height: 480);
+    if (engine.connected) {
+      final first = _liveController.lastFrame;
+      if (first != null) _recorder.addFrame(first);
+      _recordFrameSub = _liveController.frameStream.listen(_recorder.addFrame);
+    } else {
+      _recordPollTimer = Timer.periodic(const Duration(milliseconds: 260), (_) {
+        unawaited(
+          _liveController.captureScreenshot().then((bytes) {
+            if (bytes != null && _isRecording) _recorder.addFrame(bytes);
+          }),
+        );
+      });
+    }
+    _recordTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (mounted) setState(() => _recordSeconds++);
+    });
+    setState(() {
+      _isRecording = true;
+      _recordSeconds = 0;
+      _selectingSnapArea = false;
+      _statusNotice = 'Recording browser... tap Stop to place video on canvas.';
+    });
+  }
+
+  Rect? get _currentSnapRect {
+    final a = _snapDragStart;
+    final b = _snapDragEnd;
+    if (a == null || b == null) return null;
+    final rect = Rect.fromPoints(a, b);
+    if (rect.width < 12 || rect.height < 12) return null;
+    return rect;
+  }
+
+  String _formatRecTime(int seconds) {
+    final m = seconds ~/ 60;
+    final s = (seconds % 60).toString().padLeft(2, '0');
+    return '$m:$s';
   }
 
   @override
@@ -786,11 +925,123 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
                     ],
                     if (fullChromium) ...[
                       const SizedBox(width: 6),
-                      _ActionChip(
-                        key: const ValueKey('browser-snap-canvas-chip'),
-                        icon: LucideIcons.camera,
-                        label: 'Snap',
-                        onTap: () => _capturePageSnapshot(tab),
+                      PopupMenuButton<String>(
+                        key: const ValueKey('browser-snap-menu'),
+                        tooltip:
+                            'Capture screenshot (Visible, Area, Full Page)',
+                        padding: EdgeInsets.zero,
+                        onSelected: (choice) {
+                          if (choice == 'visible') {
+                            unawaited(_capturePageSnapshot(tab));
+                          } else if (choice == 'area') {
+                            setState(() {
+                              _selectingSnapArea = true;
+                              _snapDragStart = null;
+                              _snapDragEnd = null;
+                              _showGrabDrawer = false;
+                            });
+                          } else if (choice == 'full') {
+                            unawaited(_captureFullPageSnapshot(tab));
+                          }
+                        },
+                        itemBuilder: (_) => const [
+                          PopupMenuItem(
+                            value: 'area',
+                            child: Text('Select Area to Snap...'),
+                          ),
+                          PopupMenuItem(
+                            value: 'full',
+                            child: Text('Full Page (Top to Bottom)'),
+                          ),
+                          PopupMenuItem(
+                            value: 'visible',
+                            child: Text('Visible Viewport'),
+                          ),
+                        ],
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _selectingSnapArea
+                                ? tokens.accentSoft
+                                : tokens.panel,
+                            borderRadius: BorderRadius.circular(
+                              AppRadius.control,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                LucideIcons.camera,
+                                size: 12,
+                                color: _selectingSnapArea
+                                    ? tokens.accent
+                                    : tokens.text,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                'Snap',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: _selectingSnapArea
+                                      ? tokens.accent
+                                      : tokens.text,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      InkWell(
+                        key: const ValueKey('browser-record-chip'),
+                        onTap: () => unawaited(_toggleRecording(tab)),
+                        borderRadius: BorderRadius.circular(AppRadius.control),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _isRecording
+                                ? const Color(0xFFDC2626)
+                                : tokens.panel,
+                            borderRadius: BorderRadius.circular(
+                              AppRadius.control,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                _isRecording
+                                    ? LucideIcons.square
+                                    : LucideIcons.video,
+                                size: 11.5,
+                                color: _isRecording
+                                    ? Colors.white
+                                    : tokens.text,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                _isRecording
+                                    ? _formatRecTime(_recordSeconds)
+                                    : 'Record',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: _isRecording
+                                      ? Colors.white
+                                      : tokens.text,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                     ],
                     if (!isChromeInternalUrl(tab.url)) ...[
@@ -1502,6 +1753,7 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
           },
         ),
         if (_showGrabDrawer) _buildGrabDrawer(tokens, tab),
+        if (_selectingSnapArea) _buildSnapAreaOverlay(tokens, tab),
       ],
     );
   }
@@ -1526,7 +1778,105 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
           },
         ),
         if (_showGrabDrawer) _buildGrabDrawer(tokens, tab),
+        if (_selectingSnapArea) _buildSnapAreaOverlay(tokens, tab),
       ],
+    );
+  }
+
+  Widget _buildSnapAreaOverlay(AppTokens tokens, BrowserTab tab) {
+    final rect = _currentSnapRect;
+    return Positioned.fill(
+      child: MouseRegion(
+        cursor: SystemMouseCursors.precise,
+        child: GestureDetector(
+          key: const ValueKey('browser-snap-area-overlay'),
+          behavior: HitTestBehavior.opaque,
+          onPanStart: (d) => setState(() {
+            _snapDragStart = d.localPosition;
+            _snapDragEnd = d.localPosition;
+          }),
+          onPanUpdate: (d) => setState(() => _snapDragEnd = d.localPosition),
+          child: Stack(
+            children: [
+              CustomPaint(
+                size: Size.infinite,
+                painter: _SnapAreaPainter(selection: rect),
+              ),
+              Positioned(
+                top: 10,
+                left: 10,
+                right: 10,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.panelElevated.withValues(alpha: 0.96),
+                    borderRadius: BorderRadius.circular(AppRadius.control),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          rect == null
+                              ? 'Drag to select screenshot area'
+                              : '${rect.width.round()} × ${rect.height.round()} px',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w600,
+                            color: tokens.text,
+                          ),
+                        ),
+                      ),
+                      if (rect != null) ...[
+                        InkWell(
+                          key: const ValueKey('browser-snap-area-confirm'),
+                          onTap: () =>
+                              unawaited(_capturePageSnapshot(tab, clip: rect)),
+                          borderRadius: BorderRadius.circular(6),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 9,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: tokens.text,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              'Capture',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: tokens.panelElevated,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                      ],
+                      InkWell(
+                        key: const ValueKey('browser-snap-area-cancel'),
+                        onTap: () => setState(() {
+                          _selectingSnapArea = false;
+                          _snapDragStart = null;
+                          _snapDragEnd = null;
+                        }),
+                        child: Icon(
+                          LucideIcons.x,
+                          size: 15,
+                          color: tokens.textMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 
@@ -2168,4 +2518,39 @@ class _ActionChip extends StatelessWidget {
       ),
     );
   }
+}
+
+class _SnapAreaPainter extends CustomPainter {
+  final Rect? selection;
+
+  const _SnapAreaPainter({this.selection});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final full = Path()..addRect(Offset.zero & size);
+    if (selection != null) {
+      final cutout = Path()..addRect(selection!);
+      final scrim = Path.combine(PathOperation.difference, full, cutout);
+      canvas.drawPath(
+        scrim,
+        Paint()..color = Colors.black.withValues(alpha: 0.42),
+      );
+      canvas.drawRect(
+        selection!,
+        Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2
+          ..color = const Color(0xFF38BDF8),
+      );
+    } else {
+      canvas.drawPath(
+        full,
+        Paint()..color = Colors.black.withValues(alpha: 0.28),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _SnapAreaPainter old) =>
+      old.selection != selection;
 }

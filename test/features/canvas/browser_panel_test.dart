@@ -5,10 +5,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:image/image.dart' as img;
 import 'package:varian/app/theme.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/browser/data/browser_engine_provider.dart';
 import 'package:varian/features/browser/data/browser_state_service.dart';
+import 'package:varian/features/browser/data/browser_video_recorder.dart';
+import 'package:varian/features/browser/presentation/widgets/browser_live_view_controller.dart';
 import 'package:varian/features/browser/presentation/widgets/browser_panel.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_right_style_panel.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
@@ -482,6 +485,63 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(resetCalled, isTrue);
+    });
+
+    test(
+      'BrowserLiveController supports area clip, full-page snap, and frame stream',
+      () async {
+        final ctrl = BrowserLiveController();
+        Rect? capturedClip;
+        final receivedFrames = <int>[];
+        final sub = ctrl.frameStream.listen(
+          (b) => receivedFrames.add(b.length),
+        );
+
+        ctrl.attach(
+          captureScreenshot: ({Rect? clip}) async {
+            capturedClip = clip;
+            return img.encodePng(img.Image(width: 20, height: 10));
+          },
+          captureFullPage: () async => BrowserSnapshotResult(
+            bytes: img.encodePng(img.Image(width: 40, height: 120)),
+            width: 40,
+            height: 120,
+            fullPage: true,
+          ),
+        );
+
+        ctrl.pushFrame(img.encodePng(img.Image(width: 10, height: 10)));
+        await Future<void>.delayed(Duration.zero);
+        expect(receivedFrames, hasLength(1));
+        expect(ctrl.lastFrame, isNotNull);
+
+        await ctrl.captureScreenshot(clip: const Rect.fromLTWH(5, 8, 100, 60));
+        expect(capturedClip, const Rect.fromLTWH(5, 8, 100, 60));
+
+        final full = await ctrl.captureFullPageScreenshot();
+        expect(full?.fullPage, isTrue);
+        expect(full?.height, 120);
+
+        await sub.cancel();
+      },
+    );
+
+    test('BrowserVideoRecorder encodes captured frames cleanly', () async {
+      final recorder = createBrowserVideoRecorder();
+      recorder.start(width: 16, height: 12);
+      expect(recorder.isRecording, isTrue);
+
+      final f1 = img.encodePng(img.Image(width: 16, height: 12));
+      final f2 = img.encodePng(img.Image(width: 16, height: 12));
+      recorder.addFrame(f1);
+      recorder.addFrame(f2);
+
+      final result = await recorder.stop();
+      expect(recorder.isRecording, isFalse);
+      expect(result, isNotNull);
+      expect(result!.bytes, isNotEmpty);
+      expect(result.mimeType, 'image/gif');
+      recorder.dispose();
     });
   });
 }

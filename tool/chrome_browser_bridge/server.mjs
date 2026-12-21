@@ -528,6 +528,7 @@ class CdpTabSession {
           this.width = nw;
           this.height = nh;
           await this._applyViewport();
+          this._scheduleFallbackFrame(220);
         }
         break;
       }
@@ -591,13 +592,54 @@ class CdpTabSession {
         break;
       }
       case 'screenshot': {
-        const shot = await this.sendCdp('Page.captureScreenshot', {
-          format: 'png',
-        });
+        const params = { format: 'png' };
+        let outW = this.width;
+        let outH = this.height;
+        if (cmd.clip && typeof cmd.clip === 'object') {
+          const cx = Math.max(0, Number(cmd.clip.x) || 0);
+          const cy = Math.max(0, Number(cmd.clip.y) || 0);
+          const cw = Math.max(16, Math.min(this.width, Number(cmd.clip.width) || this.width));
+          const ch = Math.max(16, Math.min(this.height, Number(cmd.clip.height) || this.height));
+          params.clip = { x: cx, y: cy, width: cw, height: ch, scale: 1 };
+          outW = Math.round(cw);
+          outH = Math.round(ch);
+        }
+        const shot = await this.sendCdp('Page.captureScreenshot', params);
         if (shot?.data) {
           this.client.sendJson({
             type: 'screenshot',
             data: shot.data,
+            width: outW,
+            height: outH,
+            url: this.currentUrl,
+            title: this.currentTitle,
+          });
+        }
+        break;
+      }
+      case 'fullScreenshot': {
+        const metrics = await this.sendCdp('Page.getLayoutMetrics');
+        const contentSize = metrics?.cssContentSize || metrics?.contentSize || {};
+        const fullW = Math.max(
+          this.width,
+          Math.min(4096, Math.ceil(Number(contentSize.width) || this.width)),
+        );
+        const fullH = Math.max(
+          this.height,
+          Math.min(16384, Math.ceil(Number(contentSize.height) || this.height)),
+        );
+        const shot = await this.sendCdp('Page.captureScreenshot', {
+          format: 'png',
+          captureBeyondViewport: true,
+          clip: { x: 0, y: 0, width: fullW, height: fullH, scale: 1 },
+        });
+        if (shot?.data) {
+          this.client.sendJson({
+            type: 'screenshot',
+            fullPage: true,
+            data: shot.data,
+            width: fullW,
+            height: fullH,
             url: this.currentUrl,
             title: this.currentTitle,
           });

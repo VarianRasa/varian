@@ -52,7 +52,7 @@ class _ChromiumStreamViewState extends State<ChromiumStreamView> {
   Timer? _resizeDebounce;
   final FocusNode _focusNode = FocusNode();
   Completer<List<String>>? _imagesCompleter;
-  Completer<Uint8List?>? _shotCompleter;
+  Completer<BrowserSnapshotResult?>? _shotCompleter;
   String _lastSentUrl = '';
 
   @override
@@ -127,7 +127,11 @@ class _ChromiumStreamViewState extends State<ChromiumStreamView> {
           _send({'type': 'navigate', 'url': u});
         },
         extractImages: _requestImages,
-        captureScreenshot: _requestScreenshot,
+        captureScreenshot: ({Rect? clip}) async {
+          final res = await _requestScreenshot(clip: clip);
+          return res?.bytes;
+        },
+        captureFullPage: _requestFullPageScreenshot,
       );
 
       if (mounted) setState(() => _connecting = false);
@@ -155,8 +159,10 @@ class _ChromiumStreamViewState extends State<ChromiumStreamView> {
         case 'frame':
           final b64 = msg['data'] as String?;
           if (b64 != null && b64.isNotEmpty && mounted) {
+            final bytes = base64Decode(b64);
+            widget.controller.pushFrame(bytes);
             setState(() {
-              _frameBytes = base64Decode(b64);
+              _frameBytes = bytes;
               _connecting = false;
               _error = null;
             });
@@ -180,7 +186,16 @@ class _ChromiumStreamViewState extends State<ChromiumStreamView> {
           final b64 = msg['data'] as String?;
           final bytes = b64 != null ? base64Decode(b64) : null;
           if (_shotCompleter != null && !_shotCompleter!.isCompleted) {
-            _shotCompleter!.complete(bytes);
+            _shotCompleter!.complete(
+              bytes == null
+                  ? null
+                  : BrowserSnapshotResult(
+                      bytes: bytes,
+                      width: (msg['width'] as num?)?.toInt() ?? 0,
+                      height: (msg['height'] as num?)?.toInt() ?? 0,
+                      fullPage: msg['fullPage'] == true,
+                    ),
+            );
           }
         case 'error':
           final err = (msg['message'] ?? 'Chrome error').toString();
@@ -199,11 +214,29 @@ class _ChromiumStreamViewState extends State<ChromiumStreamView> {
     );
   }
 
-  Future<Uint8List?> _requestScreenshot() async {
-    _shotCompleter = Completer<Uint8List?>();
-    _send({'type': 'screenshot'});
+  Future<BrowserSnapshotResult?> _requestScreenshot({Rect? clip}) async {
+    _shotCompleter = Completer<BrowserSnapshotResult?>();
+    final payload = <String, dynamic>{'type': 'screenshot'};
+    if (clip != null) {
+      payload['clip'] = {
+        'x': clip.left.round(),
+        'y': clip.top.round(),
+        'width': clip.width.round(),
+        'height': clip.height.round(),
+      };
+    }
+    _send(payload);
     return _shotCompleter!.future.timeout(
-      const Duration(seconds: 6),
+      const Duration(seconds: 8),
+      onTimeout: () => null,
+    );
+  }
+
+  Future<BrowserSnapshotResult?> _requestFullPageScreenshot() async {
+    _shotCompleter = Completer<BrowserSnapshotResult?>();
+    _send({'type': 'fullScreenshot'});
+    return _shotCompleter!.future.timeout(
+      const Duration(seconds: 15),
       onTimeout: () => null,
     );
   }

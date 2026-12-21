@@ -7,6 +7,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
+import 'package:image/image.dart' as img;
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 import 'package:varian/features/link_card/domain/link_url_policy.dart';
@@ -94,15 +95,25 @@ class _BrowserLiveViewState extends State<BrowserLiveView> {
     }
   }
 
-  Future<Uint8List?> _captureBoundarySnapshot() async {
+  Future<Uint8List?> _captureBoundarySnapshot({Rect? clip}) async {
     try {
       final ctx = _snapKey.currentContext;
       if (ctx == null) return null;
       final ro = ctx.findRenderObject();
       if (ro is! RenderRepaintBoundary) return null;
-      final img = await ro.toImage(pixelRatio: 1.5);
-      final data = await img.toByteData(format: ui.ImageByteFormat.png);
-      return data?.buffer.asUint8List();
+      const ratio = 1.5;
+      final uiImg = await ro.toImage(pixelRatio: ratio);
+      final data = await uiImg.toByteData(format: ui.ImageByteFormat.png);
+      final rawBytes = data?.buffer.asUint8List();
+      if (rawBytes == null || clip == null) return rawBytes;
+      final decoded = img.decodePng(rawBytes);
+      if (decoded == null) return rawBytes;
+      final x = (clip.left * ratio).round().clamp(0, decoded.width - 1);
+      final y = (clip.top * ratio).round().clamp(0, decoded.height - 1);
+      final w = (clip.width * ratio).round().clamp(1, decoded.width - x);
+      final h = (clip.height * ratio).round().clamp(1, decoded.height - y);
+      final cropped = img.copyCrop(decoded, x: x, y: y, width: w, height: h);
+      return Uint8List.fromList(img.encodePng(cropped));
     } catch (_) {
       return null;
     }

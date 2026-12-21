@@ -74,6 +74,7 @@ import 'package:varian/features/stickers/presentation/sticker_canvas_widget.dart
 import 'package:varian/features/stickers/presentation/stickers_panel.dart';
 import 'package:varian/features/browser/data/browser_engine_provider.dart';
 import 'package:varian/features/browser/data/browser_state_service.dart';
+import 'package:varian/features/browser/data/browser_video_recorder.dart';
 import 'package:varian/features/browser/presentation/widgets/browser_panel.dart';
 import 'package:varian/features/stickers/data/community_stickers_service.dart';
 import 'package:varian/features/stickers/data/third_party_plugins_service.dart';
@@ -18346,6 +18347,58 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     _focusCreatedAiNode(node);
   }
 
+  void _insertBrowserRecording(BrowserRecordingResult rec, String title) {
+    if (!_canMutateCanvas) return;
+    final size = MediaQuery.sizeOf(context);
+    final center = ref
+        .read(viewportProvider.notifier)
+        .toWorld(Offset(size.width * 0.42, size.height * 0.46));
+    final secs = (rec.durationMs / 1000).round().clamp(0, 3599);
+    final durText = '${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}';
+
+    final CanvasNode node;
+    if (rec.videoUrl != null && rec.videoUrl!.isNotEmpty) {
+      node = CanvasNode(
+        id: const Uuid().v4(),
+        type: NodeType.videoCard,
+        x: center.dx - 180,
+        y: center.dy - 120,
+        width: 360,
+        height: 240,
+        name: title,
+        payload: VideoPayload(
+          title: title,
+          videoUrl: rec.videoUrl,
+          posterUrl: rec.posterDataUrl,
+          durationText: durText,
+          durationMs: rec.durationMs,
+          videoWidth: rec.width,
+          videoHeight: rec.height,
+        ),
+      );
+    } else {
+      final dataUrl = 'data:${rec.mimeType};base64,${base64Encode(rec.bytes)}';
+      node = CanvasNode(
+        id: const Uuid().v4(),
+        type: NodeType.sticker,
+        x: center.dx - 160,
+        y: center.dy - 120,
+        width: 320,
+        height: 240,
+        name: title,
+        payload: StickerPayload(
+          title: title,
+          category: BinderScrapCategory.stickers,
+          source: StickerSource.upload,
+          imageDataUrl: dataUrl,
+        ),
+      );
+    }
+    ref.read(documentNodesProvider.notifier).addNode(node);
+    ref.read(selectionProvider.notifier).select(node.id);
+    _focusCreatedAiNode(node);
+  }
+
   void _addBrowserEmbedCard(String url, String title) {
     if (!_canMutateCanvas) return;
     final size = MediaQuery.sizeOf(context);
@@ -19013,6 +19066,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     onSendLinkToCanvas: _addBrowserLinkCard,
                     onSendEmbedToCanvas: _addBrowserEmbedCard,
                     onInsertImageToCanvas: _insertGlobalSticker,
+                    onInsertRecordingToCanvas: _insertBrowserRecording,
                     onPasteFromClipboard: _pasteClipboard,
                   ),
                 );
