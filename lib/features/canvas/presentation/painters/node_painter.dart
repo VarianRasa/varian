@@ -2032,6 +2032,14 @@ class NodePainter {
       );
     }
 
+    final textClipRect = Rect.fromLTWH(
+      0,
+      0,
+      node.width,
+      max(0.0, node.height - 2.0),
+    );
+    canvas.save();
+    canvas.clipRect(textClipRect);
     if (payload.blocks != null && payload.blocks!.isNotEmpty) {
       double y = 8.0;
       final maxWidth = max(10.0, node.width - 16.0);
@@ -2080,11 +2088,18 @@ class NodePainter {
           );
         }
 
+        final remainingH = max(0.0, node.height - 8.0 - y);
+        if (remainingH <= 0.0) break;
+        final estLineH = max(10.0, blockFontSize * 1.25);
+        final maxLinesForBlock = max(
+          1,
+          (remainingH / estLineH).floor(),
+        ).clamp(1, 15);
         final tp = TextPainter(
           text: TextSpan(children: inlineSpans),
           textAlign: block.alignment ?? payload.textAlign,
           textDirection: TextDirection.ltr,
-          maxLines: 15,
+          maxLines: maxLinesForBlock,
           ellipsis: '...',
         );
         tp.layout(minWidth: blockWidth, maxWidth: blockWidth);
@@ -2095,7 +2110,7 @@ class NodePainter {
         y +=
             tp.height +
             max(defaultSpacing, _richTextSpacing(block.spacingAfter));
-        if (y >= node.height - 12.0) break;
+        if (y >= node.height - 8.0) break;
       }
     } else {
       final textSpan = TextSpan(
@@ -2109,16 +2124,20 @@ class NodePainter {
         ),
       );
       final textW = max(10.0, node.width - 16.0);
+      final availH = max(0.0, node.height - 16.0);
+      final estLineH = max(10.0, payload.fontSize * 1.25);
+      final maxLines = max(1, (availH / estLineH).floor()).clamp(1, 15);
       final textPainter = TextPainter(
         text: textSpan,
         textAlign: payload.textAlign,
         textDirection: TextDirection.ltr,
-        maxLines: 15,
+        maxLines: maxLines,
         ellipsis: '...',
       );
       textPainter.layout(minWidth: textW, maxWidth: textW);
       textPainter.paint(canvas, const Offset(8, 8));
     }
+    canvas.restore();
 
     SkeuomorphicCardPainter.paintStickyPaperFinish3D(
       canvas,

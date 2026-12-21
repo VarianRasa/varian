@@ -959,6 +959,7 @@ class CanvasObjectContextToolbar extends StatelessWidget {
                     ...payload.segments,
                     'Option ${payload.segments.length + 1}',
                   ],
+                  clearSelectedIndex: true,
                 ),
               ),
             );

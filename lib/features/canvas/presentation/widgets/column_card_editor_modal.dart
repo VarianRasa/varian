@@ -354,6 +354,9 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
   }
 
   void _saveEmbeddedChanges() {
+    if (_editingCardIndex != null) {
+      _saveCardDetails();
+    }
     widget.onUpdate(widget.node.copyWith(payload: _composePayload()));
   }
 
@@ -1127,6 +1130,7 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
                       UiTextField(
                         controller: _detailTitleController,
                         label: 'Card title',
+                        onSubmitted: (_) => _saveCardDetails(),
                       ),
                       const SizedBox(height: AppSpacing.xs),
                       UiTextField(

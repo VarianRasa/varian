@@ -303,21 +303,35 @@ class _Model3DNodeWidgetState extends State<Model3DNodeWidget> {
     }
     if (interactionChanged) {
       final enabled = _viewerInteractionEnabled;
+      final shouldAnimate = enabled || _autoRotate;
       _setHardwareKeyHandling(enabled);
       _controls?.enabled = enabled;
-      _controls?.autoRotate = enabled && _autoRotate;
+      _controls?.autoRotate = shouldAnimate && _autoRotate;
+      _viewer?.settings.animate = shouldAnimate;
       final ticker = _viewer?.ticker;
       if (ticker != null &&
           model3DViewerShouldStartTicker(
-            enabled: enabled,
+            enabled: shouldAnimate,
             isActive: ticker.isActive,
           )) {
         ticker.start();
-      } else if (!enabled && ticker?.isActive == true) {
+      } else if (!shouldAnimate && ticker?.isActive == true) {
         ticker!.stop();
       }
     } else if (autoRotateChanged) {
-      _controls?.autoRotate = _viewerInteractionEnabled && _autoRotate;
+      final shouldAnimate = _viewerInteractionEnabled || _autoRotate;
+      _controls?.autoRotate = _autoRotate;
+      _viewer?.settings.animate = shouldAnimate;
+      final ticker = _viewer?.ticker;
+      if (ticker != null &&
+          model3DViewerShouldStartTicker(
+            enabled: shouldAnimate,
+            isActive: ticker.isActive,
+          )) {
+        ticker.start();
+      } else if (!shouldAnimate && ticker?.isActive == true) {
+        ticker!.stop();
+      }
     }
     final needsRestart = model3DViewerNeedsRestart(
       sourceChanged: sourceChanged,
@@ -677,6 +691,7 @@ class _Model3DNodeWidgetState extends State<Model3DNodeWidget> {
 
   void _resetView() {
     _controls?.reset();
+    unawaited(_renderViewer());
   }
 
   void _dispatchCameraAction(Model3DCameraAction action) {
@@ -715,6 +730,7 @@ class _Model3DNodeWidgetState extends State<Model3DNodeWidget> {
     if (controls == null) return;
     action(controls);
     controls.update();
+    unawaited(_renderViewer());
   }
 
   void _zoomIn() =>

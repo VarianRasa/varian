@@ -3097,6 +3097,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
                             ...p.segments,
                             'Option ${p.segments.length + 1}',
                           ],
+                          clearSelectedIndex: true,
                         ),
                       ),
                     )
@@ -3922,12 +3923,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
               label: 'Swap Axes',
               onTap: canEdit
                   ? () => onUpdateNode(
-                      node.copyWith(
-                        payload: p.copyWith(
-                          xAxisLabel: p.yAxisLabel,
-                          yAxisLabel: p.xAxisLabel,
-                        ),
-                      ),
+                      node.copyWith(payload: p.withSwappedAxes()),
                     )
                   : null,
             ),

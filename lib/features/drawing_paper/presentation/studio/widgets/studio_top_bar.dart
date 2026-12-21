@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+import 'package:image/image.dart' as img;
 import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,7 +8,9 @@ import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
+import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
 import 'package:varian/features/drawing_paper/domain/services/psd_export_service.dart';
+import 'package:varian/features/export/data/export_file_saver.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/widgets/studio_canvas_controls_dialog.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/widgets/timelapse_playback_dialog.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/widgets/studio_color_panel.dart';
@@ -214,21 +218,112 @@ class StudioTopBar extends ConsumerWidget {
                   label: 'Export CMYK Print Simulation',
                 ),
               ],
-              onSelected: (val) {
-                if (val == 'psd') {
-                  final manifest = PsdExportService.exportToPsdManifest(
-                    state.payload,
+              onSelected: (val) async {
+                final saver = ExportFileSaver();
+                try {
+                  if (val == 'cmyk') {
+                    showUiToast(
+                      context,
+                      'CMYK print simulation export is not available yet.',
+                      variant: UiToastVariant.warning,
+                    );
+                    return;
+                  }
+                  if (val == 'psd') {
+                    final manifest = PsdExportService.exportToPsdManifest(
+                      state.payload,
+                    );
+                    final outcome = await saver.save(
+                      fileName: 'drawing-paper-manifest.json',
+                      bytes: manifest,
+                      mimeType: 'application/json',
+                      dialogTitle: 'Save PSD Layer Manifest',
+                    );
+                    if (!context.mounted) return;
+                    showUiToast(
+                      context,
+                      switch (outcome) {
+                        ExportSaveOutcome.saved =>
+                          'Saved drawing-paper-manifest.json (${manifest.length} bytes)',
+                        ExportSaveOutcome.canceled => 'Export canceled.',
+                        ExportSaveOutcome.failed => 'Export failed.',
+                      },
+                      variant: outcome == ExportSaveOutcome.saved
+                          ? UiToastVariant.success
+                          : UiToastVariant.info,
+                    );
+                    return;
+                  }
+
+                  final targetPayload = val == 'png_transparent'
+                      ? state.payload.copyWith(
+                          paperColor: const Color(0x00000000),
+                        )
+                      : state.payload;
+                  final pngBytes = await DrawingPaperRenderer.renderPng(
+                    targetPayload,
+                    maxDimension: null,
                   );
+                  if (!context.mounted) return;
+                  if (pngBytes == null || pngBytes.isEmpty) {
+                    showUiToast(
+                      context,
+                      'Export failed: could not render drawing paper image.',
+                      variant: UiToastVariant.error,
+                    );
+                    return;
+                  }
+
+                  final Uint8List outBytes;
+                  final String fileName;
+                  final String mimeType;
+                  if (val == 'jpeg') {
+                    final decoded = img.decodePng(pngBytes);
+                    if (decoded == null) {
+                      showUiToast(
+                        context,
+                        'Export failed: could not encode JPEG.',
+                        variant: UiToastVariant.error,
+                      );
+                      return;
+                    }
+                    outBytes = Uint8List.fromList(
+                      img.encodeJpg(decoded, quality: 92),
+                    );
+                    fileName = 'drawing-paper.jpg';
+                    mimeType = 'image/jpeg';
+                  } else {
+                    outBytes = pngBytes;
+                    fileName = val == 'png_transparent'
+                        ? 'drawing-paper-transparent.png'
+                        : 'drawing-paper.png';
+                    mimeType = 'image/png';
+                  }
+
+                  final outcome = await saver.save(
+                    fileName: fileName,
+                    bytes: outBytes,
+                    mimeType: mimeType,
+                    dialogTitle: 'Export Drawing Paper',
+                  );
+                  if (!context.mounted) return;
                   showUiToast(
                     context,
-                    'Exported PSD Manifest (${manifest.length} bytes)',
-                    variant: UiToastVariant.success,
+                    switch (outcome) {
+                      ExportSaveOutcome.saved => 'Saved $fileName.',
+                      ExportSaveOutcome.canceled => 'Export canceled.',
+                      ExportSaveOutcome.failed => 'Export failed.',
+                    },
+                    variant: outcome == ExportSaveOutcome.saved
+                        ? UiToastVariant.success
+                        : UiToastVariant.info,
                   );
-                } else {
+                } catch (error) {
+                  if (!context.mounted) return;
                   showUiToast(
                     context,
-                    'Exported $val successfully',
-                    variant: UiToastVariant.success,
+                    'Export failed: $error',
+                    variant: UiToastVariant.error,
                   );
                 }
               },

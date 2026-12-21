@@ -92,6 +92,7 @@ import 'package:varian/features/canvas/presentation/widgets/board_a11y_dialog.da
 import 'package:varian/features/canvas/domain/tldraw_editor_api.dart';
 import 'package:varian/features/canvas/presentation/widgets/math_card_widget.dart';
 import 'package:varian/features/canvas/presentation/widgets/sprint34_node_editors.dart';
+import 'package:varian/features/canvas/presentation/widgets/spinner_wheel_inline_editor.dart';
 import 'package:varian/features/canvas/utils/color_swatch_utils.dart';
 import 'package:varian/features/ai/data/image_artifact_store.dart';
 import 'package:varian/domain/models/durable_asset_reference.dart';
@@ -579,6 +580,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   bool _editingMath = false;
   bool _editingCodeBlock = false;
   bool _editingPoll = false;
+  bool _editingSpinnerWheel = false;
   bool _editingAlignmentScale = false;
   bool _editingSketchCard = false;
   bool _editingColorSwatch = false;
@@ -9814,6 +9816,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     _editingMath = false;
     _editingCodeBlock = false;
     _editingPoll = false;
+    _editingSpinnerWheel = false;
     _editingAlignmentScale = false;
     _editingSketchCard = false;
     _editingColorSwatch = false;
@@ -10220,6 +10223,65 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (chosen == null || !mounted) return;
 
     setState(() => _isMotionExporting = true);
+    var isCancelled = false;
+    final progressNotifier = ValueNotifier<({int current, int total})>((
+      current: 0,
+      total: 0,
+    ));
+    var dialogOpen = false;
+    Future<void>? dialogClosedFuture;
+    if (chosen.format == MotionExportFormat.gif && mounted) {
+      dialogOpen = true;
+      dialogClosedFuture =
+          showDialog<void>(
+            context: context,
+            barrierDismissible: false,
+            builder: (dialogContext) => PopScope(
+              canPop: false,
+              child: AlertDialog(
+                title: const Text('Exporting Motion GIF'),
+                content: ValueListenableBuilder<({int current, int total})>(
+                  valueListenable: progressNotifier,
+                  builder: (context, progress, _) {
+                    final total = progress.total;
+                    final current = progress.current;
+                    final ratio = total > 0 ? current / total : null;
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        LinearProgressIndicator(value: ratio),
+                        const SizedBox(height: AppSpacing.sm),
+                        Text(
+                          total > 0
+                              ? 'Rendering frame $current of $total…'
+                              : 'Preparing frames…',
+                        ),
+                      ],
+                    );
+                  },
+                ),
+                actions: [
+                  UiButton(
+                    variant: UiButtonVariant.ghost,
+                    onPressed: () {
+                      isCancelled = true;
+                      if (dialogOpen && Navigator.of(dialogContext).canPop()) {
+                        dialogOpen = false;
+                        Navigator.of(dialogContext).pop();
+                      }
+                    },
+                    child: const Text('Cancel'),
+                  ),
+                ],
+              ),
+            ),
+          ).whenComplete(() {
+            dialogOpen = false;
+            progressNotifier.dispose();
+          });
+      unawaited(dialogClosedFuture);
+    }
     try {
       final result = switch (chosen.format) {
         MotionExportFormat.gif => await MotionClipExporter.exportAnimatedGif(
@@ -10232,6 +10294,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           exportFps: chosen.fps,
           maxWidth: chosen.resolution.maxWidth,
           maxHeight: chosen.resolution.maxHeight,
+          onProgress: (current, total) {
+            if (!isCancelled) {
+              progressNotifier.value = (current: current, total: total);
+            }
+          },
+          isCancelled: () => isCancelled,
         ),
         MotionExportFormat.pngSequenceZip =>
           await MotionClipExporter.exportPngSequenceZip(
@@ -10249,6 +10317,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         MotionExportFormat.jsonSpec =>
           await MotionClipExporter.exportMotionJson(timeline: timeline),
       };
+      if (dialogOpen && mounted && Navigator.of(context).canPop()) {
+        dialogOpen = false;
+        Navigator.of(context).pop();
+      }
+      if (dialogClosedFuture == null) {
+        progressNotifier.dispose();
+      }
       if (!mounted) return;
       if (result.outcome == ExportSaveOutcome.saved) {
         final kb = math.max(1, (result.byteLength / 1024).round());
@@ -10256,8 +10331,21 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           context,
           'Exported ${chosen.format.label} (${result.frameCount} frames, $kb KB)',
         );
+      } else if (result.outcome == ExportSaveOutcome.canceled) {
+        showUiToast(
+          context,
+          'Motion export canceled.',
+          variant: UiToastVariant.info,
+        );
       }
     } catch (error) {
+      if (dialogOpen && mounted && Navigator.of(context).canPop()) {
+        dialogOpen = false;
+        Navigator.of(context).pop();
+      }
+      if (dialogClosedFuture == null) {
+        progressNotifier.dispose();
+      }
       if (mounted) {
         showUiToast(
           context,
@@ -20063,22 +20151,53 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           ? _inlineDraftPayload as PollPayload
           : node.payload as PollPayload);
       return [
-        positioned(
-          UiSurface(
+        positionedRotatedLocalRect(
+          key: 'poll-inline-position-${node.id}',
+          localLeft: 0.0,
+          localTop: 0.0,
+          width: math.max(280.0, overlayWidth),
+          child: UiSurface(
             padding: const EdgeInsets.all(AppSpacing.sm),
             color: tokens.panelElevated,
             child: SingleChildScrollView(
               child: PollInlineEditor(
                 key: ValueKey('poll-inline-editor-${node.id}'),
                 payload: draft,
-                onChanged: (next) => _inlineDraftPayload = next,
+                currentUserId: _activeInteractiveUserId,
+                onChanged: (next) => setState(() => _inlineDraftPayload = next),
                 onCancel: _finishCardEditOverlay,
                 onSave: () =>
                     _finishCardInlineEdit(node, _inlineDraftPayload ?? draft),
               ),
             ),
           ),
-          'poll-inline-position-${node.id}',
+        ),
+      ];
+    }
+    if (_editingSpinnerWheel && node.payload is SpinnerWheelPayload) {
+      final draft = (_inlineDraftPayload is SpinnerWheelPayload
+          ? _inlineDraftPayload as SpinnerWheelPayload
+          : node.payload as SpinnerWheelPayload);
+      return [
+        positionedRotatedLocalRect(
+          key: 'spinner-inline-position-${node.id}',
+          localLeft: 0.0,
+          localTop: 0.0,
+          width: math.max(280.0, overlayWidth),
+          child: UiSurface(
+            padding: const EdgeInsets.all(AppSpacing.sm),
+            color: tokens.panelElevated,
+            child: SingleChildScrollView(
+              child: SpinnerWheelInlineEditor(
+                key: ValueKey('spinner-inline-editor-${node.id}'),
+                payload: draft,
+                onChanged: (next) => setState(() => _inlineDraftPayload = next),
+                onCancel: _finishCardEditOverlay,
+                onSave: () =>
+                    _finishCardInlineEdit(node, _inlineDraftPayload ?? draft),
+              ),
+            ),
+          ),
         ),
       ];
     }
@@ -25185,19 +25304,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         !hit.locked &&
         !_collaborationReadOnly &&
         hit.payload is SpinnerWheelPayload) {
-      final payload = hit.payload as SpinnerWheelPayload;
-      final seed =
-          DateTime.now().microsecondsSinceEpoch ^
-          hit.id.hashCode ^
-          (payload.selectedIndex ?? 0);
-      final updatedNode = hit.copyWith(
-        payload: payload.spinDeterministic(seed),
-      );
-      ref
-          .read(documentNodesProvider.notifier)
-          .executeCommand(
-            UpdateNodeCommand(oldNode: hit, newNode: updatedNode),
-          );
+      _startCardInlineEdit(hit, () {
+        _editingSpinnerWheel = true;
+        _inlineDraftPayload = hit.payload;
+      });
       return;
     }
 
@@ -25381,6 +25491,22 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
 
     if (hit.type == NodeType.columnContainer) {
+      if (hit.payload is ColumnPayload &&
+          (hit.payload as ColumnPayload).isCollapsed) {
+        if (_canMutateCanvas && !hit.locked) {
+          final expanded = hit.copyWith(
+            payload: (hit.payload as ColumnPayload).copyWith(
+              isCollapsed: false,
+            ),
+          );
+          ref
+              .read(documentNodesProvider.notifier)
+              .executeCommand(
+                UpdateNodeCommand(oldNode: hit, newNode: expanded),
+              );
+        }
+        return;
+      }
       _startColumnInlineEdit(hit);
       return;
     }
@@ -31123,6 +31249,76 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         );
       }
       if (hit != null) {
+        // Interactive single-click vote for Poll options
+        if (hit.type == NodeType.poll &&
+            !hit.locked &&
+            !_collaborationReadOnly &&
+            hit.payload is PollPayload) {
+          final payload = hit.payload as PollPayload;
+          if (payload.options.isNotEmpty) {
+            final localY = worldPos.dy - hit.y;
+            final localX = worldPos.dx - hit.x;
+            final headerHeight = math.min(46.0, hit.height * 0.28);
+            final bodyTop = headerHeight + 12.0;
+            final bodyBottom = hit.height - 12.0;
+            final bodyHeight = math.max(24.0, bodyBottom - bodyTop);
+            const rowGap = 8.0;
+            final rowHeight = math.max(
+              22.0,
+              math.min(
+                52.0,
+                (bodyHeight - rowGap * (payload.options.length - 1)) /
+                    payload.options.length,
+              ),
+            );
+            if (localX >= 12.0 && localX <= hit.width - 12.0) {
+              for (var i = 0; i < payload.options.length; i++) {
+                final y = bodyTop + i * (rowHeight + rowGap);
+                if (localY >= y && localY <= y + rowHeight) {
+                  final updatedNode = hit.copyWith(
+                    payload: payload.withVote(
+                      payload.options[i].id,
+                      _activeInteractiveUserId,
+                    ),
+                  );
+                  ref
+                      .read(documentNodesProvider.notifier)
+                      .executeCommand(
+                        UpdateNodeCommand(oldNode: hit, newNode: updatedNode),
+                      );
+                  return;
+                }
+              }
+            }
+          }
+        }
+
+        // Interactive single-click spin for Spinner Wheel center/wheel
+        if (hit.type == NodeType.spinnerWheel &&
+            !hit.locked &&
+            !_collaborationReadOnly &&
+            hit.payload is SpinnerWheelPayload) {
+          final payload = hit.payload as SpinnerWheelPayload;
+          final localCenter = Offset(hit.width / 2, hit.height / 2);
+          final dist = (worldPos - Offset(hit.x, hit.y) - localCenter).distance;
+          final radius = math.min(hit.width, hit.height) * 0.42;
+          if (dist <= radius) {
+            final seed =
+                DateTime.now().microsecondsSinceEpoch ^
+                hit.id.hashCode ^
+                (payload.selectedIndex ?? 0);
+            final updatedNode = hit.copyWith(
+              payload: payload.spinDeterministic(seed),
+            );
+            ref
+                .read(documentNodesProvider.notifier)
+                .executeCommand(
+                  UpdateNodeCommand(oldNode: hit, newNode: updatedNode),
+                );
+            return;
+          }
+        }
+
         // Interactive Toggle for Column Container Cards
         if (hit.type == NodeType.columnContainer &&
             hit.payload is ColumnPayload) {

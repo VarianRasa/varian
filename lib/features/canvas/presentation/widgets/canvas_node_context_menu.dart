@@ -2087,6 +2087,7 @@ class _NodeContextMenuOverlayState extends State<_NodeContextMenuOverlay> {
                             ...p.segments,
                             'Option ${p.segments.length + 1}',
                           ],
+                          clearSelectedIndex: true,
                         ),
                       ),
               ),
@@ -2569,12 +2570,7 @@ class _NodeContextMenuOverlayState extends State<_NodeContextMenuOverlay> {
             _NodeMenuEntry(
               action: CanvasNodeContextResult(
                 CanvasNodeContextAction.patchNode,
-                patchedNode: node.copyWith(
-                  payload: p.copyWith(
-                    xAxisLabel: p.yAxisLabel,
-                    yAxisLabel: p.xAxisLabel,
-                  ),
-                ),
+                patchedNode: node.copyWith(payload: p.withSwappedAxes()),
               ),
               label: 'Swap X/Y Axes',
               icon: shadcn.LucideIcons.arrowLeftRight,

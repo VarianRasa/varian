@@ -78,7 +78,13 @@ class MotionClipExporter {
     int maxWidth = 640,
     int maxHeight = 360,
     ExportFileSaver? fileSaver,
+    void Function(int current, int total)? onProgress,
+    bool Function()? isCancelled,
   }) async {
+    final frameCount = computeSampleTimestamps(
+      durationSeconds: timeline.durationSeconds,
+      fps: exportFps,
+    ).length;
     final bytes = await renderAnimatedGifBytes(
       baseNodes: baseNodes,
       edges: edges,
@@ -89,11 +95,17 @@ class MotionClipExporter {
       exportFps: exportFps,
       maxWidth: maxWidth,
       maxHeight: maxHeight,
+      onProgress: onProgress,
+      isCancelled: isCancelled,
     );
-    final frameCount = computeSampleTimestamps(
-      durationSeconds: timeline.durationSeconds,
-      fps: exportFps,
-    ).length;
+    if (isCancelled?.call() == true || bytes.isEmpty) {
+      return const MotionExportResult(
+        outcome: ExportSaveOutcome.canceled,
+        format: MotionExportFormat.gif,
+        frameCount: 0,
+        byteLength: 0,
+      );
+    }
     final saver = fileSaver ?? ExportFileSaver();
     final outcome = await saver.save(
       fileName: 'varian-motion.gif',
@@ -340,6 +352,8 @@ class MotionClipExporter {
     int exportFps = 12,
     int maxWidth = 640,
     int maxHeight = 360,
+    void Function(int current, int total)? onProgress,
+    bool Function()? isCancelled,
   }) async {
     final timestamps = computeSampleTimestamps(
       durationSeconds: timeline.durationSeconds,
@@ -363,7 +377,11 @@ class MotionClipExporter {
       numColors: 128,
     );
 
-    for (final t in timestamps) {
+    for (var i = 0; i < timestamps.length; i++) {
+      if (isCancelled?.call() == true) {
+        return Uint8List(0);
+      }
+      final t = timestamps[i];
       final frameNodes = MotionTimelineEngine.evaluateNodes(
         baseNodes,
         timeline,
@@ -385,17 +403,24 @@ class MotionClipExporter {
       );
       uiImage.dispose();
 
-      if (byteData == null) continue;
-      final imgFrame = img.Image.fromBytes(
-        width: layout.width,
-        height: layout.height,
-        bytes: byteData.buffer,
-        numChannels: 4,
-        order: img.ChannelOrder.rgba,
-      );
-      encoder.addFrame(imgFrame, duration: frameDelayCs);
+      if (byteData != null) {
+        final imgFrame = img.Image.fromBytes(
+          width: layout.width,
+          height: layout.height,
+          bytes: byteData.buffer,
+          numChannels: 4,
+          order: img.ChannelOrder.rgba,
+        );
+        encoder.addFrame(imgFrame, duration: frameDelayCs);
+      }
+      onProgress?.call(i + 1, timestamps.length);
+      // Yield to the event loop so progress paints and Cancel taps fire promptly.
+      await Future<void>.delayed(Duration.zero);
     }
 
+    if (isCancelled?.call() == true) {
+      return Uint8List(0);
+    }
     final encoded = encoder.finish();
     return Uint8List.fromList(encoded ?? const <int>[]);
   }
