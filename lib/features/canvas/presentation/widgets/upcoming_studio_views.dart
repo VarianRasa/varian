@@ -12,6 +12,7 @@ import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/domain/dev_framework_codegen.dart';
 import 'package:varian/features/canvas/domain/motion_timeline_engine.dart';
 import 'package:varian/features/canvas/state/motion_timeline_provider.dart';
+import 'package:varian/features/canvas/state/tool_provider.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 
 /// Bottom Figma Motion-style keyframe timeline strip anchored beneath the live canvas.
@@ -1635,6 +1636,96 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
                     ),
                     const SizedBox(width: AppSpacing.xs),
                   ],
+                  UiPressable(
+                    key: const ValueKey('decks-studio-stickers-chip'),
+                    borderRadius: BorderRadius.circular(tokens.controlRadius),
+                    onTap: () {
+                      ref
+                          .read(activeToolProvider.notifier)
+                          .setTool(CanvasTool.sticker);
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.sm + 2,
+                        vertical: AppSpacing.xs + 1,
+                      ),
+                      decoration: BoxDecoration(
+                        color: tokens.panel,
+                        borderRadius: BorderRadius.circular(
+                          tokens.controlRadius,
+                        ),
+                        border: Border.all(
+                          color: tokens.panelBorder,
+                          width: AppBorder.thin,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            LucideIcons.sticker,
+                            size: 13,
+                            color: tokens.accent,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            'Stickers',
+                            style: Theme.of(context).textTheme.labelSmall
+                                ?.copyWith(
+                                  color: tokens.text,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                  UiPressable(
+                    key: const ValueKey('decks-studio-binder-chip'),
+                    borderRadius: BorderRadius.circular(tokens.controlRadius),
+                    onTap: () {
+                      ref
+                          .read(activeToolProvider.notifier)
+                          .setTool(CanvasTool.binder);
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.sm + 2,
+                        vertical: AppSpacing.xs + 1,
+                      ),
+                      decoration: BoxDecoration(
+                        color: tokens.panel,
+                        borderRadius: BorderRadius.circular(
+                          tokens.controlRadius,
+                        ),
+                        border: Border.all(
+                          color: tokens.panelBorder,
+                          width: AppBorder.thin,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            LucideIcons.bookHeart,
+                            size: 13,
+                            color: const Color(0xFFCE77B7),
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            'Binder',
+                            style: Theme.of(context).textTheme.labelSmall
+                                ?.copyWith(
+                                  color: tokens.text,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
                   if (frames.isNotEmpty) ...[
                     Container(
                       width: AppBorder.thin,
