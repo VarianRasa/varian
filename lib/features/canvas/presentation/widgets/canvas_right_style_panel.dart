@@ -22,6 +22,7 @@ import '../../../drawing_paper/domain/models/krita_brush_catalog.dart';
 import '../../../drawing_paper/presentation/widgets/krita_brush_picker.dart';
 import '../../../media/universal_media_classifier.dart';
 import '../../../model3d/presentation/model3d_external_controls_bar.dart';
+import '../../../model3d/presentation/model3d_inspector.dart';
 import '../../../notes/domain/notes_canvas_bridge.dart';
 import '../../domain/font_catalog.dart';
 import 'planner_card.dart';
@@ -68,6 +69,9 @@ class CanvasRightStylePanel extends ConsumerWidget {
   onModel3dCameraAction;
   final bool model3dPinned;
   final ValueChanged<CanvasNode>? onToggleModel3dPinned;
+  final ValueChanged<CanvasNode>? onResetModel3d;
+  final ValueChanged<CanvasNode>? onRetryModel3d;
+  final Future<void> Function(CanvasNode node)? onReplaceModel3d;
   final ValueChanged<CanvasNode>? onAddComment;
   final ValueChanged<CanvasNode>? onToggleLock;
   final ValueChanged<CanvasNode>? onToggleVisibility;
@@ -129,6 +133,9 @@ class CanvasRightStylePanel extends ConsumerWidget {
     this.onModel3dCameraAction,
     this.model3dPinned = false,
     this.onToggleModel3dPinned,
+    this.onResetModel3d,
+    this.onRetryModel3d,
+    this.onReplaceModel3d,
     this.onAddComment,
     this.onToggleLock,
     this.onToggleVisibility,
@@ -640,6 +647,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
             ),
           ],
           if (singleNode != null &&
+              singleNode.payload is! Model3DPayload &&
               allPropertiesPopoverBuilder != null &&
               !singleNode.locked &&
               !readOnly) ...[
@@ -1461,6 +1469,19 @@ class CanvasRightStylePanel extends ConsumerWidget {
               ),
           ],
         ),
+        if (payload is Model3DPayload) ...[
+          _sectionDivider(tokens),
+          _Model3DInlineShowMoreSection(
+            key: ValueKey('right-style-model3d-advanced-${node.id}'),
+            node: node,
+            payload: payload,
+            canEdit: canEdit,
+            onUpdateNode: onUpdateNode,
+            onResetModel3d: onResetModel3d,
+            onRetryModel3d: onRetryModel3d,
+            onReplaceModel3d: onReplaceModel3d,
+          ),
+        ],
       ],
     );
   }
@@ -5537,6 +5558,282 @@ class _RightBrushWidthFieldState extends State<_RightBrushWidthField> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _Model3DInlineShowMoreSection extends StatefulWidget {
+  final CanvasNode node;
+  final Model3DPayload payload;
+  final bool canEdit;
+  final ValueChanged<CanvasNode> onUpdateNode;
+  final ValueChanged<CanvasNode>? onResetModel3d;
+  final ValueChanged<CanvasNode>? onRetryModel3d;
+  final Future<void> Function(CanvasNode node)? onReplaceModel3d;
+
+  const _Model3DInlineShowMoreSection({
+    super.key,
+    required this.node,
+    required this.payload,
+    required this.canEdit,
+    required this.onUpdateNode,
+    this.onResetModel3d,
+    this.onRetryModel3d,
+    this.onReplaceModel3d,
+  });
+
+  @override
+  State<_Model3DInlineShowMoreSection> createState() =>
+      _Model3DInlineShowMoreSectionState();
+}
+
+class _Model3DInlineShowMoreSectionState
+    extends State<_Model3DInlineShowMoreSection> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final node = widget.node;
+    final canEdit = widget.canEdit;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        AnimatedSize(
+          duration: AppMotion.durationFor(context, AppMotion.snappy),
+          curve: AppMotion.settleCurve,
+          alignment: Alignment.topCenter,
+          child: !_expanded
+              ? const SizedBox.shrink()
+              : Padding(
+                  padding: const EdgeInsets.only(bottom: AppSpacing.md),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const UiSectionHeader(title: 'TRANSFORM'),
+                      const SizedBox(height: AppSpacing.sm),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _CompactTransformField(
+                              key: const ValueKey('right-style-model3d-x'),
+                              prefix: 'X',
+                              value: node.x,
+                              enabled: canEdit,
+                              onCommit: (val) =>
+                                  widget.onUpdateNode(node.copyWith(x: val)),
+                            ),
+                          ),
+                          const SizedBox(width: AppSpacing.sm),
+                          Expanded(
+                            child: _CompactTransformField(
+                              key: const ValueKey('right-style-model3d-y'),
+                              prefix: 'Y',
+                              value: node.y,
+                              enabled: canEdit,
+                              onCommit: (val) =>
+                                  widget.onUpdateNode(node.copyWith(y: val)),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _CompactTransformField(
+                              key: const ValueKey('right-style-model3d-w'),
+                              prefix: 'W',
+                              value: node.width,
+                              enabled: canEdit,
+                              onCommit: (val) => widget.onUpdateNode(
+                                node.copyWith(
+                                  width: math.max(24.0, val).toDouble(),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: AppSpacing.sm),
+                          Expanded(
+                            child: _CompactTransformField(
+                              key: const ValueKey('right-style-model3d-h'),
+                              prefix: 'H',
+                              value: node.height,
+                              enabled: canEdit,
+                              onCommit: (val) => widget.onUpdateNode(
+                                node.copyWith(
+                                  height: math.max(24.0, val).toDouble(),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      _CompactTransformField(
+                        key: const ValueKey('right-style-model3d-rotation'),
+                        prefix: 'R°',
+                        value: node.rotation * 180 / math.pi,
+                        enabled: canEdit,
+                        onCommit: (val) => widget.onUpdateNode(
+                          node.copyWith(rotation: val * math.pi / 180),
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.md),
+                      Divider(height: 1, color: tokens.panelBorder),
+                      const SizedBox(height: AppSpacing.md),
+                      Model3DInspectorControls(
+                        node: node,
+                        payload: widget.payload,
+                        embedded: true,
+                        onReset: widget.onResetModel3d == null
+                            ? null
+                            : () => widget.onResetModel3d!(node),
+                        onRetry: widget.onRetryModel3d == null
+                            ? null
+                            : () => widget.onRetryModel3d!(node),
+                        onReplace: widget.onReplaceModel3d == null
+                            ? null
+                            : () => widget.onReplaceModel3d!(node),
+                      ),
+                    ],
+                  ),
+                ),
+        ),
+        SizedBox(
+          width: double.infinity,
+          child: UiButton(
+            key: const ValueKey('right-style-model3d-show-more'),
+            variant: UiButtonVariant.ghost,
+            size: UiButtonSize.sm,
+            mainAxisSize: MainAxisSize.max,
+            suffix: Icon(
+              _expanded ? LucideIcons.chevronUp : LucideIcons.chevronDown,
+              size: 14,
+              color: tokens.textMuted,
+            ),
+            onPressed: () => setState(() => _expanded = !_expanded),
+            child: Text(
+              _expanded ? 'Show less' : 'Show more',
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: tokens.text,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _CompactTransformField extends StatefulWidget {
+  final String prefix;
+  final double value;
+  final bool enabled;
+  final ValueChanged<double> onCommit;
+
+  const _CompactTransformField({
+    super.key,
+    required this.prefix,
+    required this.value,
+    required this.enabled,
+    required this.onCommit,
+  });
+
+  @override
+  State<_CompactTransformField> createState() => _CompactTransformFieldState();
+}
+
+class _CompactTransformFieldState extends State<_CompactTransformField> {
+  late final TextEditingController _controller;
+  late final FocusNode _focusNode;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: _format(widget.value));
+    _focusNode = FocusNode()..addListener(_handleFocusChange);
+  }
+
+  @override
+  void didUpdateWidget(covariant _CompactTransformField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_focusNode.hasFocus && oldWidget.value != widget.value) {
+      _controller.text = _format(widget.value);
+    }
+  }
+
+  @override
+  void dispose() {
+    _focusNode
+      ..removeListener(_handleFocusChange)
+      ..dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  String _format(double value) {
+    if (!value.isFinite) return '0';
+    final rounded = (value * 10).round() / 10;
+    return rounded == rounded.roundToDouble()
+        ? rounded.round().toString()
+        : rounded.toStringAsFixed(1);
+  }
+
+  void _handleFocusChange() {
+    if (!_focusNode.hasFocus) {
+      _commit();
+    }
+  }
+
+  void _commit() {
+    if (!widget.enabled) return;
+    final parsed = double.tryParse(_controller.text.trim());
+    if (parsed == null || !parsed.isFinite) {
+      _controller.text = _format(widget.value);
+      return;
+    }
+    if ((parsed - widget.value).abs() > 0.01) {
+      widget.onCommit(parsed);
+    }
+    _controller.text = _format(parsed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return UiTextField(
+      controller: _controller,
+      focusNode: _focusNode,
+      enabled: widget.enabled,
+      keyboardType: const TextInputType.numberWithOptions(
+        signed: true,
+        decimal: true,
+      ),
+      textInputAction: TextInputAction.done,
+      textStyle: Theme.of(context).textTheme.labelMedium?.copyWith(
+        color: tokens.text,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+      prefix: Padding(
+        padding: const EdgeInsets.only(right: AppSpacing.xs),
+        child: Text(
+          widget.prefix,
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+            color: tokens.textMuted,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.sm,
+        vertical: AppSpacing.xs,
+      ),
+      onSubmitted: (_) => _commit(),
+      onEditingComplete: _commit,
     );
   }
 }

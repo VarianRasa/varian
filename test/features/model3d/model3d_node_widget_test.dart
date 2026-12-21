@@ -9,6 +9,8 @@ import 'package:varian/domain/models/model3d_studio.dart';
 import 'package:varian/domain/models/model3d_payload.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_right_style_panel.dart';
+import 'package:varian/features/canvas/state/tool_provider.dart';
 import 'package:varian/features/model3d/presentation/model3d_external_controls_bar.dart';
 import 'package:varian/features/model3d/presentation/model3d_inspector.dart';
 import 'package:varian/features/model3d/data/model3d_texture_upload.dart';
@@ -780,6 +782,92 @@ void main() {
     await tester.pump(const Duration(milliseconds: 350));
     expect(doubleTapCount, 2);
   });
+
+  testWidgets(
+    'right style panel unifies 3D transform and advanced controls under Show more',
+    (tester) async {
+      tester.view.physicalSize = const Size(420, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      var currentNode = CanvasNode(
+        id: 'model-panel-1',
+        type: NodeType.model3d,
+        x: 120,
+        y: 80,
+        width: 320,
+        height: 240,
+        payload: Model3DPayload(
+          fileName: 'porsche.glb',
+          fileSizeText: '21.0 MB',
+        ),
+      );
+      var togglePinCalls = 0;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: AppTheme.lightTheme,
+            home: AppThemeScope(
+              data: AppTheme.lightTheme,
+              child: Scaffold(
+                body: Align(
+                  alignment: Alignment.topRight,
+                  child: CanvasRightStylePanel(
+                    activeTool: CanvasTool.select,
+                    selectedNodes: [currentNode],
+                    onToggleCollapsed: () {},
+                    onUpdateNode: (next) => currentNode = next,
+                    onUpdateEdge: (_) {},
+                    onToggleModel3dPinned: (_) => togglePinCalls++,
+                    onResetModel3d: (_) {},
+                    onRetryModel3d: (_) {},
+                    onReplaceModel3d: (_) async {},
+                    allPropertiesPopoverBuilder: (_, _) => const SizedBox(),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Separate popover button is hidden for 3D Model.
+      expect(
+        find.byKey(const ValueKey('right-style-all-properties-trigger')),
+        findsNothing,
+      );
+      // Advanced sections are collapsed behind Show more by default.
+      expect(find.text('TRANSFORM'), findsNothing);
+      expect(find.text('Show more'), findsOneWidget);
+
+      await tester.tap(
+        find.byKey(const ValueKey('right-style-model3d-pin-orbit')),
+      );
+      expect(togglePinCalls, 1);
+
+      await tester.tap(
+        find.byKey(const ValueKey('right-style-model3d-show-toolbar')),
+      );
+      expect((currentNode.payload as Model3DPayload).showToolbar, isTrue);
+
+      final showMore = find.byKey(
+        const ValueKey('right-style-model3d-show-more'),
+      );
+      await tester.ensureVisible(showMore);
+      await tester.tap(showMore);
+      await tester.pumpAndSettle();
+
+      expect(find.text('TRANSFORM'), findsOneWidget);
+      expect(find.text('GLB MODEL'), findsOneWidget);
+      expect(find.text('WIREFRAME (5)'), findsOneWidget);
+      expect(find.text('VIEWPORT'), findsOneWidget);
+      expect(find.text('3D STUDIO'), findsOneWidget);
+      expect(find.text('Show less'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('renders UV and texture channel preview data', (tester) async {
     tester.view.physicalSize = const Size(240, 180);

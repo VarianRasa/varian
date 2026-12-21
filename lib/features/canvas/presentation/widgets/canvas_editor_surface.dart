@@ -19392,6 +19392,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               model3dPinned:
                   singleNode != null && _pinnedModel3DNodeId == singleNode.id,
               onToggleModel3dPinned: _toggleModel3DPinned,
+              onResetModel3d: _resetModel3DView,
+              onRetryModel3d: _retryModel3DPreview,
+              onReplaceModel3d: _replaceModel3D,
               onToggleMediaViewMode: _toggleMediaLinkEmbedView,
               onUploadUniversalFile: _pickFileForExistingNode,
               onEnableMediaPreview: (node) =>

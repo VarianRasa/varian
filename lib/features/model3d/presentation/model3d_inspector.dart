@@ -15,6 +15,7 @@ class Model3DInspectorControls extends ConsumerWidget {
   final VoidCallback? onReset;
   final VoidCallback? onRetry;
   final Future<void> Function()? onReplace;
+  final bool embedded;
 
   const Model3DInspectorControls({
     required this.node,
@@ -22,6 +23,7 @@ class Model3DInspectorControls extends ConsumerWidget {
     this.onReset,
     this.onRetry,
     this.onReplace,
+    this.embedded = false,
     super.key,
   });
 
@@ -84,95 +86,118 @@ class Model3DInspectorControls extends ConsumerWidget {
       ),
     );
 
+    final metadataContent = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        metadataRow('File', payload.displayName),
+        metadataRow('Size', payload.fileSizeText),
+        metadataRow('Source', source),
+        if (payload.sourceError?.trim().isNotEmpty == true)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: AppSpacing.xxs),
+            child: Text(
+              payload.sourceError!,
+              style: Theme.of(
+                context,
+              ).textTheme.labelSmall!.copyWith(color: tokens.danger),
+            ),
+          ),
+      ],
+    );
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const UiSectionHeader(title: 'GLB MODEL'),
         const SizedBox(height: AppSpacing.sm),
-        UiSurface(
-          padding: const EdgeInsets.all(AppSpacing.sm),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              metadataRow('File', payload.displayName),
-              metadataRow('Size', payload.fileSizeText),
-              metadataRow('Source', source),
-              if (payload.sourceError?.trim().isNotEmpty == true)
-                Padding(
-                  padding: const EdgeInsets.symmetric(vertical: AppSpacing.xxs),
-                  child: Text(
-                    payload.sourceError!,
-                    style: Theme.of(
-                      context,
-                    ).textTheme.labelSmall!.copyWith(color: tokens.danger),
+        if (embedded) ...[
+          metadataContent,
+          if (onRetry != null) ...[
+            const SizedBox(height: AppSpacing.xs),
+            SizedBox(
+              width: double.infinity,
+              child: UiButton(
+                onPressed: onRetry,
+                variant: UiButtonVariant.outline,
+                size: UiButtonSize.sm,
+                mainAxisSize: MainAxisSize.max,
+                prefix: const Icon(LucideIcons.refreshCw, size: 15),
+                child: const Flexible(child: Text('Retry preview')),
+              ),
+            ),
+          ],
+          const SizedBox(height: AppSpacing.md),
+          const Divider(height: 1),
+          const SizedBox(height: AppSpacing.md),
+        ] else ...[
+          UiSurface(
+            padding: const EdgeInsets.all(AppSpacing.sm),
+            child: metadataContent,
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          UiSurface(
+            padding: const EdgeInsets.all(AppSpacing.sm),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _switchRow(
+                  context,
+                  label: 'Auto-rotate preview',
+                  value: payload.autoRotate,
+                  onChanged: (value) =>
+                      _update(ref, payload.copyWith(autoRotate: value)),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                _switchRow(
+                  context,
+                  label: 'Show floating toolbar',
+                  value: payload.showToolbar,
+                  onChanged: (value) =>
+                      _update(ref, payload.copyWith(showToolbar: value)),
+                ),
+                const SizedBox(height: AppSpacing.md),
+                Row(
+                  children: [
+                    Expanded(
+                      child: UiButton(
+                        onPressed: onReset,
+                        variant: UiButtonVariant.outline,
+                        size: UiButtonSize.sm,
+                        mainAxisSize: MainAxisSize.max,
+                        prefix: const Icon(LucideIcons.crosshair, size: 15),
+                        child: const Flexible(child: Text('Reset view')),
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
+                    Expanded(
+                      child: UiButton(
+                        onPressed: onRetry,
+                        variant: UiButtonVariant.outline,
+                        size: UiButtonSize.sm,
+                        mainAxisSize: MainAxisSize.max,
+                        prefix: const Icon(LucideIcons.refreshCw, size: 15),
+                        child: const Flexible(child: Text('Retry preview')),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                SizedBox(
+                  width: double.infinity,
+                  child: UiButton(
+                    onPressed: onReplace,
+                    variant: UiButtonVariant.outline,
+                    size: UiButtonSize.sm,
+                    mainAxisSize: MainAxisSize.max,
+                    prefix: const Icon(LucideIcons.fileUp, size: 15),
+                    child: const Flexible(child: Text('Replace GLB')),
                   ),
                 ),
-            ],
+                const SizedBox(height: AppSpacing.md),
+              ],
+            ),
           ),
-        ),
-        const SizedBox(height: AppSpacing.sm),
-        UiSurface(
-          padding: const EdgeInsets.all(AppSpacing.sm),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _switchRow(
-                context,
-                label: 'Auto-rotate preview',
-                value: payload.autoRotate,
-                onChanged: (value) =>
-                    _update(ref, payload.copyWith(autoRotate: value)),
-              ),
-              const SizedBox(height: AppSpacing.xs),
-              _switchRow(
-                context,
-                label: 'Show floating toolbar',
-                value: payload.showToolbar,
-                onChanged: (value) =>
-                    _update(ref, payload.copyWith(showToolbar: value)),
-              ),
-              const SizedBox(height: AppSpacing.md),
-              Row(
-                children: [
-                  Expanded(
-                    child: UiButton(
-                      onPressed: onReset,
-                      variant: UiButtonVariant.outline,
-                      size: UiButtonSize.sm,
-                      mainAxisSize: MainAxisSize.max,
-                      prefix: const Icon(LucideIcons.crosshair, size: 15),
-                      child: const Flexible(child: Text('Reset view')),
-                    ),
-                  ),
-                  const SizedBox(width: AppSpacing.sm),
-                  Expanded(
-                    child: UiButton(
-                      onPressed: onRetry,
-                      variant: UiButtonVariant.outline,
-                      size: UiButtonSize.sm,
-                      mainAxisSize: MainAxisSize.max,
-                      prefix: const Icon(LucideIcons.refreshCw, size: 15),
-                      child: const Flexible(child: Text('Retry preview')),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppSpacing.sm),
-              SizedBox(
-                width: double.infinity,
-                child: UiButton(
-                  onPressed: onReplace,
-                  variant: UiButtonVariant.outline,
-                  size: UiButtonSize.sm,
-                  mainAxisSize: MainAxisSize.max,
-                  prefix: const Icon(LucideIcons.fileUp, size: 15),
-                  child: const Flexible(child: Text('Replace GLB')),
-                ),
-              ),
-              const SizedBox(height: AppSpacing.md),
-            ],
-          ),
-        ),
+        ],
         _buildWireframeSection(context, ref),
         const SizedBox(height: AppSpacing.md),
         _buildViewportSection(context, ref),
