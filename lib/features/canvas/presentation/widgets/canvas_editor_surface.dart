@@ -18376,33 +18376,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     required bool hiddenByRightRail,
     bool bezelMode = false,
   }) {
-    if (_showStickersPanel) {
-      final selectedIds = ref.read(selectionProvider);
-      final nodes = ref.read(documentNodesProvider);
-      final hasOpenBinder = selectedIds.length == 1 &&
-          nodes.any(
-            (n) =>
-                n.id == selectedIds.first &&
-                n.type == NodeType.binder &&
-                n.payload is BinderPayload &&
-                !(n.payload as BinderPayload).isClosed,
-          );
-      return [
-        Positioned(
-          top: topInset + AppSpacing.sm,
-          right: AppSpacing.md,
-          bottom: math.max(AppSpacing.md, bottomReserve + AppSpacing.xs),
-          child: Align(
-            alignment: Alignment.topRight,
-            child: StickersPanel(
-              hasActiveBinder: hasOpenBinder,
-              onInsert: _insertGlobalSticker,
-              onClose: () => setState(() => _showStickersPanel = false),
-            ),
-          ),
-        ),
-      ];
-    }
     if (hiddenByRightRail ||
         _activeDockedEditor != null ||
         _editingNodeId != null ||
@@ -18416,6 +18389,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final selectedIds = ref.read(selectionProvider);
     final nodes = ref.read(documentNodesProvider);
     final edges = ref.read(documentEdgesProvider);
+    final hasOpenBinder =
+        selectedIds.length == 1 &&
+        nodes.any(
+          (n) =>
+              n.id == selectedIds.first &&
+              n.type == NodeType.binder &&
+              n.payload is BinderPayload &&
+              !(n.payload as BinderPayload).isClosed,
+        );
 
     final selectedNodes = selectedIds.isEmpty
         ? const <CanvasNode>[]
@@ -18476,7 +18458,26 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               canComment: !widget.readOnly && _collaborationCanComment,
               collapsed: effectiveCollapsed,
               bezelMode: bezelMode,
+              stickersOpen: _showStickersPanel,
+              onToggleStickers: () => setState(() {
+                _showStickersPanel = !_showStickersPanel;
+              }),
+              stickersPanelBuilder: (context, panelWidth) => StickersPanel(
+                embedded: true,
+                width: panelWidth,
+                hasActiveBinder: hasOpenBinder,
+                onInsert: _insertGlobalSticker,
+                onClose: () => setState(() => _showStickersPanel = false),
+              ),
               onToggleCollapsed: () => setState(() {
+                if (_showStickersPanel) {
+                  _showStickersPanel = false;
+                  _rightStylePanelCollapsed = false;
+                  if (bezelMode && !hasActiveTarget) {
+                    _rightStyleEmptyOpen = true;
+                  }
+                  return;
+                }
                 if (hasActiveTarget) {
                   _rightStylePanelCollapsed = !_rightStylePanelCollapsed;
                 } else if (bezelMode) {

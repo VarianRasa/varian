@@ -42,12 +42,16 @@ class StickersPanel extends ConsumerStatefulWidget {
   final ValueChanged<SelectedStickerInsert> onInsert;
   final VoidCallback onClose;
   final bool hasActiveBinder;
+  final bool embedded;
+  final double? width;
 
   const StickersPanel({
     super.key,
     required this.onInsert,
     required this.onClose,
     this.hasActiveBinder = false,
+    this.embedded = false,
+    this.width,
   });
 
   @override
@@ -263,20 +267,29 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
         ? _filteredList(_myUploads)
         : const <CommunitySticker>[];
 
+    final effectiveWidth = widget.width ?? (widget.embedded ? 244.0 : 332.0);
+    final isEmbedded = widget.embedded;
+
     return Container(
-      width: 332,
-      constraints: const BoxConstraints(maxHeight: 590),
+      width: effectiveWidth,
+      constraints: BoxConstraints(
+        maxHeight: isEmbedded ? double.infinity : 590,
+      ),
       decoration: BoxDecoration(
-        color: tokens.panelElevated,
-        borderRadius: BorderRadius.circular(AppRadius.panel),
-        border: Border.all(color: tokens.panelBorder),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.14),
-            offset: const Offset(0, 12),
-            blurRadius: 32,
-          ),
-        ],
+        color: tokens.panelElevated.withValues(alpha: isEmbedded ? 0.98 : 1.0),
+        borderRadius: BorderRadius.circular(
+          isEmbedded ? AppRadius.panel - 2 : AppRadius.panel,
+        ),
+        border: isEmbedded ? null : Border.all(color: tokens.panelBorder),
+        boxShadow: isEmbedded
+            ? const []
+            : [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.14),
+                  offset: const Offset(0, 12),
+                  blurRadius: 32,
+                ),
+              ],
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -436,11 +449,15 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
                     fillColor: tokens.panel,
                     border: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(AppRadius.control),
-                      borderSide: BorderSide(color: tokens.panelBorder),
+                      borderSide: BorderSide.none,
                     ),
                     enabledBorder: OutlineInputBorder(
                       borderRadius: BorderRadius.circular(AppRadius.control),
-                      borderSide: BorderSide(color: tokens.panelBorder),
+                      borderSide: BorderSide.none,
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(AppRadius.control),
+                      borderSide: BorderSide.none,
                     ),
                   ),
                 ),
@@ -449,25 +466,43 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
 
             const SizedBox(height: AppSpacing.xs),
 
-            // Category chips
+            // Category chips (borderless tonal pills matching right studio panel)
             SizedBox(
-              height: 32,
+              height: 30,
               child: ListView(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
                 children: [
                   for (final cat in BinderScrapCategory.values) ...[
-                    ChoiceChip(
-                      label: Text(
-                        _displayCategory(cat),
-                        style: const TextStyle(fontSize: 11),
-                      ),
-                      selected: _category == cat,
-                      visualDensity: VisualDensity.compact,
-                      onSelected: (_) {
+                    InkWell(
+                      onTap: () {
                         setState(() => _category = cat);
                         _loadCommunity();
                       },
+                      borderRadius: BorderRadius.circular(AppRadius.pill),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: _category == cat ? tokens.text : tokens.panel,
+                          borderRadius: BorderRadius.circular(AppRadius.pill),
+                        ),
+                        child: Text(
+                          _displayCategory(cat),
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: _category == cat
+                                ? FontWeight.w600
+                                : FontWeight.w500,
+                            color: _category == cat
+                                ? tokens.panelElevated
+                                : tokens.textMuted,
+                          ),
+                        ),
+                      ),
                     ),
                     const SizedBox(width: 6),
                   ],
@@ -494,7 +529,14 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
 
             // Catalog grid
             Flexible(
-              child: _buildGrid(tokens, service, builtIns, uploads, community),
+              child: _buildGrid(
+                tokens,
+                service,
+                builtIns,
+                uploads,
+                community,
+                columns: effectiveWidth < 280 ? 2 : 3,
+              ),
             ),
           ],
         ],
@@ -518,7 +560,6 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
               decoration: BoxDecoration(
                 color: tokens.panel,
                 borderRadius: BorderRadius.circular(AppRadius.control),
-                border: Border.all(color: tokens.panelBorder),
               ),
               alignment: Alignment.center,
               child: _pickedBytes != null
@@ -550,20 +591,42 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
           TextField(
             controller: _titleCtrl,
             style: TextStyle(fontSize: 12.5, color: tokens.text),
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
-              labelText: 'Title',
-              border: OutlineInputBorder(),
+              hintText: 'Title',
+              hintStyle: TextStyle(fontSize: 12, color: tokens.textMuted),
+              filled: true,
+              fillColor: tokens.panel,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AppRadius.control),
+                borderSide: BorderSide.none,
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AppRadius.control),
+                borderSide: BorderSide.none,
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AppRadius.control),
+                borderSide: BorderSide.none,
+              ),
             ),
           ),
           const SizedBox(height: AppSpacing.xs),
           DropdownButtonFormField<BinderScrapCategory>(
             initialValue: _uploadCategory,
             isDense: true,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
-              labelText: 'Category',
-              border: OutlineInputBorder(),
+              filled: true,
+              fillColor: tokens.panel,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AppRadius.control),
+                borderSide: BorderSide.none,
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AppRadius.control),
+                borderSide: BorderSide.none,
+              ),
             ),
             items: [
               for (final cat in BinderScrapCategory.values)
@@ -584,10 +647,24 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
           TextField(
             controller: _tagsCtrl,
             style: TextStyle(fontSize: 12, color: tokens.text),
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               isDense: true,
-              labelText: 'Tags (comma-separated)',
-              border: OutlineInputBorder(),
+              hintText: 'Tags (comma-separated)',
+              hintStyle: TextStyle(fontSize: 12, color: tokens.textMuted),
+              filled: true,
+              fillColor: tokens.panel,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AppRadius.control),
+                borderSide: BorderSide.none,
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AppRadius.control),
+                borderSide: BorderSide.none,
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(AppRadius.control),
+                borderSide: BorderSide.none,
+              ),
             ),
           ),
           const SizedBox(height: AppSpacing.xs),
@@ -636,8 +713,9 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
     CommunityStickersService service,
     List<BinderScrapTemplate> builtIns,
     List<CommunitySticker> uploads,
-    List<CommunitySticker> community,
-  ) {
+    List<CommunitySticker> community, {
+    int columns = 3,
+  }) {
     final total = builtIns.length + uploads.length + community.length;
     if ((_loadingCommunity && _scope == StickerScope.community) ||
         (_loadingUploads && _scope == StickerScope.myUploads)) {
@@ -687,11 +765,11 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
         AppSpacing.md,
         AppSpacing.md,
       ),
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-        crossAxisCount: 3,
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        crossAxisCount: columns,
         mainAxisSpacing: 8,
         crossAxisSpacing: 8,
-        childAspectRatio: 0.84,
+        childAspectRatio: columns == 2 ? 0.9 : 0.84,
       ),
       itemCount: total,
       itemBuilder: (context, index) {
@@ -734,7 +812,6 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
         decoration: BoxDecoration(
           color: tokens.panel,
           borderRadius: BorderRadius.circular(AppRadius.control),
-          border: Border.all(color: tokens.panelBorder),
         ),
         child: Column(
           children: [
@@ -794,7 +871,6 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
         decoration: BoxDecoration(
           color: tokens.panel,
           borderRadius: BorderRadius.circular(AppRadius.control),
-          border: Border.all(color: tokens.panelBorder),
         ),
         child: Stack(
           children: [
@@ -836,7 +912,6 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
                     decoration: BoxDecoration(
                       color: tokens.panelElevated,
                       shape: BoxShape.circle,
-                      border: Border.all(color: tokens.panelBorder),
                     ),
                     child: Icon(
                       LucideIcons.trash2,

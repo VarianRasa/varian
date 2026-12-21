@@ -1637,51 +1637,6 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
                     const SizedBox(width: AppSpacing.xs),
                   ],
                   UiPressable(
-                    key: const ValueKey('decks-studio-stickers-chip'),
-                    borderRadius: BorderRadius.circular(tokens.controlRadius),
-                    onTap: () {
-                      ref
-                          .read(activeToolProvider.notifier)
-                          .setTool(CanvasTool.sticker);
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.sm + 2,
-                        vertical: AppSpacing.xs + 1,
-                      ),
-                      decoration: BoxDecoration(
-                        color: tokens.panel,
-                        borderRadius: BorderRadius.circular(
-                          tokens.controlRadius,
-                        ),
-                        border: Border.all(
-                          color: tokens.panelBorder,
-                          width: AppBorder.thin,
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            LucideIcons.sticker,
-                            size: 13,
-                            color: tokens.accent,
-                          ),
-                          const SizedBox(width: 5),
-                          Text(
-                            'Stickers',
-                            style: Theme.of(context).textTheme.labelSmall
-                                ?.copyWith(
-                                  color: tokens.text,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: AppSpacing.xs),
-                  UiPressable(
                     key: const ValueKey('decks-studio-binder-chip'),
                     borderRadius: BorderRadius.circular(tokens.controlRadius),
                     onTap: () {

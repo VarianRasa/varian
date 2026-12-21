@@ -85,6 +85,10 @@ class CanvasRightStylePanel extends ConsumerWidget {
   final VoidCallback? onOpenThemePicker;
   final VoidCallback? onOpenExportCenter;
   final VoidCallback? onToggleFocusMode;
+  final bool stickersOpen;
+  final VoidCallback? onToggleStickers;
+  final Widget Function(BuildContext context, double panelWidth)?
+  stickersPanelBuilder;
   final void Function(BuildContext anchorContext)? onOpenNavigationMenu;
   final void Function(BuildContext anchorContext)? onOpenCollaborationHub;
   final Widget Function(BuildContext context, VoidCallback close)?
@@ -133,6 +137,9 @@ class CanvasRightStylePanel extends ConsumerWidget {
     this.onOpenThemePicker,
     this.onOpenExportCenter,
     this.onToggleFocusMode,
+    this.stickersOpen = false,
+    this.onToggleStickers,
+    this.stickersPanelBuilder,
     this.onOpenNavigationMenu,
     this.onOpenCollaborationHub,
     this.allPropertiesPopoverBuilder,
@@ -169,12 +176,13 @@ class CanvasRightStylePanel extends ConsumerWidget {
     if (!bezelMode && !hasSelection && !hasToolDefaults && collapsed) {
       return const SizedBox.shrink();
     }
-    if (collapsed) {
+    final showStickers = stickersOpen && stickersPanelBuilder != null;
+    if (collapsed && !showStickers) {
       return bezelMode
           ? _buildBezelHandle(context)
           : _buildCollapsedPill(context);
     }
-    if (!bezelMode && !hasSelection && !hasToolDefaults) {
+    if (!bezelMode && !showStickers && !hasSelection && !hasToolDefaults) {
       return _buildCollapsedPill(context);
     }
 
@@ -208,50 +216,62 @@ class CanvasRightStylePanel extends ConsumerWidget {
         ? _buildEmptyStateBody(context, tokens)
         : _buildBody(context, ref, tokens);
 
-    final panel = Semantics(
-      container: true,
-      label: 'Tool and style settings panel',
-      child: Material(
-        color: Colors.transparent,
-        child: Container(
-          key: const ValueKey('canvas-right-style-panel'),
-          width: panelWidth,
-          decoration: BoxDecoration(
-            color: tokens.panelElevated.withValues(
-              alpha: bezelMode ? 0.98 : 0.96,
+    final Widget panel = showStickers
+        ? Semantics(
+            container: true,
+            label: 'Global stickers and community elements panel',
+            child: Material(
+              color: Colors.transparent,
+              child: ClipRRect(
+                borderRadius: panelRadius,
+                child: stickersPanelBuilder!(context, panelWidth),
+              ),
             ),
-            borderRadius: panelRadius,
-            boxShadow: bezelMode
-                ? const []
-                : AppShadows.dock(tokens, dark: isDark),
-          ),
-          child: ClipRRect(
-            borderRadius: panelRadius,
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                // A pinned header can consume the entire short viewport.
-                final scrollHeader = constraints.maxHeight < 110;
-                final content = Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    header,
-                    divider,
-                    if (scrollHeader)
-                      body
-                    else
-                      Flexible(child: _RightStyleScrollBody(child: body)),
-                  ],
-                );
-                return scrollHeader
-                    ? _RightStyleScrollBody(child: content)
-                    : content;
-              },
+          )
+        : Semantics(
+            container: true,
+            label: 'Tool and style settings panel',
+            child: Material(
+              color: Colors.transparent,
+              child: Container(
+                key: const ValueKey('canvas-right-style-panel'),
+                width: panelWidth,
+                decoration: BoxDecoration(
+                  color: tokens.panelElevated.withValues(
+                    alpha: bezelMode ? 0.98 : 0.96,
+                  ),
+                  borderRadius: panelRadius,
+                  boxShadow: bezelMode
+                      ? const []
+                      : AppShadows.dock(tokens, dark: isDark),
+                ),
+                child: ClipRRect(
+                  borderRadius: panelRadius,
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      // A pinned header can consume the entire short viewport.
+                      final scrollHeader = constraints.maxHeight < 110;
+                      final content = Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          header,
+                          divider,
+                          if (scrollHeader)
+                            body
+                          else
+                            Flexible(child: _RightStyleScrollBody(child: body)),
+                        ],
+                      );
+                      return scrollHeader
+                          ? _RightStyleScrollBody(child: content)
+                          : content;
+                    },
+                  ),
+                ),
+              ),
             ),
-          ),
-        ),
-      ),
-    );
+          );
     if (!bezelMode) return panel;
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -299,13 +319,32 @@ class CanvasRightStylePanel extends ConsumerWidget {
       CanvasBezelPocketButton(
         key: const ValueKey('canvas-right-style-panel-toggle'),
         side: SidebarPanelSide.right,
-        tooltip: isExpanded ? 'Collapse Style panel' : 'Pull out Style panel',
-        semanticsLabel: isExpanded ? 'Hide Style panel' : 'Show Style panel',
-        selected: isExpanded,
+        tooltip: (isExpanded && !stickersOpen)
+            ? 'Collapse Style panel'
+            : 'Pull out Style panel',
+        semanticsLabel: (isExpanded && !stickersOpen)
+            ? 'Hide Style panel'
+            : 'Show Style panel',
+        selected: isExpanded && !stickersOpen,
         icon: const Icon(LucideIcons.slidersHorizontal),
         visualHeight: itemHeight,
         onPressed: onToggleCollapsed,
       ),
+      if (onToggleStickers != null)
+        CanvasBezelPocketButton(
+          key: const ValueKey('canvas-bezel-stickers-button'),
+          side: SidebarPanelSide.right,
+          tooltip: stickersOpen
+              ? 'Close Stickers & Elements'
+              : 'Stickers & Elements',
+          semanticsLabel: stickersOpen
+              ? 'Close Stickers and Elements library'
+              : 'Open Stickers and Elements library',
+          selected: stickersOpen,
+          icon: const Icon(LucideIcons.sticker),
+          visualHeight: itemHeight,
+          onPressed: onToggleStickers,
+        ),
       if (canFitSecondary && onOpenNavigationMenu != null)
         Builder(
           builder: (navCtx) => CanvasBezelPocketButton(
@@ -372,6 +411,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
         final canFitExtra = maxH >= 290;
         final count =
             1 +
+            (onToggleStickers != null ? 1 : 0) +
             (canFitSecondary && onOpenNavigationMenu != null ? 1 : 0) +
             (canFitExtra && onOpenCollaborationHub != null ? 1 : 0) +
             (canFitSecondary && onOpenThemePicker != null ? 1 : 0) +

@@ -894,7 +894,6 @@ abstract final class CanvasToolRegistry {
           CanvasTool.rectangle,
           CanvasTool.text,
           CanvasTool.stickyNote,
-          CanvasTool.sticker,
         ],
         WorkspaceStudioMode.atelier => const [
           CanvasTool.select,
