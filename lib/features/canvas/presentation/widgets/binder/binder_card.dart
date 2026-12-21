@@ -71,6 +71,9 @@ class _BinderNodeState extends ConsumerState<BinderNode>
   bool _flipForward = true;
   bool _isDraggingPage = false;
   bool _isDraggingCover = false;
+  int? _coverDragPointer;
+  double _coverDragStartX = 0.0;
+  double _coverDragStartVal = 0.0;
   bool _isFlipping = false;
   bool _isCascadingClose = false;
 
@@ -181,12 +184,48 @@ class _BinderNodeState extends ConsumerState<BinderNode>
   }
 
   void _setMode(BinderMode next) {
-    if (next == mode) return;
+    if (next == mode && !(next == BinderMode.stick && isClosed)) return;
     _commitInlineEdit();
     setState(() {
       if (next != BinderMode.stick) _selectedScrapId = null;
     });
+    if (next == BinderMode.stick && isClosed) {
+      _pulseCharm();
+      _coverAnim.animateTo(1.0, curve: Curves.easeOutCubic);
+      _commitPayload(payload.copyWith(currentSpread: 0, mode: next));
+      return;
+    }
     _commitPayload(payload.copyWith(mode: next));
+  }
+
+  void _addEditableNoteAt(BinderPageSide side, double x, double y) {
+    if (!widget.editable || isClosed) return;
+    final page = spreads[currentSpread];
+    final maxZ = page.scraps.isEmpty
+        ? 0
+        : page.scraps.map((s) => s.zIndex).reduce(math.max) + 1;
+    final note = BinderScrap(
+      id: 'note-${_uuid.v4().substring(0, 8)}',
+      kind: 'custom_note',
+      category: BinderScrapCategory.labelsNotes,
+      side: side,
+      x: x.clamp(0.12, 0.88),
+      y: y.clamp(0.12, 0.88),
+      baseWidth: 108,
+      baseHeight: 82,
+      zIndex: maxZ,
+      text: '',
+      subtext: '',
+      accentColor: 0xFFFFF8E8,
+    );
+    final nextSpreads = [...spreads];
+    nextSpreads[currentSpread] = page.copyWith(scraps: [...page.scraps, note]);
+    _commitPayload(
+      payload.copyWith(spreads: nextSpreads, mode: BinderMode.stick),
+    );
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _startInlineScrapEdit(note);
+    });
   }
 
   void _adjustZoom(double delta) {
@@ -498,168 +537,153 @@ class _BinderNodeState extends ConsumerState<BinderNode>
             _adjustZoom(-signal.scrollDelta.dy * 0.0018);
           }
         },
-        child: Container(
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(14),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x14000000),
-                offset: Offset(0, 8),
-                blurRadius: 28,
-              ),
-            ],
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final w = constraints.maxWidth;
-              final h = constraints.maxHeight;
-              final trayHeight = (!isClosed && mode == BinderMode.stick)
-                  ? 96.0
-                  : 0.0;
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final w = constraints.maxWidth;
+            final h = constraints.maxHeight;
+            final trayHeight = (!isClosed && mode == BinderMode.stick)
+                ? 96.0
+                : 0.0;
 
-              return Stack(
-                children: [
-                  // Pure interactive 3D journal stage (full bleed so overlays float on top)
-                  Positioned.fill(
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.translucent,
-                      onPanStart: (details) {
-                        if (!widget.active) return;
-                        if (mode == BinderMode.orbit ||
-                            (mode == BinderMode.stick &&
-                                _draggingPlacedScrapId == null &&
-                                _draggingTemplate == null)) {
-                          _startYaw = _yaw;
-                          _startPitch = _pitch;
-                          _startPan = details.localPosition;
-                        }
-                      },
-                      onPanUpdate: (details) {
-                        if (!widget.active) return;
-                        if (mode == BinderMode.orbit ||
-                            (mode == BinderMode.stick &&
-                                _draggingPlacedScrapId == null &&
-                                _draggingTemplate == null)) {
-                          final delta = details.localPosition - _startPan;
-                          setState(() {
-                            _yaw = (_startYaw + delta.dx * 0.0075).clamp(
-                              -1.35,
-                              1.35,
-                            );
-                            _pitch = (_startPitch - delta.dy * 0.0075).clamp(
-                              -1.25,
-                              1.25,
-                            );
-                          });
-                        }
-                      },
-                      onTap: () {
-                        if (_selectedScrapId != null ||
-                            _editingScrapId != null ||
-                            _editingTitle) {
-                          _commitInlineEdit();
-                          setState(() => _selectedScrapId = null);
-                        }
-                      },
-                      child: Center(
-                        child: AnimatedBuilder(
-                          animation: Listenable.merge([
-                            _coverAnim,
-                            _flipAnim,
-                            _cascadeAnim,
-                          ]),
-                          builder: (context, _) {
-                            return _build3DStage(w, h, trayHeight);
-                          },
-                        ),
+            return Stack(
+              clipBehavior: Clip.none,
+              children: [
+                // Pure interactive 3D journal stage (full bleed so overlays float on top)
+                Positioned.fill(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.translucent,
+                    onPanStart: (details) {
+                      if (!widget.active) return;
+                      if (mode == BinderMode.orbit ||
+                          (mode == BinderMode.stick &&
+                              _draggingPlacedScrapId == null &&
+                              _draggingTemplate == null)) {
+                        _startYaw = _yaw;
+                        _startPitch = _pitch;
+                        _startPan = details.localPosition;
+                      }
+                    },
+                    onPanUpdate: (details) {
+                      if (!widget.active) return;
+                      if (mode == BinderMode.orbit ||
+                          (mode == BinderMode.stick &&
+                              _draggingPlacedScrapId == null &&
+                              _draggingTemplate == null)) {
+                        final delta = details.localPosition - _startPan;
+                        setState(() {
+                          _yaw = (_startYaw + delta.dx * 0.0075).clamp(
+                            -1.35,
+                            1.35,
+                          );
+                          _pitch = (_startPitch - delta.dy * 0.0075).clamp(
+                            -1.25,
+                            1.25,
+                          );
+                        });
+                      }
+                    },
+                    onTap: () {
+                      if (_selectedScrapId != null ||
+                          _editingScrapId != null ||
+                          _editingTitle) {
+                        _commitInlineEdit();
+                        setState(() => _selectedScrapId = null);
+                      }
+                    },
+                    child: Center(
+                      child: AnimatedBuilder(
+                        animation: Listenable.merge([
+                          _coverAnim,
+                          _flipAnim,
+                          _cascadeAnim,
+                        ]),
+                        builder: (context, _) {
+                          return _build3DStage(w, h, trayHeight);
+                        },
                       ),
                     ),
                   ),
+                ),
 
-                  // Top minimal floating classic serif chrome (exact video layout)
-                  Positioned(
-                    top: 12,
-                    left: 16,
-                    right: 16,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _buildEditableTitle(),
-                        if (subtitle.isNotEmpty) ...[
-                          const SizedBox(height: 2),
-                          Text(
-                            subtitle,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(
-                              fontFamily: _kSerifFamily,
-                              fontFamilyFallback: _kSerifFallback,
-                              fontSize: 11.5,
-                              color: _kInkHint,
-                              height: 1.2,
-                            ),
+                // Top minimal floating classic serif chrome (exact video layout)
+                Positioned(
+                  top: 12,
+                  left: 16,
+                  right: 16,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _buildEditableTitle(),
+                      if (subtitle.isNotEmpty) ...[
+                        const SizedBox(height: 2),
+                        Text(
+                          subtitle,
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                            fontFamily: _kSerifFamily,
+                            fontFamilyFallback: _kSerifFallback,
+                            fontSize: 11.5,
+                            color: _kInkHint,
+                            height: 1.2,
                           ),
-                        ],
-                        if (!isClosed &&
-                            mode == BinderMode.stick &&
-                            selectedScrap != null) ...[
-                          const SizedBox(height: 8),
-                          _buildScrapActionToolbar(selectedScrap),
-                        ],
+                        ),
                       ],
-                    ),
+                      if (!isClosed &&
+                          mode == BinderMode.stick &&
+                          selectedScrap != null) ...[
+                        const SizedBox(height: 8),
+                        _buildScrapActionToolbar(selectedScrap),
+                      ],
+                    ],
                   ),
+                ),
 
-                  // Drag preview ghost while dragging scrap out of bottom tray
-                  if (_draggingTemplate != null && _dragPointerLocal != null)
-                    Positioned(
-                      left:
-                          _dragPointerLocal!.dx -
-                          _draggingTemplate!.width * 0.4,
-                      top:
-                          _dragPointerLocal!.dy -
-                          _draggingTemplate!.height * 0.4,
-                      child: IgnorePointer(
-                        child: Opacity(
-                          opacity: 0.88,
-                          child: SizedBox(
-                            width: _draggingTemplate!.width * 0.8,
-                            height: _draggingTemplate!.height * 0.8,
-                            child: CustomPaint(
-                              painter: BinderScrapPainter(
-                                scrap: _draggingTemplate!.instantiate(
-                                  id: 'ghost',
-                                  side: BinderPageSide.right,
-                                  x: 0.5,
-                                  y: 0.5,
-                                ),
+                // Drag preview ghost while dragging scrap out of bottom tray
+                if (_draggingTemplate != null && _dragPointerLocal != null)
+                  Positioned(
+                    left:
+                        _dragPointerLocal!.dx - _draggingTemplate!.width * 0.4,
+                    top:
+                        _dragPointerLocal!.dy - _draggingTemplate!.height * 0.4,
+                    child: IgnorePointer(
+                      child: Opacity(
+                        opacity: 0.88,
+                        child: SizedBox(
+                          width: _draggingTemplate!.width * 0.8,
+                          height: _draggingTemplate!.height * 0.8,
+                          child: CustomPaint(
+                            painter: BinderScrapPainter(
+                              scrap: _draggingTemplate!.instantiate(
+                                id: 'ghost',
+                                side: BinderPageSide.right,
+                                x: 0.5,
+                                y: 0.5,
                               ),
                             ),
                           ),
                         ),
                       ),
                     ),
-
-                  // Bottom floating scrap tray (stick mode) + always-visible serif bar
-                  Positioned(
-                    left: 0,
-                    right: 0,
-                    bottom: 8,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (!isClosed && mode == BinderMode.stick)
-                          _buildScrapTray(w),
-                        const SizedBox(height: 6),
-                        _buildBottomModeBar(),
-                      ],
-                    ),
                   ),
-                ],
-              );
-            },
-          ),
+
+                // Bottom floating scrap tray (stick mode) + always-visible serif bar
+                Positioned(
+                  left: 0,
+                  right: 0,
+                  bottom: 8,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (!isClosed && mode == BinderMode.stick)
+                        _buildScrapTray(w),
+                      const SizedBox(height: 6),
+                      _buildBottomModeBar(),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
         ),
       ),
     );
@@ -832,64 +856,90 @@ class _BinderNodeState extends ConsumerState<BinderNode>
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          // Row 1: exact 9 lowercase serif category tabs
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (final cat in BinderScrapCategory.values)
-                  InkWell(
-                    onTap: () => setState(() => _trayCategory = cat),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 6,
-                        vertical: 3,
-                      ),
-                      child: Container(
-                        padding: const EdgeInsets.only(bottom: 1),
-                        decoration: cat == _trayCategory
-                            ? const BoxDecoration(
-                                border: Border(
-                                  bottom: BorderSide(
-                                    color: _kInkModeActive,
-                                    width: 1.0,
-                                  ),
+          // Row 1: exact 9 lowercase serif category tabs + pinned +note / +page
+          Row(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      for (final cat in BinderScrapCategory.values)
+                        InkWell(
+                          onTap: () => setState(() => _trayCategory = cat),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5,
+                              vertical: 3,
+                            ),
+                            child: Container(
+                              padding: const EdgeInsets.only(bottom: 1),
+                              decoration: cat == _trayCategory
+                                  ? const BoxDecoration(
+                                      border: Border(
+                                        bottom: BorderSide(
+                                          color: _kInkModeActive,
+                                          width: 1.0,
+                                        ),
+                                      ),
+                                    )
+                                  : null,
+                              child: Text(
+                                cat.label,
+                                style: TextStyle(
+                                  fontFamily: _kSerifFamily,
+                                  fontFamilyFallback: _kSerifFallback,
+                                  fontSize: 11.2,
+                                  color: cat == _trayCategory
+                                      ? _kInkModeActive
+                                      : _kInkModeIdle,
                                 ),
-                              )
-                            : null,
-                        child: Text(
-                          cat.label,
-                          style: TextStyle(
-                            fontFamily: _kSerifFamily,
-                            fontFamilyFallback: _kSerifFallback,
-                            fontSize: 11.5,
-                            color: cat == _trayCategory
-                                ? _kInkModeActive
-                                : _kInkModeIdle,
+                              ),
+                            ),
                           ),
                         ),
-                      ),
-                    ),
+                    ],
                   ),
-                const SizedBox(width: 6),
-                InkWell(
-                  onTap: _addBlankSpread,
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                    child: Text(
-                      '+ page',
-                      style: TextStyle(
-                        fontFamily: _kSerifFamily,
-                        fontFamilyFallback: _kSerifFallback,
-                        fontSize: 11.5,
-                        color: _kInkAction,
-                      ),
+                ),
+              ),
+              Container(
+                width: 1,
+                height: 12,
+                margin: const EdgeInsets.symmetric(horizontal: 5),
+                color: const Color(0xFFD5D4D1),
+              ),
+              InkWell(
+                onTap: () => _addEditableNoteAt(BinderPageSide.right, 0.5, 0.5),
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+                  child: Text(
+                    '+ note',
+                    style: TextStyle(
+                      fontFamily: _kSerifFamily,
+                      fontFamilyFallback: _kSerifFallback,
+                      fontSize: 11.2,
+                      color: _kInkAction,
                     ),
                   ),
                 ),
-              ],
-            ),
+              ),
+              InkWell(
+                onTap: _addBlankSpread,
+                child: const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+                  child: Text(
+                    '+ page',
+                    style: TextStyle(
+                      fontFamily: _kSerifFamily,
+                      fontFamilyFallback: _kSerifFallback,
+                      fontSize: 11.2,
+                      color: _kInkAction,
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 5),
           // Row 2: horizontal scrollable scrap thumbnails w/ thin #c5c6c3 bar
@@ -1206,16 +1256,17 @@ class _BinderNodeState extends ConsumerState<BinderNode>
                 ),
                 Positioned(
                   left: 34,
-                  bottom: -16,
+                  bottom: -14,
                   child: SizedBox(
-                    width: 68,
-                    height: 36,
+                    width: 72,
+                    height: 22,
                     child: CustomPaint(
                       painter: BinderScrapPainter(
                         scrap: const BinderScrap(
                           id: 'peek-bottom',
-                          kind: 'red_mailer_envelope',
-                          category: BinderScrapCategory.envelopes,
+                          kind: 'coral_torn_tape',
+                          category: BinderScrapCategory.tapes,
+                          accentColor: 0xFFCF342C,
                         ),
                       ),
                     ),
@@ -1246,51 +1297,72 @@ class _BinderNodeState extends ConsumerState<BinderNode>
       top: 0,
       width: coverW,
       height: coverH,
-      child: GestureDetector(
-        onTap: () {
-          if (coverT < 0.5) _openBook();
-        },
-        onHorizontalDragStart: (_) {
-          _isDraggingCover = true;
-        },
-        onHorizontalDragUpdate: (details) {
-          final next = (_coverAnim.value - details.delta.dx / (pageW * 1.15))
-              .clamp(0.0, 1.0);
-          _coverAnim.value = next;
-        },
-        onHorizontalDragEnd: (_) {
-          _isDraggingCover = false;
-          // Threshold spring-back from burst_open: <0.42 snaps shut!
-          if (_coverAnim.value >= 0.42) {
-            _openBook();
-          } else {
-            _pulseCharm();
+      child: MouseRegion(
+        cursor: _isDraggingCover
+            ? SystemMouseCursors.grabbing
+            : SystemMouseCursors.grab,
+        child: Listener(
+          behavior: HitTestBehavior.opaque,
+          onPointerDown: (event) {
+            if (!widget.active) return;
+            // Require primary (left) mouse button hold-and-drag to open cover
+            if (event.buttons != kPrimaryMouseButton) return;
+            _coverDragPointer = event.pointer;
+            _coverDragStartX = event.position.dx;
+            _coverDragStartVal = _coverAnim.value;
+            setState(() => _isDraggingCover = true);
+          },
+          onPointerMove: (event) {
+            if (_coverDragPointer != event.pointer || !_isDraggingCover) return;
+            final dx = event.position.dx - _coverDragStartX;
+            final next = (_coverDragStartVal - dx / (pageW * 1.15)).clamp(
+              0.0,
+              1.0,
+            );
+            _coverAnim.value = next;
+          },
+          onPointerUp: (event) {
+            if (_coverDragPointer != event.pointer) return;
+            _coverDragPointer = null;
+            setState(() => _isDraggingCover = false);
+            // Open only after genuine horizontal drag past threshold
+            if (_coverAnim.value >= 0.36) {
+              _openBook();
+            } else {
+              _pulseCharm();
+              _coverAnim.animateTo(0.0, curve: Curves.easeOutBack);
+            }
+          },
+          onPointerCancel: (event) {
+            if (_coverDragPointer != event.pointer) return;
+            _coverDragPointer = null;
+            setState(() => _isDraggingCover = false);
             _coverAnim.animateTo(0.0, curve: Curves.easeOutBack);
-          }
-        },
-        child: Transform(
-          alignment: Alignment.centerLeft,
-          transform: Matrix4.identity()
-            ..setEntry(3, 2, 0.0018)
-            ..rotateY(angle),
-          child: showingInside
-              ? Transform(
-                  alignment: Alignment.center,
-                  transform: Matrix4.identity()..rotateY(math.pi),
-                  child: CustomPaint(
-                    painter: BinderPlushLiningPainter(
-                      liningColor: payload.liningColor,
+          },
+          child: Transform(
+            alignment: Alignment.centerLeft,
+            transform: Matrix4.identity()
+              ..setEntry(3, 2, 0.0018)
+              ..rotateY(angle),
+            child: showingInside
+                ? Transform(
+                    alignment: Alignment.center,
+                    transform: Matrix4.identity()..rotateY(math.pi),
+                    child: CustomPaint(
+                      painter: BinderPlushLiningPainter(
+                        liningColor: payload.liningColor,
+                      ),
+                    ),
+                  )
+                : CustomPaint(
+                    painter: BinderPlushCoverPainter(
+                      coverColor: payload.coverColor,
+                      charmColor: payload.charmColor,
+                      charmAngle: _charmAngle,
+                      lightShift: _yaw,
                     ),
                   ),
-                )
-              : CustomPaint(
-                  painter: BinderPlushCoverPainter(
-                    coverColor: payload.coverColor,
-                    charmColor: payload.charmColor,
-                    charmAngle: _charmAngle,
-                    lightShift: _yaw,
-                  ),
-                ),
+          ),
         ),
       ),
     );
@@ -1660,6 +1732,16 @@ class _BinderNodeState extends ConsumerState<BinderNode>
           setState(() => _selectedScrapId = null);
         }
       },
+      onDoubleTapDown:
+          (mode == BinderMode.stick && widget.active && widget.editable)
+          ? (details) {
+              _addEditableNoteAt(
+                side,
+                details.localPosition.dx / width,
+                details.localPosition.dy / height,
+              );
+            }
+          : null,
       child: Stack(
         clipBehavior: Clip.none,
         children: [
@@ -1671,6 +1753,25 @@ class _BinderNodeState extends ConsumerState<BinderNode>
               ),
             ),
           ),
+          if (pageScraps.isEmpty && mode == BinderMode.stick)
+            Center(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                child: Text(
+                  side == BinderPageSide.left
+                      ? 'double-click to write'
+                      : 'drag a scrap below',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontFamily: _kSerifFamily,
+                    fontFamilyFallback: _kSerifFallback,
+                    fontSize: 10.5,
+                    fontStyle: FontStyle.italic,
+                    color: Color(0xFFA9A6A2),
+                  ),
+                ),
+              ),
+            ),
           for (final scrap in pageScraps)
             _buildInteractiveScrap(scrap, width, height, side),
         ],
@@ -1752,10 +1853,23 @@ class _BinderNodeState extends ConsumerState<BinderNode>
                 final delta = details.globalPosition - _placedDragPointerOrigin;
                 final dx = delta.dx / (pageW * _zoom);
                 final dy = delta.dy / (pageH * _zoom);
-                final nextX = (_placedDragOrigin.dx + dx).clamp(-0.35, 1.35);
+                double nextX = _placedDragOrigin.dx + dx;
                 final nextY = (_placedDragOrigin.dy + dy).clamp(-0.30, 1.30);
+                BinderPageSide nextSide = _placedDragSide;
+                // Allow dragging scraps cleanly across the center spine gutter
+                if (nextSide == BinderPageSide.left && nextX > 1.08) {
+                  nextSide = BinderPageSide.right;
+                  nextX -= 1.0;
+                } else if (nextSide == BinderPageSide.right && nextX < -0.08) {
+                  nextSide = BinderPageSide.left;
+                  nextX += 1.0;
+                }
                 _updateScrap(
-                  scrap.copyWith(x: nextX, y: nextY, side: _placedDragSide),
+                  scrap.copyWith(
+                    x: nextX.clamp(-0.35, 1.35),
+                    y: nextY,
+                    side: nextSide,
+                  ),
                 );
               }
             : null,

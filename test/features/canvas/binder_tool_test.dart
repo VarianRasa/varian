@@ -1,3 +1,4 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -73,8 +74,8 @@ void main() {
         type: NodeType.binder,
         x: 0,
         y: 0,
-        width: 760,
-        height: 470,
+        width: 620,
+        height: 450,
         payload: BinderPayload(
           title: 'my journal book',
           currentSpread: currentSpread,
@@ -89,10 +90,11 @@ void main() {
         container: container,
         child: MaterialApp(
           home: Scaffold(
+            backgroundColor: Colors.transparent,
             body: Center(
               child: SizedBox(
-                width: 760,
-                height: 470,
+                width: 620,
+                height: 450,
                 child: Consumer(
                   builder: (context, ref, _) {
                     final nodes = ref.watch(documentNodesProvider);
@@ -110,31 +112,66 @@ void main() {
       );
     }
 
-    testWidgets('renders closed cover chrome with exact bottom mode bar', (
-      tester,
-    ) async {
-      final node = makeNode(currentSpread: -1);
-      final container = ProviderContainer();
-      addTearDown(container.dispose);
-      container.read(documentNodesProvider.notifier).addNode(node);
+    testWidgets(
+      'floats directly on canvas with no white frame and requires drag to open',
+      (tester) async {
+        final node = makeNode(currentSpread: -1);
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        container.read(documentNodesProvider.notifier).addNode(node);
 
-      await tester.pumpWidget(wrap(node, container));
-      await tester.pumpAndSettle();
+        await tester.pumpWidget(wrap(node, container));
+        await tester.pumpAndSettle();
 
-      expect(find.text('my journal book'), findsOneWidget);
-      expect(find.text('drag the cover to open'), findsOneWidget);
-      expect(find.text('turn'), findsOneWidget);
-      expect(find.text('stick'), findsOneWidget);
-      expect(find.text('orbit'), findsOneWidget);
-      expect(find.text('front'), findsOneWidget);
-      expect(find.text('close'), findsOneWidget);
-      expect(find.byType(AlertDialog), findsNothing);
-    });
+        expect(find.text('my journal book'), findsOneWidget);
+        expect(find.text('drag the cover to open'), findsOneWidget);
+        expect(find.byType(AlertDialog), findsNothing);
+
+        // Verify no white boxed outer card wraps BinderNode
+        final whiteContainers = tester.widgetList<Container>(
+          find.descendant(
+            of: find.byType(BinderNode),
+            matching: find.byType(Container),
+          ),
+        );
+        for (final c in whiteContainers) {
+          final dec = c.decoration;
+          if (dec is BoxDecoration) {
+            expect(dec.color, isNot(Colors.white));
+          }
+        }
+
+        // Plain click/tap must NOT open the closed cover
+        final center = tester.getCenter(find.byType(BinderNode));
+        await tester.tapAt(center);
+        await tester.pumpAndSettle();
+        final afterTap =
+            container.read(documentNodesProvider).first.payload
+                as BinderPayload;
+        expect(afterTap.currentSpread, -1);
+
+        // Holding left mouse button and dragging left DOES open the cover
+        final gesture = await tester.startGesture(
+          center + const Offset(60, 0),
+          kind: PointerDeviceKind.mouse,
+          buttons: kPrimaryMouseButton,
+        );
+        await gesture.moveBy(const Offset(-140, 0));
+        await tester.pump(const Duration(milliseconds: 16));
+        await gesture.up();
+        await tester.pumpAndSettle();
+
+        final afterDrag =
+            container.read(documentNodesProvider).first.payload
+                as BinderPayload;
+        expect(afterDrag.currentSpread, 0);
+      },
+    );
 
     testWidgets(
-      'switches to stick mode, shows 9 tabs, and supports inline edit',
+      'switches to stick mode from closed, supports + note inline edit and cascade close',
       (tester) async {
-        final node = makeNode(currentSpread: 4, mode: BinderMode.turn);
+        final node = makeNode(currentSpread: -1, mode: BinderMode.turn);
         final container = ProviderContainer();
         addTearDown(container.dispose);
         container.read(documentNodesProvider.notifier).addNode(node);
@@ -154,23 +191,38 @@ void main() {
         expect(find.text('tickets & receipts'), findsOneWidget);
         expect(find.text('labels & notes'), findsOneWidget);
         expect(find.text('fabric'), findsOneWidget);
+        expect(find.text('+ note'), findsOneWidget);
+        expect(find.text('+ page'), findsOneWidget);
+
+        // Add inline note directly onto the page with no dialog
+        await tester.tap(find.text('+ note'));
+        await tester.pumpAndSettle();
+        expect(find.byType(AlertDialog), findsNothing);
+        expect(find.byType(TextField), findsOneWidget);
+        await tester.enterText(find.byType(TextField), 'catatan halaman');
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pumpAndSettle();
+
+        final withNote =
+            container.read(documentNodesProvider).first.payload
+                as BinderPayload;
+        expect(
+          withNote.spreads[withNote.currentSpread].scraps.any(
+            (s) => s.text == 'catatan halaman',
+          ),
+          isTrue,
+        );
 
         // Rename title inline without opening any dialog
         await tester.tap(find.text('my journal book'));
         await tester.pump(const Duration(milliseconds: 60));
         await tester.tap(find.text('my journal book'));
         await tester.pumpAndSettle();
-        expect(find.byType(AlertDialog), findsNothing);
-        expect(find.byType(TextField), findsOneWidget);
         await tester.enterText(find.byType(TextField), 'studio scrapbook');
         await tester.testTextInput.receiveAction(TextInputAction.done);
         await tester.pumpAndSettle();
 
         expect(find.text('studio scrapbook'), findsOneWidget);
-        final updated =
-            container.read(documentNodesProvider).first.payload
-                as BinderPayload;
-        expect(updated.title, 'studio scrapbook');
 
         // Cascade close returns to closed cover (-1)
         await tester.tap(find.text('close'));

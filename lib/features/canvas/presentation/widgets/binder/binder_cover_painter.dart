@@ -109,12 +109,12 @@ class BinderPlushCoverPainter extends CustomPainter {
       rrect,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.6
+        ..strokeWidth = 1.2
         ..color = Color.lerp(
           coverColor,
           const Color(0xFFF3BFE3),
-          0.55,
-        )!.withValues(alpha: 0.72),
+          0.42,
+        )!.withValues(alpha: 0.45),
     );
 
     // Dangling rose-gold jump ring & translucent glossy acrylic heart charm
@@ -132,26 +132,30 @@ class BinderPlushCoverPainter extends CustomPainter {
     final rng = math.Random(seed);
     final lightPaint = Paint()
       ..strokeCap = StrokeCap.round
-      ..strokeWidth = 1.4
-      ..color = Color.lerp(base, Colors.white, 0.28)!.withValues(alpha: 0.18);
-    final darkPaint = Paint()
-      ..strokeCap = StrokeCap.round
-      ..strokeWidth = 1.3
+      ..strokeWidth = 1.8
       ..color = Color.lerp(
         base,
-        const Color(0xFF6E295D),
+        const Color(0xFFF4BFE3),
         0.35,
-      )!.withValues(alpha: 0.14);
+      )!.withValues(alpha: 0.11);
+    final darkPaint = Paint()
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = 1.6
+      ..color = Color.lerp(
+        base,
+        const Color(0xFF7B2B65),
+        0.38,
+      )!.withValues(alpha: 0.10);
 
-    // Horizontal/diagonal velvety brushing strokes
-    final strokeCount = ((size.width * size.height) / 145)
-        .clamp(180, 950)
+    // Soft blended faux-fur pile strokes
+    final strokeCount = ((size.width * size.height) / 110)
+        .clamp(240, 1200)
         .toInt();
     for (int i = 0; i < strokeCount; i++) {
       final x = rng.nextDouble() * size.width;
       final y = rng.nextDouble() * size.height;
-      final len = 6.0 + rng.nextDouble() * 11.0;
-      final angle = -0.35 + rng.nextDouble() * 0.7 + math.sin(y * 0.04) * 0.2;
+      final len = 5.0 + rng.nextDouble() * 9.0;
+      final angle = -0.3 + rng.nextDouble() * 0.6 + math.sin(y * 0.035) * 0.18;
       final dx = math.cos(angle) * len;
       final dy = math.sin(angle) * len;
       canvas.drawLine(
@@ -271,16 +275,28 @@ class BinderPlushCoverPainter extends CustomPainter {
           ..color = ribbonShadow.withValues(alpha: 0.16),
       );
 
-      // Subtle fuzzy plush strokes on each tail
+      // Soft velvety pile shading along each tail (no harsh white ticks)
       final rng = math.Random((tip.dx + tip.dy).toInt());
       final furLight = Paint()
-        ..strokeWidth = 1.2
+        ..strokeWidth = 1.6
         ..strokeCap = StrokeCap.round
-        ..color = Colors.white.withValues(alpha: 0.22);
-      for (int i = 0; i < 38; i++) {
+        ..color = Color.lerp(
+          base,
+          const Color(0xFFF6C6E7),
+          0.4,
+        )!.withValues(alpha: 0.10);
+      final furDark = Paint()
+        ..strokeWidth = 1.5
+        ..strokeCap = StrokeCap.round
+        ..color = ribbonShadow.withValues(alpha: 0.09);
+      for (int i = 0; i < 60; i++) {
         final fx = rng.nextDouble() * (length - 8);
         final fy = (rng.nextDouble() - 0.5) * (tailThick - 6);
-        canvas.drawLine(Offset(fx, fy), Offset(fx + 5.5, fy + 1.2), furLight);
+        canvas.drawLine(
+          Offset(fx, fy),
+          Offset(fx + 6.5, fy + (rng.nextDouble() - 0.5) * 2.0),
+          i.isEven ? furLight : furDark,
+        );
       }
 
       canvas.restore();
@@ -425,13 +441,13 @@ class BinderPlushCoverPainter extends CustomPainter {
         ).createShader(heartBounds),
     );
 
-    // Glossy specular rim
+    // Glossy translucent acrylic rim
     canvas.drawPath(
       heart,
       Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.3
-        ..color = const Color(0xFFFFD8F2).withValues(alpha: 0.85),
+        ..strokeWidth = 1.15
+        ..color = const Color(0xFFF6C2E8).withValues(alpha: 0.62),
     );
 
     // Tiny acrylic specular gleam arc on left lobe

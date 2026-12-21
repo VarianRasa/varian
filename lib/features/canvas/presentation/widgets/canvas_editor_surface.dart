@@ -10459,8 +10459,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           child: FittedBox(
             fit: BoxFit.fill,
             child: SizedBox(
-              width: math.max(520.0, node.width),
-              height: math.max(360.0, node.height),
+              width: math.max(480.0, node.width),
+              height: math.max(340.0, node.height),
               child: ExcludeFocus(
                 excluding: !active,
                 child: IgnorePointer(
@@ -31278,7 +31278,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       case CanvasTool.binder:
         newNode = _newBinder(
           id,
-          Rect.fromCenter(center: pos, width: 760.0, height: 470.0),
+          Rect.fromCenter(center: pos, width: 620.0, height: 450.0),
         );
         break;
       case CanvasTool.todoList:
@@ -31720,8 +31720,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     type: NodeType.binder,
     x: rect.left,
     y: rect.top,
-    width: rect.width.clamp(520.0, 1280.0),
-    height: rect.height.clamp(360.0, 920.0),
+    width: rect.width.clamp(480.0, 1280.0),
+    height: rect.height.clamp(340.0, 920.0),
     payload: BinderPayload(
       title: 'my journal book',
       spreads: buildDefaultBinderSpreads(),
