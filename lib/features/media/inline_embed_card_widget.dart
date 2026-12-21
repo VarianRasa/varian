@@ -34,6 +34,9 @@ import 'package:varian/features/stickers/presentation/stickers_panel.dart'
 class InlineEmbedCardWidget extends StatefulWidget {
   final EmbedPayload payload;
   final bool readOnly;
+  final bool pinned;
+  final VoidCallback? onTogglePinned;
+  final ValueChanged<Offset>? onHeaderDragDelta;
   final VoidCallback onSelect;
   final ValueChanged<String> onSubmitUrl;
   final VoidCallback onOpenViewer;
@@ -48,6 +51,9 @@ class InlineEmbedCardWidget extends StatefulWidget {
     super.key,
     required this.payload,
     this.readOnly = false,
+    this.pinned = false,
+    this.onTogglePinned,
+    this.onHeaderDragDelta,
     required this.onSelect,
     required this.onSubmitUrl,
     required this.onOpenViewer,
@@ -734,161 +740,170 @@ class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
     final rawUrl = widget.payload.url.trim();
+    final canDragCard =
+        !widget.readOnly && !widget.pinned && widget.onHeaderDragDelta != null;
+
     if (rawUrl.isEmpty) {
-      return DecoratedBox(
-        decoration: BoxDecoration(
-          color: tokens.panel,
-          borderRadius: BorderRadius.circular(AppRadius.control),
-          border: Border.all(color: tokens.panelBorder),
-        ),
-        child: _editingUrl
-            ? Center(child: _buildInlineUrlEditor(tokens))
-            : LayoutBuilder(
-                builder: (context, constraints) {
-                  if (constraints.maxHeight < 120 ||
-                      constraints.maxWidth < 160) {
-                    return Center(
-                      child: Icon(
-                        LucideIcons.globe,
-                        size: math.max(
-                          12.0,
-                          math.min(
-                            24.0,
-                            constraints.biggest.shortestSide * 0.6,
+      return GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onPanUpdate: canDragCard
+            ? (details) => widget.onHeaderDragDelta!(details.delta)
+            : null,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: tokens.panel,
+            borderRadius: BorderRadius.circular(AppRadius.control),
+            border: Border.all(color: tokens.panelBorder),
+          ),
+          child: _editingUrl
+              ? Center(child: _buildInlineUrlEditor(tokens))
+              : LayoutBuilder(
+                  builder: (context, constraints) {
+                    if (constraints.maxHeight < 120 ||
+                        constraints.maxWidth < 160) {
+                      return Center(
+                        child: Icon(
+                          LucideIcons.globe,
+                          size: math.max(
+                            12.0,
+                            math.min(
+                              24.0,
+                              constraints.biggest.shortestSide * 0.6,
+                            ),
                           ),
+                          color: tokens.accent,
                         ),
-                        color: tokens.accent,
+                      );
+                    }
+                    final showQuickSites =
+                        !widget.readOnly &&
+                        constraints.maxHeight >= 200 &&
+                        constraints.maxWidth >= 240;
+                    final showChromeShortcuts =
+                        showQuickSites &&
+                        widget.chromeEngineUrl != null &&
+                        constraints.maxHeight >= 250;
+                    return Center(
+                      child: SingleChildScrollView(
+                        padding: const EdgeInsets.all(AppSpacing.md),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              LucideIcons.globe,
+                              size: 28,
+                              color: tokens.accent,
+                            ),
+                            const SizedBox(height: AppSpacing.xs),
+                            Text(
+                              'Browser',
+                              style: Theme.of(context).textTheme.labelMedium
+                                  ?.copyWith(
+                                    color: tokens.text,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                            ),
+                            const SizedBox(height: AppSpacing.xxs),
+                            Text(
+                              'Search Google, open Pinterest/Figma, or paste any URL',
+                              textAlign: TextAlign.center,
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: tokens.textMuted),
+                            ),
+                            if (!widget.readOnly) ...[
+                              const SizedBox(height: AppSpacing.sm),
+                              UiButton(
+                                size: UiButtonSize.sm,
+                                variant: UiButtonVariant.primary,
+                                onPressed: _startEditing,
+                                child: const Text('Paste URL'),
+                              ),
+                            ],
+                            if (showQuickSites) ...[
+                              const SizedBox(height: AppSpacing.sm),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                alignment: WrapAlignment.center,
+                                children: [
+                                  for (final link in kBrowserQuickLinks.take(4))
+                                    InkWell(
+                                      onTap: () => widget.onSubmitUrl(link.url),
+                                      borderRadius: BorderRadius.circular(
+                                        AppRadius.pill,
+                                      ),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 3,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: tokens.panelElevated,
+                                          borderRadius: BorderRadius.circular(
+                                            AppRadius.pill,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          link.title,
+                                          style: TextStyle(
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: tokens.text,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ],
+                            if (showChromeShortcuts) ...[
+                              const SizedBox(height: 6),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                alignment: WrapAlignment.center,
+                                children: [
+                                  for (final sc in const [
+                                    ('Settings', 'chrome://settings'),
+                                    ('Bookmarks', 'chrome://bookmarks'),
+                                    ('Downloads', 'chrome://downloads'),
+                                  ])
+                                    InkWell(
+                                      onTap: () => widget.onSubmitUrl(sc.$2),
+                                      borderRadius: BorderRadius.circular(
+                                        AppRadius.pill,
+                                      ),
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                          vertical: 3,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: tokens.accentSoft,
+                                          borderRadius: BorderRadius.circular(
+                                            AppRadius.pill,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          sc.$1,
+                                          style: TextStyle(
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.w600,
+                                            color: tokens.accent,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ],
+                          ],
+                        ),
                       ),
                     );
-                  }
-                  final showQuickSites =
-                      !widget.readOnly &&
-                      constraints.maxHeight >= 200 &&
-                      constraints.maxWidth >= 240;
-                  final showChromeShortcuts =
-                      showQuickSites &&
-                      widget.chromeEngineUrl != null &&
-                      constraints.maxHeight >= 250;
-                  return Center(
-                    child: SingleChildScrollView(
-                      padding: const EdgeInsets.all(AppSpacing.md),
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            LucideIcons.globe,
-                            size: 28,
-                            color: tokens.accent,
-                          ),
-                          const SizedBox(height: AppSpacing.xs),
-                          Text(
-                            'Browser',
-                            style: Theme.of(context).textTheme.labelMedium
-                                ?.copyWith(
-                                  color: tokens.text,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                          ),
-                          const SizedBox(height: AppSpacing.xxs),
-                          Text(
-                            'Search Google, open Pinterest/Figma, or paste any URL',
-                            textAlign: TextAlign.center,
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(color: tokens.textMuted),
-                          ),
-                          if (!widget.readOnly) ...[
-                            const SizedBox(height: AppSpacing.sm),
-                            UiButton(
-                              size: UiButtonSize.sm,
-                              variant: UiButtonVariant.primary,
-                              onPressed: _startEditing,
-                              child: const Text('Paste URL'),
-                            ),
-                          ],
-                          if (showQuickSites) ...[
-                            const SizedBox(height: AppSpacing.sm),
-                            Wrap(
-                              spacing: 6,
-                              runSpacing: 6,
-                              alignment: WrapAlignment.center,
-                              children: [
-                                for (final link in kBrowserQuickLinks.take(4))
-                                  InkWell(
-                                    onTap: () => widget.onSubmitUrl(link.url),
-                                    borderRadius: BorderRadius.circular(
-                                      AppRadius.pill,
-                                    ),
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                        vertical: 3,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: tokens.panelElevated,
-                                        borderRadius: BorderRadius.circular(
-                                          AppRadius.pill,
-                                        ),
-                                      ),
-                                      child: Text(
-                                        link.title,
-                                        style: TextStyle(
-                                          fontSize: 10.5,
-                                          fontWeight: FontWeight.w600,
-                                          color: tokens.text,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ],
-                          if (showChromeShortcuts) ...[
-                            const SizedBox(height: 6),
-                            Wrap(
-                              spacing: 6,
-                              runSpacing: 6,
-                              alignment: WrapAlignment.center,
-                              children: [
-                                for (final sc in const [
-                                  ('Settings', 'chrome://settings'),
-                                  ('Bookmarks', 'chrome://bookmarks'),
-                                  ('Downloads', 'chrome://downloads'),
-                                ])
-                                  InkWell(
-                                    onTap: () => widget.onSubmitUrl(sc.$2),
-                                    borderRadius: BorderRadius.circular(
-                                      AppRadius.pill,
-                                    ),
-                                    child: Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 8,
-                                        vertical: 3,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: tokens.accentSoft,
-                                        borderRadius: BorderRadius.circular(
-                                          AppRadius.pill,
-                                        ),
-                                      ),
-                                      child: Text(
-                                        sc.$1,
-                                        style: TextStyle(
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.w600,
-                                          color: tokens.accent,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                            ),
-                          ],
-                        ],
-                      ),
-                    ),
-                  );
-                },
-              ),
+                  },
+                ),
+        ),
       );
     }
 
@@ -954,144 +969,193 @@ class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
                 outerConstraints.maxHeight >= 150;
             return Column(
               children: [
-                Container(
-                  height: 32,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.sm,
-                  ),
-                  decoration: BoxDecoration(
-                    color: tokens.panelElevated,
-                    border: Border(
-                      bottom: BorderSide(color: tokens.panelBorder),
+                MouseRegion(
+                  cursor: canDragCard
+                      ? SystemMouseCursors.grab
+                      : SystemMouseCursors.basic,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: widget.onSelect,
+                    onPanUpdate: canDragCard
+                        ? (details) => widget.onHeaderDragDelta!(details.delta)
+                        : null,
+                    child: Container(
+                      height: 32,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.sm,
+                      ),
+                      decoration: BoxDecoration(
+                        color: tokens.panelElevated,
+                        border: Border(
+                          bottom: BorderSide(color: tokens.panelBorder),
+                        ),
+                      ),
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final showSecondary = constraints.maxWidth >= 200;
+                          final showChromeNav =
+                              useChromeStream &&
+                              _liveActive &&
+                              constraints.maxWidth >= 260;
+                          return Row(
+                            children: [
+                              if (showChromeNav) ...[
+                                UiIconButton(
+                                  icon: LucideIcons.chevronLeft,
+                                  tooltip: 'Back',
+                                  size: UiButtonSize.sm,
+                                  onPressed: () =>
+                                      unawaited(_chromeCtrl.goBack()),
+                                ),
+                                UiIconButton(
+                                  icon: LucideIcons.chevronRight,
+                                  tooltip: 'Forward',
+                                  size: UiButtonSize.sm,
+                                  onPressed: () =>
+                                      unawaited(_chromeCtrl.goForward()),
+                                ),
+                                UiIconButton(
+                                  icon: LucideIcons.refreshCw,
+                                  tooltip: 'Reload',
+                                  size: UiButtonSize.sm,
+                                  onPressed: () =>
+                                      unawaited(_chromeCtrl.reload()),
+                                ),
+                              ] else
+                                Icon(
+                                  isYouTube
+                                      ? LucideIcons.circlePlay
+                                      : LucideIcons.globe,
+                                  size: 14,
+                                  color: tokens.accent,
+                                ),
+                              const SizedBox(width: AppSpacing.xs),
+                              Expanded(
+                                child: Text(
+                                  _liveTitle?.isNotEmpty == true
+                                      ? _liveTitle!
+                                      : (widget.payload.title
+                                                    ?.trim()
+                                                    .isNotEmpty ==
+                                                true
+                                            ? widget.payload.title!
+                                            : '$providerLabel · ${browserHostLabel(rawUrl)}'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.labelSmall
+                                      ?.copyWith(
+                                        color: tokens.text,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                ),
+                              ),
+                              if (useChromeStream &&
+                                  constraints.maxWidth >= 320)
+                                Container(
+                                  width: 6,
+                                  height: 6,
+                                  margin: const EdgeInsets.only(right: 6),
+                                  decoration: const BoxDecoration(
+                                    shape: BoxShape.circle,
+                                    color: Color(0xFF10B981),
+                                  ),
+                                ),
+                              if (!widget.readOnly &&
+                                  widget.onTogglePinned != null &&
+                                  constraints.maxWidth >= 140)
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 2),
+                                  child: InkWell(
+                                    key: const ValueKey('inline-embed-pin-btn'),
+                                    onTap: widget.onTogglePinned,
+                                    borderRadius: BorderRadius.circular(6),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 6,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: widget.pinned
+                                            ? tokens.accentSoft
+                                            : Colors.transparent,
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Icon(
+                                        widget.pinned
+                                            ? LucideIcons.pinOff
+                                            : LucideIcons.pin,
+                                        size: 13.5,
+                                        color: widget.pinned
+                                            ? tokens.accent
+                                            : tokens.textMuted,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              if (!widget.readOnly && showSecondary)
+                                UiIconButton(
+                                  key: const ValueKey('inline-embed-edit-btn'),
+                                  icon: LucideIcons.search,
+                                  tooltip: 'Search or change URL',
+                                  size: UiButtonSize.sm,
+                                  onPressed: _startEditing,
+                                ),
+                              if (showSecondary &&
+                                  widget.onOpenInSideBrowser != null)
+                                UiIconButton(
+                                  key: const ValueKey(
+                                    'inline-embed-side-browser-btn',
+                                  ),
+                                  icon: LucideIcons.panelRightOpen,
+                                  tooltip: 'Open in Side Browser',
+                                  size: UiButtonSize.sm,
+                                  onPressed: () =>
+                                      widget.onOpenInSideBrowser!(rawUrl),
+                                ),
+                              if (showSecondary)
+                                UiIconButton(
+                                  icon: LucideIcons.copy,
+                                  tooltip: 'Copy link',
+                                  size: UiButtonSize.sm,
+                                  onPressed: () {
+                                    unawaited(
+                                      Clipboard.setData(
+                                        ClipboardData(text: rawUrl),
+                                      ),
+                                    );
+                                    showUiToast(context, 'Link copied');
+                                  },
+                                ),
+                              if (constraints.maxWidth >= 120)
+                                UiIconButton(
+                                  icon: _liveActive
+                                      ? LucideIcons.image
+                                      : LucideIcons.play,
+                                  tooltip: _liveActive
+                                      ? 'Show card'
+                                      : 'Live browser',
+                                  size: UiButtonSize.sm,
+                                  onPressed: triggerInlinePreview,
+                                ),
+                              if (showSecondary &&
+                                  launchUrlStr != null &&
+                                  !isChromeUrl)
+                                UiIconButton(
+                                  icon: LucideIcons.externalLink,
+                                  tooltip: 'Open in Chrome',
+                                  size: UiButtonSize.sm,
+                                  onPressed: () {
+                                    final uri = tryNormalizeLinkUrl(rawUrl);
+                                    if (uri != null) {
+                                      unawaited(launchUrlExternal(uri));
+                                    }
+                                  },
+                                ),
+                            ],
+                          );
+                        },
+                      ),
                     ),
-                  ),
-                  child: LayoutBuilder(
-                    builder: (context, constraints) {
-                      final showSecondary = constraints.maxWidth >= 200;
-                      final showChromeNav =
-                          useChromeStream &&
-                          _liveActive &&
-                          constraints.maxWidth >= 260;
-                      return Row(
-                        children: [
-                          if (showChromeNav) ...[
-                            UiIconButton(
-                              icon: LucideIcons.chevronLeft,
-                              tooltip: 'Back',
-                              size: UiButtonSize.sm,
-                              onPressed: () => unawaited(_chromeCtrl.goBack()),
-                            ),
-                            UiIconButton(
-                              icon: LucideIcons.chevronRight,
-                              tooltip: 'Forward',
-                              size: UiButtonSize.sm,
-                              onPressed: () =>
-                                  unawaited(_chromeCtrl.goForward()),
-                            ),
-                            UiIconButton(
-                              icon: LucideIcons.refreshCw,
-                              tooltip: 'Reload',
-                              size: UiButtonSize.sm,
-                              onPressed: () => unawaited(_chromeCtrl.reload()),
-                            ),
-                          ] else
-                            Icon(
-                              isYouTube
-                                  ? LucideIcons.circlePlay
-                                  : LucideIcons.globe,
-                              size: 14,
-                              color: tokens.accent,
-                            ),
-                          const SizedBox(width: AppSpacing.xs),
-                          Expanded(
-                            child: Text(
-                              _liveTitle?.isNotEmpty == true
-                                  ? _liveTitle!
-                                  : (widget.payload.title?.trim().isNotEmpty ==
-                                            true
-                                        ? widget.payload.title!
-                                        : '$providerLabel · ${browserHostLabel(rawUrl)}'),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.labelSmall
-                                  ?.copyWith(
-                                    color: tokens.text,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                            ),
-                          ),
-                          if (useChromeStream && constraints.maxWidth >= 320)
-                            Container(
-                              width: 6,
-                              height: 6,
-                              margin: const EdgeInsets.only(right: 6),
-                              decoration: const BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: Color(0xFF10B981),
-                              ),
-                            ),
-                          if (!widget.readOnly && showSecondary)
-                            UiIconButton(
-                              key: const ValueKey('inline-embed-edit-btn'),
-                              icon: LucideIcons.search,
-                              tooltip: 'Search or change URL',
-                              size: UiButtonSize.sm,
-                              onPressed: _startEditing,
-                            ),
-                          if (showSecondary &&
-                              widget.onOpenInSideBrowser != null)
-                            UiIconButton(
-                              key: const ValueKey(
-                                'inline-embed-side-browser-btn',
-                              ),
-                              icon: LucideIcons.panelRightOpen,
-                              tooltip: 'Open in Side Browser',
-                              size: UiButtonSize.sm,
-                              onPressed: () =>
-                                  widget.onOpenInSideBrowser!(rawUrl),
-                            ),
-                          if (showSecondary)
-                            UiIconButton(
-                              icon: LucideIcons.copy,
-                              tooltip: 'Copy link',
-                              size: UiButtonSize.sm,
-                              onPressed: () {
-                                unawaited(
-                                  Clipboard.setData(
-                                    ClipboardData(text: rawUrl),
-                                  ),
-                                );
-                                showUiToast(context, 'Link copied');
-                              },
-                            ),
-                          if (constraints.maxWidth >= 120)
-                            UiIconButton(
-                              icon: _liveActive
-                                  ? LucideIcons.image
-                                  : LucideIcons.play,
-                              tooltip: _liveActive
-                                  ? 'Show card'
-                                  : 'Live browser',
-                              size: UiButtonSize.sm,
-                              onPressed: triggerInlinePreview,
-                            ),
-                          if (showSecondary &&
-                              launchUrlStr != null &&
-                              !isChromeUrl)
-                            UiIconButton(
-                              icon: LucideIcons.externalLink,
-                              tooltip: 'Open in Chrome',
-                              size: UiButtonSize.sm,
-                              onPressed: () {
-                                final uri = tryNormalizeLinkUrl(rawUrl);
-                                if (uri != null) {
-                                  unawaited(launchUrlExternal(uri));
-                                }
-                              },
-                            ),
-                        ],
-                      );
-                    },
                   ),
                 ),
                 if (_editingUrl) _buildInlineUrlEditor(tokens),
@@ -1211,55 +1275,62 @@ class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
                             : InlineEmbedFrame(
                                 url: launchUrlStr ?? chromeTargetUrl,
                               ))
-                      : Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            if (thumbnail != null)
-                              Image.network(
-                                thumbnail,
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, _, _) =>
-                                    ColoredBox(color: tokens.canvas),
-                              )
-                            else
-                              ColoredBox(color: tokens.canvas),
-                            DecoratedBox(
-                              decoration: BoxDecoration(
-                                gradient: LinearGradient(
-                                  begin: Alignment.topCenter,
-                                  end: Alignment.bottomCenter,
-                                  colors: [
-                                    Colors.black.withValues(alpha: 0.12),
-                                    Colors.black.withValues(alpha: 0.55),
-                                  ],
+                      : GestureDetector(
+                          behavior: HitTestBehavior.translucent,
+                          onPanUpdate: canDragCard
+                              ? (details) =>
+                                    widget.onHeaderDragDelta!(details.delta)
+                              : null,
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              if (thumbnail != null)
+                                Image.network(
+                                  thumbnail,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, _, _) =>
+                                      ColoredBox(color: tokens.canvas),
+                                )
+                              else
+                                ColoredBox(color: tokens.canvas),
+                              DecoratedBox(
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    begin: Alignment.topCenter,
+                                    end: Alignment.bottomCenter,
+                                    colors: [
+                                      Colors.black.withValues(alpha: 0.12),
+                                      Colors.black.withValues(alpha: 0.55),
+                                    ],
+                                  ),
                                 ),
                               ),
-                            ),
-                            Center(
-                              child: UiButton(
-                                size: UiButtonSize.sm,
-                                variant: UiButtonVariant.primary,
-                                onPressed: triggerInlinePreview,
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Icon(
-                                      isYouTube
-                                          ? LucideIcons.play
-                                          : LucideIcons.globe,
-                                      size: 14,
-                                    ),
-                                    const SizedBox(width: AppSpacing.xs),
-                                    Text(
-                                      isYouTube
-                                          ? 'Play YouTube'
-                                          : 'Open Browser',
-                                    ),
-                                  ],
+                              Center(
+                                child: UiButton(
+                                  size: UiButtonSize.sm,
+                                  variant: UiButtonVariant.primary,
+                                  onPressed: triggerInlinePreview,
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        isYouTube
+                                            ? LucideIcons.play
+                                            : LucideIcons.globe,
+                                        size: 14,
+                                      ),
+                                      const SizedBox(width: AppSpacing.xs),
+                                      Text(
+                                        isYouTube
+                                            ? 'Play YouTube'
+                                            : 'Open Browser',
+                                      ),
+                                    ],
+                                  ),
                                 ),
                               ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                 ),
                 if (showBottomBar) _buildBottomActionBar(tokens, rawUrl),

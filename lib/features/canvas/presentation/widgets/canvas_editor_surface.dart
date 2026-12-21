@@ -6684,6 +6684,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   bool _hasEditableFocus() {
     final node = FocusManager.instance.primaryFocus;
+    if (node?.debugLabel == 'varian_chrome_stream_focus') return true;
     return node?.context?.findAncestorStateOfType<EditableTextState>() != null;
   }
 
@@ -10818,10 +10819,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             opacity: node.opacity,
             child: GestureDetector(
               behavior: HitTestBehavior.translucent,
-              onPanUpdate: _collaborationReadOnly
-                  ? null
-                  : (details) =>
-                        _moveNodeByDelta(node, details.delta, viewport.zoom),
               onSecondaryTapUp: _collaborationReadOnly
                   ? null
                   : (details) {
@@ -10832,25 +10829,31 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                         Offset(node.x, node.y),
                       );
                     },
-              child: SkeuomorphicCardSurface(
-                selected: selected,
-                child: InlineEmbedCardWidget(
-                  payload: payload,
-                  readOnly: _collaborationReadOnly || node.locked,
-                  chromeEngineUrl: ref.watch(browserEngineProvider).connected
-                      ? ref.watch(browserEngineProvider).httpUrl
-                      : null,
-                  chromeEngineToken: ref.watch(browserEngineProvider).connected
-                      ? ref.watch(browserEngineProvider).authToken
-                      : null,
-                  onOpenInSideBrowser: _openUrlInSideBrowser,
-                  onInsertImageToCanvas: _insertGlobalSticker,
-                  onInsertRecordingToCanvas: _insertBrowserRecording,
-                  onSelect: () =>
-                      ref.read(selectionProvider.notifier).select(node.id),
-                  onSubmitUrl: (url) => _applyEmbedUrl(node, url),
-                  onOpenViewer: () => _openEmbed(node),
-                ),
+              child: InlineEmbedCardWidget(
+                payload: payload,
+                readOnly: _collaborationReadOnly,
+                pinned: node.locked,
+                onTogglePinned: _collaborationReadOnly
+                    ? null
+                    : () => ref
+                          .read(documentNodesProvider.notifier)
+                          .updateNode(node.copyWith(locked: !node.locked)),
+                onHeaderDragDelta: (_collaborationReadOnly || node.locked)
+                    ? null
+                    : (delta) => _moveNodeByDelta(node, delta, viewport.zoom),
+                chromeEngineUrl: ref.watch(browserEngineProvider).connected
+                    ? ref.watch(browserEngineProvider).httpUrl
+                    : null,
+                chromeEngineToken: ref.watch(browserEngineProvider).connected
+                    ? ref.watch(browserEngineProvider).authToken
+                    : null,
+                onOpenInSideBrowser: _openUrlInSideBrowser,
+                onInsertImageToCanvas: _insertGlobalSticker,
+                onInsertRecordingToCanvas: _insertBrowserRecording,
+                onSelect: () =>
+                    ref.read(selectionProvider.notifier).select(node.id),
+                onSubmitUrl: (url) => _applyEmbedUrl(node, url),
+                onOpenViewer: () => _openEmbed(node),
               ),
             ),
           ),

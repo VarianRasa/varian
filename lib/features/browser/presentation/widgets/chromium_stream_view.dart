@@ -52,7 +52,9 @@ class _ChromiumStreamViewState extends State<ChromiumStreamView> {
   String? _error;
   Size _viewportSize = const Size(640, 480);
   Timer? _resizeDebounce;
-  final FocusNode _focusNode = FocusNode();
+  final FocusNode _focusNode = FocusNode(
+    debugLabel: 'varian_chrome_stream_focus',
+  );
   Completer<List<String>>? _imagesCompleter;
   Completer<BrowserSnapshotResult?>? _shotCompleter;
   String _lastSentUrl = '';
@@ -429,9 +431,15 @@ class _ChromiumStreamViewState extends State<ChromiumStreamView> {
         if (constraints.maxWidth >= 200 && constraints.maxHeight >= 160) {
           _scheduleResize(constraints.biggest);
         }
-        return KeyboardListener(
+        return Focus(
           focusNode: _focusNode,
-          onKeyEvent: _handleKeyEvent,
+          onKeyEvent: (node, event) {
+            _handleKeyEvent(event);
+            // Always stop key events from bubbling up to canvas single-key
+            // shortcuts (r, t, f, p, Space, Backspace, etc.) while typing
+            // inside live Chrome.
+            return KeyEventResult.handled;
+          },
           child: Listener(
             behavior: HitTestBehavior.opaque,
             onPointerDown: (evt) {

@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -690,6 +691,79 @@ void main() {
               (w as dynamic).url == ytUrl,
         );
         expect(streamFinder, findsOneWidget);
+
+        // Drain the 6s WebSocket connect timeout timer.
+        await tester.pump(const Duration(seconds: 7));
+      },
+    );
+
+    testWidgets(
+      'InlineEmbedCardWidget Pin locks header drag, viewport drag never moves card, and typing in Chrome never bubbles shortcuts',
+      (tester) async {
+        bool pinned = false;
+        Offset headerDragTotal = Offset.zero;
+        int ancestorKeyCount = 0;
+
+        await tester.pumpWidget(
+          StatefulBuilder(
+            builder: (context, setState) {
+              return MaterialApp(
+                theme: AppTheme.blueprintChromeTheme(Brightness.light),
+                home: Scaffold(
+                  body: Focus(
+                    onKeyEvent: (_, _) {
+                      ancestorKeyCount++;
+                      return KeyEventResult.handled;
+                    },
+                    child: SizedBox(
+                      width: 520,
+                      height: 360,
+                      child: InlineEmbedCardWidget(
+                        payload: EmbedPayload(
+                          url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+                          provider: 'YouTube',
+                          title: 'Live Test',
+                        ),
+                        pinned: pinned,
+                        onTogglePinned: () => setState(() => pinned = !pinned),
+                        onHeaderDragDelta: (d) => headerDragTotal += d,
+                        chromeEngineUrl: 'http://127.0.0.1:9333',
+                        chromeEngineToken: 'tok-test',
+                        onSelect: () {},
+                        onSubmitUrl: (_) {},
+                        onOpenViewer: () {},
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        );
+        await tester.pump();
+
+        // Dragging inside the live viewport must NOT move the card.
+        await tester.dragFrom(const Offset(260, 200), const Offset(80, 60));
+        await tester.pump();
+        expect(headerDragTotal, Offset.zero);
+
+        // Typing 'r' while live Chrome viewport has focus must NOT bubble to canvas.
+        await tester.sendKeyEvent(LogicalKeyboardKey.keyR);
+        await tester.pump();
+        expect(ancestorKeyCount, 0);
+
+        // Dragging the header moves the card when unpinned.
+        await tester.dragFrom(const Offset(210, 16), const Offset(50, 20));
+        await tester.pump();
+        expect(headerDragTotal.dx, greaterThan(0));
+
+        // Pinning disables header dragging while keeping controls interactive.
+        final beforePin = headerDragTotal;
+        await tester.tap(find.byKey(const ValueKey('inline-embed-pin-btn')));
+        await tester.pump();
+        await tester.dragFrom(const Offset(210, 16), const Offset(60, 30));
+        await tester.pump();
+        expect(headerDragTotal, beforePin);
 
         // Drain the 6s WebSocket connect timeout timer.
         await tester.pump(const Duration(seconds: 7));
