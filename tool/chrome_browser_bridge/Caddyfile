@@ -1,0 +1,3 @@
+{$BROWSER_DOMAIN} {
+	reverse_proxy chrome-engine:9333
+}
