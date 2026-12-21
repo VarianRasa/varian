@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
@@ -11,34 +11,69 @@ import 'package:varian/features/canvas/presentation/widgets/binder/binder_scrap_
 import 'package:varian/features/canvas/presentation/widgets/binder/binder_scrap_painter.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_wind_drag_preview.dart';
 import '../data/community_stickers_service.dart';
+import '../data/elements_builtin_catalog.dart';
 
 enum StickerScope { all, community, myUploads }
 
-/// Payload emitted when the user clicks a sticker in the global Stickers panel
-/// to insert it onto the main Canvas or inside an active Binder spread.
+/// Unified drop/insert payload emitted from the global right-rail Elements Hub
+/// for built-in scraps, fonts, logos, icons, shapes, templates, and uploaded or
+/// community images, GIFs, 3D models, videos, audio, and files.
 @immutable
 class SelectedStickerInsert {
   final String title;
   final BinderScrapCategory category;
+  final ElementKind elementKind;
   final BinderScrapTemplate? builtInTemplate;
+  final BuiltInFontItem? builtInFont;
+  final BuiltInElementItem? builtInElement;
   final CommunitySticker? communitySticker;
 
   SelectedStickerInsert.builtIn(BinderScrapTemplate template)
     : title = template.label,
       category = template.category,
+      elementKind = ElementKind.image,
       builtInTemplate = template,
+      builtInFont = null,
+      builtInElement = null,
+      communitySticker = null;
+
+  SelectedStickerInsert.font(BuiltInFontItem font)
+    : title = font.label,
+      category = BinderScrapCategory.labelsNotes,
+      elementKind = ElementKind.font,
+      builtInTemplate = null,
+      builtInFont = font,
+      builtInElement = null,
+      communitySticker = null;
+
+  SelectedStickerInsert.element(BuiltInElementItem item)
+    : title = item.title,
+      category = item.category.toScrapCategory(),
+      elementKind = switch (item.category) {
+        ElementCategory.logos => ElementKind.logo,
+        ElementCategory.icons => ElementKind.icon,
+        ElementCategory.shapes => ElementKind.shape,
+        _ => ElementKind.image,
+      },
+      builtInTemplate = null,
+      builtInFont = null,
+      builtInElement = item,
       communitySticker = null;
 
   SelectedStickerInsert.community(CommunitySticker sticker)
     : title = sticker.title,
-      category = sticker.category,
+      category = sticker.scrapCategory,
+      elementKind = sticker.elementKind,
       builtInTemplate = null,
+      builtInFont = null,
+      builtInElement = null,
       communitySticker = sticker;
 }
 
-/// Canva-style global Stickers & Elements library panel supporting built-in
-/// Binder ephemera, personal uploads, real online Supabase Community browsing,
-/// category filtering, search, and inline uploading/publishing.
+/// Global Canva/Figma-style Elements & Community Hub in the right icon rail:
+/// supports Stickers, Tapes, Stamps, Tickets, Envelopes, Photos, Logos, Icons,
+/// Shapes, Fonts (bundled + custom .ttf/.otf), GIFs, 3D Models (.glb/.gltf/.obj/.stl),
+/// Videos (.mp4/.webm/.mov), Audio (.mp3/.wav/.ogg/.m4a), Files, and Templates.
 class StickersPanel extends ConsumerStatefulWidget {
   final ValueChanged<SelectedStickerInsert> onInsert;
   final VoidCallback onClose;
@@ -61,7 +96,7 @@ class StickersPanel extends ConsumerStatefulWidget {
 
 class _StickersPanelState extends ConsumerState<StickersPanel> {
   StickerScope _scope = StickerScope.all;
-  BinderScrapCategory _category = BinderScrapCategory.all;
+  ElementCategory _category = ElementCategory.all;
   final TextEditingController _searchCtrl = TextEditingController();
   Timer? _searchDebounce;
 
@@ -72,16 +107,16 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
   List<CommunitySticker> _communityItems = const [];
   List<CommunitySticker> _myUploads = const [];
 
-  // Inline upload form state
+  // Inline universal upload form state
   bool _showUploadForm = false;
   bool _uploading = false;
   String? _uploadError;
   Uint8List? _pickedBytes;
   String _pickedFilename = '';
+  ElementKind _pickedKind = ElementKind.image;
   final TextEditingController _titleCtrl = TextEditingController();
   final TextEditingController _tagsCtrl = TextEditingController();
-  final TextEditingController _descCtrl = TextEditingController();
-  BinderScrapCategory _uploadCategory = BinderScrapCategory.stickers;
+  ElementCategory _uploadCategory = ElementCategory.stickers;
   bool _shareToCommunity = true;
 
   @override
@@ -97,7 +132,6 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
     _searchCtrl.dispose();
     _titleCtrl.dispose();
     _tagsCtrl.dispose();
-    _descCtrl.dispose();
     super.dispose();
   }
 
@@ -138,20 +172,31 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
   }
 
   Future<void> _pickFile() async {
-    final files = await FilePicker.pickFiles(type: FileType.image);
+    final files = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: kAllowedElementExtensions,
+    );
     if (files.isEmpty) return;
-    final bytes = await files.first.readAsBytes();
+    final file = files.first;
+    final bytes = await file.readAsBytes();
     if (bytes.isEmpty) return;
     if (bytes.length > kMaxStickerBytes) {
       setState(() {
-        _uploadError = 'File exceeds 5 MB limit.';
+        _uploadError = 'File exceeds 25 MB limit.';
       });
       return;
     }
-    final defaultTitle = files.first.name.replaceAll(RegExp(r'\.[^.]+$'), '');
+    final mime = CommunityStickersService.detectAnyMimeType(file.name, bytes);
+    final kind = CommunityStickersService.detectElementKind(file.name, mime);
+    final defaultTitle = file.name.replaceAll(RegExp(r'\.[^.]+$'), '');
+    if (kind == ElementKind.font) {
+      await ensureFontLoaded(family: defaultTitle, bytes: bytes);
+    }
     setState(() {
       _pickedBytes = bytes;
-      _pickedFilename = files.first.name;
+      _pickedFilename = file.name;
+      _pickedKind = kind;
+      _uploadCategory = CommunityStickersService.defaultCategoryForKind(kind);
       _uploadError = null;
       if (_titleCtrl.text.trim().isEmpty) {
         _titleCtrl.text = defaultTitle.length > 60
@@ -164,12 +209,12 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
   Future<void> _submitUpload() async {
     final bytes = _pickedBytes;
     if (bytes == null || bytes.isEmpty) {
-      setState(() => _uploadError = 'Choose an image file first.');
+      setState(() => _uploadError = 'Choose a file first.');
       return;
     }
     final title = _titleCtrl.text.trim();
     if (title.isEmpty) {
-      setState(() => _uploadError = 'Enter a title for this sticker.');
+      setState(() => _uploadError = 'Enter a title for this item.');
       return;
     }
     final service = ref.read(communityStickersServiceProvider);
@@ -189,18 +234,18 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
         bytes: bytes,
         filename: _pickedFilename,
         title: title,
-        description: _descCtrl.text,
         category: _uploadCategory,
+        elementKind: _pickedKind,
         tags: tags,
         shareToCommunity: canShareOnline,
       );
       if (!mounted) return;
       _titleCtrl.clear();
       _tagsCtrl.clear();
-      _descCtrl.clear();
       setState(() {
         _pickedBytes = null;
         _pickedFilename = '';
+        _pickedKind = ElementKind.image;
         _showUploadForm = false;
         _uploading = false;
         _scope = canShareOnline
@@ -224,13 +269,52 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
       await Future.wait([_loadCommunity(), _loadUploads()]);
     } catch (e) {
       if (!mounted) return;
-      setState(() => _communityError = 'Could not delete sticker: $e');
+      setState(() => _communityError = 'Could not delete item: $e');
     }
   }
 
-  List<BinderScrapTemplate> _filteredBuiltIns() {
+  List<BuiltInFontItem> _filteredFonts() {
+    if (_category != ElementCategory.all &&
+        _category != ElementCategory.fonts) {
+      return const [];
+    }
     final q = _searchCtrl.text.trim().toLowerCase();
-    return BinderScrapCatalog.forCategory(_category).where((t) {
+    return ElementsBuiltInCatalog.fonts.where((f) {
+      if (q.isEmpty) return true;
+      return f.label.toLowerCase().contains(q) ||
+          f.categoryLabel.toLowerCase().contains(q) ||
+          'font'.contains(q);
+    }).toList();
+  }
+
+  List<BuiltInElementItem> _filteredExtras() {
+    final q = _searchCtrl.text.trim().toLowerCase();
+    return ElementsBuiltInCatalog.extrasFor(_category).where((item) {
+      if (q.isEmpty) return true;
+      return item.title.toLowerCase().contains(q) ||
+          item.category.label.toLowerCase().contains(q) ||
+          item.sampleText.toLowerCase().contains(q);
+    }).toList();
+  }
+
+  List<BinderScrapTemplate> _filteredBuiltIns() {
+    final isScrapCategory = const {
+      ElementCategory.all,
+      ElementCategory.photos,
+      ElementCategory.stickers,
+      ElementCategory.tapes,
+      ElementCategory.ticketsReceipts,
+      ElementCategory.labelsNotes,
+      ElementCategory.stamps,
+      ElementCategory.envelopes,
+      ElementCategory.fabric,
+    }.contains(_category);
+    if (!isScrapCategory) return const [];
+    final q = _searchCtrl.text.trim().toLowerCase();
+    final scrapCat = _category == ElementCategory.all
+        ? BinderScrapCategory.all
+        : _category.toScrapCategory();
+    return BinderScrapCatalog.forCategory(scrapCat).where((t) {
       if (q.isEmpty) return true;
       return t.label.toLowerCase().contains(q) ||
           t.category.label.toLowerCase().contains(q) ||
@@ -241,13 +325,14 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
   List<CommunitySticker> _filteredList(List<CommunitySticker> list) {
     final q = _searchCtrl.text.trim().toLowerCase();
     return list.where((item) {
-      if (_category != BinderScrapCategory.all && item.category != _category) {
+      if (_category != ElementCategory.all && item.category != _category) {
         return false;
       }
       if (q.isEmpty) return true;
       return item.title.toLowerCase().contains(q) ||
           item.description.toLowerCase().contains(q) ||
           item.category.label.toLowerCase().contains(q) ||
+          item.fileName.toLowerCase().contains(q) ||
           item.tags.any((t) => t.toLowerCase().contains(q));
     }).toList();
   }
@@ -256,6 +341,15 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
     final service = ref.watch(communityStickersServiceProvider);
+    final effectiveWidth = widget.width ?? (widget.embedded ? 244.0 : 332.0);
+    final isEmbedded = widget.embedded;
+
+    final fonts = _scope == StickerScope.all
+        ? _filteredFonts()
+        : const <BuiltInFontItem>[];
+    final extras = _scope == StickerScope.all
+        ? _filteredExtras()
+        : const <BuiltInElementItem>[];
     final builtIns = _scope == StickerScope.all
         ? _filteredBuiltIns()
         : const <BinderScrapTemplate>[];
@@ -267,9 +361,6 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
         (_scope == StickerScope.all || _scope == StickerScope.myUploads)
         ? _filteredList(_myUploads)
         : const <CommunitySticker>[];
-
-    final effectiveWidth = widget.width ?? (widget.embedded ? 244.0 : 332.0);
-    final isEmbedded = widget.embedded;
 
     return Container(
       width: effectiveWidth,
@@ -313,28 +404,15 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
                 ),
                 const SizedBox(width: AppSpacing.xs),
                 Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        isEmbedded ? 'Stickers' : 'Stickers & Elements',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w700,
-                          color: tokens.text,
-                        ),
-                      ),
-                      if (widget.hasActiveBinder)
-                        Text(
-                          'Click to insert into open Binder',
-                          style: TextStyle(
-                            fontSize: 10.5,
-                            color: tokens.textMuted,
-                          ),
-                        ),
-                    ],
+                  child: Text(
+                    isEmbedded ? 'Stickers' : 'Stickers & Elements',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: tokens.text,
+                    ),
                   ),
                 ),
                 TextButton.icon(
@@ -342,16 +420,16 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
                       setState(() => _showUploadForm = !_showUploadForm),
                   style: TextButton.styleFrom(
                     visualDensity: VisualDensity.compact,
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    padding: const EdgeInsets.symmetric(horizontal: 6),
                     foregroundColor: tokens.accent,
                   ),
                   icon: Icon(
                     _showUploadForm ? LucideIcons.x : LucideIcons.upload,
-                    size: 14,
+                    size: 13,
                   ),
                   label: Text(
                     _showUploadForm ? 'Cancel' : 'Upload',
-                    style: const TextStyle(fontSize: 12),
+                    style: const TextStyle(fontSize: 11.5),
                   ),
                 ),
                 IconButton(
@@ -395,7 +473,7 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
                           entry.$2,
                           textAlign: TextAlign.center,
                           style: TextStyle(
-                            fontSize: 12,
+                            fontSize: 11.5,
                             fontWeight: _scope == entry.$1
                                 ? FontWeight.w700
                                 : FontWeight.w500,
@@ -413,25 +491,31 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
 
           const SizedBox(height: AppSpacing.xs),
 
-          // Inline Upload Form
           if (_showUploadForm)
-            _buildUploadForm(tokens, service)
+            Flexible(
+              child: SingleChildScrollView(
+                child: _buildUploadForm(tokens, service),
+              ),
+            )
           else ...[
-            // Search input
+            // Search input (borderless tonal fill)
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
               child: SizedBox(
-                height: 36,
+                height: 34,
                 child: TextField(
                   controller: _searchCtrl,
                   onChanged: _onSearchChanged,
-                  style: TextStyle(fontSize: 12.5, color: tokens.text),
+                  style: TextStyle(fontSize: 12, color: tokens.text),
                   decoration: InputDecoration(
-                    hintText: 'Search stickers, tapes, tags...',
-                    hintStyle: TextStyle(fontSize: 12, color: tokens.textMuted),
+                    hintText: 'Search stickers, fonts, 3D, video...',
+                    hintStyle: TextStyle(
+                      fontSize: 11.5,
+                      color: tokens.textMuted,
+                    ),
                     prefixIcon: Icon(
                       LucideIcons.search,
-                      size: 14,
+                      size: 13.5,
                       color: tokens.textMuted,
                     ),
                     suffixIcon: _searchCtrl.text.isEmpty
@@ -441,7 +525,7 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
                               _searchCtrl.clear();
                               _onSearchChanged('');
                             },
-                            iconSize: 14,
+                            iconSize: 13,
                             icon: Icon(LucideIcons.x, color: tokens.textMuted),
                           ),
                     contentPadding: const EdgeInsets.symmetric(
@@ -469,14 +553,14 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
 
             const SizedBox(height: AppSpacing.xs),
 
-            // Category chips (borderless tonal pills matching right studio panel)
+            // All 19 universal categories (borderless tonal pills)
             SizedBox(
-              height: 30,
+              height: 28,
               child: ListView(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
                 children: [
-                  for (final cat in BinderScrapCategory.values) ...[
+                  for (final cat in ElementCategory.values) ...[
                     InkWell(
                       onTap: () {
                         setState(() => _category = cat);
@@ -486,7 +570,7 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
                       child: Container(
                         padding: const EdgeInsets.symmetric(
                           horizontal: 10,
-                          vertical: 5,
+                          vertical: 4,
                         ),
                         alignment: Alignment.center,
                         decoration: BoxDecoration(
@@ -494,7 +578,7 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
                           borderRadius: BorderRadius.circular(AppRadius.pill),
                         ),
                         child: Text(
-                          _displayCategory(cat),
+                          cat.label,
                           style: TextStyle(
                             fontSize: 11,
                             fontWeight: _category == cat
@@ -522,22 +606,22 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
                   0,
                 ),
                 child: Text(
-                  _communityError ??
-                      'Community is offline right now. Try refreshing.',
+                  _communityError ?? 'Community is offline right now.',
                   style: TextStyle(fontSize: 11, color: tokens.textMuted),
                 ),
               ),
 
             const SizedBox(height: AppSpacing.xs),
 
-            // Catalog grid
             Flexible(
               child: _buildGrid(
                 tokens,
                 service,
-                builtIns,
-                uploads,
-                community,
+                uploads: uploads,
+                community: community,
+                fonts: fonts,
+                extras: extras,
+                builtIns: builtIns,
                 columns: effectiveWidth < 280 ? 2 : 3,
               ),
             ),
@@ -559,30 +643,30 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
             onTap: _uploading ? null : _pickFile,
             borderRadius: BorderRadius.circular(AppRadius.control),
             child: Container(
-              height: 92,
+              height: 98,
+              padding: const EdgeInsets.all(8),
               decoration: BoxDecoration(
                 color: tokens.panel,
                 borderRadius: BorderRadius.circular(AppRadius.control),
               ),
               alignment: Alignment.center,
               child: _pickedBytes != null
-                  ? Padding(
-                      padding: const EdgeInsets.all(6),
-                      child: Image.memory(_pickedBytes!, fit: BoxFit.contain),
-                    )
+                  ? _buildPickedPreview(tokens)
                   : Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
                         Icon(
-                          LucideIcons.imagePlus,
-                          size: 20,
+                          LucideIcons.upload,
+                          size: 18,
                           color: tokens.textMuted,
                         ),
-                        const SizedBox(height: 4),
+                        const SizedBox(height: 5),
                         Text(
-                          'Choose PNG, JPG, WebP, or GIF (max 5 MB)',
+                          'Image, GIF, Logo, Font (.ttf/.otf),\n3D (.glb/.obj), Video, Audio, PDF (25 MB)',
+                          textAlign: TextAlign.center,
                           style: TextStyle(
-                            fontSize: 11,
+                            fontSize: 10.5,
+                            height: 1.3,
                             color: tokens.textMuted,
                           ),
                         ),
@@ -593,51 +677,21 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
           const SizedBox(height: AppSpacing.xs),
           TextField(
             controller: _titleCtrl,
-            style: TextStyle(fontSize: 12.5, color: tokens.text),
-            decoration: InputDecoration(
-              isDense: true,
-              hintText: 'Title',
-              hintStyle: TextStyle(fontSize: 12, color: tokens.textMuted),
-              filled: true,
-              fillColor: tokens.panel,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(AppRadius.control),
-                borderSide: BorderSide.none,
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(AppRadius.control),
-                borderSide: BorderSide.none,
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(AppRadius.control),
-                borderSide: BorderSide.none,
-              ),
-            ),
+            style: TextStyle(fontSize: 12, color: tokens.text),
+            decoration: _borderlessField(tokens, 'Title'),
           ),
           const SizedBox(height: AppSpacing.xs),
-          DropdownButtonFormField<BinderScrapCategory>(
+          DropdownButtonFormField<ElementCategory>(
             initialValue: _uploadCategory,
             isDense: true,
-            decoration: InputDecoration(
-              isDense: true,
-              filled: true,
-              fillColor: tokens.panel,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(AppRadius.control),
-                borderSide: BorderSide.none,
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(AppRadius.control),
-                borderSide: BorderSide.none,
-              ),
-            ),
+            decoration: _borderlessField(tokens, ''),
             items: [
-              for (final cat in BinderScrapCategory.values)
-                if (cat != BinderScrapCategory.all)
+              for (final cat in ElementCategory.values)
+                if (cat != ElementCategory.all)
                   DropdownMenuItem(
                     value: cat,
                     child: Text(
-                      _displayCategory(cat),
+                      cat.label,
                       style: const TextStyle(fontSize: 12),
                     ),
                   ),
@@ -650,25 +704,7 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
           TextField(
             controller: _tagsCtrl,
             style: TextStyle(fontSize: 12, color: tokens.text),
-            decoration: InputDecoration(
-              isDense: true,
-              hintText: 'Tags (comma-separated)',
-              hintStyle: TextStyle(fontSize: 12, color: tokens.textMuted),
-              filled: true,
-              fillColor: tokens.panel,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(AppRadius.control),
-                borderSide: BorderSide.none,
-              ),
-              enabledBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(AppRadius.control),
-                borderSide: BorderSide.none,
-              ),
-              focusedBorder: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(AppRadius.control),
-                borderSide: BorderSide.none,
-              ),
-            ),
+            decoration: _borderlessField(tokens, 'Tags (comma-separated)'),
           ),
           const SizedBox(height: AppSpacing.xs),
           Row(
@@ -683,8 +719,8 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
                 child: Text(
                   signedIn
                       ? 'Share to online Community'
-                      : 'Sign in to share publicly (saves locally now)',
-                  style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
+                      : 'Sign in to publish publicly (saves locally now)',
+                  style: TextStyle(fontSize: 11, color: tokens.textMuted),
                 ),
               ),
             ],
@@ -711,15 +747,72 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
     );
   }
 
+  InputDecoration _borderlessField(AppTokens tokens, String hint) =>
+      InputDecoration(
+        isDense: true,
+        hintText: hint.isEmpty ? null : hint,
+        hintStyle: TextStyle(fontSize: 11.5, color: tokens.textMuted),
+        filled: true,
+        fillColor: tokens.panel,
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(AppRadius.control),
+          borderSide: BorderSide.none,
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(AppRadius.control),
+          borderSide: BorderSide.none,
+        ),
+        focusedBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(AppRadius.control),
+          borderSide: BorderSide.none,
+        ),
+      );
+
+  Widget _buildPickedPreview(AppTokens tokens) {
+    final bytes = _pickedBytes!;
+    if (_pickedKind == ElementKind.image || _pickedKind == ElementKind.gif) {
+      return Image.memory(bytes, fit: BoxFit.contain);
+    }
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(_iconForKind(_pickedKind), size: 26, color: tokens.text),
+        const SizedBox(height: 4),
+        Text(
+          _pickedFilename,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 11,
+            fontWeight: FontWeight.w600,
+            color: tokens.text,
+          ),
+        ),
+        Text(
+          '${_pickedKind.name.toUpperCase()} · ${formatElementBytes(bytes.length)}',
+          style: TextStyle(fontSize: 10, color: tokens.textMuted),
+        ),
+      ],
+    );
+  }
+
   Widget _buildGrid(
     AppTokens tokens,
-    CommunityStickersService service,
-    List<BinderScrapTemplate> builtIns,
-    List<CommunitySticker> uploads,
-    List<CommunitySticker> community, {
-    int columns = 3,
+    CommunityStickersService service, {
+    required List<CommunitySticker> uploads,
+    required List<CommunitySticker> community,
+    required List<BuiltInFontItem> fonts,
+    required List<BuiltInElementItem> extras,
+    required List<BinderScrapTemplate> builtIns,
+    int columns = 2,
   }) {
-    final total = builtIns.length + uploads.length + community.length;
+    final total =
+        uploads.length +
+        community.length +
+        fonts.length +
+        extras.length +
+        builtIns.length;
+
     if ((_loadingCommunity && _scope == StickerScope.community) ||
         (_loadingUploads && _scope == StickerScope.myUploads)) {
       return const Padding(
@@ -734,27 +827,21 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(LucideIcons.sticker, size: 28, color: tokens.textMuted),
+            Icon(LucideIcons.packageOpen, size: 26, color: tokens.textMuted),
             const SizedBox(height: 8),
             Text(
-              _scope == StickerScope.community
-                  ? 'No community stickers yet'
-                  : _scope == StickerScope.myUploads
-                  ? 'No uploads yet'
-                  : 'No matching stickers',
+              'No ${_category == ElementCategory.all ? 'items' : _category.label.toLowerCase()} yet',
               style: TextStyle(
-                fontSize: 13,
+                fontSize: 12.5,
                 fontWeight: FontWeight.w600,
                 color: tokens.text,
               ),
             ),
             const SizedBox(height: 4),
             Text(
-              _scope == StickerScope.community
-                  ? 'Be the first to upload and share a sticker with everyone.'
-                  : 'Try another category or upload your own PNG, JPG, WebP, or GIF.',
+              'Tap Upload to add images, GIFs, logos, fonts, 3D models, videos, audio, or files.',
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 11.5, color: tokens.textMuted),
+              style: TextStyle(fontSize: 11, color: tokens.textMuted),
             ),
           ],
         ),
@@ -772,21 +859,22 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
         crossAxisCount: columns,
         mainAxisSpacing: 8,
         crossAxisSpacing: 8,
-        childAspectRatio: columns == 2 ? 0.9 : 0.84,
+        childAspectRatio: columns == 2 ? 0.92 : 0.84,
       ),
       itemCount: total,
       itemBuilder: (context, index) {
-        if (index < uploads.length) {
+        int i = index;
+        if (i < uploads.length) {
           return _buildRemoteCard(
             tokens,
-            uploads[index],
+            uploads[i],
             isOwner: true,
             service: service,
           );
         }
-        final afterUploads = index - uploads.length;
-        if (afterUploads < community.length) {
-          final item = community[afterUploads];
+        i -= uploads.length;
+        if (i < community.length) {
+          final item = community[i];
           return _buildRemoteCard(
             tokens,
             item,
@@ -794,9 +882,223 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
             service: service,
           );
         }
-        final builtIn = builtIns[afterUploads - community.length];
-        return _buildBuiltInCard(tokens, builtIn);
+        i -= community.length;
+        if (i < fonts.length) {
+          return _buildFontCard(tokens, fonts[i]);
+        }
+        i -= fonts.length;
+        if (i < extras.length) {
+          return _buildExtraCard(tokens, extras[i]);
+        }
+        i -= extras.length;
+        return _buildBuiltInCard(tokens, builtIns[i]);
       },
+    );
+  }
+
+  Widget _wrapDraggable({
+    required SelectedStickerInsert payload,
+    required Widget card,
+    required Widget feedbackVisual,
+    double width = 104,
+    double height = 96,
+    VoidCallback? onDragCompleted,
+  }) {
+    return MouseRegion(
+      cursor: SystemMouseCursors.grab,
+      child: Draggable<SelectedStickerInsert>(
+        data: payload,
+        dragAnchorStrategy: pointerDragAnchorStrategy,
+        feedback: CanvasWindDragPreview(
+          offset: Offset(-width * 0.5, -14),
+          child: Transform.scale(
+            scale: 1.06,
+            child: SizedBox(
+              width: width,
+              height: height,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.16),
+                      offset: const Offset(0, 12),
+                      blurRadius: 24,
+                    ),
+                  ],
+                ),
+                child: feedbackVisual,
+              ),
+            ),
+          ),
+        ),
+        childWhenDragging: Opacity(
+          opacity: 0.32,
+          child: Transform.scale(scale: 0.94, child: card),
+        ),
+        onDragCompleted: onDragCompleted,
+        child: card,
+      ),
+    );
+  }
+
+  Widget _buildFontCard(AppTokens tokens, BuiltInFontItem font) {
+    final payload = SelectedStickerInsert.font(font);
+    final glyph = Center(
+      child: Text(
+        'Aa',
+        style: TextStyle(
+          fontFamily: font.family,
+          fontSize: 30,
+          fontWeight: FontWeight.w600,
+          color: tokens.text,
+        ),
+      ),
+    );
+    final card = InkWell(
+      onTap: () => widget.onInsert(payload),
+      borderRadius: BorderRadius.circular(AppRadius.control),
+      child: Container(
+        padding: const EdgeInsets.all(6),
+        decoration: BoxDecoration(
+          color: tokens.panel,
+          borderRadius: BorderRadius.circular(AppRadius.control),
+        ),
+        child: Column(
+          children: [
+            Expanded(child: glyph),
+            Text(
+              font.label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 9.5,
+                fontWeight: FontWeight.w600,
+                color: tokens.text,
+              ),
+            ),
+            Text(
+              font.categoryLabel,
+              style: TextStyle(fontSize: 8.5, color: tokens.textMuted),
+            ),
+          ],
+        ),
+      ),
+    );
+    return _wrapDraggable(
+      payload: payload,
+      card: card,
+      feedbackVisual: Container(
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: tokens.panelElevated,
+          borderRadius: BorderRadius.circular(AppRadius.control),
+        ),
+        child: glyph,
+      ),
+      width: 112,
+      height: 76,
+    );
+  }
+
+  Widget _buildExtraCard(AppTokens tokens, BuiltInElementItem item) {
+    final payload = SelectedStickerInsert.element(item);
+    Widget preview;
+    if (item.icon != null) {
+      preview = Icon(item.icon, size: 32, color: item.color);
+    } else if (item.category == ElementCategory.logos) {
+      preview = Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: item.templateKind == 'logo_pill'
+              ? item.color
+              : Colors.transparent,
+          borderRadius: BorderRadius.circular(
+            item.templateKind == 'logo_seal' ? 999 : 6,
+          ),
+          border: item.templateKind == 'logo_pill'
+              ? null
+              : Border.all(color: item.color, width: 1.8),
+        ),
+        child: Text(
+          item.sampleText,
+          style: TextStyle(
+            fontSize: item.templateKind == 'logo_wordmark' ? 11 : 15,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 1.1,
+            color: item.templateKind == 'logo_pill' ? Colors.white : item.color,
+          ),
+        ),
+      );
+    } else if (item.category == ElementCategory.shapes) {
+      preview = Container(
+        width: 44,
+        height: item.templateKind == 'shape_pill' ? 24 : 44,
+        decoration: BoxDecoration(
+          color: item.color,
+          shape: item.templateKind == 'shape_circle'
+              ? BoxShape.circle
+              : BoxShape.rectangle,
+          borderRadius: item.templateKind == 'shape_circle'
+              ? null
+              : BorderRadius.circular(
+                  item.templateKind == 'shape_pill' ? 999 : 8,
+                ),
+        ),
+      );
+    } else {
+      preview = Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+        decoration: BoxDecoration(
+          color:
+              item.templateKind == 'tpl_note' ||
+                  item.templateKind == 'tpl_quote'
+              ? item.color
+              : tokens.panelElevated,
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Text(
+          item.sampleText,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: 9.5,
+            fontWeight: FontWeight.w700,
+            color: const Color(0xFF0F172A),
+          ),
+        ),
+      );
+    }
+
+    final card = InkWell(
+      onTap: () => widget.onInsert(payload),
+      borderRadius: BorderRadius.circular(AppRadius.control),
+      child: Container(
+        padding: const EdgeInsets.all(6),
+        decoration: BoxDecoration(
+          color: tokens.panel,
+          borderRadius: BorderRadius.circular(AppRadius.control),
+        ),
+        child: Column(
+          children: [
+            Expanded(child: Center(child: preview)),
+            const SizedBox(height: 3),
+            Text(
+              item.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 9.5, color: tokens.textMuted),
+            ),
+          ],
+        ),
+      ),
+    );
+    return _wrapDraggable(
+      payload: payload,
+      card: card,
+      feedbackVisual: Center(child: preview),
+      width: 96,
+      height: 82,
     );
   }
 
@@ -836,41 +1138,12 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
         ),
       ),
     );
-    final feedbackW = tpl.width.clamp(68.0, 128.0);
-    final feedbackH = tpl.height.clamp(56.0, 128.0);
-    return MouseRegion(
-      cursor: SystemMouseCursors.grab,
-      child: Draggable<SelectedStickerInsert>(
-        data: payload,
-        dragAnchorStrategy: pointerDragAnchorStrategy,
-        feedback: CanvasWindDragPreview(
-          offset: Offset(-feedbackW * 0.5, -14),
-          child: Transform.scale(
-            scale: 1.06,
-            child: SizedBox(
-              width: feedbackW,
-              height: feedbackH,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.16),
-                      offset: const Offset(0, 12),
-                      blurRadius: 24,
-                    ),
-                  ],
-                ),
-                child: CustomPaint(painter: BinderScrapPainter(scrap: sample)),
-              ),
-            ),
-          ),
-        ),
-        childWhenDragging: Opacity(
-          opacity: 0.32,
-          child: Transform.scale(scale: 0.94, child: card),
-        ),
-        child: card,
-      ),
+    return _wrapDraggable(
+      payload: payload,
+      card: card,
+      feedbackVisual: CustomPaint(painter: BinderScrapPainter(scrap: sample)),
+      width: tpl.width.clamp(68.0, 128.0),
+      height: tpl.height.clamp(56.0, 128.0),
     );
   }
 
@@ -881,24 +1154,56 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
     required CommunityStickersService service,
   }) {
     Widget preview;
-    if (item.isLocalOnly && item.localDataUrl != null) {
-      final bytes = base64Decode(item.localDataUrl!.split(',').last);
-      preview = Image.memory(bytes, fit: BoxFit.contain);
+    if (item.isRasterPreviewable) {
+      if (item.isLocalOnly && item.localDataUrl != null) {
+        final bytes = base64Decode(item.localDataUrl!.split(',').last);
+        preview = Image.memory(bytes, fit: BoxFit.contain);
+      } else if (item.publicUrl.isNotEmpty) {
+        preview = Image.network(
+          item.publicUrl,
+          fit: BoxFit.contain,
+          errorBuilder: (_, _, _) =>
+              Icon(LucideIcons.imageOff, size: 18, color: tokens.textMuted),
+        );
+      } else {
+        preview = Icon(
+          _iconForKind(item.elementKind),
+          size: 24,
+          color: tokens.textMuted,
+        );
+      }
+    } else if (item.elementKind == ElementKind.font) {
+      preview = Text(
+        'Aa',
+        style: TextStyle(
+          fontFamily: item.title,
+          fontSize: 28,
+          fontWeight: FontWeight.w600,
+          color: tokens.text,
+        ),
+      );
     } else {
-      preview = Image.network(
-        item.publicUrl,
-        fit: BoxFit.contain,
-        errorBuilder: (_, _, _) =>
-            Icon(LucideIcons.imageOff, size: 18, color: tokens.textMuted),
+      preview = Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(_iconForKind(item.elementKind), size: 26, color: tokens.accent),
+          const SizedBox(height: 3),
+          Text(
+            item.elementKind.name.toUpperCase(),
+            style: TextStyle(
+              fontSize: 8.5,
+              fontWeight: FontWeight.w700,
+              color: tokens.textMuted,
+            ),
+          ),
+        ],
       );
     }
 
     final payload = SelectedStickerInsert.community(item);
     final card = InkWell(
       onTap: () {
-        if (!item.isLocalOnly) {
-          service.recordUse(item.id);
-        }
+        if (!item.isLocalOnly) service.recordUse(item.id);
         widget.onInsert(payload);
       },
       borderRadius: BorderRadius.circular(AppRadius.control),
@@ -961,56 +1266,28 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
         ),
       ),
     );
-    return MouseRegion(
-      cursor: SystemMouseCursors.grab,
-      child: Draggable<SelectedStickerInsert>(
-        data: payload,
-        dragAnchorStrategy: pointerDragAnchorStrategy,
-        feedback: CanvasWindDragPreview(
-          offset: const Offset(-54, -14),
-          child: Transform.scale(
-            scale: 1.06,
-            child: SizedBox(
-              width: 108,
-              height: 108,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  boxShadow: [
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.16),
-                      offset: const Offset(0, 12),
-                      blurRadius: 24,
-                    ),
-                  ],
-                ),
-                child: preview,
-              ),
-            ),
-          ),
-        ),
-        childWhenDragging: Opacity(
-          opacity: 0.32,
-          child: Transform.scale(scale: 0.94, child: card),
-        ),
-        onDragCompleted: () {
-          if (!item.isLocalOnly) {
-            service.recordUse(item.id);
-          }
-        },
-        child: card,
-      ),
+    return _wrapDraggable(
+      payload: payload,
+      card: card,
+      feedbackVisual: preview,
+      width: 104,
+      height: 104,
+      onDragCompleted: () {
+        if (!item.isLocalOnly) service.recordUse(item.id);
+      },
     );
   }
 
-  String _displayCategory(BinderScrapCategory cat) => switch (cat) {
-    BinderScrapCategory.all => 'All',
-    BinderScrapCategory.photos => 'Photos',
-    BinderScrapCategory.stamps => 'Stamps',
-    BinderScrapCategory.tapes => 'Tapes',
-    BinderScrapCategory.ticketsReceipts => 'Tickets',
-    BinderScrapCategory.labelsNotes => 'Labels & Notes',
-    BinderScrapCategory.envelopes => 'Envelopes',
-    BinderScrapCategory.stickers => 'Stickers',
-    BinderScrapCategory.fabric => 'Fabric',
+  IconData _iconForKind(ElementKind kind) => switch (kind) {
+    ElementKind.model3d => LucideIcons.box,
+    ElementKind.video => LucideIcons.video,
+    ElementKind.audio => LucideIcons.music,
+    ElementKind.font => LucideIcons.type,
+    ElementKind.file => LucideIcons.fileText,
+    ElementKind.gif => LucideIcons.clapperboard,
+    ElementKind.logo => LucideIcons.badge,
+    ElementKind.icon => LucideIcons.star,
+    ElementKind.shape => LucideIcons.shapes,
+    ElementKind.image => LucideIcons.image,
   };
 }

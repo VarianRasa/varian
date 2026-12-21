@@ -72,6 +72,7 @@ import 'package:varian/features/canvas/presentation/widgets/binder/binder_card.d
 import 'package:varian/features/canvas/presentation/widgets/binder/binder_scrap_catalog.dart';
 import 'package:varian/features/stickers/presentation/sticker_canvas_widget.dart';
 import 'package:varian/features/stickers/presentation/stickers_panel.dart';
+import 'package:varian/features/stickers/data/community_stickers_service.dart';
 import 'package:varian/features/canvas/domain/draw_shape_recognizer.dart';
 import 'package:varian/features/canvas/domain/deck_template_composer.dart';
 import 'package:varian/features/canvas/domain/atelier_html_importer.dart';
@@ -18328,7 +18329,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         scrap = BinderScrap(
           id: 'cs-${const Uuid().v4().substring(0, 8)}',
           kind: 'polaroid_portrait',
-          category: cs.category,
+          category: cs.scrapCategory,
           side: side,
           x: pageX,
           y: pageY,
@@ -18357,7 +18358,117 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             .toWorld(Offset(size.width * 0.45, size.height * 0.48));
     final id = const Uuid().v4();
     final CanvasNode node;
-    if (insert.builtInTemplate != null) {
+
+    if (insert.builtInFont != null) {
+      final f = insert.builtInFont!;
+      node = CanvasNode(
+        id: id,
+        type: NodeType.text,
+        x: worldCenter.dx - 130,
+        y: worldCenter.dy - 28,
+        width: 260,
+        height: 56,
+        payload: TextPayload(
+          text: f.label,
+          fontFamily: f.family,
+          fontSize: 32,
+          fontWeight: FontWeight.w600,
+          color: _canvasObjectDefaults.ink,
+        ),
+      );
+    } else if (insert.builtInElement != null) {
+      final item = insert.builtInElement!;
+      if (item.category == ElementCategory.templates &&
+          item.templateKind == 'tpl_note') {
+        node = CanvasNode(
+          id: id,
+          type: NodeType.stickyNote,
+          x: worldCenter.dx - 90,
+          y: worldCenter.dy - 70,
+          width: 180,
+          height: 140,
+          payload: StickyNotePayload(
+            text: item.sampleText,
+            backgroundColor: item.color,
+          ),
+        );
+      } else if (item.category == ElementCategory.templates) {
+        node = CanvasNode(
+          id: id,
+          type: NodeType.text,
+          x: worldCenter.dx - 150,
+          y: worldCenter.dy - 34,
+          width: 300,
+          height: 68,
+          payload: TextPayload(
+            text: item.sampleText,
+            fontFamily: item.templateKind == 'tpl_headline'
+                ? 'Playfair Display'
+                : 'Inter',
+            fontSize: item.templateKind == 'tpl_headline' ? 34 : 18,
+            fontWeight: FontWeight.w600,
+            color: _canvasObjectDefaults.ink,
+          ),
+        );
+      } else if (item.category == ElementCategory.shapes) {
+        final isCircle = item.templateKind == 'shape_circle';
+        final isDiamond = item.templateKind == 'shape_diamond';
+        node = CanvasNode(
+          id: id,
+          type: isCircle
+              ? NodeType.ellipse
+              : (isDiamond ? NodeType.diamond : NodeType.rectangle),
+          x: worldCenter.dx - 64,
+          y: worldCenter.dy - (item.templateKind == 'shape_pill' ? 28 : 64),
+          width: 128,
+          height: item.templateKind == 'shape_pill' ? 56 : 128,
+          payload: ShapePayload(
+            fill: item.color,
+            stroke: Colors.transparent,
+            cornerRadius: item.templateKind == 'shape_pill' ? 999 : 14,
+          ),
+        );
+      } else if (item.category == ElementCategory.logos) {
+        node = CanvasNode(
+          id: id,
+          type: NodeType.text,
+          x: worldCenter.dx - 88,
+          y: worldCenter.dy - 28,
+          width: 176,
+          height: 56,
+          payload: TextPayload(
+            text: item.sampleText,
+            fontFamily: 'Inter',
+            fontSize: item.templateKind == 'logo_wordmark' ? 22 : 28,
+            fontWeight: FontWeight.w800,
+            letterSpacing: 1.8,
+            color: item.templateKind == 'logo_pill' ? Colors.white : item.color,
+            backgroundColor: item.templateKind == 'logo_pill'
+                ? item.color
+                : null,
+            backgroundRadius: item.templateKind == 'logo_pill' ? 999 : 8,
+            backgroundPadding: item.templateKind == 'logo_pill' ? 12 : 6,
+            textAlign: TextAlign.center,
+          ),
+        );
+      } else {
+        node = CanvasNode(
+          id: id,
+          type: NodeType.sticker,
+          x: worldCenter.dx - 54,
+          y: worldCenter.dy - 54,
+          width: 108,
+          height: 108,
+          payload: StickerPayload(
+            title: item.title,
+            category: BinderScrapCategory.stickers,
+            source: StickerSource.builtIn,
+            scrapKind: 'yellow_star_sticker',
+            accentColor: item.color.toARGB32(),
+          ),
+        );
+      }
+    } else if (insert.builtInTemplate != null) {
       final t = insert.builtInTemplate!;
       node = CanvasNode(
         id: id,
@@ -18378,25 +18489,113 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       );
     } else {
       final cs = insert.communitySticker!;
-      node = CanvasNode(
-        id: id,
-        type: NodeType.sticker,
-        x: worldCenter.dx - 75,
-        y: worldCenter.dy - 75,
-        width: 150,
-        height: 150,
-        payload: StickerPayload(
-          title: cs.title,
-          category: cs.category,
-          source: cs.isLocalOnly
-              ? StickerSource.upload
-              : StickerSource.community,
-          imageUrl: cs.isLocalOnly ? null : cs.publicUrl,
-          imageDataUrl: cs.isLocalOnly ? cs.localDataUrl : null,
-          communityId: cs.isLocalOnly ? null : cs.id,
-          authorName: cs.authorName,
-        ),
-      );
+      final remoteUrl = cs.isLocalOnly ? null : cs.publicUrl;
+      switch (cs.elementKind) {
+        case ElementKind.model3d:
+          node = CanvasNode(
+            id: id,
+            type: NodeType.model3d,
+            x: worldCenter.dx - 160,
+            y: worldCenter.dy - 140,
+            width: 320,
+            height: 280,
+            payload: Model3DPayload(
+              fileName: cs.fileName.isNotEmpty
+                  ? cs.fileName
+                  : '${cs.title}.glb',
+              fileSizeText: formatElementBytes(cs.sizeBytes),
+              modelUrl: remoteUrl,
+            ),
+          );
+        case ElementKind.video:
+          node = CanvasNode(
+            id: id,
+            type: NodeType.videoCard,
+            x: worldCenter.dx - 180,
+            y: worldCenter.dy - 110,
+            width: 360,
+            height: 220,
+            payload: VideoPayload(
+              title: cs.title,
+              videoUrl: remoteUrl,
+              durationText: '',
+            ),
+          );
+        case ElementKind.audio:
+          node = CanvasNode(
+            id: id,
+            type: NodeType.audioCard,
+            x: worldCenter.dx - 160,
+            y: worldCenter.dy - 48,
+            width: 320,
+            height: 96,
+            payload: AudioPayload(
+              trackName: cs.title,
+              artist: cs.authorName,
+              audioUrl: remoteUrl,
+              durationText: '',
+            ),
+          );
+        case ElementKind.font:
+          if (remoteUrl != null) {
+            unawaited(ensureFontLoaded(family: cs.title, url: remoteUrl));
+          }
+          node = CanvasNode(
+            id: id,
+            type: NodeType.text,
+            x: worldCenter.dx - 140,
+            y: worldCenter.dy - 30,
+            width: 280,
+            height: 60,
+            payload: TextPayload(
+              text: cs.title,
+              fontFamily: cs.title,
+              fontSize: 30,
+              fontWeight: FontWeight.w500,
+              color: _canvasObjectDefaults.ink,
+            ),
+          );
+        case ElementKind.file:
+          final ext = CommunityStickersService.extensionOf(cs.fileName);
+          node = CanvasNode(
+            id: id,
+            type: NodeType.fileCard,
+            x: worldCenter.dx - 120,
+            y: worldCenter.dy - 68,
+            width: 240,
+            height: 136,
+            payload: FilePayload(
+              fileName: cs.fileName.isNotEmpty ? cs.fileName : cs.title,
+              fileExtension: ext.isEmpty ? 'FILE' : ext.toUpperCase(),
+              fileSizeText: formatElementBytes(cs.sizeBytes),
+              remoteUrl: remoteUrl,
+            ),
+          );
+        case ElementKind.image:
+        case ElementKind.gif:
+        case ElementKind.logo:
+        case ElementKind.icon:
+        case ElementKind.shape:
+          node = CanvasNode(
+            id: id,
+            type: NodeType.sticker,
+            x: worldCenter.dx - 75,
+            y: worldCenter.dy - 75,
+            width: 150,
+            height: 150,
+            payload: StickerPayload(
+              title: cs.title,
+              category: cs.scrapCategory,
+              source: cs.isLocalOnly
+                  ? StickerSource.upload
+                  : StickerSource.community,
+              imageUrl: remoteUrl,
+              imageDataUrl: cs.isLocalOnly ? cs.localDataUrl : null,
+              communityId: cs.isLocalOnly ? null : cs.id,
+              authorName: cs.authorName,
+            ),
+          );
+      }
     }
     ref.read(documentNodesProvider.notifier).addNode(node);
     ref.read(selectionProvider.notifier).select(node.id);

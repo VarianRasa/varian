@@ -80,6 +80,32 @@ void main() {
         ),
         'image/gif',
       );
+      expect(
+        CommunityStickersService.detectElementKind(
+          'chair.glb',
+          'model/gltf-binary',
+        ),
+        ElementKind.model3d,
+      );
+      expect(
+        CommunityStickersService.detectElementKind('clip.mp4', 'video/mp4'),
+        ElementKind.video,
+      );
+      expect(
+        CommunityStickersService.detectElementKind('brand.ttf', 'font/ttf'),
+        ElementKind.font,
+      );
+      expect(
+        CommunityStickersService.detectElementKind('track.mp3', 'audio/mpeg'),
+        ElementKind.audio,
+      );
+      expect(
+        CommunityStickersService.detectElementKind(
+          'spec.pdf',
+          'application/pdf',
+        ),
+        ElementKind.file,
+      );
     });
   });
 
