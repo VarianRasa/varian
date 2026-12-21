@@ -10844,6 +10844,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       ? ref.watch(browserEngineProvider).authToken
                       : null,
                   onOpenInSideBrowser: _openUrlInSideBrowser,
+                  onInsertImageToCanvas: _insertGlobalSticker,
+                  onInsertRecordingToCanvas: _insertBrowserRecording,
                   onSelect: () =>
                       ref.read(selectionProvider.notifier).select(node.id),
                   onSubmitUrl: (url) => _applyEmbedUrl(node, url),

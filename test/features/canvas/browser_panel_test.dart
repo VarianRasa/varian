@@ -622,5 +622,78 @@ void main() {
         await tester.pump(const Duration(seconds: 7));
       },
     );
+
+    testWidgets(
+      'InlineEmbedCardWidget uses original YouTube URL and shows Audio, Snap, Record, Grab Images with Chrome Engine',
+      (tester) async {
+        const ytUrl = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.blueprintChromeTheme(Brightness.light),
+            home: Scaffold(
+              body: SizedBox(
+                width: 520,
+                height: 360,
+                child: InlineEmbedCardWidget(
+                  payload: EmbedPayload(
+                    url: ytUrl,
+                    provider: 'YouTube',
+                    title: 'Test Video',
+                  ),
+                  chromeEngineUrl: 'http://127.0.0.1:9333',
+                  chromeEngineToken: 'tok-test',
+                  onSelect: () {},
+                  onSubmitUrl: (_) {},
+                  onOpenViewer: () {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(
+          find.byKey(const ValueKey('inline-embed-grab-images-chip')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('inline-embed-snap-menu')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('inline-embed-record-chip')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('inline-embed-audio-toggle')),
+          findsOneWidget,
+        );
+
+        // Verify Snap menu opens Area / Full Page / Visible options.
+        await tester.tap(find.byKey(const ValueKey('inline-embed-snap-menu')));
+        await tester.pumpAndSettle();
+        expect(find.text('Select Area to Snap...'), findsOneWidget);
+        expect(find.text('Full Page (Top to Bottom)'), findsOneWidget);
+        expect(find.text('Visible Viewport'), findsOneWidget);
+
+        await tester.tap(find.text('Select Area to Snap...'));
+        await tester.pump();
+        expect(
+          find.byKey(const ValueKey('inline-embed-snap-area-overlay')),
+          findsOneWidget,
+        );
+
+        // Verify original watch URL (not /embed/) is passed to ChromiumStreamView.
+        final streamFinder = find.byWidgetPredicate(
+          (w) =>
+              w.runtimeType.toString() == 'ChromiumStreamView' &&
+              (w as dynamic).url == ytUrl,
+        );
+        expect(streamFinder, findsOneWidget);
+
+        // Drain the 6s WebSocket connect timeout timer.
+        await tester.pump(const Duration(seconds: 7));
+      },
+    );
   });
 }

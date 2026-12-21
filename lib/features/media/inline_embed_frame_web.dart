@@ -70,6 +70,7 @@ class _InlineEmbedFrameState extends State<InlineEmbedFrame> {
     ui_web.platformViewRegistry.registerViewFactory(_viewType, (int _) {
       final iframe = web.HTMLIFrameElement()
         ..src = targetUrl
+        ..referrerPolicy = 'strict-origin-when-cross-origin'
         ..style.border = 'none'
         ..style.width = '100%'
         ..style.height = '100%'
