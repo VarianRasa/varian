@@ -1,0 +1,223 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:varian/app/theme.dart';
+import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/features/canvas/domain/canva_template_catalog.dart';
+import 'package:varian/features/canvas/presentation/widgets/canva_template_browser.dart';
+import 'package:varian/features/canvas/presentation/widgets/upcoming_studio_views.dart';
+
+void main() {
+  group('CanvaTemplateCatalog', () {
+    test('defines all 12 categories and populates every category', () {
+      expect(CanvaTemplateCategory.values.length, 12);
+      for (final category in CanvaTemplateCategory.values) {
+        final items = CanvaTemplateCatalog.filter(category: category);
+        expect(
+          items,
+          isNotEmpty,
+          reason:
+              'Category ${category.label} should have at least one template',
+        );
+      }
+    });
+
+    test('filters by category and search query across title and keywords', () {
+      final all = CanvaTemplateCatalog.filter(
+        category: CanvaTemplateCategory.all,
+      );
+      expect(all.length, CanvaTemplateCatalog.all.length);
+
+      final resumes = CanvaTemplateCatalog.filter(
+        category: CanvaTemplateCategory.resumes,
+      );
+      expect(resumes, isNotEmpty);
+      expect(
+        resumes.every((t) => t.category == CanvaTemplateCategory.resumes),
+        isTrue,
+      );
+
+      final logoSearch = CanvaTemplateCatalog.filter(
+        category: CanvaTemplateCategory.all,
+        query: 'logo',
+      );
+      expect(logoSearch, isNotEmpty);
+      expect(
+        logoSearch.any((t) => t.category == CanvaTemplateCategory.logos),
+        isTrue,
+      );
+
+      final empty = CanvaTemplateCatalog.filter(
+        category: CanvaTemplateCategory.all,
+        query: 'zz-no-such-template-99',
+      );
+      expect(empty, isEmpty);
+    });
+
+    test(
+      'compose creates editable parent frame and child nodes with palette override',
+      () {
+        final spec = CanvaTemplateCatalog.all.first;
+        int seq = 0;
+        final nodes = CanvaTemplateCatalog.compose(
+          spec: spec,
+          paletteOverride: CanvaTemplatePalette.forest,
+          existingFrames: const [],
+          fallbackCenterWorld: const Offset(200, 150),
+          pageId: 'page-1',
+          generateId: () => 'id-${seq++}',
+        );
+
+        expect(nodes.length, greaterThan(1));
+        final frame = nodes.first;
+        expect(frame.type, NodeType.frame);
+        expect(frame.pageId, 'page-1');
+        final framePayload = frame.payload as FramePayload;
+        expect(framePayload.background, CanvaTemplatePalette.forest.background);
+
+        final children = nodes.skip(1).toList();
+        expect(children.every((n) => n.parentId == frame.id), isTrue);
+        expect(children.every((n) => n.pageId == 'page-1'), isTrue);
+      },
+    );
+
+    test('all layout kinds compose without error', () {
+      final seenLayouts = <CanvaLayoutKind>{};
+      for (final spec in CanvaTemplateCatalog.all) {
+        seenLayouts.add(spec.layout);
+        int seq = 0;
+        final nodes = CanvaTemplateCatalog.compose(
+          spec: spec,
+          existingFrames: const [],
+          fallbackCenterWorld: Offset.zero,
+          generateId: () => 'n-${spec.id}-${seq++}',
+        );
+        expect(nodes.first.type, NodeType.frame);
+        expect(nodes.length, greaterThanOrEqualTo(2));
+      }
+      expect(seenLayouts, isNotEmpty);
+    });
+  });
+
+  group('showCanvaTemplateBrowser', () {
+    testWidgets(
+      'filters by category, overrides palette, and returns selection',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        ({CanvaTemplateSpec spec, CanvaTemplatePalette palette})? result;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.blueprintChromeTheme(Brightness.light),
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => ElevatedButton(
+                  onPressed: () async {
+                    result = await showCanvaTemplateBrowser(context);
+                  },
+                  child: const Text('Open Templates'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Open Templates'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Templates'), findsOneWidget);
+        expect(find.text('Palette:'), findsOneWidget);
+        expect(find.text('Resumes'), findsOneWidget);
+
+        // Filter to Resumes category
+        await tester.tap(find.text('Resumes'));
+        await tester.pumpAndSettle();
+        final resumeCount = CanvaTemplateCatalog.filter(
+          category: CanvaTemplateCategory.resumes,
+        ).length;
+        expect(
+          find.textContaining('$resumeCount editable layouts'),
+          findsOneWidget,
+        );
+
+        // Apply Sage Forest palette override
+        await tester.tap(find.byTooltip('Sage Forest'));
+        await tester.pumpAndSettle();
+
+        // Search inside Resumes
+        final firstResume = CanvaTemplateCatalog.filter(
+          category: CanvaTemplateCategory.resumes,
+        ).first;
+        await tester.enterText(find.byType(TextField), firstResume.title);
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.descendant(
+            of: find.byType(GridView),
+            matching: find.text(firstResume.title),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(result, isNotNull);
+        expect(result!.spec.id, firstResume.id);
+        expect(result!.palette.id, CanvaTemplatePalette.forest.id);
+      },
+    );
+
+    testWidgets('DecksFormatToolbarStrip opens Templates gallery and inserts', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      CanvaTemplateSpec? insertedSpec;
+      CanvaTemplatePalette? insertedPalette;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: AppTheme.blueprintChromeTheme(Brightness.light),
+            home: Scaffold(
+              body: Align(
+                alignment: Alignment.bottomCenter,
+                child: DecksFormatToolbarStrip(
+                  nodes: const [],
+                  selectedNodeIds: const {},
+                  onInsertDeckFrame: (_) {},
+                  onInsertCanvaTemplate: (spec, palette) {
+                    insertedSpec = spec;
+                    insertedPalette = palette;
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      final chip = find.byKey(
+        const ValueKey('decks-studio-templates-gallery-chip'),
+      );
+      expect(chip, findsOneWidget);
+      await tester.tap(chip);
+      await tester.pumpAndSettle();
+
+      final first = CanvaTemplateCatalog.all.first;
+      await tester.tap(
+        find.descendant(
+          of: find.byType(GridView),
+          matching: find.text(first.title),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(insertedSpec?.id, first.id);
+      expect(insertedPalette?.id, first.palette.id);
+    });
+  });
+}

@@ -9,8 +9,10 @@ import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/features/canvas/domain/canva_template_catalog.dart';
 import 'package:varian/features/canvas/domain/dev_framework_codegen.dart';
 import 'package:varian/features/canvas/domain/motion_timeline_engine.dart';
+import 'package:varian/features/canvas/presentation/widgets/canva_template_browser.dart';
 import 'package:varian/features/canvas/state/motion_timeline_provider.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
@@ -1404,6 +1406,8 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
   final List<CanvasNode> nodes;
   final Set<String> selectedNodeIds;
   final ValueChanged<WorkspaceDeckFormat> onInsertDeckFrame;
+  final void Function(CanvaTemplateSpec spec, CanvaTemplatePalette palette)?
+  onInsertCanvaTemplate;
   final ValueChanged<CanvasNode>? onFocusFrame;
   final VoidCallback? onDuplicateSelectedFrame;
   final VoidCallback? onTidyDeckFrames;
@@ -1414,6 +1418,7 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
     required this.nodes,
     required this.selectedNodeIds,
     required this.onInsertDeckFrame,
+    this.onInsertCanvaTemplate,
     this.onFocusFrame,
     this.onDuplicateSelectedFrame,
     this.onTidyDeckFrames,
@@ -1469,6 +1474,56 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
               scrollDirection: Axis.horizontal,
               child: Row(
                 children: [
+                  // Canva-style Templates gallery button
+                  UiPressable(
+                    key: const ValueKey('decks-studio-templates-gallery-chip'),
+                    borderRadius: BorderRadius.circular(tokens.controlRadius),
+                    onTap: () async {
+                      final picked = await showCanvaTemplateBrowser(context);
+                      if (picked != null) {
+                        onInsertCanvaTemplate?.call(
+                          picked.spec,
+                          picked.palette,
+                        );
+                      }
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.sm + 2,
+                        vertical: AppSpacing.xs + 1,
+                      ),
+                      decoration: BoxDecoration(
+                        color: tokens.accentSoft,
+                        borderRadius: BorderRadius.circular(
+                          tokens.controlRadius,
+                        ),
+                        border: Border.all(
+                          color: tokens.accent.withValues(alpha: 0.35),
+                          width: AppBorder.thin,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            LucideIcons.layoutTemplate,
+                            size: 13,
+                            color: tokens.accent,
+                          ),
+                          const SizedBox(width: 5),
+                          Text(
+                            'Templates',
+                            style: Theme.of(context).textTheme.labelSmall
+                                ?.copyWith(
+                                  color: tokens.accent,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
                   // Layout template cycler
                   UiPressable(
                     key: const ValueKey('decks-studio-template-chip'),

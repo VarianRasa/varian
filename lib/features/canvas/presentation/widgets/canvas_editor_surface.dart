@@ -74,6 +74,7 @@ import 'package:varian/features/stickers/presentation/sticker_canvas_widget.dart
 import 'package:varian/features/stickers/presentation/stickers_panel.dart';
 import 'package:varian/features/stickers/data/community_stickers_service.dart';
 import 'package:varian/features/canvas/domain/draw_shape_recognizer.dart';
+import 'package:varian/features/canvas/domain/canva_template_catalog.dart';
 import 'package:varian/features/canvas/domain/deck_template_composer.dart';
 import 'package:varian/features/canvas/domain/atelier_html_importer.dart';
 import 'package:varian/features/canvas/domain/dev_framework_codegen.dart';
@@ -9729,6 +9730,40 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     _focusCreatedAiNode(frameNode);
   }
 
+  void _insertCanvaTemplate(
+    CanvaTemplateSpec spec,
+    CanvaTemplatePalette palette,
+  ) {
+    if (!_canMutateCanvas) return;
+    final pageId = _navigationLoaded ? _navigationState.activePageId : null;
+    final pageNodes = CanvasNavigationMath.nodesForPage(
+      ref.read(documentNodesProvider),
+      pageId,
+    );
+    final existingFrames = _sortedDeckFrames(pageNodes);
+    final viewportSize = MediaQuery.sizeOf(context);
+    final centerWorld = ref
+        .read(viewportProvider.notifier)
+        .toWorld(Offset(viewportSize.width / 2, viewportSize.height / 2));
+    final composedNodes = CanvaTemplateCatalog.compose(
+      spec: spec,
+      paletteOverride: palette,
+      existingFrames: existingFrames,
+      fallbackCenterWorld: centerWorld,
+      pageId: pageId,
+    );
+    final nodesNotifier = ref.read(documentNodesProvider.notifier);
+    nodesNotifier.beginTransaction(name: 'Insert ${spec.title}');
+    for (final node in composedNodes) {
+      nodesNotifier.addNode(node);
+    }
+    nodesNotifier.commitTransaction();
+
+    final frameNode = composedNodes.first;
+    ref.read(selectionProvider.notifier).select(frameNode.id);
+    _focusCreatedAiNode(frameNode);
+  }
+
   void _duplicateSelectedDeckSlide(List<CanvasNode> pageNodes) {
     // Batch 12 round 6: combined predicate.
     if (!_canMutateCanvas) return;
@@ -16022,6 +16057,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                             selectedNodeIds: selectedIds,
                                             onInsertDeckFrame:
                                                 _addDeckPresetFrame,
+                                            onInsertCanvaTemplate:
+                                                _insertCanvaTemplate,
                                             onFocusFrame: (frameNode) {
                                               ref
                                                   .read(
