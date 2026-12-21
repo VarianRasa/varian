@@ -20,6 +20,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 const WS_GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11';
 
@@ -296,6 +297,8 @@ class CdpTabSession {
     this.currentUrl = '';
     this.currentTitle = '';
     this.closed = false;
+    this.lastFrameAt = 0;
+    this.fallbackShotTimer = null;
   }
 
   async start() {
@@ -324,8 +327,46 @@ class CdpTabSession {
 
     await this.sendCdp('Page.enable');
     await this.sendCdp('Runtime.enable');
+    try {
+      const downloadsDir = path.join(os.homedir(), 'Downloads');
+      fs.mkdirSync(downloadsDir, { recursive: true });
+      await this.sendCdp('Browser.setDownloadBehavior', {
+        behavior: 'allow',
+        downloadPath: downloadsDir,
+        eventsEnabled: true,
+      });
+    } catch {
+      // Optional on older Chromium builds.
+    }
     await this._applyViewport();
     await this._syncMeta();
+    this._scheduleFallbackFrame(250);
+  }
+
+  _scheduleFallbackFrame(delayMs = 350) {
+    if (this.closed) return;
+    if (this.fallbackShotTimer) clearTimeout(this.fallbackShotTimer);
+    const requestedAt = Date.now();
+    this.fallbackShotTimer = setTimeout(async () => {
+      if (this.closed || this.lastFrameAt >= requestedAt) return;
+      try {
+        const shot = await this.sendCdp('Page.captureScreenshot', {
+          format: 'jpeg',
+          quality: 76,
+        });
+        if (shot?.data && !this.closed) {
+          this.lastFrameAt = Date.now();
+          this.client.sendJson({
+            type: 'frame',
+            data: shot.data,
+            width: this.width,
+            height: this.height,
+          });
+        }
+      } catch {
+        // Ignore transient navigation screenshot failures.
+      }
+    }, delayMs);
   }
 
   sendCdp(method, params = {}) {
@@ -398,6 +439,7 @@ class CdpTabSession {
 
     if (msg.method === 'Page.screencastFrame' && msg.params) {
       const { data, sessionId, metadata } = msg.params;
+      this.lastFrameAt = Date.now();
       this.sendCdp('Page.screencastFrameAck', { sessionId }).catch(() => {});
       this.client.sendJson({
         type: 'frame',
@@ -414,6 +456,7 @@ class CdpTabSession {
       msg.method === 'Page.loadEventFired'
     ) {
       this._syncMeta();
+      this._scheduleFallbackFrame(300);
     }
   }
 
@@ -431,6 +474,7 @@ class CdpTabSession {
         }
         await this.sendCdp('Page.navigate', { url: safe });
         await this._syncMeta();
+        this._scheduleFallbackFrame(350);
         break;
       }
       case 'back': {
@@ -488,6 +532,9 @@ class CdpTabSession {
           params.deltaY = Number(cmd.deltaY) || 0;
         }
         await this.sendCdp('Input.dispatchMouseEvent', params);
+        if (eventType === 'mouseReleased' || eventType === 'mouseWheel') {
+          this._scheduleFallbackFrame(220);
+        }
         break;
       }
       case 'key': {
@@ -503,6 +550,7 @@ class CdpTabSession {
             modifiers: Number(cmd.modifiers) || 0,
           });
         }
+        this._scheduleFallbackFrame(220);
         break;
       }
       case 'grabImages': {
@@ -548,6 +596,10 @@ class CdpTabSession {
   dispose() {
     if (this.closed) return;
     this.closed = true;
+    if (this.fallbackShotTimer) {
+      clearTimeout(this.fallbackShotTimer);
+      this.fallbackShotTimer = null;
+    }
     for (const [, p] of this.pending) {
       clearTimeout(p.timer);
       p.reject(new Error('Session closed'));
@@ -626,15 +678,17 @@ export async function startChromeBridgeServer(options = {}) {
 
   let versionInfo = await ensureChromeRunning();
 
-  function setCors(res) {
-    res.setHeader('Access-Control-Allow-Origin', '*');
+  function setCors(res, req) {
+    const origin = req?.headers?.origin;
+    res.setHeader('Access-Control-Allow-Origin', origin || '*');
+    res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
     res.setHeader('Access-Control-Allow-Private-Network', 'true');
   }
 
-  function sendJson(res, status, data) {
-    setCors(res);
+  function sendJson(res, status, data, req) {
+    setCors(res, req);
     res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(JSON.stringify(data));
   }
@@ -657,7 +711,7 @@ export async function startChromeBridgeServer(options = {}) {
   }
 
   const server = http.createServer(async (req, res) => {
-    setCors(res);
+    setCors(res, req);
     if (req.method === 'OPTIONS') {
       res.writeHead(204);
       res.end();
@@ -673,39 +727,54 @@ export async function startChromeBridgeServer(options = {}) {
             versionInfo = await ensureChromeRunning();
           }
         }
-        return sendJson(res, 200, {
-          ok: true,
-          engine: versionInfo?.Browser || 'Chromium',
-          profileDir,
-          cdpPort,
-          wsBase: `ws://${host}:${port}`,
-        });
+        return sendJson(
+          res,
+          200,
+          {
+            ok: true,
+            engine: versionInfo?.Browser || 'Chromium',
+            profileDir,
+            cdpPort,
+            wsBase: `ws://${host}:${port}`,
+          },
+          req,
+        );
       }
 
       if (parsed.pathname === '/tabs' && req.method === 'GET') {
-        if (skipChromeLaunch) return sendJson(res, 200, { tabs: [] });
+        if (skipChromeLaunch) return sendJson(res, 200, { tabs: [] }, req);
         const list = await cdpFetch('/json/list');
         const pages = (Array.isArray(list) ? list : [])
           .filter((t) => t.type === 'page')
           .map((t) => ({ id: t.id, title: t.title || '', url: t.url || '' }));
-        return sendJson(res, 200, { tabs: pages });
+        return sendJson(res, 200, { tabs: pages }, req);
       }
 
       if (parsed.pathname === '/tabs/new' && req.method === 'POST') {
         const body = await readBody(req);
         const safe = sanitizeNavigationUrl(body.url) || 'https://www.google.com';
         if (skipChromeLaunch) {
-          return sendJson(res, 200, { id: 'mock-tab', url: safe, title: 'Tab' });
+          return sendJson(
+            res,
+            200,
+            { id: 'mock-tab', url: safe, title: 'Tab' },
+            req,
+          );
         }
         const created = await cdpFetch(
           `/json/new?${encodeURIComponent(safe)}`,
           'PUT',
         );
-        return sendJson(res, 200, {
-          id: created.id,
-          title: created.title || '',
-          url: created.url || safe,
-        });
+        return sendJson(
+          res,
+          200,
+          {
+            id: created.id,
+            title: created.title || '',
+            url: created.url || safe,
+          },
+          req,
+        );
       }
 
       if (parsed.pathname === '/tabs/close' && req.method === 'POST') {
@@ -713,18 +782,23 @@ export async function startChromeBridgeServer(options = {}) {
         if (body.id && !skipChromeLaunch) {
           await cdpFetch(`/json/close/${encodeURIComponent(String(body.id))}`);
         }
-        return sendJson(res, 200, { ok: true });
+        return sendJson(res, 200, { ok: true }, req);
       }
 
       if (parsed.pathname === '/bookmarks' && req.method === 'GET') {
-        return sendJson(res, 200, {
-          bookmarks: readChromeBookmarksFromProfile(profileDir),
-        });
+        return sendJson(
+          res,
+          200,
+          {
+            bookmarks: readChromeBookmarksFromProfile(profileDir),
+          },
+          req,
+        );
       }
 
-      sendJson(res, 404, { error: 'Not found' });
+      sendJson(res, 404, { error: 'Not found' }, req);
     } catch (err) {
-      sendJson(res, 500, { error: String(err?.message || err) });
+      sendJson(res, 500, { error: String(err?.message || err) }, req);
     }
   });
 
@@ -852,11 +926,11 @@ export async function startChromeBridgeServer(options = {}) {
   };
 }
 
-// CLI entry point
+// CLI entry point (use fileURLToPath so spaces in Windows paths never break matching).
 const isMain =
-  process.argv[1] &&
+  Boolean(process.argv[1]) &&
   path.resolve(process.argv[1]) ===
-    path.resolve(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1'));
+    path.resolve(fileURLToPath(import.meta.url));
 
 if (isMain) {
   const args = process.argv.slice(2);

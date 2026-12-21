@@ -62,6 +62,7 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
   final TextEditingController _homeSearchCtrl = TextEditingController();
   final TextEditingController _engineUrlCtrl = TextEditingController();
   final FocusNode _omniboxFocus = FocusNode();
+  Timer? _autoProbeTimer;
 
   bool _isLoading = false;
   bool _webPreviewMode = false;
@@ -84,11 +85,43 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
 
   @override
   void dispose() {
+    _autoProbeTimer?.cancel();
     _omniboxCtrl.dispose();
     _homeSearchCtrl.dispose();
     _engineUrlCtrl.dispose();
     _omniboxFocus.dispose();
     super.dispose();
+  }
+
+  void _syncAutoProbe(BrowserEngineState engine) {
+    final shouldPoll =
+        _showEngineSetup &&
+        !engine.connected &&
+        !BrowserLiveView.isNativeChromium;
+    if (shouldPoll && _autoProbeTimer == null) {
+      _autoProbeTimer = Timer.periodic(const Duration(seconds: 4), (_) {
+        if (!mounted || !_showEngineSetup) {
+          _autoProbeTimer?.cancel();
+          _autoProbeTimer = null;
+          return;
+        }
+        unawaited(
+          ref.read(browserEngineProvider.notifier).probe().then((ok) {
+            if (ok && mounted) {
+              _autoProbeTimer?.cancel();
+              _autoProbeTimer = null;
+              setState(() {
+                _showEngineSetup = false;
+                _statusNotice = 'Chrome Engine connected live.';
+              });
+            }
+          }),
+        );
+      });
+    } else if (!shouldPoll && _autoProbeTimer != null) {
+      _autoProbeTimer?.cancel();
+      _autoProbeTimer = null;
+    }
   }
 
   void _syncOmnibox(BrowserTab tab) {
@@ -281,6 +314,7 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
     final notifier = ref.read(browserStateProvider.notifier);
     final tab = state.activeTab;
     _syncOmnibox(tab);
+    _syncAutoProbe(engine);
 
     final fullChromium = _hasFullChromium(engine);
     final isBookmarked =
@@ -736,7 +770,7 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
                         onTap: _grabPageImages,
                       ),
                     ],
-                    if (engine.connected) ...[
+                    if (fullChromium) ...[
                       const SizedBox(width: 6),
                       _ActionChip(
                         key: const ValueKey('browser-snap-canvas-chip'),
@@ -873,17 +907,21 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
                 onTap: engine.checking
                     ? null
                     : () async {
-                        final ok = await ref
+                        await ref
                             .read(browserEngineProvider.notifier)
-                            .setEngineUrl(_engineUrlCtrl.text)
-                            .then(
-                              (_) => ref.read(browserEngineProvider).connected,
-                            );
+                            .setEngineUrl(_engineUrlCtrl.text);
                         if (!mounted) return;
+                        final latest = ref.read(browserEngineProvider);
                         setState(() {
-                          _statusNotice = ok
-                              ? 'Connected to live Chrome Engine.'
-                              : 'Chrome Engine not reachable yet.';
+                          if (latest.connected) {
+                            _showEngineSetup = false;
+                            _statusNotice =
+                                'Connected to ${latest.engineLabel}.';
+                          } else {
+                            _statusNotice =
+                                latest.error ??
+                                'Chrome Engine not reachable yet.';
+                          }
                         });
                       },
                 borderRadius: BorderRadius.circular(6),
@@ -908,6 +946,18 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
               ),
             ],
           ),
+          if (!engine.connected && engine.error != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              '${engine.error!} Start it in PowerShell, this panel auto-connects every 4s.',
+              key: const ValueKey('browser-engine-error-text'),
+              style: const TextStyle(
+                fontSize: 9.5,
+                height: 1.3,
+                color: Color(0xFFDC2626),
+              ),
+            ),
+          ],
         ],
       ),
     );

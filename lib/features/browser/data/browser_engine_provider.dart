@@ -89,8 +89,11 @@ class BrowserEngineNotifier extends StateNotifier<BrowserEngineState> {
   }
 
   Future<void> setEngineUrl(String rawUrl) async {
-    final normalized = rawUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    var normalized = rawUrl.trim().replaceAll(RegExp(r'/+$'), '');
     if (normalized.isEmpty) return;
+    if (!normalized.contains('://')) {
+      normalized = 'http://$normalized';
+    }
     final uri = Uri.tryParse(normalized);
     if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) {
       state = state.copyWith(
