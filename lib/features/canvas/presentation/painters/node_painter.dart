@@ -111,6 +111,7 @@ class NodePainter {
     double textZoomScale = 1.0,
     MoodboardPeekState moodboardPeekState = const MoodboardPeekState.idle(),
     bool isSelected = false,
+    bool showEditorGuides = true,
   }) {
     final cache = imageCache ?? CanvasImageCache.instance;
     if (!node.visible) return;
@@ -301,6 +302,8 @@ class NodePainter {
           node,
           renderTokens: renderTokens,
           stackiStyle: stackiStyle,
+          isSelected: isSelected,
+          showEditorGuides: showEditorGuides,
         );
         break;
       case NodeType.diamond:
@@ -3288,7 +3291,7 @@ class NodePainter {
     }
 
     if (payload.label.isNotEmpty) {
-      final maxW = max(0.0, w - 16.0);
+      final safeW = max(16.0, min(w - 16.0, w * 0.68));
       final tp = TextPainter(
         text: TextSpan(
           text: payload.label,
@@ -3306,8 +3309,9 @@ class NodePainter {
         ),
         textAlign: payload.labelTextAlign,
         textDirection: TextDirection.ltr,
-      )..layout(minWidth: maxW, maxWidth: maxW);
-      tp.paint(canvas, Offset(8.0, (h - tp.height) / 2));
+      )..layout(minWidth: safeW, maxWidth: safeW);
+      final dx = (w - tp.width) / 2;
+      tp.paint(canvas, Offset(dx, (h - tp.height) / 2));
     }
 
     void paintBranchBadge(String text, Offset pos) {
@@ -3769,6 +3773,8 @@ class NodePainter {
     CanvasNode node, {
     CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
     StackiStyle? stackiStyle,
+    bool isSelected = false,
+    bool showEditorGuides = true,
   }) {
     final payload = node.payload as FramePayload;
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
@@ -3990,7 +3996,10 @@ class NodePainter {
     }
 
     // Figma-style Auto-Layout Guides (Padding box & direction flow dividers in red/coral)
-    if (payload.layoutDirection != AutoLayoutDirection.none) {
+    // Only shown while selected in the editor, never after deselect or in Present mode.
+    if (isSelected &&
+        showEditorGuides &&
+        payload.layoutDirection != AutoLayoutDirection.none) {
       _paintAutoLayoutGuides(canvas, node, payload, rect);
     }
 
@@ -4003,17 +4012,22 @@ class NodePainter {
       stackiStyle ?? StackiStylePainter.styleOf(node),
     );
 
+    if (!showEditorGuides) return;
+
     // Top-left Frame Label Tag & Auto-layout Indicator (Figma style)
     String labelText = node.name ?? payload.name;
-    if (payload.layoutDirection == AutoLayoutDirection.horizontal) {
-      labelText =
-          '$labelText  [||| ROW · ${payload.layoutAlign.name.toUpperCase()}]';
-    } else if (payload.layoutDirection == AutoLayoutDirection.vertical) {
-      labelText =
-          '$labelText  [=== COL · ${payload.layoutAlign.name.toUpperCase()}]';
+    if (isSelected) {
+      if (payload.layoutDirection == AutoLayoutDirection.horizontal) {
+        labelText =
+            '$labelText  [||| ROW · ${payload.layoutAlign.name.toUpperCase()}]';
+      } else if (payload.layoutDirection == AutoLayoutDirection.vertical) {
+        labelText =
+            '$labelText  [=== COL · ${payload.layoutAlign.name.toUpperCase()}]';
+      }
     }
 
-    final frameTagColor = payload.layoutDirection != AutoLayoutDirection.none
+    final frameTagColor =
+        isSelected && payload.layoutDirection != AutoLayoutDirection.none
         ? renderTokens.danger
         : ensureWcagTextContrast(
             payload.borderColor,

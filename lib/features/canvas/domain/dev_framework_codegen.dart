@@ -465,11 +465,14 @@ struct ${componentName}View: View {
       name: '${framework.label} Tag',
       payload: ShapePayload(
         label: framework.label.toUpperCase(),
-        fill: accent.withValues(alpha: 0.16),
+        fill: Color.alphaBlend(
+          accent.withValues(alpha: 0.22),
+          const Color(0xFF0F172A),
+        ),
         stroke: accent,
         strokeWidth: 1.0,
         cornerRadius: 999,
-        labelColor: accent,
+        labelColor: const Color(0xFFF8FAFC),
       ),
     );
 

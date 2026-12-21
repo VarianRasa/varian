@@ -121,7 +121,7 @@ class _MermaidNodePreviewState extends State<MermaidNodePreview> {
     var diagnostic = result.diagnostic;
     if (result.svg != null && diagnostic == null) {
       try {
-        safeSvg = MermaidSvgSanitizer.normalizeForFlutter(result.svg!);
+        safeSvg = MermaidSvgSanitizer.prepareForFlutterSvgWidget(result.svg!);
       } on MermaidSvgSecurityException catch (error) {
         diagnostic = rendererDiagnostic(
           error.code,
@@ -163,7 +163,7 @@ class _MermaidNodePreviewState extends State<MermaidNodePreview> {
       return null;
     }
     try {
-      return MermaidSvgSanitizer.normalizeForFlutter(cached);
+      return MermaidSvgSanitizer.prepareForFlutterSvgWidget(cached);
     } on MermaidSvgSecurityException {
       return null;
     }

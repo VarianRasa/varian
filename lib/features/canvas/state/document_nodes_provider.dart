@@ -1367,7 +1367,7 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
     if (ownsTransaction) commitTransaction();
   }
 
-  void addNode(CanvasNode node) {
+  void addNode(CanvasNode node, {bool adoptContainedNodes = true}) {
     final maxZ = state.isEmpty
         ? 0
         : state.map((n) => n.zIndex).reduce(math.max) + 1;
@@ -1375,9 +1375,11 @@ class DocumentNodesNotifier extends StateNotifier<List<CanvasNode>> {
     final pageScopedNode = nodeWithTopZ.pageId == null && _activePageId != null
         ? nodeWithTopZ.copyWith(pageId: _activePageId)
         : nodeWithTopZ;
-    final resolved = _resolveContainingParent(pageScopedNode);
+    final resolved = adoptContainedNodes
+        ? _resolveContainingParent(pageScopedNode)
+        : pageScopedNode;
 
-    if (resolved.type == NodeType.frame) {
+    if (adoptContainedNodes && resolved.type == NodeType.frame) {
       final existingParentIds = CanvasSelectionMath.effectiveParentIds(state);
       final containedNodes = state
           .where((candidate) {

@@ -102,6 +102,18 @@ abstract class NodePayload {
     return StackiStyle.fromJson(Map<String, dynamic>.from(raw));
   }
 
+  /// Decodes per-variant payload snapshots saved during card morphs.
+  static Map<String, Map<String, dynamic>> readMorphSnapshots(Object? raw) {
+    if (raw is! Map) return const {};
+    final out = <String, Map<String, dynamic>>{};
+    raw.forEach((key, value) {
+      if (key is String && value is Map) {
+        out[key] = Map<String, dynamic>.from(value);
+      }
+    });
+    return out.isEmpty ? const {} : Map.unmodifiable(out);
+  }
+
   Map<String, dynamic> toJson();
 
   /// Serializes only values safe to retain in durable documents, cloud
@@ -3032,6 +3044,7 @@ class DocumentPayload extends NodePayload {
   final double cornerRadius;
   final bool hasShadow;
   final bool showHeaderBar;
+  final Map<String, Map<String, dynamic>> morphSnapshots;
 
   DocumentPayload({
     this.title = 'Untitled Document',
@@ -3049,6 +3062,7 @@ class DocumentPayload extends NodePayload {
     this.cornerRadius = 6.0,
     this.hasShadow = true,
     this.showHeaderBar = false,
+    this.morphSnapshots = const {},
     super.stackiStyle,
   }) : blocks =
            blocks ??
@@ -3081,6 +3095,7 @@ class DocumentPayload extends NodePayload {
         cornerRadius: (json['cornerRadius'] as num?)?.toDouble() ?? 6.0,
         hasShadow: json['hasShadow'] as bool? ?? true,
         showHeaderBar: json['showHeaderBar'] as bool? ?? false,
+        morphSnapshots: NodePayload.readMorphSnapshots(json['morphSnapshots']),
         stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
       );
 
@@ -3101,6 +3116,7 @@ class DocumentPayload extends NodePayload {
     'cornerRadius': cornerRadius,
     'hasShadow': hasShadow,
     'showHeaderBar': showHeaderBar,
+    if (morphSnapshots.isNotEmpty) 'morphSnapshots': morphSnapshots,
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
@@ -3121,7 +3137,10 @@ class DocumentPayload extends NodePayload {
     cornerRadius: cornerRadius,
     hasShadow: hasShadow,
     showHeaderBar: showHeaderBar,
-
+    morphSnapshots: Map.unmodifiable({
+      for (final e in morphSnapshots.entries)
+        e.key: Map<String, dynamic>.from(e.value),
+    }),
     stackiStyle: stackiStyle,
   );
 
@@ -3145,6 +3164,7 @@ class DocumentPayload extends NodePayload {
     double? cornerRadius,
     bool? hasShadow,
     bool? showHeaderBar,
+    Map<String, Map<String, dynamic>>? morphSnapshots,
     StackiStyle? stackiStyle,
   }) {
     return DocumentPayload(
@@ -3164,6 +3184,7 @@ class DocumentPayload extends NodePayload {
       cornerRadius: cornerRadius ?? this.cornerRadius,
       hasShadow: hasShadow ?? this.hasShadow,
       showHeaderBar: showHeaderBar ?? this.showHeaderBar,
+      morphSnapshots: morphSnapshots ?? this.morphSnapshots,
     );
   }
 }
@@ -4136,11 +4157,13 @@ class ColorSwatchPayload extends NodePayload {
   final String label;
   final Color color;
   final String colorHex;
+  final Map<String, Map<String, dynamic>> morphSnapshots;
 
   ColorSwatchPayload({
     this.label = 'Brand Accent',
     this.color = const Color(0xFFF97316),
     this.colorHex = '#F97316',
+    this.morphSnapshots = const {},
     super.stackiStyle,
   });
 
@@ -4149,6 +4172,7 @@ class ColorSwatchPayload extends NodePayload {
         label: json['label'] as String? ?? 'Color Swatch',
         color: Color((json['color'] as num?)?.toInt() ?? 0xFFF97316),
         colorHex: json['colorHex'] as String? ?? '#F97316',
+        morphSnapshots: NodePayload.readMorphSnapshots(json['morphSnapshots']),
         stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
       );
 
@@ -4157,6 +4181,7 @@ class ColorSwatchPayload extends NodePayload {
     'label': label,
     'color': color.toARGB32(),
     'colorHex': colorHex,
+    if (morphSnapshots.isNotEmpty) 'morphSnapshots': morphSnapshots,
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
@@ -4165,6 +4190,10 @@ class ColorSwatchPayload extends NodePayload {
     label: label,
     color: color,
     colorHex: colorHex,
+    morphSnapshots: Map.unmodifiable({
+      for (final e in morphSnapshots.entries)
+        e.key: Map<String, dynamic>.from(e.value),
+    }),
     stackiStyle: stackiStyle,
   );
 
@@ -4173,6 +4202,7 @@ class ColorSwatchPayload extends NodePayload {
     label: label,
     color: color,
     colorHex: colorHex,
+    morphSnapshots: morphSnapshots,
     stackiStyle: style,
   );
 }
@@ -6516,12 +6546,14 @@ class CodeBlockPayload extends NodePayload {
   final String language;
   final String title;
   final bool showLineNumbers;
+  final Map<String, Map<String, dynamic>> morphSnapshots;
 
   CodeBlockPayload({
     this.code = '',
     this.language = 'dart',
     this.title = 'Code Block',
     this.showLineNumbers = true,
+    this.morphSnapshots = const {},
     super.hotspotTargetFrameId,
     super.stackiStyle,
   });
@@ -6539,6 +6571,7 @@ class CodeBlockPayload extends NodePayload {
           : 'dart',
       title: rawTitle is String ? rawTitle : 'Code Block',
       showLineNumbers: rawShowLineNumbers is bool ? rawShowLineNumbers : true,
+      morphSnapshots: NodePayload.readMorphSnapshots(json['morphSnapshots']),
       hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
       stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
@@ -6550,6 +6583,7 @@ class CodeBlockPayload extends NodePayload {
     'language': language,
     'title': title,
     'showLineNumbers': showLineNumbers,
+    if (morphSnapshots.isNotEmpty) 'morphSnapshots': morphSnapshots,
     if (hotspotTargetFrameId != null)
       'hotspotTargetFrameId': hotspotTargetFrameId,
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
@@ -6561,6 +6595,10 @@ class CodeBlockPayload extends NodePayload {
     language: language,
     title: title,
     showLineNumbers: showLineNumbers,
+    morphSnapshots: Map.unmodifiable({
+      for (final e in morphSnapshots.entries)
+        e.key: Map<String, dynamic>.from(e.value),
+    }),
     hotspotTargetFrameId: hotspotTargetFrameId,
     stackiStyle: stackiStyle,
   );
@@ -6574,6 +6612,7 @@ class CodeBlockPayload extends NodePayload {
     String? language,
     String? title,
     bool? showLineNumbers,
+    Map<String, Map<String, dynamic>>? morphSnapshots,
     String? hotspotTargetFrameId,
     StackiStyle? stackiStyle,
   }) => CodeBlockPayload(
@@ -6582,6 +6621,7 @@ class CodeBlockPayload extends NodePayload {
     language: language ?? this.language,
     title: title ?? this.title,
     showLineNumbers: showLineNumbers ?? this.showLineNumbers,
+    morphSnapshots: morphSnapshots ?? this.morphSnapshots,
     hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
   );
 }
@@ -6722,6 +6762,7 @@ class ActionButtonPayload extends NodePayload {
   final String? targetId;
   final Color accentColor;
   final List<ActionButtonStep> additionalActions;
+  final Map<String, Map<String, dynamic>> morphSnapshots;
 
   static const Object _unset = Object();
 
@@ -6731,6 +6772,7 @@ class ActionButtonPayload extends NodePayload {
     this.targetId,
     this.accentColor = const Color(0xFF2563EB),
     List<ActionButtonStep> additionalActions = const [],
+    this.morphSnapshots = const {},
     super.hotspotTargetFrameId,
     super.stackiStyle,
   }) : additionalActions = List.unmodifiable(
@@ -6766,6 +6808,7 @@ class ActionButtonPayload extends NodePayload {
                 )
                 .toList(growable: false)
           : const [],
+      morphSnapshots: NodePayload.readMorphSnapshots(json['morphSnapshots']),
       hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
       stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
@@ -6781,6 +6824,7 @@ class ActionButtonPayload extends NodePayload {
       'additionalActions': additionalActions
           .map((action) => action.toJson())
           .toList(growable: false),
+    if (morphSnapshots.isNotEmpty) 'morphSnapshots': morphSnapshots,
     if (hotspotTargetFrameId != null)
       'hotspotTargetFrameId': hotspotTargetFrameId,
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
@@ -6795,6 +6839,10 @@ class ActionButtonPayload extends NodePayload {
     additionalActions: additionalActions
         .map((action) => action.clone())
         .toList(growable: false),
+    morphSnapshots: Map.unmodifiable({
+      for (final e in morphSnapshots.entries)
+        e.key: Map<String, dynamic>.from(e.value),
+    }),
     hotspotTargetFrameId: hotspotTargetFrameId,
     stackiStyle: stackiStyle,
   );
@@ -6809,6 +6857,7 @@ class ActionButtonPayload extends NodePayload {
     Object? targetId = _unset,
     Color? accentColor,
     List<ActionButtonStep>? additionalActions,
+    Map<String, Map<String, dynamic>>? morphSnapshots,
     String? hotspotTargetFrameId,
     StackiStyle? stackiStyle,
   }) => ActionButtonPayload(
@@ -6817,6 +6866,7 @@ class ActionButtonPayload extends NodePayload {
     targetId: targetId == _unset ? this.targetId : targetId as String?,
     accentColor: accentColor ?? this.accentColor,
     additionalActions: additionalActions ?? this.additionalActions,
+    morphSnapshots: morphSnapshots ?? this.morphSnapshots,
     hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
     stackiStyle: stackiStyle ?? this.stackiStyle,
   );

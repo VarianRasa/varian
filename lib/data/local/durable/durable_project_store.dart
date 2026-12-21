@@ -252,13 +252,28 @@ final class DurableProjectStore {
       }
     }
 
+    // Preserve persisted CanvasNavigationState stored in the viewport slot
+    // so document autosaves never wipe newly created pages with bare {x,y,zoom}.
+    String viewportJson = jsonEncode(normalized.viewport.toJson());
+    final existingViewport = await readViewport(normalized.projectId);
+    if (existingViewport != null && existingViewport.isNotEmpty) {
+      try {
+        final decodedViewport = jsonDecode(existingViewport);
+        if (decodedViewport is Map && decodedViewport.containsKey('pages')) {
+          viewportJson = existingViewport;
+        }
+      } catch (_) {
+        // Replace malformed viewport records with the current viewport.
+      }
+    }
+
     await writeProjectSnapshot(
       projectId: normalized.projectId,
       documentJson: encoded,
       recoveryJson: recoveryJson,
       documentSchemaVersion: normalized.schemaVersion,
       recoverySchemaVersion: normalized.schemaVersion,
-      viewportJson: jsonEncode(normalized.viewport.toJson()),
+      viewportJson: viewportJson,
       assetIndexJson: jsonEncode(normalized.assets.toPersistenceJson()),
     );
   }

@@ -240,18 +240,99 @@ class ExportService {
     final sources =
         document.nodes.where((node) => node.payload is MermaidPayload).toList()
           ..sort((a, b) => a.zIndex.compareTo(b.zIndex));
-    if (sources.isEmpty) return '';
-    if (sources.length == 1) {
-      return (sources.single.payload as MermaidPayload).source;
+    if (sources.isNotEmpty) {
+      if (sources.length == 1) {
+        return (sources.single.payload as MermaidPayload).source;
+      }
+
+      final output = StringBuffer('%% Canvas Mermaid source bundle\n');
+      for (var index = 0; index < sources.length; index++) {
+        if (index > 0) output.writeln();
+        output.writeln('%% Source ${index + 1}');
+        output.writeln((sources[index].payload as MermaidPayload).source);
+      }
+      return output.toString().trimRight();
     }
 
-    final output = StringBuffer('%% Canvas Mermaid source bundle\n');
-    for (var index = 0; index < sources.length; index++) {
-      if (index > 0) output.writeln();
-      output.writeln('%% Source ${index + 1}');
-      output.writeln((sources[index].payload as MermaidPayload).source);
+    return _synthesizeMermaidFlowchart(document);
+  }
+
+  static String _synthesizeMermaidFlowchart(CanvasDocument document) {
+    final visibleNodes = document.nodes.where((node) => node.visible).toList()
+      ..sort((a, b) => a.zIndex.compareTo(b.zIndex));
+    if (visibleNodes.isEmpty && document.edges.isEmpty) {
+      return 'flowchart TD\n  %% Empty canvas';
     }
-    return output.toString().trimRight();
+
+    String escapeLabel(String raw) => raw
+        .replaceAll('\\', '\\\\')
+        .replaceAll('"', '&quot;')
+        .replaceAll('\r', '')
+        .replaceAll('\n', '<br/>');
+
+    String nodeLabel(CanvasNode node) {
+      final p = node.payload;
+      final candidate = switch (p) {
+        ShapePayload s when s.label.trim().isNotEmpty => s.label.trim(),
+        TextPayload t when t.text.trim().isNotEmpty => t.text.trim(),
+        StickyNotePayload s when s.text.trim().isNotEmpty => s.text.trim(),
+        DocumentPayload d when d.title.trim().isNotEmpty => d.title.trim(),
+        FramePayload f when f.name.trim().isNotEmpty => f.name.trim(),
+        GroupPayload g when g.name.trim().isNotEmpty => g.name.trim(),
+        ComponentPayload c when c.componentName.trim().isNotEmpty =>
+          c.componentName.trim(),
+        ActionButtonPayload a when a.label.trim().isNotEmpty => a.label.trim(),
+        CodeBlockPayload c when c.title.trim().isNotEmpty => c.title.trim(),
+        FlipCardPayload f =>
+          (f.isFlipped ? f.backText : f.frontText).trim().isNotEmpty
+              ? (f.isFlipped ? f.backText : f.frontText).trim()
+              : 'Flip Card',
+        ChartPayload c when c.title.trim().isNotEmpty => c.title.trim(),
+        _ =>
+          (node.name ?? '').trim().isNotEmpty
+              ? node.name!.trim()
+              : node.type.name,
+      };
+      return escapeLabel(candidate);
+    }
+
+    String nodeDecl(String safeId, CanvasNode node) {
+      final label = nodeLabel(node);
+      return switch (node.type) {
+        NodeType.diamond => '  $safeId{"$label"}',
+        NodeType.ellipse => '  $safeId(["$label"])',
+        NodeType.cylinder => '  $safeId[("$label")]',
+        NodeType.parallelogram => '  $safeId[/"$label"/]',
+        _ => '  $safeId["$label"]',
+      };
+    }
+
+    final idMap = <String, String>{};
+    final sb = StringBuffer('flowchart TD\n');
+    for (var i = 0; i < visibleNodes.length; i++) {
+      final node = visibleNodes[i];
+      if (node.type == NodeType.line || node.type == NodeType.arrow) continue;
+      final safeId = 'n${i + 1}';
+      idMap[node.id] = safeId;
+      sb.writeln(nodeDecl(safeId, node));
+    }
+
+    for (final edge in document.edges) {
+      final fromId = idMap[edge.sourceNodeId];
+      final toId = idMap[edge.targetNodeId];
+      if (fromId == null || toId == null) continue;
+      final label = (edge.label ?? '').trim();
+      if (label.isNotEmpty) {
+        sb.writeln('  $fromId -->|"${escapeLabel(label)}"| $toId');
+      } else {
+        sb.writeln('  $fromId --> $toId');
+      }
+    }
+
+    if (idMap.isEmpty) {
+      sb.writeln('  %% Empty canvas');
+    }
+    return sb.toString().trimRight();
   }
 
   static String exportMarkdown(CanvasDocument document) {
@@ -263,6 +344,13 @@ class ExportService {
     for (final node in nodes) {
       final payload = node.payload;
       switch (payload) {
+        case ShapePayload p:
+          final label = p.label.trim();
+          if (label.isNotEmpty) {
+            sb.writeln(label);
+            sb.writeln();
+          }
+          break;
         case TextPayload p:
           if (p.isRichText) {
             for (final block in p.blocks!) {
@@ -434,6 +522,13 @@ class ExportService {
     for (final node in nodes) {
       final payload = node.payload;
       switch (payload) {
+        case ShapePayload p:
+          final label = p.label.trim();
+          if (label.isNotEmpty) {
+            sb.writeln(label);
+            sb.writeln();
+          }
+          break;
         case TextPayload p:
           if (p.isRichText) {
             for (final block in p.blocks!) {
@@ -1592,7 +1687,12 @@ class ExportService {
             : p.strokeStyle == StrokeStyle.dotted
             ? ' stroke-dasharray="2 3"'
             : '';
-        return '  <rect x="$x" y="$y" width="$w" height="$h" rx="${p.cornerRadius}" fill="${_colorToHex(p.fill)}" stroke="${_colorToHex(p.stroke)}" stroke-width="${p.strokeWidth}"$dashAttr opacity="$opacity" />';
+        final rectEl =
+            '<rect x="$x" y="$y" width="$w" height="$h" rx="${p.cornerRadius}" fill="${_colorToHex(p.fill)}" fill-opacity="${p.fillOpacity}" stroke="${_colorToHex(p.stroke)}" stroke-width="${p.strokeWidth}"$dashAttr />';
+        final labelEl = _shapeSvgLabel(p, x, y, w, h);
+        return labelEl.isEmpty
+            ? '  <rect x="$x" y="$y" width="$w" height="$h" rx="${p.cornerRadius}" fill="${_colorToHex(p.fill)}" fill-opacity="${p.fillOpacity}" stroke="${_colorToHex(p.stroke)}" stroke-width="${p.strokeWidth}"$dashAttr opacity="$opacity" />'
+            : '  <g opacity="$opacity">$rectEl$labelEl</g>';
 
       case NodeType.ellipse:
         final p = node.payload is ShapePayload
@@ -1607,8 +1707,13 @@ class ExportService {
             : p.strokeStyle == StrokeStyle.dotted
             ? ' stroke-dasharray="2 3"'
             : '';
+        final labelEl = _shapeSvgLabel(p, x, y, w, h);
         if (p.sweepAngle >= 359.999 && p.innerRadiusRatio <= 0) {
-          return '  <ellipse cx="$cx" cy="$cy" rx="$rx" ry="$ry" fill="${_colorToHex(p.fill)}" fill-opacity="${p.fillOpacity}" stroke="${_colorToHex(p.stroke)}" stroke-width="${p.strokeWidth}"$dashAttr opacity="$opacity" />';
+          final ellipseEl =
+              '<ellipse cx="$cx" cy="$cy" rx="$rx" ry="$ry" fill="${_colorToHex(p.fill)}" fill-opacity="${p.fillOpacity}" stroke="${_colorToHex(p.stroke)}" stroke-width="${p.strokeWidth}"$dashAttr />';
+          return labelEl.isEmpty
+              ? '  <ellipse cx="$cx" cy="$cy" rx="$rx" ry="$ry" fill="${_colorToHex(p.fill)}" fill-opacity="${p.fillOpacity}" stroke="${_colorToHex(p.stroke)}" stroke-width="${p.strokeWidth}"$dashAttr opacity="$opacity" />'
+              : '  <g opacity="$opacity">$ellipseEl$labelEl</g>';
         }
         Offset point(double angle, double ratio) {
           final radians = (angle - 90.0) * math.pi / 180.0;
@@ -1630,7 +1735,11 @@ class ExportService {
                 final innerStart = point(p.startAngle, p.innerRadiusRatio);
                 return 'M ${startPoint.dx} ${startPoint.dy} A $rx $ry 0 $largeArc 1 ${endPoint.dx} ${endPoint.dy} L ${innerEnd.dx} ${innerEnd.dy} A ${rx * p.innerRadiusRatio} ${ry * p.innerRadiusRatio} 0 $largeArc 0 ${innerStart.dx} ${innerStart.dy} Z';
               }();
-        return '  <path d="$pathData" fill="${_colorToHex(p.fill)}" fill-opacity="${p.fillOpacity}" stroke="${_colorToHex(p.stroke)}" stroke-width="${p.strokeWidth}"$dashAttr opacity="$opacity" />';
+        final pathEl =
+            '<path d="$pathData" fill="${_colorToHex(p.fill)}" fill-opacity="${p.fillOpacity}" stroke="${_colorToHex(p.stroke)}" stroke-width="${p.strokeWidth}"$dashAttr />';
+        return labelEl.isEmpty
+            ? '  <path d="$pathData" fill="${_colorToHex(p.fill)}" fill-opacity="${p.fillOpacity}" stroke="${_colorToHex(p.stroke)}" stroke-width="${p.strokeWidth}"$dashAttr opacity="$opacity" />'
+            : '  <g opacity="$opacity">$pathEl$labelEl</g>';
 
       case NodeType.diamond:
         final p = node.payload is ShapePayload
@@ -1643,7 +1752,12 @@ class ExportService {
             : p.strokeStyle == StrokeStyle.dotted
             ? ' stroke-dasharray="2 3"'
             : '';
-        return '  <polygon points="$points" fill="${_colorToHex(p.fill)}" fill-opacity="${p.fillOpacity}" stroke="${_colorToHex(p.stroke)}" stroke-width="${p.strokeWidth}"$dashAttr opacity="$opacity" />';
+        final polyEl =
+            '<polygon points="$points" fill="${_colorToHex(p.fill)}" fill-opacity="${p.fillOpacity}" stroke="${_colorToHex(p.stroke)}" stroke-width="${p.strokeWidth}"$dashAttr />';
+        final labelEl = _shapeSvgLabel(p, x, y, w, h);
+        return labelEl.isEmpty
+            ? '  <polygon points="$points" fill="${_colorToHex(p.fill)}" fill-opacity="${p.fillOpacity}" stroke="${_colorToHex(p.stroke)}" stroke-width="${p.strokeWidth}"$dashAttr opacity="$opacity" />'
+            : '  <g opacity="$opacity">$polyEl$labelEl</g>';
 
       case NodeType.cylinder:
         final p = node.payload is ShapePayload
@@ -1663,7 +1777,8 @@ class ExportService {
             : '';
         final bodyPath =
             'M $x $topCy L $x $botCy A $rx $ry 0 0 0 ${x + w} $botCy L ${x + w} $topCy Z';
-        return '  <g opacity="$opacity"><path d="$bodyPath" fill="${_colorToHex(p.fill)}" fill-opacity="${p.fillOpacity}" stroke="${_colorToHex(p.stroke)}" stroke-width="${p.strokeWidth}"$dashAttr /><ellipse cx="$cx" cy="$topCy" rx="$rx" ry="$ry" fill="${_colorToHex(p.fill)}" fill-opacity="${p.fillOpacity}" stroke="${_colorToHex(p.stroke)}" stroke-width="${p.strokeWidth}" /></g>';
+        final labelEl = _shapeSvgLabel(p, x, y + ry, w, math.max(0.0, h - ry));
+        return '  <g opacity="$opacity"><path d="$bodyPath" fill="${_colorToHex(p.fill)}" fill-opacity="${p.fillOpacity}" stroke="${_colorToHex(p.stroke)}" stroke-width="${p.strokeWidth}"$dashAttr /><ellipse cx="$cx" cy="$topCy" rx="$rx" ry="$ry" fill="${_colorToHex(p.fill)}" fill-opacity="${p.fillOpacity}" stroke="${_colorToHex(p.stroke)}" stroke-width="${p.strokeWidth}" />$labelEl</g>';
 
       case NodeType.parallelogram:
         final p = node.payload is ShapePayload
@@ -2387,6 +2502,36 @@ class ExportService {
 
   static String _colorToHex(Color color) {
     return '#${color.toARGB32().toRadixString(16).padLeft(8, '0').substring(2)}';
+  }
+
+  static String _shapeSvgLabel(
+    ShapePayload p,
+    double x,
+    double y,
+    double w,
+    double h,
+  ) {
+    if (p.label.isEmpty) return '';
+    final fillAlpha = (p.fill.a * p.fillOpacity).clamp(0.0, 1.0);
+    Color labelColor = p.labelColor;
+    if (fillAlpha >= 0.5) {
+      final bgLum = p.fill.computeLuminance();
+      final fgLum = labelColor.computeLuminance();
+      final hi = math.max(bgLum, fgLum);
+      final lo = math.min(bgLum, fgLum);
+      if ((hi + 0.05) / (lo + 0.05) < 3.0) {
+        labelColor = bgLum > 0.5
+            ? const Color(0xFF0F172A)
+            : const Color(0xFFF8FAFC);
+      }
+    }
+    final (textX, textAnchor) = switch (p.labelTextAlign) {
+      TextAlign.left || TextAlign.start => (x + 8.0, 'start'),
+      TextAlign.right || TextAlign.end => (x + w - 8.0, 'end'),
+      _ => (x + w / 2, 'middle'),
+    };
+    final textY = y + h / 2;
+    return '<text x="$textX" y="$textY" fill="${_colorToHex(labelColor)}" font-size="${p.labelFontSize}" font-family="sans-serif" font-weight="600" text-anchor="$textAnchor" dominant-baseline="middle">${_escapeXml(p.label)}</text>';
   }
 
   static String _escapeXml(String input) {

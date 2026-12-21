@@ -242,6 +242,7 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay> {
                                 renderNodes: true,
                                 renderForeground: false,
                                 showQuickCreateHandles: false,
+                                showEditorGuides: false,
                                 imageCache: widget.imageCache,
                               ),
                             ),

@@ -1423,8 +1423,22 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
   }
 
+  List<CanvasNode> _nodesOnActivePage(Iterable<CanvasNode> allNodes) {
+    if (!_navigationLoaded) return allNodes.toList(growable: false);
+    final defaultPageId = _navigationState.pages.isNotEmpty
+        ? _navigationState.pages.first.id
+        : null;
+    return CanvasNavigationMath.nodesForPage(
+      allNodes,
+      _navigationState.activePageId,
+      defaultPageId: defaultPageId,
+    );
+  }
+
   CanvasNode? _hitTestForSelection(Offset worldPosition) {
-    final nodes = _effectiveMotionNodes(ref.read(documentNodesProvider));
+    final nodes = _effectiveMotionNodes(
+      _nodesOnActivePage(ref.read(documentNodesProvider)),
+    );
     final preferences = ref.read(
       canvasSelectionPreferencesProvider(widget.projectId),
     );
@@ -2032,10 +2046,24 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final raw = await durable.store.readViewport(widget.projectId);
     if (raw != null && raw.isNotEmpty) {
       try {
-        return CanvasNavigationState.fromJson(jsonDecode(raw));
+        final decoded = jsonDecode(raw);
+        if (decoded is Map && decoded.containsKey('pages')) {
+          return CanvasNavigationState.fromJson(decoded);
+        }
       } catch (_) {
-        // Fall through to the compatibility adapter below.
+        // Fall through to document navigation / compatibility adapter below.
       }
+    }
+    try {
+      final loadedDoc = await durable.store.loadCanvasDocument(
+        widget.projectId,
+      );
+      final docNav = loadedDoc?.navigation;
+      if (docNav != null && docNav.isNotEmpty) {
+        return CanvasNavigationState.fromJson(docNav);
+      }
+    } catch (_) {
+      // Fall through to the compatibility adapter below.
     }
     return ref
         .read(localStorageServiceProvider)
@@ -2196,6 +2224,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         _navigationState.pages.map((item) => item.order),
       ),
     );
+    ref.read(documentNodesProvider.notifier).setActivePageId(page.id);
     _commitCanvasNavigation(
       _navigationState.copyWith(
         pages: [..._navigationState.pages, page],
@@ -2214,7 +2243,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.atelier &&
         _canMutateCanvas &&
         !_stackiInspectBlocksMutation) {
-      ref.read(documentNodesProvider.notifier).setActivePageId(page.id);
       final viewportSize = _canvasKey.currentContext?.size;
       final center = viewportSize == null || viewportSize.isEmpty
           ? const Offset(720, 408)
@@ -10126,7 +10154,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       name: 'Insert ${framework.label} ${blueprint.label}',
     );
     for (final node in generated) {
-      nodesNotifier.addNode(node);
+      nodesNotifier.addNode(node, adoptContainedNodes: false);
     }
     nodesNotifier.commitTransaction();
     ref.read(selectionProvider.notifier).select(generated.first.id);
@@ -10150,7 +10178,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final nodesNotifier = ref.read(documentNodesProvider.notifier);
     nodesNotifier.beginTransaction(name: 'Render ${framework.label} component');
     for (final node in generated) {
-      nodesNotifier.addNode(node);
+      nodesNotifier.addNode(node, adoptContainedNodes: false);
     }
     nodesNotifier.commitTransaction();
     ref.read(selectionProvider.notifier).select(generated.first.id);
@@ -12057,10 +12085,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     });
     final allNodes = ref.watch(documentNodesProvider);
     final atelierPanelOpen = ref.watch(atelierPanelProvider) != null;
-    final nodes = CanvasNavigationMath.nodesForPage(
-      allNodes,
-      _navigationLoaded ? _navigationState.activePageId : null,
-    );
+    final nodes = _nodesOnActivePage(allNodes);
     if (widget.services.trackVideoObjectUrls) _trackVideoObjectUrls(nodes);
     final allEdges = ref.watch(documentEdgesProvider);
     final visibleNodeIds = nodes.map((node) => node.id).toSet();
@@ -13645,6 +13670,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                     required bool renderNodes,
                                                     required bool
                                                     renderForeground,
+                                                    bool
+                                                        renderTopLevelEdgesOnly =
+                                                        false,
+                                                    bool
+                                                        renderContainedEdgesOnly =
+                                                        false,
                                                   }) => CanvasPainter(
                                                     nodes: displayNodes,
                                                     edges: edges,
@@ -14468,6 +14499,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                               false,
                                                                           renderForeground:
                                                                               false,
+                                                                          renderTopLevelEdgesOnly:
+                                                                              true,
                                                                         ),
                                                                         size: Size
                                                                             .infinite,
@@ -14495,6 +14528,27 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                               null
                                                                           ? _moodboardPeekState
                                                                           : null,
+                                                                    ),
+                                                                    RepaintBoundary(
+                                                                      key: const ValueKey(
+                                                                        'canvas-contained-edges-repaint-boundary',
+                                                                      ),
+                                                                      child: IgnorePointer(
+                                                                        child: CustomPaint(
+                                                                          painter: buildCanvasPainter(
+                                                                            renderEdges:
+                                                                                true,
+                                                                            renderNodes:
+                                                                                false,
+                                                                            renderForeground:
+                                                                                false,
+                                                                            renderContainedEdgesOnly:
+                                                                                true,
+                                                                          ),
+                                                                          size:
+                                                                              Size.infinite,
+                                                                        ),
+                                                                      ),
                                                                     ),
                                                                     RepaintBoundary(
                                                                       key: const ValueKey(
@@ -14569,6 +14623,21 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                           viewport: viewport,
                                                           readOnly:
                                                               _collaborationReadOnly,
+                                                          activePageId:
+                                                              _navigationLoaded
+                                                              ? _navigationState
+                                                                    .activePageId
+                                                              : null,
+                                                          defaultPageId:
+                                                              _navigationLoaded &&
+                                                                  _navigationState
+                                                                      .pages
+                                                                      .isNotEmpty
+                                                              ? _navigationState
+                                                                    .pages
+                                                                    .first
+                                                                    .id
+                                                              : null,
                                                         ),
                                                       ),
                                                       if (moodboardPeek != null)
@@ -20162,14 +20231,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
     if (_editingActionButton && node.payload is ActionButtonPayload) {
       return [
-        positioned(
-          ActionButtonInlineEditor(
+        positionedRotatedLocalRect(
+          key: 'action-button-inline-position-${node.id}',
+          localLeft: 0.0,
+          localTop: 0.0,
+          width: math.max(300.0, overlayWidth),
+          child: ActionButtonInlineEditor(
             key: ValueKey('action-button-inline-editor-${node.id}'),
             payload: node.payload as ActionButtonPayload,
             onCancel: _finishCardEditOverlay,
             onSave: (payload) => _finishCardInlineEdit(node, payload),
           ),
-          'action-button-inline-position-${node.id}',
         ),
       ];
     }
@@ -30481,10 +30553,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     } else if (node.payload is MindMapPayload) {
       initialText = (node.payload as MindMapPayload).text;
     } else if (node.payload is MindMapNodePayload) {
+      initialText = (node.payload as MindMapNodePayload).text;
     } else if (node.payload is FlipCardPayload) {
       final fp = node.payload as FlipCardPayload;
       initialText = fp.isFlipped ? fp.backText : fp.frontText;
-      initialText = (node.payload as MindMapNodePayload).text;
     }
     _editController.text = initialText;
 
@@ -34103,7 +34175,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (activeTool == CanvasTool.select) {
       final zoom = ref.read(viewportProvider).zoom;
       final selectedIds = ref.read(selectionProvider);
-      final nodes = ref.read(documentNodesProvider);
+      final nodes = _nodesOnActivePage(ref.read(documentNodesProvider));
 
       // Connector controls must win over node resize handles at shape borders.
       if (_startConnectorControlDrag(worldPos, zoom)) return;
@@ -35677,8 +35749,18 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
 
     if (_selectionMarquee != null) {
-      final nodes = ref.read(documentNodesProvider);
-      final edges = ref.read(documentEdgesProvider);
+      final nodes = _nodesOnActivePage(ref.read(documentNodesProvider));
+      final nodeIds = {for (final node in nodes) node.id};
+      final edges = ref
+          .read(documentEdgesProvider)
+          .where(
+            (edge) =>
+                (edge.sourceNodeId == null ||
+                    nodeIds.contains(edge.sourceNodeId)) &&
+                (edge.targetNodeId == null ||
+                    nodeIds.contains(edge.targetNodeId)),
+          )
+          .toList(growable: false);
       final hits = CanvasHitTester.hitTestMarquee(nodes, _selectionMarquee!);
       final edgeHits = CanvasHitTester.hitTestMarqueeEdges(edges, {
         for (final node in nodes) node.id: node,
@@ -36533,6 +36615,7 @@ class _ActionButtonInlineEditorState extends State<ActionButtonInlineEditor> {
       padding: const EdgeInsets.all(AppSpacing.sm),
       color: tokens.panel,
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
@@ -36556,17 +36639,16 @@ class _ActionButtonInlineEditorState extends State<ActionButtonInlineEditor> {
             },
           ),
           const SizedBox(height: AppSpacing.xs),
-          Expanded(
-            child: UiTextField(
-              controller: _target,
-              label: switch (_type) {
-                CanvasActionButtonType.jumpToFrame => 'Destination frame ID',
-                CanvasActionButtonType.jumpToBookmark => 'Bookmark ID',
-                CanvasActionButtonType.runCommand => 'Canvas command',
-                CanvasActionButtonType.openUrl => 'Web address',
-              },
-            ),
+          UiTextField(
+            controller: _target,
+            label: switch (_type) {
+              CanvasActionButtonType.jumpToFrame => 'Destination frame ID',
+              CanvasActionButtonType.jumpToBookmark => 'Bookmark ID',
+              CanvasActionButtonType.runCommand => 'Canvas command',
+              CanvasActionButtonType.openUrl => 'Web address',
+            },
           ),
+          const SizedBox(height: AppSpacing.sm),
           Wrap(
             alignment: WrapAlignment.end,
             spacing: AppSpacing.xs,

@@ -133,6 +133,7 @@ class _BulkStickyDialogState extends State<BulkStickyDialog> {
                   maxLines: 8,
                   autofocus: true,
                   keyboardType: TextInputType.multiline,
+                  textInputAction: TextInputAction.newline,
                   onChanged: (_) => setState(() {}),
                 ),
                 const SizedBox(height: AppSpacing.md),

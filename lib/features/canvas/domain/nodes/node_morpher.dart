@@ -331,58 +331,101 @@ abstract final class NodeMorpher {
     var title = 'Block';
     var body = '';
     var color = const Color(0xFF2563EB);
+    Map<String, Map<String, dynamic>> existingSnapshots = const {};
 
     if (payload is DocumentPayload) {
       title = payload.title;
       body = payload.blocks
           .map((block) => block.spans.map((span) => span.text).join())
           .join('\n');
+      existingSnapshots = payload.morphSnapshots;
     } else if (payload is CodeBlockPayload) {
       title = payload.title;
       body = payload.code;
+      existingSnapshots = payload.morphSnapshots;
     } else if (payload is ActionButtonPayload) {
       title = payload.label;
       body = payload.label;
       color = payload.accentColor;
+      existingSnapshots = payload.morphSnapshots;
     } else if (payload is ColorSwatchPayload) {
       title = payload.label;
       body = payload.colorHex;
       color = payload.color;
+      existingSnapshots = payload.morphSnapshots;
     }
 
+    final currentJson = Map<String, dynamic>.from(payload.toJson())
+      ..remove('morphSnapshots');
+    final nextSnapshots = Map<String, Map<String, dynamic>>.unmodifiable({
+      for (final entry in existingSnapshots.entries)
+        entry.key: Map<String, dynamic>.from(entry.value),
+      node.type.name: currentJson,
+    });
+
+    final restoredJson = existingSnapshots[targetType.name];
     final NodePayload nextPayload;
     switch (targetType) {
       case NodeType.document:
-        nextPayload = DocumentPayload(
-          title: title.isEmpty ? 'Untitled Document' : title,
-          blocks: [
-            RichTextBlock(
-              spans: [
-                RichTextSpan(
-                  text: body.isEmpty ? 'Start writing your document...' : body,
-                ),
-              ],
-            ),
-          ],
-        );
+        nextPayload = restoredJson != null
+            ? DocumentPayload.fromJson(
+                restoredJson,
+              ).copyWith(morphSnapshots: nextSnapshots)
+            : DocumentPayload(
+                title: title.isEmpty ? 'Untitled Document' : title,
+                blocks: [
+                  RichTextBlock(
+                    spans: [
+                      RichTextSpan(
+                        text: body.isEmpty
+                            ? 'Start writing your document...'
+                            : body,
+                      ),
+                    ],
+                  ),
+                ],
+                morphSnapshots: nextSnapshots,
+              );
       case NodeType.codeBlock:
-        nextPayload = CodeBlockPayload(
-          title: title.isEmpty ? 'Code Block' : title,
-          code: body,
-        );
+        nextPayload = restoredJson != null
+            ? CodeBlockPayload.fromJson(
+                restoredJson,
+              ).copyWith(morphSnapshots: nextSnapshots)
+            : CodeBlockPayload(
+                title: title.isEmpty ? 'Code Block' : title,
+                code: body,
+                morphSnapshots: nextSnapshots,
+              );
       case NodeType.actionButton:
-        nextPayload = ActionButtonPayload(
-          label: title.isEmpty ? 'Run Action' : title,
-          accentColor: color,
-        );
+        nextPayload = restoredJson != null
+            ? ActionButtonPayload.fromJson(
+                restoredJson,
+              ).copyWith(morphSnapshots: nextSnapshots)
+            : ActionButtonPayload(
+                label: title.isEmpty ? 'Run Action' : title,
+                accentColor: color,
+                morphSnapshots: nextSnapshots,
+              );
       case NodeType.colorSwatch:
-        final hex =
-            '#${color.toARGB32().toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}';
-        nextPayload = ColorSwatchPayload(
-          label: title.isEmpty ? 'Color Swatch' : title,
-          color: color,
-          colorHex: hex,
-        );
+        if (restoredJson != null) {
+          final restored = ColorSwatchPayload.fromJson(restoredJson);
+          nextPayload = ColorSwatchPayload(
+            label: restored.label,
+            color: restored.color,
+            colorHex: restored.colorHex,
+            stackiStyle: restored.stackiStyle,
+            morphSnapshots: nextSnapshots,
+          );
+        } else {
+          final hex =
+              '#${color.toARGB32().toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}';
+          nextPayload = ColorSwatchPayload(
+            label: title.isEmpty ? 'Color Swatch' : title,
+            color: color,
+            colorHex: hex,
+            morphSnapshots: nextSnapshots,
+          );
+        }
       default:
         return node;
     }

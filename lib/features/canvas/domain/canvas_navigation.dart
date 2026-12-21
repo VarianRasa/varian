@@ -419,11 +419,17 @@ class CanvasNavigationMath {
 
   static List<CanvasNode> nodesForPage(
     Iterable<CanvasNode> nodes,
-    String? pageId,
-  ) {
+    String? pageId, {
+    String? defaultPageId,
+  }) {
     if (pageId == null) return nodes.toList(growable: false);
     return nodes
-        .where((node) => node.pageId == null || node.pageId == pageId)
+        .where(
+          (node) =>
+              node.pageId == pageId ||
+              (node.pageId == null &&
+                  (defaultPageId == null || pageId == defaultPageId)),
+        )
         .toList(growable: false);
   }
 }

@@ -97,6 +97,9 @@ class CanvasPainter extends CustomPainter {
   final bool renderEdges;
   final bool renderNodes;
   final bool renderForeground;
+  final bool renderTopLevelEdgesOnly;
+  final bool renderContainedEdgesOnly;
+  final bool showEditorGuides;
   final bool showRotationHandle;
   final bool isRotatingSelection;
   final bool showObjectDimensions;
@@ -179,6 +182,9 @@ class CanvasPainter extends CustomPainter {
     this.renderEdges = true,
     this.renderNodes = true,
     this.renderForeground = true,
+    this.renderTopLevelEdgesOnly = false,
+    this.renderContainedEdgesOnly = false,
+    this.showEditorGuides = true,
     this.showRotationHandle = false,
     this.isRotatingSelection = false,
     this.showObjectDimensions = false,
@@ -239,9 +245,26 @@ class CanvasPainter extends CustomPainter {
     );
 
     final palette = renderTokens ?? CanvasRenderTokens.dark;
-    if (renderEdges) {
-      final nodeMap = {for (final n in nodes) n.id: n};
+    final edgeNodeMap = renderEdges
+        ? {for (final n in nodes) n.id: n}
+        : const <String, CanvasNode>{};
+    final edgeParentIds = renderEdges
+        ? CanvasSelectionMath.effectiveParentIds(nodes)
+        : const <String, String?>{};
+    bool isContainedEdge(CanvasEdge edge) {
+      if (edge.parentId != null) return true;
+      final srcParent = edge.sourceNodeId == null
+          ? null
+          : edgeParentIds[edge.sourceNodeId!];
+      final dstParent = edge.targetNodeId == null
+          ? null
+          : edgeParentIds[edge.targetNodeId!];
+      return srcParent != null || dstParent != null;
+    }
+
+    void paintFilteredEdges({required bool contained}) {
       for (final edge in edges) {
+        if (isContainedEdge(edge) != contained) continue;
         final preview = connectorEditPreview?.id == edge.id
             ? connectorEditPreview
             : null;
@@ -250,12 +273,16 @@ class CanvasPainter extends CustomPainter {
         EdgePainter.paint(
           canvas,
           edgeToPaint,
-          nodeMap,
+          edgeNodeMap,
           isSelected: isSelected,
           zoom: viewport.zoom,
           renderTokens: palette,
         );
       }
+    }
+
+    if (renderEdges && !renderContainedEdgesOnly) {
+      paintFilteredEdges(contained: false);
     }
 
     if ((renderNodes || renderEdges) &&
@@ -461,6 +488,7 @@ class CanvasPainter extends CustomPainter {
           designTokens: designTokens,
           imageCache: imageCache,
           isSelected: selectedNodeIds.contains(nodeToPaint.id),
+          showEditorGuides: showEditorGuides,
           // NodePainter applies the ancestor projection itself; do not
           // also apply _projectedCanvasMatrix above (double transform).
           frameAncestors: projectionAncestors,
@@ -495,6 +523,10 @@ class CanvasPainter extends CustomPainter {
       final (_, restoresClip) = activeFrameBlurLayers.removeLast();
       canvas.restore();
       if (restoresClip) canvas.restore();
+    }
+
+    if (renderEdges && !renderTopLevelEdgesOnly) {
+      paintFilteredEdges(contained: true);
     }
 
     if (renderForeground) {
@@ -3005,6 +3037,9 @@ class CanvasPainter extends CustomPainter {
         oldDelegate.renderEdges != renderEdges ||
         oldDelegate.renderNodes != renderNodes ||
         oldDelegate.renderForeground != renderForeground ||
+        oldDelegate.renderTopLevelEdgesOnly != renderTopLevelEdgesOnly ||
+        oldDelegate.renderContainedEdgesOnly != renderContainedEdgesOnly ||
+        oldDelegate.showEditorGuides != showEditorGuides ||
         oldDelegate.showRotationHandle != showRotationHandle ||
         oldDelegate.isRotatingSelection != isRotatingSelection ||
         oldDelegate.showObjectDimensions != showObjectDimensions ||
