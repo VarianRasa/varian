@@ -253,6 +253,7 @@ import 'package:varian/features/model3d/data/model3d_artifact_store.dart';
 import 'package:varian/features/model3d/data/model3d_import_service.dart';
 import 'package:varian/data/remote/external_url_policy.dart';
 import 'package:varian/features/model3d/data/model3d_validation.dart';
+import 'package:varian/features/model3d/presentation/model3d_external_controls_bar.dart';
 import 'package:varian/features/model3d/presentation/model3d_node_widget.dart';
 import 'package:varian/features/media/data/media_artifact_store.dart';
 import 'package:varian/data/artifacts/artifact_store_bundle.dart';
@@ -618,6 +619,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   late final Model3DArtifactStore _model3DArtifactStore;
   late final AssetLibraryMaterializer _assetLibraryMaterializer;
   final Map<String, int> _model3DResetCommands = {};
+  final Map<String, Model3DCameraCommand> _model3DCameraCommands = {};
+  int _model3DCameraCommandSequence = 0;
   int _artifactOperationGeneration = 0;
   int _canvasMutationGeneration = 0;
   int? _assetLibraryMaterializerGeneration;
@@ -10295,6 +10298,30 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         layers.add(outsideCaptionLayer);
       }
     }
+    if (selectedIds.length == 1) {
+      final selectedNode = nodeMap[selectedIds.single];
+      if (selectedNode != null &&
+          selectedNode.type == NodeType.model3d &&
+          selectedNode.payload is Model3DPayload &&
+          selectedNode.visible &&
+          CanvasSelectionMath.isVisibleInTree(
+            selectedNode,
+            nodeMap,
+            parentIds: parentIds,
+          )) {
+        final controlsLayer = _buildModel3DExternalControlsLayer(
+          node: selectedNode,
+          payload: selectedNode.payload as Model3DPayload,
+          viewport: viewport,
+          viewportSize: viewportSize,
+          nodeMap: nodeMap,
+          parentIds: parentIds,
+        );
+        if (controlsLayer != null) {
+          layers.add(controlsLayer);
+        }
+      }
+    }
     return layers;
   }
 
@@ -10719,6 +10746,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                 height: node.height,
                 resetCommand: _model3DResetCommands[node.id] ?? 0,
                 retryCommand: _model3DRetryCommands[node.id] ?? 0,
+                cameraCommand: _model3DCameraCommands[node.id],
                 canvasColor: renderTokens.canvas,
                 panelColor: renderTokens.canvas,
                 borderColor: selected
@@ -16621,6 +16649,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           modelUrl: null,
           storagePath: result.storagePath,
           artifactReference: artifactReference,
+          transparentBackground: true,
         ),
       );
       return PreparedDocumentAssetNode(
@@ -16748,6 +16777,102 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       _model3DResetCommands[node.id] =
           (_model3DResetCommands[node.id] ?? 0) + 1;
     });
+  }
+
+  void _dispatchModel3DCameraAction(
+    CanvasNode node,
+    Model3DCameraAction action,
+  ) {
+    if (node.type != NodeType.model3d) return;
+    if (action == Model3DCameraAction.resetView) {
+      _resetModel3DView(node);
+      return;
+    }
+    final isWriteAction =
+        action == Model3DCameraAction.captureBookmark ||
+        action == Model3DCameraAction.captureSnapshot;
+    if (isWriteAction && _collaborationReadOnly) return;
+    setState(() {
+      _model3DCameraCommands[node.id] = Model3DCameraCommand(
+        sequence: ++_model3DCameraCommandSequence,
+        action: action,
+      );
+    });
+  }
+
+  Widget? _buildModel3DExternalControlsLayer({
+    required CanvasNode node,
+    required Model3DPayload payload,
+    required canvas_model.Viewport viewport,
+    required Size viewportSize,
+    required Map<String, CanvasNode> nodeMap,
+    required Map<String, String?> parentIds,
+  }) {
+    final ancestors = FrameProjection.ancestorsFor(node, nodeMap);
+    final bounds = CanvasNodeHitGeometry.visualWorldBounds(
+      node,
+      ancestors: ancestors,
+    );
+    final viewportNotifier = ref.read(viewportProvider.notifier);
+    final bottomCenter = viewportNotifier.toScreen(
+      Offset(bounds.center.dx, bounds.bottom),
+    );
+    final showDimensions = ref
+        .read(canvasPrecisionProvider(widget.projectId))
+        .showObjectDimensions;
+    final hasOutsideCaption =
+        payload.showDescription && payload.descriptionPlacement == 'outside';
+    final belowGap =
+        (showDimensions ? 38.0 : 12.0) + (hasOutsideCaption ? 38.0 : 0.0);
+    final maxBarWidth = math.max(160.0, viewportSize.width - 24.0);
+    final barTop = (bottomCenter.dy + belowGap)
+        .clamp(
+          AppSpacing.md,
+          math.max(AppSpacing.md, viewportSize.height - 56.0),
+        )
+        .toDouble();
+    final canEdit =
+        !_collaborationReadOnly &&
+        !node.locked &&
+        _canMutateCanvas &&
+        !_stackiInspectBlocksMutation;
+    final safeZoom = viewport.zoom.isFinite && viewport.zoom > 0
+        ? viewport.zoom
+        : 1.0;
+
+    return Positioned(
+      key: ValueKey('model3d-external-controls-layer-${node.id}'),
+      left: 12.0,
+      right: 12.0,
+      top: barTop,
+      child: Align(
+        alignment: Alignment(
+          viewportSize.width <= 24.0
+              ? 0.0
+              : (((bottomCenter.dx - viewportSize.width / 2) /
+                        ((viewportSize.width - 24.0) / 2))
+                    .clamp(-1.0, 1.0)),
+          0.0,
+        ),
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: maxBarWidth),
+          child: Model3DExternalControlsBar(
+            displayName: payload.displayName,
+            fileSizeText: payload.fileSizeText,
+            autoRotate: payload.autoRotate,
+            canMove: canEdit,
+            canEdit: canEdit,
+            onDragDelta: canEdit
+                ? (delta) => _moveNodeByDelta(node, delta, safeZoom)
+                : null,
+            onResetView: () => _resetModel3DView(node),
+            onAutoRotateChanged: (value) => _setModel3DAutoRotate(node, value),
+            onCameraAction: (action) =>
+                _dispatchModel3DCameraAction(node, action),
+          ),
+        ),
+      ),
+    );
   }
 
   void _setModel3DAutoRotate(CanvasNode node, bool value) {
@@ -18899,6 +19024,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   : '${cs.title}.glb',
               fileSizeText: formatElementBytes(cs.sizeBytes),
               modelUrl: remoteUrl,
+              transparentBackground: true,
             ),
           );
         case ElementKind.video:
@@ -19248,6 +19374,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     }
                   : null,
               onPrimaryEditNode: _triggerPrimaryEditForNode,
+              onModel3dCameraAction: _dispatchModel3DCameraAction,
               onToggleMediaViewMode: _toggleMediaLinkEmbedView,
               onUploadUniversalFile: _pickFileForExistingNode,
               onEnableMediaPreview: (node) =>
@@ -27367,6 +27494,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             assetId: assetId,
             storagePath: durableAssetReference(reference),
             artifactReference: validModel3DArtifactReference(reference),
+            transparentBackground: true,
           ),
         );
       case DocumentAssetKind.document:
@@ -29470,6 +29598,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           fileSizeText: picked.formattedSize,
           artifactReference: artifactReference,
           storagePath: storagePath,
+          transparentBackground: true,
         ),
         UniversalFileKind.file =>
           (old is FilePayload ? old : FilePayload()).copyWith(

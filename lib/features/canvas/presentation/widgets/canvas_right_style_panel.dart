@@ -21,6 +21,7 @@ import 'package:varian/domain/models/media_timeline.dart';
 import '../../../drawing_paper/domain/models/krita_brush_catalog.dart';
 import '../../../drawing_paper/presentation/widgets/krita_brush_picker.dart';
 import '../../../media/universal_media_classifier.dart';
+import '../../../model3d/presentation/model3d_external_controls_bar.dart';
 import '../../../notes/domain/notes_canvas_bridge.dart';
 import '../../domain/font_catalog.dart';
 import 'planner_card.dart';
@@ -63,6 +64,8 @@ class CanvasRightStylePanel extends ConsumerWidget {
   final VoidCallback? onDuplicateEdge;
   final VoidCallback? onDeleteEdge;
   final ValueChanged<CanvasNode>? onPrimaryEditNode;
+  final void Function(CanvasNode node, Model3DCameraAction action)?
+  onModel3dCameraAction;
   final ValueChanged<CanvasNode>? onAddComment;
   final ValueChanged<CanvasNode>? onToggleLock;
   final ValueChanged<CanvasNode>? onToggleVisibility;
@@ -121,6 +124,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
     this.onDuplicateEdge,
     this.onDeleteEdge,
     this.onPrimaryEditNode,
+    this.onModel3dCameraAction,
     this.onAddComment,
     this.onToggleLock,
     this.onToggleVisibility,
@@ -3560,6 +3564,154 @@ class CanvasRightStylePanel extends ConsumerWidget {
           ],
         ),
       ]);
+      if (p is Model3DPayload) {
+        items.addAll([
+          const SizedBox(height: AppSpacing.md),
+          _sectionLabel(context, tokens, 'Camera & View'),
+          const SizedBox(height: AppSpacing.xxs),
+          Text(
+            '${p.displayName} • ${p.fileSizeText}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(
+              context,
+            ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
+          ),
+          if (onModel3dCameraAction != null) ...[
+            const SizedBox(height: AppSpacing.sm),
+            Wrap(
+              spacing: AppSpacing.xs,
+              runSpacing: AppSpacing.xs,
+              children: [
+                _actionTile(
+                  context,
+                  tokens,
+                  key: const ValueKey('right-style-model3d-orbit-left'),
+                  icon: LucideIcons.rotateCcw,
+                  tooltip: 'Orbit left',
+                  onTap: () => onModel3dCameraAction!(
+                    node,
+                    Model3DCameraAction.rotateLeft,
+                  ),
+                ),
+                _actionTile(
+                  context,
+                  tokens,
+                  key: const ValueKey('right-style-model3d-orbit-right'),
+                  icon: LucideIcons.rotateCw,
+                  tooltip: 'Orbit right',
+                  onTap: () => onModel3dCameraAction!(
+                    node,
+                    Model3DCameraAction.rotateRight,
+                  ),
+                ),
+                _actionTile(
+                  context,
+                  tokens,
+                  key: const ValueKey('right-style-model3d-orbit-up'),
+                  icon: LucideIcons.chevronUp,
+                  tooltip: 'Orbit up',
+                  onTap: () => onModel3dCameraAction!(
+                    node,
+                    Model3DCameraAction.rotateUp,
+                  ),
+                ),
+                _actionTile(
+                  context,
+                  tokens,
+                  key: const ValueKey('right-style-model3d-orbit-down'),
+                  icon: LucideIcons.chevronDown,
+                  tooltip: 'Orbit down',
+                  onTap: () => onModel3dCameraAction!(
+                    node,
+                    Model3DCameraAction.rotateDown,
+                  ),
+                ),
+                _actionTile(
+                  context,
+                  tokens,
+                  key: const ValueKey('right-style-model3d-pan-left'),
+                  icon: LucideIcons.chevronLeft,
+                  tooltip: 'Pan left',
+                  onTap: () =>
+                      onModel3dCameraAction!(node, Model3DCameraAction.panLeft),
+                ),
+                _actionTile(
+                  context,
+                  tokens,
+                  key: const ValueKey('right-style-model3d-pan-right'),
+                  icon: LucideIcons.chevronRight,
+                  tooltip: 'Pan right',
+                  onTap: () => onModel3dCameraAction!(
+                    node,
+                    Model3DCameraAction.panRight,
+                  ),
+                ),
+                _actionTile(
+                  context,
+                  tokens,
+                  key: const ValueKey('right-style-model3d-pan-up'),
+                  icon: LucideIcons.arrowUp,
+                  tooltip: 'Pan up',
+                  onTap: () =>
+                      onModel3dCameraAction!(node, Model3DCameraAction.panUp),
+                ),
+                _actionTile(
+                  context,
+                  tokens,
+                  key: const ValueKey('right-style-model3d-pan-down'),
+                  icon: LucideIcons.arrowDown,
+                  tooltip: 'Pan down',
+                  onTap: () =>
+                      onModel3dCameraAction!(node, Model3DCameraAction.panDown),
+                ),
+                _actionTile(
+                  context,
+                  tokens,
+                  key: const ValueKey('right-style-model3d-zoom-out'),
+                  icon: LucideIcons.zoomOut,
+                  tooltip: 'Zoom out',
+                  onTap: () =>
+                      onModel3dCameraAction!(node, Model3DCameraAction.zoomOut),
+                ),
+                _actionTile(
+                  context,
+                  tokens,
+                  key: const ValueKey('right-style-model3d-zoom-in'),
+                  icon: LucideIcons.zoomIn,
+                  tooltip: 'Zoom in',
+                  onTap: () =>
+                      onModel3dCameraAction!(node, Model3DCameraAction.zoomIn),
+                ),
+                if (canEdit) ...[
+                  _actionTile(
+                    context,
+                    tokens,
+                    key: const ValueKey('right-style-model3d-bookmark'),
+                    icon: LucideIcons.bookmark,
+                    label: 'Save View',
+                    onTap: () => onModel3dCameraAction!(
+                      node,
+                      Model3DCameraAction.captureBookmark,
+                    ),
+                  ),
+                  _actionTile(
+                    context,
+                    tokens,
+                    key: const ValueKey('right-style-model3d-snapshot'),
+                    icon: LucideIcons.camera,
+                    label: 'Snapshot',
+                    onTap: () => onModel3dCameraAction!(
+                      node,
+                      Model3DCameraAction.captureSnapshot,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ]);
+      }
       if (isUniversalMediaNode(node) || p is MapPayload) {
         final desc = p is MapPayload
             ? UniversalDescriptionSnapshot(

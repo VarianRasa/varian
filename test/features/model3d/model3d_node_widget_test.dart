@@ -9,6 +9,7 @@ import 'package:varian/domain/models/model3d_studio.dart';
 import 'package:varian/domain/models/model3d_payload.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/features/model3d/presentation/model3d_external_controls_bar.dart';
 import 'package:varian/features/model3d/presentation/model3d_inspector.dart';
 import 'package:varian/features/model3d/data/model3d_texture_upload.dart';
 import 'package:varian/features/model3d/presentation/model3d_node_widget.dart';
@@ -438,43 +439,46 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(theme: AppTheme.darkTheme, home: buildNode()),
     );
-    final header = find.byWidgetPredicate(
-      (widget) =>
-          widget is Container &&
-          widget.color == const Color(0xFF151B2B).withValues(alpha: 0.76),
+    expect(
+      find.byKey(const ValueKey('model3d-drag-header-target')),
+      findsNothing,
     );
-    expect(header, findsOneWidget);
-    expect(tester.getSize(header).height, AppControlSize.minimumHitTarget);
-    final headerRect = tester.getRect(header);
-    final headerTarget = find.byKey(
-      const ValueKey('model3d-drag-header-target'),
+    expect(find.text('LIVE 3D'), findsNothing);
+    expect(find.text('GLB PREVIEW'), findsNothing);
+    expect(find.text('UV PREVIEW'), findsNothing);
+    expect(
+      find.byKey(const ValueKey('model3d-frameless-surface')),
+      findsOneWidget,
     );
-    expect(tester.getRect(headerTarget), headerRect);
+    expect(find.byType(ClipRRect), findsNothing);
+
+    final surfaceTarget = find.byKey(const ValueKey('model3d-surface-target'));
+    expect(surfaceTarget, findsOneWidget);
+    final surfaceRect = tester.getRect(surfaceTarget);
     final semantics = tester.ensureSemantics();
     expect(
-      tester.getSemantics(headerTarget),
+      tester.getSemantics(surfaceTarget),
       matchesSemantics(
         isButton: true,
-        isFocusable: true,
         hasEnabledState: true,
         isEnabled: true,
         hasTapAction: true,
         label: '3D model chair.glb',
-        hint: 'Drag to move this model.',
+        hint: 'Tap to select or drag to move this model.',
       ),
     );
     semantics.dispose();
-    await tester.tapAt(headerRect.bottomRight - const Offset(1, 1));
+    await tester.tapAt(surfaceRect.center);
     await tester.pump();
     expect(selectionCount, 1);
 
-    final headerDrag = await tester.startGesture(headerRect.center);
+    final drag = await tester.startGesture(surfaceRect.center);
     await tester.pump();
-    await headerDrag.moveBy(const Offset(10, 7));
+    await drag.moveBy(const Offset(10, 7));
     await tester.pump();
-    await headerDrag.moveBy(const Offset(30, 21));
+    await drag.moveBy(const Offset(30, 21));
     await tester.pump();
-    await headerDrag.up();
+    await drag.up();
     await tester.pump();
     await tester.pump();
     expect(dragDeltas, isNotEmpty);
@@ -485,11 +489,6 @@ void main() {
     expect(totalDragDelta.dx, greaterThan(0));
     expect(totalDragDelta.dy, greaterThan(0));
 
-    final headerFocus = Focus.of(tester.element(headerTarget));
-    headerFocus.requestFocus();
-    await tester.pump();
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-    expect(selectionCount, 2);
     expect(find.byKey(const ValueKey('model3d-viewport-3d')), findsOneWidget);
     expect(find.byType(Model3DPreviewPane), findsNothing);
 
@@ -497,7 +496,6 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(theme: AppTheme.darkTheme, home: buildNode()),
     );
-    expect(tester.getSize(header).height, AppControlSize.minimumHitTarget);
     expect(
       find.byKey(const ValueKey('model3d-viewport-3d-and-2d')),
       findsOneWidget,
@@ -510,13 +508,122 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(theme: AppTheme.darkTheme, home: buildNode()),
     );
-    expect(tester.getSize(header).height, AppControlSize.minimumHitTarget);
     expect(find.byKey(const ValueKey('model3d-viewport-2d')), findsOneWidget);
     expect(
       find.byKey(const ValueKey('model3d-viewport-3d-and-2d')),
       findsNothing,
     );
     expect(find.byType(Model3DPreviewPane), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'external 3D controls bar dispatches camera, drag, and popover actions',
+    (tester) async {
+      final actions = <Model3DCameraAction>[];
+      final dragDeltas = <Offset>[];
+      bool? autoRotateValue;
+      var resetCount = 0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: AppThemeScope(
+            data: AppTheme.lightTheme,
+            child: Scaffold(
+              body: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 420),
+                  child: Model3DExternalControlsBar(
+                    displayName: 'free_1975_porsche_911_930_turbo.glb',
+                    fileSizeText: '21.0 MB',
+                    autoRotate: false,
+                    canMove: true,
+                    canEdit: true,
+                    onDragDelta: dragDeltas.add,
+                    onResetView: () => resetCount++,
+                    onAutoRotateChanged: (value) => autoRotateValue = value,
+                    onCameraAction: actions.add,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('model3d-ext-reset')));
+      await tester.tap(find.byKey(const ValueKey('model3d-ext-zoom-out')));
+      await tester.tap(find.byKey(const ValueKey('model3d-ext-zoom-in')));
+      await tester.tap(find.byKey(const ValueKey('model3d-ext-auto-rotate')));
+      await tester.tap(find.byKey(const ValueKey('model3d-ext-bookmark')));
+      await tester.tap(find.byKey(const ValueKey('model3d-ext-snapshot')));
+      await tester.pumpAndSettle();
+
+      expect(resetCount, 1);
+      expect(autoRotateValue, isTrue);
+      expect(actions, [
+        Model3DCameraAction.zoomOut,
+        Model3DCameraAction.zoomIn,
+        Model3DCameraAction.captureBookmark,
+        Model3DCameraAction.captureSnapshot,
+      ]);
+
+      final dragHandle = find.byKey(
+        const ValueKey('model3d-external-drag-handle'),
+      );
+      await tester.drag(dragHandle, const Offset(24, 12));
+      await tester.pump();
+      expect(dragDeltas, isNotEmpty);
+
+      await tester.tap(find.byKey(const ValueKey('model3d-ext-nudge')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('model3d-nudge-popover')),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byTooltip('Orbit left'));
+      await tester.tap(find.byTooltip('Pan right'));
+      await tester.pump();
+      expect(actions.last, Model3DCameraAction.panRight);
+      expect(actions, contains(Model3DCameraAction.rotateLeft));
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('model3d-nudge-popover')), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('external 3D controls bar scrolls cleanly on narrow screens', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.darkTheme,
+        home: AppThemeScope(
+          data: AppTheme.darkTheme,
+          child: Scaffold(
+            body: SizedBox(
+              width: 200,
+              child: Model3DExternalControlsBar(
+                displayName: 'very_long_model_name_for_narrow_viewport.glb',
+                fileSizeText: '21.0 MB',
+                autoRotate: true,
+                canMove: true,
+                canEdit: true,
+                onDragDelta: (_) {},
+                onAutoRotateChanged: (_) {},
+                onCameraAction: (_) {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   });
 
