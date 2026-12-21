@@ -225,10 +225,14 @@ class _BinderTurningLeafState extends State<BinderTurningLeaf> {
           canvas.translate(w, 0);
           canvas.scale(-1, 1);
         }
+        // Uploaded stickers start in a square. Edge handles stretch that
+        // square, including any transparent margins, just as on the flat page.
+        final stretched = s.kind == 'image_sticker' && w != h && w > 0;
+        if (stretched) canvas.scale(1, h / w);
         paintImage(
           canvas: canvas,
           rect: cutout
-              ? Rect.fromLTWH(0, 0, w, h)
+              ? Rect.fromLTWH(0, 0, w, stretched ? w : h)
               : Rect.fromLTWH(w * .08, h * .065, w * .84, h * .68),
           image: photo.image,
           opacity: reverse ? .5 : 1,

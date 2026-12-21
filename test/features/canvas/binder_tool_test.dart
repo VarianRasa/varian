@@ -124,7 +124,9 @@ void main() {
       return UncontrolledProviderScope(
         container: container,
         child: MaterialApp(
-          theme: dark ? ThemeData.dark() : ThemeData.light(),
+          theme: AppTheme.blueprintChromeTheme(
+            dark ? Brightness.dark : Brightness.light,
+          ),
           home: Scaffold(
             backgroundColor: Colors.transparent,
             body: Center(
@@ -257,12 +259,24 @@ void main() {
         await tester.tap(find.byKey(ValueKey(original.id)));
         await tester.pump(kDoubleTapTimeout);
         await tester.pumpAndSettle();
-        await tester.tap(find.text('larger'));
+        await tester.drag(
+          find.byKey(const ValueKey('binder-handle-bottomRight')),
+          const Offset(24, 24),
+        );
         await tester.pumpAndSettle();
-        await tester.tap(find.text('↺ rotate'));
+        await tester.drag(
+          find.byKey(const ValueKey('binder-handle-rotation')),
+          const Offset(-30, 10),
+        );
         await tester.pumpAndSettle();
         final before = current();
-        await tester.tap(find.text('replace'));
+        expect(before.rotation, lessThan(0));
+        await tester.tap(
+          find.byKey(ValueKey(original.id)),
+          buttons: kSecondaryButton,
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Replace sticker'));
         await tester.pumpAndSettle();
         expect(opened, isTrue);
         await tester.tap(find.byType(Draggable<SelectedStickerInsert>).at(1));
@@ -399,29 +413,69 @@ void main() {
         expect(tester.getCenter(art), center);
         expect(saved().currentSpread, 0);
         expect(find.text('stick'), findsNothing);
-        Future<void> press(String label) async {
-          await tester.tap(find.byTooltip(label));
-          await tester.pumpAndSettle();
+        Finder handle(String name) =>
+            find.byKey(ValueKey('binder-handle-$name'));
+        expect(find.byTooltip('Make larger'), findsNothing);
+        for (final name in [
+          'topLeft',
+          'topCenter',
+          'topRight',
+          'centerRight',
+          'bottomRight',
+          'bottomCenter',
+          'bottomLeft',
+          'centerLeft',
+          'rotation',
+        ]) {
+          expect(handle(name), findsOneWidget);
         }
-
-        await press('Make larger');
+        final fixed = tester.getCenter(handle('topLeft'));
+        await tester.drag(handle('bottomRight'), const Offset(35, 42));
+        await tester.pumpAndSettle();
         expect(item().scale, greaterThan(1));
-        await press('Make smaller');
+        expect(
+          (tester.getCenter(handle('topLeft')) - fixed).distance,
+          lessThan(.01),
+        );
+        await tester.drag(handle('bottomRight'), const Offset(-35, -42));
+        await tester.pumpAndSettle();
         expect(item().scale, closeTo(1, .001));
-        await press('Rotate right');
+        final height = item().baseHeight;
+        final width = item().baseWidth;
+        await tester.drag(handle('centerLeft'), const Offset(-30, 0));
+        await tester.pumpAndSettle();
+        expect(item().baseWidth, greaterThan(width));
+        expect(item().baseHeight, height);
+        await tester.drag(handle('rotation'), const Offset(45, 20));
+        await tester.pumpAndSettle();
         expect(item().rotation, greaterThan(0));
+        final original = item();
+        final gesture = await tester.startGesture(
+          tester.getCenter(handle('bottomCenter')),
+        );
+        await gesture.moveBy(const Offset(0, 30));
+        await tester.pump();
+        await gesture.cancel();
+        await tester.pumpAndSettle();
+        expect(item().toJson(), original.toJson());
         await tester.dragFrom(center, const Offset(-150, 32));
         await tester.pumpAndSettle();
         expect(item().side, BinderPageSide.left);
         expect(item().y, greaterThan(.5));
-        await press('Done');
-        expect(find.byTooltip('Make larger'), findsNothing);
-        await tester.tap(art);
+        await tester.longPress(art);
         await tester.pumpAndSettle();
-        expect(find.byTooltip('Make larger'), findsOneWidget);
+        expect(find.text('Replace sticker'), findsOneWidget);
+        await tester.tapAt(const Offset(8, 8));
+        await tester.pumpAndSettle();
         await tester.tapAt(center);
         await tester.pumpAndSettle();
-        expect(find.byTooltip('Make larger'), findsNothing);
+        expect(handle('rotation'), findsNothing);
+        await tester.tap(art);
+        await tester.pumpAndSettle();
+        expect(handle('rotation'), findsOneWidget);
+        await tester.tapAt(center);
+        await tester.pumpAndSettle();
+        expect(handle('rotation'), findsNothing);
         await tester.dragFrom(center, const Offset(-160, 0));
         await tester.pumpAndSettle();
         expect(saved().currentSpread, 1);
@@ -454,8 +508,8 @@ void main() {
         targets.selectAt(node.id, tester.getCenter(art.last));
         await tester.pumpWidget(wrap(node, container, targets: targets));
         await tester.pumpAndSettle();
-        expect(find.byTooltip('Make larger'), findsOneWidget);
-        await tester.tap(find.byTooltip('Make larger'));
+        final corner = find.byKey(const ValueKey('binder-handle-bottomRight'));
+        await tester.drag(corner, const Offset(40, 40));
         await tester.pumpAndSettle();
         final saved =
             container.read(documentNodesProvider).single.payload
@@ -464,7 +518,7 @@ void main() {
         expect(saved.spreads.first.scraps.last.scale, greaterThan(1));
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pumpAndSettle();
-        expect(find.byTooltip('Make larger'), findsNothing);
+        expect(corner, findsNothing);
       },
     );
 
@@ -690,22 +744,35 @@ void main() {
         final first = scraps().single.id;
         await tester.tap(painted('tray-fare_ticket'));
         await tester.pumpAndSettle();
-        await press('backward');
+        Future<void> action(String label) async {
+          await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(label));
+          await tester.pumpAndSettle();
+        }
+
+        await action('Send backward');
         expect(scraps().first.zIndex, 1);
-        await press('forward');
+        await action('Bring forward');
         expect(scraps().first.zIndex, 0);
-        await press('remove');
+        await action('Remove sticker');
         expect(scraps().single.id, first);
         await tester.drag(painted(first), const Offset(-125, 0));
         await tester.pumpAndSettle();
         expect(scraps().single.side, BinderPageSide.left);
-        await press('larger');
+        await tester.drag(
+          find.byKey(const ValueKey('binder-handle-bottomRight')),
+          const Offset(25, 25),
+        );
+        await tester.pumpAndSettle();
         expect(scraps().single.scale, greaterThan(1));
-        await press('smaller');
-        await press('rotate ↻');
+        await tester.drag(
+          find.byKey(const ValueKey('binder-handle-rotation')),
+          const Offset(30, 0),
+        );
+        await tester.pumpAndSettle();
         expect(scraps().single.rotation, greaterThan(0));
-        await press('↺ rotate');
-        await press('edit');
+        await action('Edit text');
         await tester.enterText(find.byType(TextField), 'Admit one');
         await tester.testTextInput.receiveAction(TextInputAction.done);
         await tester.pumpAndSettle();

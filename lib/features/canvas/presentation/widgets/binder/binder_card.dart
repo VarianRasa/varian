@@ -10,6 +10,8 @@ import 'package:varian/app/theme.dart';
 import 'package:varian/domain/models/binder_payload.dart';
 import 'package:varian/domain/models/node.dart';
 import '../../../state/document_nodes_provider.dart';
+import '../../../state/viewport_provider.dart';
+import 'binder_scrap_handles.dart';
 import 'binder_cover_painter.dart';
 import 'binder_scrap_catalog.dart';
 import 'binder_scrap_painter.dart';
@@ -117,6 +119,7 @@ class _BinderNodeState extends ConsumerState<BinderNode>
 
   // Global key for converting pointer coordinates onto the book spread
   final GlobalKey _spreadKey = GlobalKey();
+  final _spreadLink = LayerLink();
 
   BinderPayload get payload => widget.node.payload as BinderPayload;
 
@@ -546,6 +549,7 @@ class _BinderNodeState extends ConsumerState<BinderNode>
         ? Offset(box.size.width * .75, box.size.height * .5)
         : box.globalToLocal(globalPos);
     if (!(Offset.zero & box.size).contains(local)) return false;
+    if (mode == BinderMode.stick && widget.active) _focusFromPointer();
     final target = _replacing && mode == BinderMode.stick
         ? _findSelectedScrap()
         : null;
@@ -690,6 +694,9 @@ class _BinderNodeState extends ConsumerState<BinderNode>
   Widget build(BuildContext context) {
     final scrap = _findSelectedScrap();
     final sticking = !isClosed && mode == BinderMode.stick;
+    final canvasZoom = sticking && scrap != null
+        ? ref.watch(viewportProvider.select((v) => v.zoom))
+        : 1.0;
     final turning = mode == BinderMode.turn;
     return Focus(
       focusNode: _focus,
@@ -714,6 +721,25 @@ class _BinderNodeState extends ConsumerState<BinderNode>
           _toggleTools();
         } else if (key == LogicalKeyboardKey.keyE && widget.editable) {
           _toggleTools();
+        } else if (scrap != null &&
+            sticking &&
+            (key == LogicalKeyboardKey.contextMenu ||
+                (key == LogicalKeyboardKey.f10 &&
+                    HardwareKeyboard.instance.isShiftPressed))) {
+          final box =
+              _spreadKey.currentContext?.findRenderObject() as RenderBox?;
+          if (box != null) {
+            _stickerMenu(
+              scrap,
+              box.localToGlobal(
+                Offset(
+                  (scrap.x + (scrap.side == BinderPageSide.right ? 1 : 0)) *
+                      _pageW,
+                  scrap.y * _pageH,
+                ),
+              ),
+            );
+          }
         } else if (scrap != null &&
             sticking &&
             (key == LogicalKeyboardKey.delete ||
@@ -880,15 +906,24 @@ class _BinderNodeState extends ConsumerState<BinderNode>
                       ),
                     ),
                   ),
-                if (_quickEdit && scrap != null)
+                if (sticking && scrap != null && _editingScrapId == null)
+                  BinderScrapHandles(
+                    key: ValueKey('handles-${scrap.id}'),
+                    link: _spreadLink,
+                    spreadKey: _spreadKey,
+                    page: const Size(_pageW, _pageH),
+                    scrap: _moving ?? scrap,
+                    zoom: (scale * _zoom * canvasZoom).clamp(.2, 16.0),
+                    preview: (s) => setState(() => _moving = s),
+                    commit: _updateScrap,
+                  ),
+                if (_quickEdit && _replacing && scrap != null)
                   Positioned(
                     left: 0,
                     right: 0,
                     top: scrap.y >= .5 ? 0 : null,
                     bottom: scrap.y < .5 ? 0 : null,
-                    child: Center(
-                      child: _paper(_buildScrapActionToolbar(scrap)),
-                    ),
+                    child: Center(child: _paper(_replacementPrompt())),
                   ),
                 if (showTools) ...[
                   Positioned(
@@ -897,8 +932,8 @@ class _BinderNodeState extends ConsumerState<BinderNode>
                     right: 0,
                     child: Center(
                       child: _paper(
-                        sticking && scrap != null
-                            ? _buildScrapActionToolbar(scrap)
+                        sticking && scrap != null && _replacing
+                            ? _replacementPrompt()
                             : _buildEditableTitle(),
                       ),
                     ),
@@ -1046,78 +1081,58 @@ class _BinderNodeState extends ConsumerState<BinderNode>
     );
   }
 
-  Widget _buildScrapActionToolbar(BinderScrap scrap) {
-    Widget btn(String label, VoidCallback action) {
-      if (!_quickEdit || _replacing) return _button(label, action);
-      final (icon, hint) = switch (label) {
-        '↺ rotate' => (Icons.rotate_left, 'Rotate left'),
-        'rotate ↻' => (Icons.rotate_right, 'Rotate right'),
-        'smaller' => (Icons.remove, 'Make smaller'),
-        'larger' => (Icons.add, 'Make larger'),
-        'forward' => (Icons.flip_to_front, 'Bring forward'),
-        'backward' => (Icons.flip_to_back, 'Send backward'),
-        'edit' => (Icons.edit_outlined, 'Edit text'),
-        'remove' => (Icons.delete_outline, 'Remove sticker'),
-        'replace' => (Icons.swap_horiz, 'Replace sticker'),
-        _ => (Icons.check, 'Done'),
-      };
-      return IconButton(
-        tooltip: hint,
-        onPressed: action,
-        icon: Icon(icon, size: AppIconSize.large, color: _kInkTitle),
-        constraints: const BoxConstraints.tightFor(width: 42, height: 42),
-        style: const ButtonStyle(
-          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-        ),
-      );
-    }
-
-    if (_replacing) {
-      return Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Text(
-            'Choose a replacement sticker',
-            style: TextStyle(color: _kInkTitle, fontSize: 13),
-          ),
-          btn('cancel', () => setState(() => _replacing = false)),
-        ],
-      );
-    }
-    return SingleChildScrollView(
-      scrollDirection: Axis.horizontal,
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          btn('replace', () {
-            setState(() => _replacing = true);
-            widget.onShowStickers?.call();
-          }),
-          btn('↺ rotate', () {
-            _updateScrap(scrap.copyWith(rotation: scrap.rotation - 0.14));
-          }),
-          btn('rotate ↻', () {
-            _updateScrap(scrap.copyWith(rotation: scrap.rotation + 0.14));
-          }),
-          btn('smaller', () {
-            _updateScrap(
-              scrap.copyWith(scale: (scrap.scale - 0.14).clamp(0.45, 2.4)),
-            );
-          }),
-          btn('larger', () {
-            _updateScrap(
-              scrap.copyWith(scale: (scrap.scale + 0.14).clamp(0.45, 2.4)),
-            );
-          }),
-          btn('forward', () => _shiftScrapZ(1)),
-          btn('backward', () => _shiftScrapZ(-1)),
-          btn('edit', () => _startInlineScrapEdit(scrap)),
-          btn('remove', _deleteSelectedScrap),
-          if (_quickEdit) btn('done', _toggleTools),
-        ],
+  Future<void> _stickerMenu(BinderScrap item, Offset position) async {
+    if (!widget.editable || !widget.active) return;
+    setState(() => _selectedScrapId = item.id);
+    final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
+    final action = await showMenu<String>(
+      context: context,
+      position: RelativeRect.fromRect(
+        overlay.globalToLocal(position) & Size.zero,
+        Offset.zero & overlay.size,
       ),
+      items: [
+        for (final label in [
+          'Replace sticker',
+          'Edit text',
+          'Bring forward',
+          'Send backward',
+          'Remove sticker',
+        ])
+          PopupMenuItem(value: label, child: Text(label)),
+      ],
     );
+    if (!mounted ||
+        !widget.active ||
+        !widget.editable ||
+        _findSelectedScrap()?.id != item.id) {
+      return;
+    }
+    switch (action) {
+      case 'Replace sticker':
+        setState(() => _replacing = true);
+        widget.onShowStickers?.call();
+      case 'Edit text':
+        _startInlineScrapEdit(item);
+      case 'Bring forward':
+        _shiftScrapZ(1);
+      case 'Send backward':
+        _shiftScrapZ(-1);
+      case 'Remove sticker':
+        _deleteSelectedScrap();
+    }
   }
+
+  Widget _replacementPrompt() => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      const Text(
+        'Choose a replacement sticker',
+        style: TextStyle(color: _kInkTitle, fontSize: 13),
+      ),
+      _button('cancel', () => setState(() => _replacing = false)),
+    ],
+  );
 
   Widget _buildBottomModeBar() => SingleChildScrollView(
     scrollDirection: Axis.horizontal,
@@ -1383,39 +1398,42 @@ class _BinderNodeState extends ConsumerState<BinderNode>
                   ),
                 ),
             Positioned(
-              key: _spreadKey,
               left: _rim,
               top: _rim,
               width: _pageW * 2,
               height: _pageH,
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  if (opening == 1) _pageStack(index, BinderPageSide.left),
-                  _pageStack(right, BinderPageSide.right),
-                  if (mode == BinderMode.stick &&
-                      currentSpread == index &&
-                      progress == 0 &&
-                      opening == 1)
-                    for (final side in BinderPageSide.values)
-                      for (final scrap in spreads[index].scrapsOn(side))
-                        _buildInteractiveScrap(
-                          _moving?.id == scrap.id ? _moving! : scrap,
-                          _pageW,
-                          _pageH,
-                        ),
-                  if (progress > 0)
-                    Positioned.fill(
-                      child: IgnorePointer(
-                        child: BinderTurningLeaf(
-                          key: ValueKey(index),
-                          front: spreads[index],
-                          back: spreads[right],
-                          progress: progress,
+              child: CompositedTransformTarget(
+                link: _spreadLink,
+                key: _spreadKey,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    if (opening == 1) _pageStack(index, BinderPageSide.left),
+                    _pageStack(right, BinderPageSide.right),
+                    if (mode == BinderMode.stick &&
+                        currentSpread == index &&
+                        progress == 0 &&
+                        opening == 1)
+                      for (final side in BinderPageSide.values)
+                        for (final scrap in spreads[index].scrapsOn(side))
+                          _buildInteractiveScrap(
+                            _moving?.id == scrap.id ? _moving! : scrap,
+                            _pageW,
+                            _pageH,
+                          ),
+                    if (progress > 0)
+                      Positioned.fill(
+                        child: IgnorePointer(
+                          child: BinderTurningLeaf(
+                            key: ValueKey(index),
+                            front: spreads[index],
+                            back: spreads[right],
+                            progress: progress,
+                          ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
             if (opening < 1) _buildHingedFrontCover(opening),
@@ -1625,21 +1643,18 @@ class _BinderNodeState extends ConsumerState<BinderNode>
         child: reverse && binderIsCutout(s)
             ? Opacity(
                 opacity: .5,
-                child: Transform.flip(
-                  flipX: true,
-                  child: _scrapArt(s, sw, sh, false),
-                ),
+                child: Transform.flip(flipX: true, child: _scrapArt(s, sw, sh)),
               )
             : reverse
             ? CustomPaint(
                 painter: BinderScrapPainter(scrap: s, isReverseSide: true),
               )
-            : _scrapArt(s, sw, sh, false),
+            : _scrapArt(s, sw, sh),
       ),
     );
   }
 
-  Widget _scrapArt(BinderScrap scrap, double sw, double sh, bool isSelected) {
+  Widget _scrapArt(BinderScrap scrap, double sw, double sh) {
     Widget visual;
     final provider = binderImage(scrap);
     if (binderIsCutout(scrap)) {
@@ -1649,13 +1664,10 @@ class _BinderNodeState extends ConsumerState<BinderNode>
         fit: BoxFit.contain,
         errorBuilder: (_, _, _) => const Icon(Icons.broken_image_outlined),
       );
-      if (isSelected) {
-        visual = DecoratedBox(
-          position: DecorationPosition.foreground,
-          decoration: BoxDecoration(
-            border: Border.all(color: const Color(0xFF4F46E5), width: 1.4),
-          ),
-          child: visual,
+      if (scrap.kind == 'image_sticker' && sw != sh) {
+        visual = FittedBox(
+          fit: BoxFit.fill,
+          child: SizedBox.square(dimension: sw, child: visual),
         );
       }
     } else if (scrap.imageDataUrl != null &&
@@ -1663,9 +1675,7 @@ class _BinderNodeState extends ConsumerState<BinderNode>
       visual = Stack(
         fit: StackFit.expand,
         children: [
-          CustomPaint(
-            painter: BinderScrapPainter(scrap: scrap, selected: isSelected),
-          ),
+          CustomPaint(painter: BinderScrapPainter(scrap: scrap)),
           Positioned(
             left: sw * 0.08,
             top: sh * 0.065,
@@ -1683,9 +1693,7 @@ class _BinderNodeState extends ConsumerState<BinderNode>
         ],
       );
     } else {
-      visual = CustomPaint(
-        painter: BinderScrapPainter(scrap: scrap, selected: isSelected),
-      );
+      visual = CustomPaint(painter: BinderScrapPainter(scrap: scrap));
     }
     return visual;
   }
@@ -1694,7 +1702,7 @@ class _BinderNodeState extends ConsumerState<BinderNode>
     final sw = scrap.baseWidth * scrap.scale;
     final sh = scrap.baseHeight * scrap.scale;
     final isEditing = _editingScrapId == scrap.id;
-    final visual = _scrapArt(scrap, sw, sh, _selectedScrapId == scrap.id);
+    final visual = _scrapArt(scrap, sw, sh);
 
     return Positioned(
       key: ValueKey(scrap.id),
@@ -1709,6 +1717,12 @@ class _BinderNodeState extends ConsumerState<BinderNode>
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           dragStartBehavior: DragStartBehavior.down,
+          onSecondaryTapUp: isEditing
+              ? null
+              : (d) => _stickerMenu(scrap, d.globalPosition),
+          onLongPressStart: isEditing
+              ? null
+              : (d) => _stickerMenu(scrap, d.globalPosition),
           onPanStart: isEditing
               ? null
               : (details) {
@@ -1723,6 +1737,7 @@ class _BinderNodeState extends ConsumerState<BinderNode>
                   );
                   _grabOffset =
                       box.globalToLocal(details.globalPosition) - center;
+                  _focusFromPointer();
                   setState(() {
                     _selectedScrapId = scrap.id;
                     _moving = scrap;
@@ -1803,7 +1818,10 @@ class _BinderNodeState extends ConsumerState<BinderNode>
                     mouseCursor: _moving?.id == scrap.id
                         ? SystemMouseCursors.grabbing
                         : SystemMouseCursors.grab,
-                    onTap: () => setState(() => _selectedScrapId = scrap.id),
+                    onTap: () {
+                      _focusFromPointer();
+                      setState(() => _selectedScrapId = scrap.id);
+                    },
                     onDoubleTap: () => _startInlineScrapEdit(scrap),
                     child: visual,
                   ),
