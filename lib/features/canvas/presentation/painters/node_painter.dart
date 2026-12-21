@@ -386,6 +386,9 @@ class NodePainter {
       case NodeType.binder:
         // Interactive 3D plush journal nodes are rendered live by BinderNode.
         break;
+      case NodeType.sticker:
+        // Global Canvas Sticker / Element nodes are rendered live by StickerCanvasNode.
+        break;
       case NodeType.mindMapNode:
         _paintMindMapNode(canvas, node, renderTokens);
         break;

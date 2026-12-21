@@ -725,10 +725,40 @@ abstract final class BinderScrapCatalog {
   }
 }
 
-/// Pre-populates the plush journal book with rich curated spreads inspired
-/// by the reference video, ending with a clean blank spread ready to edit.
+const binderFlyleafId = 'binder-flyleaf';
+
 List<BinderPage> buildDefaultBinderSpreads() {
+  BinderScrap cutout(
+    String kind,
+    double x,
+    double y,
+    int layer, {
+    double rotation = 0,
+    double scale = 1,
+    bool left = false,
+  }) => BinderScrapCatalog.byKind(kind)!.instantiate(
+    id: 'insert-$kind-$layer',
+    side: left ? BinderPageSide.left : BinderPageSide.right,
+    x: x,
+    y: y,
+    zIndex: layer,
+    rotation: rotation,
+    scale: scale,
+  );
+
   return [
+    BinderPage(
+      id: binderFlyleafId,
+      scraps: [
+        cutout('blue_grid_note', .68, .16, 0, rotation: -.085, scale: 1.45),
+        cutout('polaroid_portrait', .35, .43, 1, rotation: -.11, scale: 1.49),
+        cutout('pink_gingham_tape', .53, .12, 2, rotation: -.06),
+        cutout('hanging_tag', .81, .48, 3, rotation: .058, scale: 1.4),
+        cutout('barcode_badge', .51, .83, 4, rotation: -.26, scale: .73),
+        cutout('love_sticker', .18, .83, 5, rotation: .13, scale: .85),
+        cutout('yellow_star_stamp', .13, .17, 6, rotation: -.18, scale: .65),
+      ],
+    ),
     // Spread 0: Polaroid & blue grid (left) / Event ticket, lace heart & receipt (right)
     const BinderPage(
       id: 'spread-0',
@@ -989,7 +1019,29 @@ List<BinderPage> buildDefaultBinderSpreads() {
         ),
       ],
     ),
-    // Spread 3: ARCHIVE / 01 neon green vertical tape + tree / bow + overhanging Season's Greetings
+    BinderPage(
+      id: 'spread-press',
+      scraps: [
+        cutout(
+          'polaroid_flowers',
+          .46,
+          .43,
+          0,
+          left: true,
+          scale: 1.6,
+          rotation: -.04,
+        ),
+        cutout('pink_flowers', .49, .45, 1, left: true, scale: 1.5),
+        cutout('prima_card', .47, .83, 2, left: true, rotation: .07),
+        cutout('pink_ticket', .78, .17, 0, rotation: -.07),
+        cutout('soda_label', .33, .13, 1, rotation: -.1),
+        cutout('pink_grid_pad', .56, .67, 2, scale: 1.7),
+        cutout('splendor_patch', .28, .49, 3, rotation: -.06),
+        cutout('smiley_heart', .73, .56, 4, rotation: -.1, scale: 1.5),
+        cutout('red_gingham_tape', 1.06, .81, 5, rotation: 1.65),
+      ],
+    ),
+    // Archive and seasonal cutouts.
     const BinderPage(
       id: 'spread-3',
       scraps: [
@@ -1073,7 +1125,7 @@ List<BinderPage> buildDefaultBinderSpreads() {
         ),
       ],
     ),
-    // Spread 4: Clean blank off-white spread ready for the user to decorate
+    // Blank spread for the next entry.
     const BinderPage(id: 'spread-4', scraps: []),
   ];
 }

@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:varian/domain/models/binder_payload.dart';
+import 'binder_scrap_catalog.dart';
 
 /// Paints every tactile physical ephemera scrap (tickets, thermal receipts,
 /// barcodes, translucent washi tapes, embroidered fabric patches, red lace
@@ -57,9 +58,11 @@ class BinderScrapPainter extends CustomPainter {
     final w = size.width;
     final h = size.height;
     final rect = Offset.zero & size;
-    final accent = scrap.accentColor != null
-        ? Color(scrap.accentColor!)
-        : const Color(0xFFE97BA9);
+    final accent = Color(
+      scrap.accentColor ??
+          BinderScrapCatalog.byKind(scrap.kind)?.accentColor ??
+          0xFFE97BA9,
+    );
 
     switch (scrap.kind) {
       case 'polaroid_sunset':
@@ -277,19 +280,7 @@ class BinderScrapPainter extends CustomPainter {
         Paint()..color = const Color(0xFF6A8357).withValues(alpha: 0.7),
       );
     } else {
-      canvas.drawOval(
-        Rect.fromCenter(
-          center: photoRect.center + const Offset(0, 18),
-          width: 52,
-          height: 50,
-        ),
-        Paint()..color = const Color(0xFFE58EC1),
-      );
-      canvas.drawCircle(
-        photoRect.center - const Offset(0, 8),
-        16,
-        Paint()..color = const Color(0xFFF6D9CB),
-      );
+      _paintPortrait(canvas, photoRect, accent);
     }
     canvas.restore();
 
@@ -312,6 +303,46 @@ class BinderScrapPainter extends CustomPainter {
       ),
       align: TextAlign.center,
     );
+  }
+
+  void _paintPortrait(Canvas canvas, Rect photo, Color accent) {
+    canvas.save();
+    canvas.translate(photo.center.dx, photo.center.dy);
+    canvas.scale(photo.width / 100, photo.height / 100);
+    canvas.rotate(.1);
+    const ink = Color(0xFF30232F);
+    const peach = Color(0xFFF6CFBB);
+    final coat = Color.lerp(accent, Colors.white, .25)!;
+    final seam = Color.lerp(accent, ink, .38)!;
+    final paint = Paint();
+    void oval(double x, double y, double w, double h, Color color) {
+      canvas.drawOval(
+        Rect.fromCenter(center: Offset(x, y), width: w, height: h),
+        paint..color = color,
+      );
+    }
+
+    oval(0, -12, 48, 68, ink);
+    oval(0, 41, 80, 83, coat);
+    oval(0, -16, 34, 43, peach);
+    oval(-6, -35, 31, 14, ink);
+    oval(14, -31, 14, 19, ink);
+    for (final sign in [-1.0, 1.0]) {
+      oval(sign * 9, -17, 19, 12, coat);
+      oval(sign * 9, -17, 15, 9, ink);
+      oval(sign * 9 - 3, -18, 4, 1.6, Colors.white70);
+      oval(sign * 20, -4, 4, 7, Colors.white);
+      canvas.save();
+      canvas.translate(sign * 15, 18);
+      canvas.rotate(sign * .65);
+      oval(0, 6, 23, 58, seam);
+      oval(0, 4, 22, 57, coat);
+      oval(0, -20, 12, 16, peach);
+      canvas.restore();
+    }
+    oval(0, -5, 9, 4, seam);
+    oval(0, -6, 6, 1.6, Colors.white);
+    canvas.restore();
   }
 
   void _paintFilmStrip(Canvas canvas, Size size) {
@@ -1504,6 +1535,7 @@ class BinderScrapPainter extends CustomPainter {
     TextStyle style, {
     TextAlign align = TextAlign.left,
   }) {
+    if (rect.isEmpty) return;
     final tp = TextPainter(
       text: TextSpan(text: text, style: style),
       textAlign: align,
@@ -1517,6 +1549,7 @@ class BinderScrapPainter extends CustomPainter {
     }
     final dy = rect.top + (rect.height - tp.height).clamp(0.0, rect.height) / 2;
     tp.paint(canvas, Offset(dx, dy));
+    tp.dispose();
   }
 
   @override

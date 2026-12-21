@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'binder_payload.dart';
+import 'sticker_payload.dart';
 import 'component_payload.dart';
 import 'connector_edge.dart';
 import 'drawing_paper_payload.dart';
@@ -17,6 +18,7 @@ import 'vector_path_payload.dart';
 import 'durable_asset_reference.dart';
 
 export 'binder_payload.dart';
+export 'sticker_payload.dart';
 export 'mermaid_payload.dart';
 export 'image_editing.dart';
 
@@ -72,6 +74,7 @@ enum NodeType {
   aiFlowNode,
   mathNode,
   binder,
+  sticker,
 }
 
 abstract class NodePayload {
@@ -198,6 +201,8 @@ abstract class NodePayload {
         return MathNodePayload.fromJson(json);
       case NodeType.binder:
         return BinderPayload.fromJson(json);
+      case NodeType.sticker:
+        return StickerPayload.fromJson(json);
     }
   }
 }

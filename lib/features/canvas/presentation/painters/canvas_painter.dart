@@ -1656,6 +1656,7 @@ class CanvasPainter extends CustomPainter {
         : 1.0;
     for (final node in nodes) {
       if (!selectedNodeIds.contains(node.id) || !node.visible) continue;
+      if (node.type == NodeType.binder) continue;
       if (node.id == editingNodeId && node.type == NodeType.text) continue;
       // Physical skeuomorphic cards express selection via lifted 3D shadow and
       // rim lighting rather than 2D CAD wireframe outlines, dots, or badges.
@@ -2641,6 +2642,7 @@ class CanvasPainter extends CustomPainter {
     Rect? unionBounds;
     for (final node in nodes) {
       if (!selectedNodeIds.contains(node.id) || !node.visible) continue;
+      if (node.type == NodeType.binder) continue;
       if (node.id == editingNodeId && node.type == NodeType.text) continue;
       // Physical skeuomorphic cards express selection via lifted 3D shadow and
       // rim lighting rather than 2D CAD wireframe outlines, dots, or badges.

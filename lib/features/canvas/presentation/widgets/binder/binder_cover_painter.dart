@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' show PointMode;
 import 'package:flutter/material.dart';
 
 /// Paints the signature fuzzy pink velvet plush front cover with its chunky
@@ -65,9 +66,6 @@ class BinderPlushCoverPainter extends CustomPainter {
         ).createShader(rect),
     );
 
-    // Seeded faux-fur plush directional pile texture (deterministic, no flicker)
-    _paintPlushFurTexture(canvas, size, coverColor, seed: 42);
-
     // Soft stitched plush seam perimeter inset
     final seamRect = rrect.deflate(2.5);
     canvas.drawRRect(
@@ -102,6 +100,7 @@ class BinderPlushCoverPainter extends CustomPainter {
       _paintPlushBow(canvas, size, coverColor);
     }
 
+    _paintPlushFurTexture(canvas, size, coverColor, seed: 42);
     canvas.restore();
 
     // Soft outer fuzz silhouette rim
@@ -132,38 +131,40 @@ class BinderPlushCoverPainter extends CustomPainter {
     final rng = math.Random(seed);
     final lightPaint = Paint()
       ..strokeCap = StrokeCap.round
-      ..strokeWidth = 1.8
+      ..strokeWidth = 1
       ..color = Color.lerp(
         base,
         const Color(0xFFF4BFE3),
         0.35,
-      )!.withValues(alpha: 0.11);
+      )!.withValues(alpha: 0.48);
     final darkPaint = Paint()
       ..strokeCap = StrokeCap.round
-      ..strokeWidth = 1.6
+      ..strokeWidth = 0.85
       ..color = Color.lerp(
         base,
         const Color(0xFF7B2B65),
         0.38,
-      )!.withValues(alpha: 0.10);
+      )!.withValues(alpha: 0.32);
 
     // Soft blended faux-fur pile strokes
-    final strokeCount = ((size.width * size.height) / 110)
-        .clamp(240, 1200)
+    final strokeCount = ((size.width * size.height) / 9)
+        .clamp(240, 9000)
         .toInt();
+    final light = <Offset>[];
+    final dark = <Offset>[];
     for (int i = 0; i < strokeCount; i++) {
       final x = rng.nextDouble() * size.width;
       final y = rng.nextDouble() * size.height;
-      final len = 5.0 + rng.nextDouble() * 9.0;
-      final angle = -0.3 + rng.nextDouble() * 0.6 + math.sin(y * 0.035) * 0.18;
+      final len = 1.0 + rng.nextDouble() * 3.0;
+      final angle = -1.2 + rng.nextDouble() * 2.0 + math.sin(y * 0.14) * 0.48;
       final dx = math.cos(angle) * len;
       final dy = math.sin(angle) * len;
-      canvas.drawLine(
-        Offset(x, y),
-        Offset(x + dx, y + dy),
-        i.isEven ? lightPaint : darkPaint,
-      );
+      (i.isEven ? light : dark)
+        ..add(Offset(x, y))
+        ..add(Offset(x + dx, y + dy));
     }
+    canvas.drawPoints(PointMode.lines, light, lightPaint);
+    canvas.drawPoints(PointMode.lines, dark, darkPaint);
 
     // Soft cloudy plush clumps for tactile depth
     final clumpPaint = Paint()
@@ -183,12 +184,12 @@ class BinderPlushCoverPainter extends CustomPainter {
     final w = size.width;
     final h = size.height;
     final knotCenter = Offset(w * 0.515, h * 0.455);
-    final bandH = h * 0.112;
-    final tailThick = w * 0.135;
+    final bandH = h * 0.14;
+    final tailThick = w * 0.174;
 
     final ribbonMid = Color.lerp(base, const Color(0xFFCD7EB7), 0.5)!;
     final ribbonHighlight = Color.lerp(base, const Color(0xFFF3CAE6), 0.42)!;
-    final ribbonShadow = Color.lerp(base, const Color(0xFF7D2E67), 0.34)!;
+    final ribbonShadow = Color.lerp(base, const Color(0xFF7D2E67), 0.55)!;
 
     // 1. Horizontal wrapped velvet strap spanning full cover width
     final strapRect = Rect.fromCenter(
@@ -238,7 +239,7 @@ class BinderPlushCoverPainter extends CustomPainter {
       final tailRect = Rect.fromLTWH(-4, -tailThick * 0.5, length, tailThick);
       final tailRRect = RRect.fromRectAndRadius(
         tailRect,
-        Radius.circular(tailThick * 0.34),
+        Radius.circular(tailThick * 0.18),
       );
 
       // Soft cast shadow onto cover plush
@@ -303,8 +304,8 @@ class BinderPlushCoverPainter extends CustomPainter {
     }
 
     // 3. Chunky padded plush center knot
-    final knotW = w * 0.265;
-    final knotH = h * 0.155;
+    final knotW = w * 0.19;
+    final knotH = h * 0.142;
     final knotRect = Rect.fromCenter(
       center: knotCenter,
       width: knotW,

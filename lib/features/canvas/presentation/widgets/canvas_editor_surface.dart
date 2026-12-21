@@ -70,6 +70,8 @@ import 'package:varian/features/canvas/domain/kanban_table_converter.dart';
 import 'package:varian/features/canvas/presentation/widgets/planner_card.dart';
 import 'package:varian/features/canvas/presentation/widgets/binder/binder_card.dart';
 import 'package:varian/features/canvas/presentation/widgets/binder/binder_scrap_catalog.dart';
+import 'package:varian/features/stickers/presentation/sticker_canvas_widget.dart';
+import 'package:varian/features/stickers/presentation/stickers_panel.dart';
 import 'package:varian/features/canvas/domain/draw_shape_recognizer.dart';
 import 'package:varian/features/canvas/domain/deck_template_composer.dart';
 import 'package:varian/features/canvas/domain/atelier_html_importer.dart';
@@ -476,6 +478,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   bool _isResizingLeftStudio = false;
   bool _rightStylePanelCollapsed = false;
   bool _rightStyleEmptyOpen = false;
+  bool _showStickersPanel = false;
   Map<String, CanvasNode>? _motionRecordDragOrigins;
   AutoLayoutDropZone? _activeDropZone;
   String? _resizingNodeId;
@@ -2898,7 +2901,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final isMiddleButton = (event.buttons & kMiddleMouseButton) != 0;
     final isSecondaryButton = (event.buttons & kSecondaryMouseButton) != 0;
     if ((isMiddleButton || isSecondaryButton) &&
-        !_isPointerOverSelectedModel(event.position)) {
+        !_isPointerOverInteractiveNode(event.position)) {
       _mousePanPointer = event.pointer;
       _mousePanButton = isMiddleButton
           ? kMiddleMouseButton
@@ -3061,7 +3064,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _handleCanvasPointerSignal(PointerSignalEvent pointerSignal) {
-    if (_isPointerOverSelectedModel(pointerSignal.position)) return;
+    if (_isPointerOverInteractiveNode(pointerSignal.position)) return;
     if (pointerSignal is PointerScaleEvent) {
       GestureBinding.instance.pointerSignalResolver.register(pointerSignal, (
         event,
@@ -3118,7 +3121,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _handleCanvasPointerPanZoomUpdate(PointerPanZoomUpdateEvent event) {
-    if (_isPointerOverSelectedModel(event.position)) return;
+    if (_isPointerOverInteractiveNode(event.position)) return;
     if (event.scale.isFinite &&
         event.scale > 0 &&
         event.scale != _trackpadZoomScale) {
@@ -10477,6 +10480,19 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           ),
         ),
       );
+    } else if (payload is StickerPayload) {
+      child = IgnorePointer(
+        child: Transform.rotate(
+          angle: node.rotation,
+          child: Opacity(
+            opacity: node.opacity,
+            child: FittedBox(
+              fit: BoxFit.contain,
+              child: StickerCanvasNode(node: node, selected: selected),
+            ),
+          ),
+        ),
+      );
     } else if (isAtelierMode &&
         payload is LinkPayload &&
         _isAtelierLink(node)) {
@@ -10497,6 +10513,19 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       StackiTextDecorationMode.underline
                   ? TextDecoration.underline
                   : TextDecoration.none,
+            ),
+          ),
+        ),
+      );
+    } else if (payload is StickerPayload) {
+      child = IgnorePointer(
+        child: Transform.rotate(
+          angle: node.rotation,
+          child: Opacity(
+            opacity: node.opacity,
+            child: FittedBox(
+              fit: BoxFit.contain,
+              child: StickerCanvasNode(node: node, selected: selected),
             ),
           ),
         ),
@@ -11307,6 +11336,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           next != CanvasTool.arrow &&
           _arrowDraftPoints.isNotEmpty) {
         _finalizeArrowDraft(returnToSelect: false);
+      }
+      if (next == CanvasTool.sticker) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          setState(() => _showStickersPanel = true);
+          ref.read(activeToolProvider.notifier).setTool(CanvasTool.select);
+        });
       }
     });
     // Atelier Insert panel (merge plan, batch 3): consume mediated
@@ -16829,7 +16865,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
   }
 
-  bool _isPointerOverSelectedModel(Offset globalPosition) {
+  bool _isPointerOverInteractiveNode(Offset globalPosition) {
     final renderObject = _canvasKey.currentContext?.findRenderObject();
     if (renderObject is! RenderBox) return false;
     final localPosition = renderObject.globalToLocal(globalPosition);
@@ -16842,7 +16878,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         .any(
           (node) =>
               node.visible &&
-              node.type == NodeType.model3d &&
+              (node.type == NodeType.model3d ||
+                  (node.type == NodeType.binder &&
+                      selectedIds.length == 1 &&
+                      ref.read(activeToolProvider) == CanvasTool.select)) &&
               selectedIds.contains(node.id) &&
               node.bounds.contains(worldPosition),
         );
@@ -18221,6 +18260,115 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     );
   }
 
+  void _insertGlobalSticker(SelectedStickerInsert insert) {
+    if (!_canMutateCanvas) return;
+    final nodes = ref.read(documentNodesProvider);
+    final selectedIds = ref.read(selectionProvider);
+    final activeBinder = selectedIds.length == 1
+        ? nodes
+              .where(
+                (n) =>
+                    n.id == selectedIds.first &&
+                    n.type == NodeType.binder &&
+                    n.payload is BinderPayload &&
+                    !(n.payload as BinderPayload).isClosed,
+              )
+              .firstOrNull
+        : null;
+
+    if (activeBinder != null) {
+      final bp = activeBinder.payload as BinderPayload;
+      final spreadIdx = bp.currentSpread.clamp(0, bp.spreads.length - 1);
+      final page = bp.spreads[spreadIdx];
+      final maxZ = page.scraps.isEmpty
+          ? 0
+          : page.scraps.map((s) => s.zIndex).reduce(math.max) + 1;
+      final BinderScrap scrap;
+      if (insert.builtInTemplate != null) {
+        scrap = insert.builtInTemplate!.instantiate(
+          id: 'sc-${const Uuid().v4().substring(0, 8)}',
+          side: BinderPageSide.right,
+          x: 0.5,
+          y: 0.5,
+          zIndex: maxZ,
+        );
+      } else {
+        final cs = insert.communitySticker!;
+        scrap = BinderScrap(
+          id: 'cs-${const Uuid().v4().substring(0, 8)}',
+          kind: 'polaroid_portrait',
+          category: cs.category,
+          side: BinderPageSide.right,
+          x: 0.5,
+          y: 0.5,
+          baseWidth: 112,
+          baseHeight: 112,
+          zIndex: maxZ,
+          text: cs.title,
+          imageDataUrl: cs.isLocalOnly ? cs.localDataUrl : cs.publicUrl,
+        );
+      }
+      final nextSpreads = [...bp.spreads];
+      nextSpreads[spreadIdx] = page.copyWith(scraps: [...page.scraps, scrap]);
+      ref
+          .read(documentNodesProvider.notifier)
+          .updateNode(
+            activeBinder.copyWith(payload: bp.copyWith(spreads: nextSpreads)),
+          );
+      return;
+    }
+
+    final size = MediaQuery.sizeOf(context);
+    final worldCenter = ref
+        .read(viewportProvider.notifier)
+        .toWorld(Offset(size.width * 0.45, size.height * 0.48));
+    final id = const Uuid().v4();
+    final CanvasNode node;
+    if (insert.builtInTemplate != null) {
+      final t = insert.builtInTemplate!;
+      node = CanvasNode(
+        id: id,
+        type: NodeType.sticker,
+        x: worldCenter.dx - t.width * 0.65,
+        y: worldCenter.dy - t.height * 0.65,
+        width: t.width * 1.3,
+        height: t.height * 1.3,
+        payload: StickerPayload(
+          title: t.label,
+          category: t.category,
+          source: StickerSource.builtIn,
+          scrapKind: t.kind,
+          text: t.defaultText,
+          subtext: t.defaultSubtext,
+          accentColor: t.accentColor,
+        ),
+      );
+    } else {
+      final cs = insert.communitySticker!;
+      node = CanvasNode(
+        id: id,
+        type: NodeType.sticker,
+        x: worldCenter.dx - 75,
+        y: worldCenter.dy - 75,
+        width: 150,
+        height: 150,
+        payload: StickerPayload(
+          title: cs.title,
+          category: cs.category,
+          source: cs.isLocalOnly
+              ? StickerSource.upload
+              : StickerSource.community,
+          imageUrl: cs.isLocalOnly ? null : cs.publicUrl,
+          imageDataUrl: cs.isLocalOnly ? cs.localDataUrl : null,
+          communityId: cs.isLocalOnly ? null : cs.id,
+          authorName: cs.authorName,
+        ),
+      );
+    }
+    ref.read(documentNodesProvider.notifier).addNode(node);
+    ref.read(selectionProvider.notifier).select(node.id);
+  }
+
   List<Widget> _buildRightStylePanelOverlay(
     Size canvasSize, {
     required double topInset,
@@ -18228,6 +18376,33 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     required bool hiddenByRightRail,
     bool bezelMode = false,
   }) {
+    if (_showStickersPanel) {
+      final selectedIds = ref.read(selectionProvider);
+      final nodes = ref.read(documentNodesProvider);
+      final hasOpenBinder = selectedIds.length == 1 &&
+          nodes.any(
+            (n) =>
+                n.id == selectedIds.first &&
+                n.type == NodeType.binder &&
+                n.payload is BinderPayload &&
+                !(n.payload as BinderPayload).isClosed,
+          );
+      return [
+        Positioned(
+          top: topInset + AppSpacing.sm,
+          right: AppSpacing.md,
+          bottom: math.max(AppSpacing.md, bottomReserve + AppSpacing.xs),
+          child: Align(
+            alignment: Alignment.topRight,
+            child: StickersPanel(
+              hasActiveBinder: hasOpenBinder,
+              onInsert: _insertGlobalSticker,
+              onClose: () => setState(() => _showStickersPanel = false),
+            ),
+          ),
+        ),
+      ];
+    }
     if (hiddenByRightRail ||
         _activeDockedEditor != null ||
         _editingNodeId != null ||
@@ -29847,6 +30022,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         activeTool == CanvasTool.todoList ||
         activeTool.plannerView != null ||
         activeTool == CanvasTool.binder ||
+        activeTool == CanvasTool.sticker ||
         activeTool == CanvasTool.matrix2x2 ||
         activeTool == CanvasTool.timeline ||
         activeTool == CanvasTool.poll ||
@@ -31281,6 +31457,23 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           Rect.fromCenter(center: pos, width: 620.0, height: 450.0),
         );
         break;
+      case CanvasTool.sticker:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.sticker,
+          x: pos.dx - 55,
+          y: pos.dy - 60,
+          width: 110,
+          height: 120,
+          payload: StickerPayload(
+            title: 'Puffy pink strawberry',
+            category: BinderScrapCategory.stickers,
+            source: StickerSource.builtIn,
+            scrapKind: 'strawberry_puffy',
+            accentColor: 0xFFF589B8,
+          ),
+        );
+        break;
       case CanvasTool.todoList:
         newNode = CanvasNode(
           id: id,
@@ -31731,6 +31924,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   bool _isShapeTool(CanvasTool tool) {
     return tool.plannerView != null ||
         tool == CanvasTool.binder ||
+        tool == CanvasTool.sticker ||
         tool == CanvasTool.todoList ||
         tool == CanvasTool.tableGrid ||
         tool == CanvasTool.columnContainer ||
@@ -34677,6 +34871,23 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         break;
       case CanvasTool.binder:
         newNode = _newBinder(id, rect);
+        break;
+      case CanvasTool.sticker:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.sticker,
+          x: minX,
+          y: minY,
+          width: width.clamp(56.0, 480.0),
+          height: height.clamp(56.0, 480.0),
+          payload: StickerPayload(
+            title: 'Puffy pink strawberry',
+            category: BinderScrapCategory.stickers,
+            source: StickerSource.builtIn,
+            scrapKind: 'strawberry_puffy',
+            accentColor: 0xFFF589B8,
+          ),
+        );
         break;
       case CanvasTool.todoList:
         newNode = CanvasNode(

@@ -450,6 +450,30 @@ abstract final class CanvasToolRegistry {
       ],
       showInCompactCatalog: true,
     ),
+    CanvasToolDescriptor(
+      tool: CanvasTool.sticker,
+      categoryId: 'canvas',
+      categoryTitle: 'Canvas Tools',
+      icon: LucideIcons.sticker,
+      label: 'Stickers',
+      description:
+          'Browse built-in ephemera, upload your own stickers, and share or use online Community elements.',
+      keywords: [
+        'sticker',
+        'stickers',
+        'stiker',
+        'element',
+        'elements',
+        'community',
+        'upload',
+        'tape',
+        'stamp',
+        'patch',
+        'scrap',
+        'dekorasi',
+      ],
+      showInCompactCatalog: true,
+    ),
 
     // Structure -> Unified Board
     CanvasToolDescriptor(
@@ -900,6 +924,7 @@ abstract final class CanvasToolRegistry {
         CanvasTool.stickyStack,
         CanvasTool.flipCard,
         CanvasTool.binder,
+        CanvasTool.sticker,
         CanvasTool.document,
         CanvasTool.codeBlock,
         CanvasTool.component,

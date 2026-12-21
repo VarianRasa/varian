@@ -269,6 +269,7 @@ class CanvasNodeToolMetadata {
     NodeType.aiFlowNode => CanvasToolArtwork.iconFor(CanvasTool.aiFlowNode),
     NodeType.mathNode => CanvasToolArtwork.iconFor(CanvasTool.mathNode),
     NodeType.binder => CanvasToolArtwork.iconFor(CanvasTool.binder),
+    NodeType.sticker => CanvasToolArtwork.iconFor(CanvasTool.sticker),
   };
 
   static String labelForNode(CanvasNode node) {
@@ -335,6 +336,7 @@ class CanvasNodeToolMetadata {
       NodeType.aiFlowNode => 'AI Flow Node',
       NodeType.mathNode => 'Math Card',
       NodeType.binder => 'Binder',
+      NodeType.sticker => 'Sticker',
     };
   }
 }
@@ -713,6 +715,7 @@ class _NodeContextMenuOverlayState extends State<_NodeContextMenuOverlay> {
         break;
       case NodeType.mermaid:
       case NodeType.binder:
+      case NodeType.sticker:
         break;
       case NodeType.chart:
         entries.add(
