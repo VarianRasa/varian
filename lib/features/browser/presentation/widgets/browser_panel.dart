@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
@@ -67,6 +68,7 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
   bool _isLoading = false;
   bool _webPreviewMode = false;
   bool _showEngineSetup = false;
+  bool _showEngineGuide = false;
   BrowserDiscoveryTab _discoveryTab = BrowserDiscoveryTab.images;
   bool _searching = false;
   List<BrowserWebResult> _searchResults = const [];
@@ -983,6 +985,97 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
                 color: Color(0xFFDC2626),
               ),
             ),
+          ],
+          if (!engine.connected) ...[
+            const SizedBox(height: 6),
+            InkWell(
+              key: const ValueKey('browser-engine-guide-toggle'),
+              onTap: () => setState(() => _showEngineGuide = !_showEngineGuide),
+              child: Row(
+                children: [
+                  Icon(
+                    _showEngineGuide
+                        ? LucideIcons.chevronDown
+                        : LucideIcons.circleHelp,
+                    size: 11.5,
+                    color: tokens.accent,
+                  ),
+                  const SizedBox(width: 4),
+                  Text(
+                    _showEngineGuide
+                        ? 'Hide setup guide'
+                        : 'How to create your own URL & token',
+                    style: TextStyle(
+                      fontSize: 9.5,
+                      fontWeight: FontWeight.w600,
+                      color: tokens.accent,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (_showEngineGuide) ...[
+              const SizedBox(height: 5),
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: tokens.panelElevated,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Each user should run their own Chrome Engine and private token so cookies and logins stay isolated:',
+                      style: TextStyle(
+                        fontSize: 9.5,
+                        height: 1.3,
+                        color: tokens.textMuted,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '1. Run tool/run_free_chrome_cloud.ps1 (free local Docker + Cloudflare Tunnel), or deploy render.yaml on Render free tier.\n2. Copy the printed URL and private Access Token.\n3. Paste both above and click Connect.',
+                      style: TextStyle(
+                        fontSize: 9.5,
+                        height: 1.38,
+                        color: tokens.text,
+                      ),
+                    ),
+                    const SizedBox(height: 5),
+                    InkWell(
+                      onTap: () {
+                        Clipboard.setData(
+                          const ClipboardData(
+                            text: r'.\tool\run_free_chrome_cloud.ps1',
+                          ),
+                        );
+                        setState(() => _statusNotice = 'Copied setup command.');
+                      },
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            LucideIcons.copy,
+                            size: 11,
+                            color: tokens.accent,
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            'Copy launcher command',
+                            style: TextStyle(
+                              fontSize: 9.5,
+                              fontWeight: FontWeight.w700,
+                              color: tokens.accent,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ],
         ],
       ),
