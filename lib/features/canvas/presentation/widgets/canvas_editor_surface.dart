@@ -10829,55 +10829,65 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                         Offset(node.x, node.y),
                       );
                     },
-              child: InlineEmbedCardWidget(
-                payload: payload,
-                selected: selected,
-                readOnly: _collaborationReadOnly,
-                pinned: node.locked,
-                onTogglePinned: _collaborationReadOnly
-                    ? null
-                    : () => ref
-                          .read(documentNodesProvider.notifier)
-                          .updateNode(node.copyWith(locked: !node.locked)),
-                onHeaderDragDelta: (_collaborationReadOnly || node.locked)
-                    ? null
-                    : (delta) => _moveNodeByDelta(node, delta, viewport.zoom),
-                onResizeDelta: (_collaborationReadOnly || node.locked)
-                    ? null
-                    : (delta) {
-                        final current =
-                            ref
-                                .read(documentNodesProvider)
-                                .where((n) => n.id == node.id)
-                                .firstOrNull ??
-                            node;
-                        final nextW = (current.width + delta.dx).clamp(
-                          260.0,
-                          1920.0,
-                        );
-                        final nextH = (current.height + delta.dy).clamp(
-                          200.0,
-                          1280.0,
-                        );
-                        ref
-                            .read(documentNodesProvider.notifier)
-                            .updateNode(
-                              current.copyWith(width: nextW, height: nextH),
+              child: FittedBox(
+                fit: BoxFit.fill,
+                child: SizedBox(
+                  width: node.width,
+                  height: node.height,
+                  child: InlineEmbedCardWidget(
+                    payload: payload,
+                    selected: selected,
+                    readOnly: _collaborationReadOnly,
+                    pinned: node.locked,
+                    onTogglePinned: _collaborationReadOnly
+                        ? null
+                        : () => ref
+                              .read(documentNodesProvider.notifier)
+                              .updateNode(node.copyWith(locked: !node.locked)),
+                    // Inside FittedBox(scale: viewport.zoom), gesture deltas
+                    // are already in node/world units, so pass zoom=1.0.
+                    onHeaderDragDelta: (_collaborationReadOnly || node.locked)
+                        ? null
+                        : (delta) => _moveNodeByDelta(node, delta, 1.0),
+                    onResizeDelta: (_collaborationReadOnly || node.locked)
+                        ? null
+                        : (delta) {
+                            final current =
+                                ref
+                                    .read(documentNodesProvider)
+                                    .where((n) => n.id == node.id)
+                                    .firstOrNull ??
+                                node;
+                            final nextW = (current.width + delta.dx).clamp(
+                              260.0,
+                              1920.0,
                             );
-                      },
-                chromeEngineUrl: ref.watch(browserEngineProvider).connected
-                    ? ref.watch(browserEngineProvider).httpUrl
-                    : null,
-                chromeEngineToken: ref.watch(browserEngineProvider).connected
-                    ? ref.watch(browserEngineProvider).authToken
-                    : null,
-                onOpenInSideBrowser: _openUrlInSideBrowser,
-                onInsertImageToCanvas: _insertGlobalSticker,
-                onInsertRecordingToCanvas: _insertBrowserRecording,
-                onSelect: () =>
-                    ref.read(selectionProvider.notifier).select(node.id),
-                onSubmitUrl: (url) => _applyEmbedUrl(node, url),
-                onOpenViewer: () => _openEmbed(node),
+                            final nextH = (current.height + delta.dy).clamp(
+                              200.0,
+                              1280.0,
+                            );
+                            ref
+                                .read(documentNodesProvider.notifier)
+                                .updateNode(
+                                  current.copyWith(width: nextW, height: nextH),
+                                );
+                          },
+                    chromeEngineUrl: ref.watch(browserEngineProvider).connected
+                        ? ref.watch(browserEngineProvider).httpUrl
+                        : null,
+                    chromeEngineToken:
+                        ref.watch(browserEngineProvider).connected
+                        ? ref.watch(browserEngineProvider).authToken
+                        : null,
+                    onOpenInSideBrowser: _openUrlInSideBrowser,
+                    onInsertImageToCanvas: _insertGlobalSticker,
+                    onInsertRecordingToCanvas: _insertBrowserRecording,
+                    onSelect: () =>
+                        ref.read(selectionProvider.notifier).select(node.id),
+                    onSubmitUrl: (url) => _applyEmbedUrl(node, url),
+                    onOpenViewer: () => _openEmbed(node),
+                  ),
+                ),
               ),
             ),
           ),
@@ -11272,11 +11282,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                 ),
             ],
           );
-    final isFixedScaleEmbed = node.type == NodeType.embed;
     final clippedChild = _applyFrameClips(
       child: child,
       originWorld: Offset(node.x, node.y),
-      clipFrames: isFixedScaleEmbed ? const [] : clipFrames,
+      clipFrames: clipFrames,
       zoom: viewport.zoom,
     );
 
@@ -11284,8 +11293,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       key: ValueKey('canvas-node-layer-${node.id}'),
       left: screenPos.dx + stackiOffset.dx * viewport.zoom,
       top: screenPos.dy + stackiOffset.dy * viewport.zoom,
-      width: isFixedScaleEmbed ? node.width : node.width * viewport.zoom,
-      height: isFixedScaleEmbed ? node.height : node.height * viewport.zoom,
+      width: node.width * viewport.zoom,
+      height: node.height * viewport.zoom,
       child: clippedChild,
     );
   }

@@ -829,5 +829,57 @@ void main() {
         expect(handle, findsNothing);
       },
     );
+
+    testWidgets(
+      'InlineEmbedCardWidget inside FittedBox scales cleanly at 2% zoom while preserving full 100% inner layout',
+      (tester) async {
+        const cardW = 520.0;
+        const cardH = 360.0;
+        const zoom = 0.02;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.blueprintChromeTheme(Brightness.light),
+            home: Scaffold(
+              body: SizedBox(
+                width: cardW * zoom,
+                height: cardH * zoom,
+                child: FittedBox(
+                  fit: BoxFit.fill,
+                  child: SizedBox(
+                    width: cardW,
+                    height: cardH,
+                    child: InlineEmbedCardWidget(
+                      payload: EmbedPayload(
+                        url: 'https://www.google.com',
+                        provider: 'Google',
+                      ),
+                      chromeEngineUrl: 'http://127.0.0.1:9333',
+                      chromeEngineToken: 'tok-test',
+                      onSelect: () {},
+                      onSubmitUrl: (_) {},
+                      onOpenViewer: () {},
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        expect(
+          find.byKey(const ValueKey('inline-embed-header-omnibox')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('inline-embed-audio-toggle')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+
+        await tester.pump(const Duration(seconds: 7));
+      },
+    );
   });
 }
