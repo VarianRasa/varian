@@ -1,3 +1,4 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'community_stickers_service.dart';
@@ -240,5 +241,120 @@ abstract final class ElementsBuiltInCatalog {
   static List<BuiltInElementItem> extrasFor(ElementCategory category) {
     if (category == ElementCategory.all) return extras;
     return extras.where((e) => e.category == category).toList();
+  }
+
+  /// Single source of truth resolving any built-in icon key (`icon_camera`, etc.)
+  /// to its exact [IconData] for both the panel preview and canvas node.
+  static IconData? iconForKey(String? key) {
+    if (key == null || key.isEmpty) return null;
+    for (final item in extras) {
+      if (item.templateKind == key && item.icon != null) {
+        return item.icon;
+      }
+    }
+    return null;
+  }
+
+  /// Shared logo mark renderer used identically in the right-rail panel preview
+  /// and directly on the canvas so drop output matches the preview pixel-for-pixel.
+  static Widget buildLogoMarkVisual({
+    required String variant,
+    required String text,
+    String subtext = '',
+    required Color color,
+    bool compact = false,
+  }) {
+    final isPill = variant == 'logo_pill';
+    final isSeal = variant == 'logo_seal';
+    final isWordmark = variant == 'logo_wordmark';
+    final hasSubtext = subtext.trim().isNotEmpty && !isPill;
+
+    return Container(
+      padding: EdgeInsets.symmetric(
+        horizontal: compact
+            ? (isSeal ? 10 : 10)
+            : (isSeal ? 22 : (isPill ? 24 : 20)),
+        vertical: compact
+            ? (isSeal ? 10 : 6)
+            : (isSeal ? 22 : (isPill ? 12 : 12)),
+      ),
+      decoration: BoxDecoration(
+        color: isPill ? color : Colors.transparent,
+        shape: isSeal ? BoxShape.circle : BoxShape.rectangle,
+        borderRadius: isSeal
+            ? null
+            : BorderRadius.circular(isPill ? 999 : (compact ? 6 : 10)),
+        border: isPill
+            ? null
+            : Border.all(color: color, width: compact ? 1.8 : 3.0),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Text(
+            text.isEmpty ? 'LOGO' : text,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontFamily: 'Inter',
+              fontSize: compact
+                  ? (isWordmark ? 11 : 14)
+                  : (isWordmark ? 22 : 28),
+              fontWeight: FontWeight.w800,
+              letterSpacing: isWordmark ? 1.6 : 1.2,
+              height: 1.05,
+              color: isPill ? Colors.white : color,
+            ),
+          ),
+          if (hasSubtext) ...[
+            SizedBox(height: compact ? 2 : 4),
+            Text(
+              subtext,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontFamily: 'Inter',
+                fontSize: compact ? 6.5 : 10.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: compact ? 0.9 : 1.8,
+                color: color.withValues(alpha: 0.72),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  /// Shared shape preview matching the exact canvas node geometry (including
+  /// rotated diamond for `shape_diamond`).
+  static Widget buildShapePreview(BuiltInElementItem item) {
+    if (item.templateKind == 'shape_diamond') {
+      return Transform.rotate(
+        angle: math.pi / 4,
+        child: Container(
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            color: item.color,
+            borderRadius: BorderRadius.circular(5),
+          ),
+        ),
+      );
+    }
+    return Container(
+      width: 44,
+      height: item.templateKind == 'shape_pill' ? 24 : 44,
+      decoration: BoxDecoration(
+        color: item.color,
+        shape: item.templateKind == 'shape_circle'
+            ? BoxShape.circle
+            : BoxShape.rectangle,
+        borderRadius: item.templateKind == 'shape_circle'
+            ? null
+            : BorderRadius.circular(
+                item.templateKind == 'shape_pill' ? 999 : 8,
+              ),
+      ),
+    );
   }
 }

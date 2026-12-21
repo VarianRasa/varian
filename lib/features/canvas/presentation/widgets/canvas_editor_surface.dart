@@ -73,6 +73,7 @@ import 'package:varian/features/canvas/presentation/widgets/binder/binder_scrap_
 import 'package:varian/features/stickers/presentation/sticker_canvas_widget.dart';
 import 'package:varian/features/stickers/presentation/stickers_panel.dart';
 import 'package:varian/features/stickers/data/community_stickers_service.dart';
+import 'package:varian/features/stickers/data/third_party_plugins_service.dart';
 import 'package:varian/features/canvas/domain/draw_shape_recognizer.dart';
 import 'package:varian/features/canvas/domain/canva_template_catalog.dart';
 import 'package:varian/features/canvas/domain/deck_template_composer.dart';
@@ -18361,7 +18362,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           y: pageY,
           zIndex: maxZ,
         );
-      } else {
+      } else if (insert.communitySticker != null) {
         final cs = insert.communitySticker!;
         scrap = BinderScrap(
           id: 'cs-${const Uuid().v4().substring(0, 8)}',
@@ -18375,6 +18376,41 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           zIndex: maxZ,
           text: cs.title,
           imageDataUrl: cs.isLocalOnly ? cs.localDataUrl : cs.publicUrl,
+        );
+      } else if (insert.pluginAsset != null) {
+        final asset = insert.pluginAsset!;
+        scrap = BinderScrap(
+          id: 'pa-${const Uuid().v4().substring(0, 8)}',
+          kind: asset.kind == ElementKind.font
+              ? 'custom_note'
+              : 'polaroid_portrait',
+          category: insert.category,
+          side: side,
+          x: pageX,
+          y: pageY,
+          baseWidth: 112,
+          baseHeight: asset.kind == ElementKind.font ? 72 : 112,
+          zIndex: maxZ,
+          text: asset.title,
+          imageDataUrl: asset.assetUrl.isNotEmpty ? asset.assetUrl : null,
+        );
+      } else {
+        final label = insert.builtInElement?.sampleText.isNotEmpty == true
+            ? insert.builtInElement!.sampleText
+            : insert.title;
+        scrap = BinderScrap(
+          id: 'el-${const Uuid().v4().substring(0, 8)}',
+          kind: 'custom_note',
+          category: insert.category,
+          side: side,
+          x: pageX,
+          y: pageY,
+          baseWidth: 112,
+          baseHeight: 74,
+          zIndex: maxZ,
+          text: label,
+          subtext: insert.builtInElement?.subtext ?? '',
+          accentColor: insert.builtInElement?.color.toARGB32(),
         );
       }
       final nextSpreads = [...bp.spreads];
@@ -18430,21 +18466,31 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           ),
         );
       } else if (item.category == ElementCategory.templates) {
+        final isQuote = item.templateKind == 'tpl_quote';
+        final isCaption = item.templateKind == 'tpl_caption';
+        final isHeadline = item.templateKind == 'tpl_headline';
         node = CanvasNode(
           id: id,
           type: NodeType.text,
-          x: worldCenter.dx - 150,
-          y: worldCenter.dy - 34,
-          width: 300,
-          height: 68,
+          x: worldCenter.dx - (isCaption ? 110 : 150),
+          y: worldCenter.dy - (isCaption ? 22 : 34),
+          width: isCaption ? 220 : 300,
+          height: isCaption ? 44 : (isQuote ? 76 : 68),
           payload: TextPayload(
             text: item.sampleText,
-            fontFamily: item.templateKind == 'tpl_headline'
-                ? 'Playfair Display'
-                : 'Inter',
-            fontSize: item.templateKind == 'tpl_headline' ? 34 : 18,
-            fontWeight: FontWeight.w600,
-            color: _canvasObjectDefaults.ink,
+            fontFamily: isHeadline ? 'Playfair Display' : 'Inter',
+            fontSize: isHeadline ? 34 : (isCaption ? 13 : 17),
+            fontWeight: isCaption || isHeadline
+                ? FontWeight.w700
+                : FontWeight.w600,
+            letterSpacing: isCaption ? 1.4 : 0.0,
+            color: isCaption ? Colors.white : _canvasObjectDefaults.ink,
+            backgroundColor: (isQuote || isCaption) ? item.color : null,
+            backgroundRadius: isCaption ? 6 : 10,
+            backgroundPadding: isCaption ? 10 : 14,
+            textAlign: (isQuote || isCaption)
+                ? TextAlign.center
+                : TextAlign.left,
           ),
         );
       } else if (item.category == ElementCategory.shapes) {
@@ -18466,44 +18512,151 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           ),
         );
       } else if (item.category == ElementCategory.logos) {
+        final isSeal = item.templateKind == 'logo_seal';
+        final isWordmark = item.templateKind == 'logo_wordmark';
+        final isPill = item.templateKind == 'logo_pill';
+        final w = isSeal
+            ? 124.0
+            : (isWordmark ? 188.0 : (isPill ? 148.0 : 128.0));
+        final h = isSeal
+            ? 124.0
+            : (isWordmark ? 76.0 : (isPill ? 56.0 : 104.0));
         node = CanvasNode(
           id: id,
-          type: NodeType.text,
-          x: worldCenter.dx - 88,
-          y: worldCenter.dy - 28,
-          width: 176,
-          height: 56,
-          payload: TextPayload(
+          type: NodeType.sticker,
+          x: worldCenter.dx - w * 0.5,
+          y: worldCenter.dy - h * 0.5,
+          width: w,
+          height: h,
+          payload: StickerPayload(
+            title: item.title,
+            category: BinderScrapCategory.stickers,
+            source: StickerSource.builtIn,
+            logoVariant: item.templateKind,
             text: item.sampleText,
-            fontFamily: 'Inter',
-            fontSize: item.templateKind == 'logo_wordmark' ? 22 : 28,
-            fontWeight: FontWeight.w800,
-            letterSpacing: 1.8,
-            color: item.templateKind == 'logo_pill' ? Colors.white : item.color,
-            backgroundColor: item.templateKind == 'logo_pill'
-                ? item.color
-                : null,
-            backgroundRadius: item.templateKind == 'logo_pill' ? 999 : 8,
-            backgroundPadding: item.templateKind == 'logo_pill' ? 12 : 6,
-            textAlign: TextAlign.center,
+            subtext: item.subtext ?? '',
+            accentColor: item.color.toARGB32(),
           ),
         );
       } else {
         node = CanvasNode(
           id: id,
           type: NodeType.sticker,
-          x: worldCenter.dx - 54,
-          y: worldCenter.dy - 54,
-          width: 108,
-          height: 108,
+          x: worldCenter.dx - 48,
+          y: worldCenter.dy - 48,
+          width: 96,
+          height: 96,
           payload: StickerPayload(
             title: item.title,
             category: BinderScrapCategory.stickers,
             source: StickerSource.builtIn,
-            scrapKind: 'yellow_star_sticker',
+            iconKey: item.templateKind,
             accentColor: item.color.toARGB32(),
           ),
         );
+      }
+    } else if (insert.pluginAsset != null) {
+      final asset = insert.pluginAsset!;
+      switch (asset.kind) {
+        case ElementKind.font:
+          final family = asset.fontFamily ?? asset.title;
+          if (asset.fontUrl != null) {
+            unawaited(ensureFontLoaded(family: family, url: asset.fontUrl!));
+          }
+          node = CanvasNode(
+            id: id,
+            type: NodeType.text,
+            x: worldCenter.dx - 140,
+            y: worldCenter.dy - 30,
+            width: 280,
+            height: 60,
+            payload: TextPayload(
+              text: family,
+              fontFamily: family,
+              fontSize: 32,
+              fontWeight: FontWeight.w500,
+              color: _canvasObjectDefaults.ink,
+            ),
+          );
+        case ElementKind.video:
+          node = CanvasNode(
+            id: id,
+            type: NodeType.videoCard,
+            x: worldCenter.dx - 180,
+            y: worldCenter.dy - 110,
+            width: 360,
+            height: 220,
+            payload: VideoPayload(
+              title: asset.title,
+              videoUrl: asset.nasaId == null ? asset.assetUrl : null,
+              posterUrl: asset.previewUrl.isNotEmpty ? asset.previewUrl : null,
+              durationText: '',
+            ),
+          );
+          if (asset.nasaId != null) {
+            unawaited(
+              ref
+                  .read(thirdPartyPluginsServiceProvider)
+                  .resolveNasaVideoMp4(asset.nasaId!)
+                  .then((mp4Url) {
+                    if (mp4Url == null || !mounted) return;
+                    final current = ref
+                        .read(documentNodesProvider)
+                        .where((n) => n.id == id)
+                        .firstOrNull;
+                    if (current != null && current.payload is VideoPayload) {
+                      ref
+                          .read(documentNodesProvider.notifier)
+                          .updateNode(
+                            current.copyWith(
+                              payload: (current.payload as VideoPayload)
+                                  .copyWith(videoUrl: mp4Url),
+                            ),
+                          );
+                    }
+                  }),
+            );
+          }
+        case ElementKind.audio:
+          node = CanvasNode(
+            id: id,
+            type: NodeType.audioCard,
+            x: worldCenter.dx - 160,
+            y: worldCenter.dy - 48,
+            width: 320,
+            height: 96,
+            payload: AudioPayload(
+              trackName: asset.title,
+              artist: asset.subtitle,
+              audioUrl: asset.assetUrl,
+              durationText: '0:30',
+            ),
+          );
+        case ElementKind.logo:
+        case ElementKind.icon:
+        case ElementKind.image:
+        case ElementKind.gif:
+        case ElementKind.shape:
+        case ElementKind.model3d:
+        case ElementKind.file:
+          node = CanvasNode(
+            id: id,
+            type: NodeType.sticker,
+            x: worldCenter.dx - 68,
+            y: worldCenter.dy - 68,
+            width: 136,
+            height: 136,
+            payload: StickerPayload(
+              title: asset.title,
+              category: insert.category,
+              source: StickerSource.plugin,
+              imageUrl: asset.assetUrl.isNotEmpty
+                  ? asset.assetUrl
+                  : asset.previewUrl,
+              pluginId: asset.pluginId,
+              authorName: asset.subtitle,
+            ),
+          );
       }
     } else if (insert.builtInTemplate != null) {
       final t = insert.builtInTemplate!;

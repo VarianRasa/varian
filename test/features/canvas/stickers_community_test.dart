@@ -141,7 +141,8 @@ void main() {
       expect(find.text('Stickers & Elements'), findsOneWidget);
       expect(find.text('All'), findsWidgets);
       expect(find.text('Community'), findsOneWidget);
-      expect(find.text('My Uploads'), findsOneWidget);
+      expect(find.text('Uploads'), findsOneWidget);
+      expect(find.text('Plugins'), findsOneWidget);
 
       // Search filters results immediately
       await tester.enterText(find.byType(TextField).first, 'strawberry');

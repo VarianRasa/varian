@@ -2,22 +2,26 @@ import 'node_payload.dart';
 import 'stacki_style.dart';
 
 /// Origin of a global canvas sticker/element.
-enum StickerSource { builtIn, upload, community }
+enum StickerSource { builtIn, upload, community, plugin }
 
 /// Durable payload for a global Canvas Sticker / Element node.
-/// Supports both crisp vector Binder ephemera (via [scrapKind]) and
-/// uploaded or online community raster images ([imageUrl] / [imageDataUrl]).
+/// Supports built-in vector Binder ephemera ([scrapKind]), exact built-in UI
+/// icons ([iconKey]), brand logo marks ([logoVariant]), and uploaded,
+/// community, or third-party plugin SVG/raster images ([imageUrl]/[imageDataUrl]).
 class StickerPayload extends NodePayload {
   final String title;
   final BinderScrapCategory category;
   final StickerSource source;
   final String? scrapKind;
+  final String? iconKey;
+  final String? logoVariant;
   final String text;
   final String subtext;
   final int? accentColor;
   final String? imageUrl;
   final String? imageDataUrl;
   final String? communityId;
+  final String? pluginId;
   final String? authorName;
   final bool flipX;
   final bool flipY;
@@ -28,12 +32,15 @@ class StickerPayload extends NodePayload {
     this.category = BinderScrapCategory.stickers,
     this.source = StickerSource.builtIn,
     this.scrapKind,
+    this.iconKey,
+    this.logoVariant,
     this.text = '',
     this.subtext = '',
     this.accentColor,
     this.imageUrl,
     this.imageDataUrl,
     this.communityId,
+    this.pluginId,
     this.authorName,
     this.flipX = false,
     this.flipY = false,
@@ -42,11 +49,34 @@ class StickerPayload extends NodePayload {
     super.stackiStyle,
   });
 
+  bool get isIconSticker =>
+      iconKey != null &&
+      iconKey!.isNotEmpty &&
+      (imageUrl == null || imageUrl!.isEmpty) &&
+      (imageDataUrl == null || imageDataUrl!.isEmpty);
+
+  bool get isLogoMark =>
+      logoVariant != null &&
+      logoVariant!.isNotEmpty &&
+      (imageUrl == null || imageUrl!.isEmpty) &&
+      (imageDataUrl == null || imageDataUrl!.isEmpty);
+
   bool get isBuiltInVector =>
+      !isIconSticker &&
+      !isLogoMark &&
       scrapKind != null &&
       scrapKind!.isNotEmpty &&
       (imageUrl == null || imageUrl!.isEmpty) &&
       (imageDataUrl == null || imageDataUrl!.isEmpty);
+
+  static bool looksLikeSvgUrl(String? url) {
+    if (url == null || url.isEmpty) return false;
+    final lower = url.toLowerCase();
+    return lower.startsWith('data:image/svg+xml') ||
+        lower.endsWith('.svg') ||
+        lower.contains('.svg?') ||
+        lower.contains('api.iconify.design/');
+  }
 
   BinderScrap toBinderScrap({
     String id = 'canvas-sticker',
@@ -74,12 +104,15 @@ class StickerPayload extends NodePayload {
     BinderScrapCategory? category,
     StickerSource? source,
     Object? scrapKind = _stickerSentinel,
+    Object? iconKey = _stickerSentinel,
+    Object? logoVariant = _stickerSentinel,
     String? text,
     String? subtext,
     Object? accentColor = _stickerSentinel,
     Object? imageUrl = _stickerSentinel,
     Object? imageDataUrl = _stickerSentinel,
     Object? communityId = _stickerSentinel,
+    Object? pluginId = _stickerSentinel,
     Object? authorName = _stickerSentinel,
     bool? flipX,
     bool? flipY,
@@ -94,6 +127,10 @@ class StickerPayload extends NodePayload {
       scrapKind: scrapKind == _stickerSentinel
           ? this.scrapKind
           : scrapKind as String?,
+      iconKey: iconKey == _stickerSentinel ? this.iconKey : iconKey as String?,
+      logoVariant: logoVariant == _stickerSentinel
+          ? this.logoVariant
+          : logoVariant as String?,
       text: text ?? this.text,
       subtext: subtext ?? this.subtext,
       accentColor: accentColor == _stickerSentinel
@@ -108,6 +145,9 @@ class StickerPayload extends NodePayload {
       communityId: communityId == _stickerSentinel
           ? this.communityId
           : communityId as String?,
+      pluginId: pluginId == _stickerSentinel
+          ? this.pluginId
+          : pluginId as String?,
       authorName: authorName == _stickerSentinel
           ? this.authorName
           : authorName as String?,
@@ -131,12 +171,15 @@ class StickerPayload extends NodePayload {
     'category': category.name,
     'source': source.name,
     if (scrapKind != null) 'scrapKind': scrapKind,
+    if (iconKey != null) 'iconKey': iconKey,
+    if (logoVariant != null) 'logoVariant': logoVariant,
     'text': text,
     'subtext': subtext,
     if (accentColor != null) 'accentColor': accentColor,
     if (imageUrl != null) 'imageUrl': imageUrl,
     if (imageDataUrl != null) 'imageDataUrl': imageDataUrl,
     if (communityId != null) 'communityId': communityId,
+    if (pluginId != null) 'pluginId': pluginId,
     if (authorName != null) 'authorName': authorName,
     'flipX': flipX,
     'flipY': flipY,
@@ -165,12 +208,15 @@ class StickerPayload extends NodePayload {
       category: category,
       source: source,
       scrapKind: json['scrapKind'] as String?,
+      iconKey: json['iconKey'] as String?,
+      logoVariant: json['logoVariant'] as String?,
       text: json['text'] as String? ?? '',
       subtext: json['subtext'] as String? ?? '',
       accentColor: (json['accentColor'] as num?)?.toInt(),
       imageUrl: json['imageUrl'] as String?,
       imageDataUrl: json['imageDataUrl'] as String?,
       communityId: json['communityId'] as String?,
+      pluginId: json['pluginId'] as String?,
       authorName: json['authorName'] as String?,
       flipX: json['flipX'] as bool? ?? false,
       flipY: json['flipY'] as bool? ?? false,

@@ -4,20 +4,23 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_svg/flutter_svg.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:varian/app/theme.dart';
 import 'package:varian/domain/models/binder_payload.dart';
+import 'package:varian/domain/models/sticker_payload.dart';
 import 'package:varian/features/canvas/presentation/widgets/binder/binder_scrap_catalog.dart';
 import 'package:varian/features/canvas/presentation/widgets/binder/binder_scrap_painter.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_wind_drag_preview.dart';
 import '../data/community_stickers_service.dart';
 import '../data/elements_builtin_catalog.dart';
+import '../data/third_party_plugins_service.dart';
 
-enum StickerScope { all, community, myUploads }
+enum StickerScope { all, community, myUploads, plugins }
 
 /// Unified drop/insert payload emitted from the global right-rail Elements Hub
-/// for built-in scraps, fonts, logos, icons, shapes, templates, and uploaded or
-/// community images, GIFs, 3D models, videos, audio, and files.
+/// for built-in scraps, fonts, logos, icons, shapes, templates, uploaded or
+/// community assets, and installed third-party plugin items.
 @immutable
 class SelectedStickerInsert {
   final String title;
@@ -27,6 +30,7 @@ class SelectedStickerInsert {
   final BuiltInFontItem? builtInFont;
   final BuiltInElementItem? builtInElement;
   final CommunitySticker? communitySticker;
+  final PluginAssetItem? pluginAsset;
 
   SelectedStickerInsert.builtIn(BinderScrapTemplate template)
     : title = template.label,
@@ -35,7 +39,8 @@ class SelectedStickerInsert {
       builtInTemplate = template,
       builtInFont = null,
       builtInElement = null,
-      communitySticker = null;
+      communitySticker = null,
+      pluginAsset = null;
 
   SelectedStickerInsert.font(BuiltInFontItem font)
     : title = font.label,
@@ -44,7 +49,8 @@ class SelectedStickerInsert {
       builtInTemplate = null,
       builtInFont = font,
       builtInElement = null,
-      communitySticker = null;
+      communitySticker = null,
+      pluginAsset = null;
 
   SelectedStickerInsert.element(BuiltInElementItem item)
     : title = item.title,
@@ -58,7 +64,8 @@ class SelectedStickerInsert {
       builtInTemplate = null,
       builtInFont = null,
       builtInElement = item,
-      communitySticker = null;
+      communitySticker = null,
+      pluginAsset = null;
 
   SelectedStickerInsert.community(CommunitySticker sticker)
     : title = sticker.title,
@@ -67,7 +74,22 @@ class SelectedStickerInsert {
       builtInTemplate = null,
       builtInFont = null,
       builtInElement = null,
-      communitySticker = sticker;
+      communitySticker = sticker,
+      pluginAsset = null;
+
+  SelectedStickerInsert.pluginAsset(PluginAssetItem asset)
+    : title = asset.title,
+      category = switch (asset.kind) {
+        ElementKind.image => BinderScrapCategory.photos,
+        ElementKind.font => BinderScrapCategory.labelsNotes,
+        _ => BinderScrapCategory.stickers,
+      },
+      elementKind = asset.kind,
+      builtInTemplate = null,
+      builtInFont = null,
+      builtInElement = null,
+      communitySticker = null,
+      pluginAsset = asset;
 }
 
 /// Global Canva/Figma-style Elements & Community Hub in the right icon rail:
@@ -107,6 +129,15 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
   List<CommunitySticker> _communityItems = const [];
   List<CommunitySticker> _myUploads = const [];
 
+  // Third-party Plugins Hub state
+  ThirdPartyPluginSpec? _activePlugin;
+  final TextEditingController _pluginSearchCtrl = TextEditingController();
+  Timer? _pluginSearchDebounce;
+  bool _loadingPlugin = false;
+  String? _pluginError;
+  List<PluginAssetItem> _pluginItems = const [];
+  final Set<String> _loadedPluginFonts = {};
+
   // Inline universal upload form state
   bool _showUploadForm = false;
   bool _uploading = false;
@@ -129,10 +160,63 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
   @override
   void dispose() {
     _searchDebounce?.cancel();
+    _pluginSearchDebounce?.cancel();
     _searchCtrl.dispose();
+    _pluginSearchCtrl.dispose();
     _titleCtrl.dispose();
     _tagsCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _openPlugin(ThirdPartyPluginSpec plugin) async {
+    setState(() {
+      _activePlugin = plugin;
+      _pluginSearchCtrl.clear();
+      _pluginItems = const [];
+      _pluginError = null;
+    });
+    await _runPluginSearch(plugin, '');
+  }
+
+  Future<void> _runPluginSearch(
+    ThirdPartyPluginSpec plugin,
+    String query,
+  ) async {
+    final svc = ref.read(thirdPartyPluginsServiceProvider);
+    setState(() {
+      _loadingPlugin = true;
+      _pluginError = null;
+    });
+    final res = await svc.search(plugin, query);
+    if (!mounted || _activePlugin?.id != plugin.id) return;
+    setState(() {
+      _loadingPlugin = false;
+      _pluginError = res.error;
+      _pluginItems = res.items;
+    });
+    if (plugin.category == PluginCategory.fonts) {
+      for (final item in res.items.take(8)) {
+        final fam = item.fontFamily;
+        final url = item.fontUrl;
+        if (fam != null && url != null && _loadedPluginFonts.add(fam)) {
+          unawaited(
+            ensureFontLoaded(family: fam, url: url).then((_) {
+              if (mounted) setState(() {});
+            }),
+          );
+        }
+      }
+    }
+  }
+
+  void _onPluginSearchChanged(String val) {
+    final plugin = _activePlugin;
+    if (plugin == null) return;
+    _pluginSearchDebounce?.cancel();
+    _pluginSearchDebounce = Timer(
+      const Duration(milliseconds: 350),
+      () => _runPluginSearch(plugin, val),
+    );
   }
 
   Future<void> _loadCommunity() async {
@@ -443,7 +527,7 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
             ),
           ),
 
-          // Scope tabs: All / Community / My Uploads
+          // Scope tabs: All / Community / Uploads / Plugins
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
             child: Row(
@@ -451,11 +535,16 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
                 for (final entry in const [
                   (StickerScope.all, 'All'),
                   (StickerScope.community, 'Community'),
-                  (StickerScope.myUploads, 'My Uploads'),
+                  (StickerScope.myUploads, 'Uploads'),
+                  (StickerScope.plugins, 'Plugins'),
                 ])
                   Expanded(
                     child: InkWell(
-                      onTap: () => setState(() => _scope = entry.$1),
+                      key: ValueKey('stickers-scope-${entry.$1.name}'),
+                      onTap: () => setState(() {
+                        _scope = entry.$1;
+                        _showUploadForm = false;
+                      }),
                       borderRadius: BorderRadius.circular(AppRadius.control),
                       child: Container(
                         padding: const EdgeInsets.symmetric(vertical: 6),
@@ -472,8 +561,10 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
                         child: Text(
                           entry.$2,
                           textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 11.5,
+                            fontSize: 10.5,
                             fontWeight: _scope == entry.$1
                                 ? FontWeight.w700
                                 : FontWeight.w500,
@@ -495,6 +586,13 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
             Flexible(
               child: SingleChildScrollView(
                 child: _buildUploadForm(tokens, service),
+              ),
+            )
+          else if (_scope == StickerScope.plugins)
+            Flexible(
+              child: _buildPluginsView(
+                tokens,
+                columns: effectiveWidth < 280 ? 2 : 3,
               ),
             )
           else ...[
@@ -1006,54 +1104,28 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
     if (item.icon != null) {
       preview = Icon(item.icon, size: 32, color: item.color);
     } else if (item.category == ElementCategory.logos) {
-      preview = Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: item.templateKind == 'logo_pill'
-              ? item.color
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(
-            item.templateKind == 'logo_seal' ? 999 : 6,
-          ),
-          border: item.templateKind == 'logo_pill'
-              ? null
-              : Border.all(color: item.color, width: 1.8),
-        ),
-        child: Text(
-          item.sampleText,
-          style: TextStyle(
-            fontSize: item.templateKind == 'logo_wordmark' ? 11 : 15,
-            fontWeight: FontWeight.w800,
-            letterSpacing: 1.1,
-            color: item.templateKind == 'logo_pill' ? Colors.white : item.color,
-          ),
+      preview = FittedBox(
+        fit: BoxFit.scaleDown,
+        child: ElementsBuiltInCatalog.buildLogoMarkVisual(
+          variant: item.templateKind,
+          text: item.sampleText,
+          subtext: item.subtext ?? '',
+          color: item.color,
+          compact: true,
         ),
       );
     } else if (item.category == ElementCategory.shapes) {
-      preview = Container(
-        width: 44,
-        height: item.templateKind == 'shape_pill' ? 24 : 44,
-        decoration: BoxDecoration(
-          color: item.color,
-          shape: item.templateKind == 'shape_circle'
-              ? BoxShape.circle
-              : BoxShape.rectangle,
-          borderRadius: item.templateKind == 'shape_circle'
-              ? null
-              : BorderRadius.circular(
-                  item.templateKind == 'shape_pill' ? 999 : 8,
-                ),
-        ),
-      );
+      preview = ElementsBuiltInCatalog.buildShapePreview(item);
     } else {
+      final isDarkStrip = item.templateKind == 'tpl_caption';
+      final hasFill =
+          item.templateKind == 'tpl_note' ||
+          item.templateKind == 'tpl_quote' ||
+          isDarkStrip;
       preview = Container(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
         decoration: BoxDecoration(
-          color:
-              item.templateKind == 'tpl_note' ||
-                  item.templateKind == 'tpl_quote'
-              ? item.color
-              : tokens.panelElevated,
+          color: hasFill ? item.color : tokens.panelElevated,
           borderRadius: BorderRadius.circular(6),
         ),
         child: Text(
@@ -1062,9 +1134,13 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
           overflow: TextOverflow.ellipsis,
           textAlign: TextAlign.center,
           style: TextStyle(
-            fontSize: 9.5,
+            fontFamily: item.templateKind == 'tpl_headline'
+                ? 'Playfair Display'
+                : 'Inter',
+            fontSize: isDarkStrip ? 8.5 : 9.5,
             fontWeight: FontWeight.w700,
-            color: const Color(0xFF0F172A),
+            letterSpacing: isDarkStrip ? 1.1 : 0.0,
+            color: isDarkStrip ? Colors.white : const Color(0xFF0F172A),
           ),
         ),
       );
@@ -1159,12 +1235,16 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
         final bytes = base64Decode(item.localDataUrl!.split(',').last);
         preview = Image.memory(bytes, fit: BoxFit.contain);
       } else if (item.publicUrl.isNotEmpty) {
-        preview = Image.network(
-          item.publicUrl,
-          fit: BoxFit.contain,
-          errorBuilder: (_, _, _) =>
-              Icon(LucideIcons.imageOff, size: 18, color: tokens.textMuted),
-        );
+        if (StickerPayload.looksLikeSvgUrl(item.publicUrl)) {
+          preview = SvgPicture.network(item.publicUrl, fit: BoxFit.contain);
+        } else {
+          preview = Image.network(
+            item.publicUrl,
+            fit: BoxFit.contain,
+            errorBuilder: (_, _, _) =>
+                Icon(LucideIcons.imageOff, size: 18, color: tokens.textMuted),
+          );
+        }
       } else {
         preview = Icon(
           _iconForKind(item.elementKind),
@@ -1275,6 +1355,420 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
       onDragCompleted: () {
         if (!item.isLocalOnly) service.recordUse(item.id);
       },
+    );
+  }
+
+  Widget _buildPluginsView(AppTokens tokens, {int columns = 2}) {
+    final active = _activePlugin;
+    if (active != null) {
+      return _buildActivePluginBrowser(tokens, active, columns: columns);
+    }
+
+    final installedIds = ref.watch(installedPluginIdsProvider);
+    final notifier = ref.read(installedPluginIdsProvider.notifier);
+    final sorted = [...kThirdPartyPlugins]
+      ..sort((a, b) {
+        final ai = installedIds.contains(a.id) ? 0 : 1;
+        final bi = installedIds.contains(b.id) ? 0 : 1;
+        return ai != bi ? ai - bi : 0;
+      });
+
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(
+        AppSpacing.md,
+        AppSpacing.xs,
+        AppSpacing.md,
+        AppSpacing.md,
+      ),
+      itemCount: sorted.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 6),
+      itemBuilder: (context, index) {
+        final plugin = sorted[index];
+        final isInstalled = installedIds.contains(plugin.id);
+        return Container(
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: tokens.panel,
+            borderRadius: BorderRadius.circular(AppRadius.control),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(
+                      color: plugin.badgeColor.withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(7),
+                    ),
+                    child: Icon(
+                      plugin.icon,
+                      size: 14,
+                      color: plugin.badgeColor,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          plugin.name,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: tokens.text,
+                          ),
+                        ),
+                        Text(
+                          '${plugin.vendor} · ${plugin.category.label}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 9.5,
+                            color: tokens.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 5),
+              Text(
+                plugin.description,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 10,
+                  height: 1.25,
+                  color: tokens.textMuted,
+                ),
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Expanded(
+                    child: InkWell(
+                      key: ValueKey(
+                        isInstalled
+                            ? 'plugin-open-${plugin.id}'
+                            : 'plugin-install-${plugin.id}',
+                      ),
+                      onTap: () async {
+                        if (isInstalled) {
+                          await _openPlugin(plugin);
+                        } else {
+                          await notifier.install(plugin.id);
+                          await _openPlugin(plugin);
+                        }
+                      },
+                      borderRadius: BorderRadius.circular(6),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(vertical: 5),
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: isInstalled ? tokens.text : tokens.accent,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          isInstalled ? 'Open' : 'Install',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: tokens.panelElevated,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (isInstalled) ...[
+                    const SizedBox(width: 6),
+                    InkWell(
+                      key: ValueKey('plugin-remove-${plugin.id}'),
+                      onTap: () => notifier.uninstall(plugin.id),
+                      borderRadius: BorderRadius.circular(6),
+                      child: Tooltip(
+                        message: 'Uninstall plugin',
+                        child: Container(
+                          padding: const EdgeInsets.all(5),
+                          decoration: BoxDecoration(
+                            color: tokens.panelElevated,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Icon(
+                            LucideIcons.trash2,
+                            size: 12,
+                            color: tokens.textMuted,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildActivePluginBrowser(
+    AppTokens tokens,
+    ThirdPartyPluginSpec plugin, {
+    required int columns,
+  }) {
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+          child: Row(
+            children: [
+              InkWell(
+                key: const ValueKey('plugin-back-button'),
+                onTap: () => setState(() => _activePlugin = null),
+                borderRadius: BorderRadius.circular(6),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 4,
+                    vertical: 4,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        LucideIcons.arrowLeft,
+                        size: 13,
+                        color: tokens.textMuted,
+                      ),
+                      const SizedBox(width: 4),
+                      Text(
+                        'Plugins',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                          color: tokens.textMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  plugin.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: tokens.text,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 6),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+          child: SizedBox(
+            height: 32,
+            child: TextField(
+              key: const ValueKey('plugin-search-field'),
+              controller: _pluginSearchCtrl,
+              onChanged: _onPluginSearchChanged,
+              onSubmitted: (q) => _runPluginSearch(plugin, q),
+              style: TextStyle(fontSize: 11.5, color: tokens.text),
+              decoration: _borderlessField(tokens, 'Search ${plugin.name}...'),
+            ),
+          ),
+        ),
+        const SizedBox(height: 6),
+        SizedBox(
+          height: 24,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+            children: [
+              for (final q in plugin.sampleQueries) ...[
+                InkWell(
+                  onTap: () {
+                    _pluginSearchCtrl.text = q;
+                    _runPluginSearch(plugin, q);
+                  },
+                  borderRadius: BorderRadius.circular(AppRadius.pill),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: tokens.panel,
+                      borderRadius: BorderRadius.circular(AppRadius.pill),
+                    ),
+                    child: Text(
+                      q,
+                      style: TextStyle(fontSize: 10, color: tokens.textMuted),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 5),
+              ],
+            ],
+          ),
+        ),
+        const SizedBox(height: 6),
+        Flexible(
+          child: _loadingPlugin
+              ? const Padding(
+                  padding: EdgeInsets.all(AppSpacing.xl),
+                  child: Center(
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  ),
+                )
+              : _pluginError != null
+              ? Padding(
+                  padding: const EdgeInsets.all(AppSpacing.md),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _pluginError!,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(fontSize: 11, color: tokens.textMuted),
+                      ),
+                      const SizedBox(height: 6),
+                      TextButton(
+                        onPressed: () =>
+                            _runPluginSearch(plugin, _pluginSearchCtrl.text),
+                        child: const Text(
+                          'Retry',
+                          style: TextStyle(fontSize: 11.5),
+                        ),
+                      ),
+                    ],
+                  ),
+                )
+              : _pluginItems.isEmpty
+              ? Padding(
+                  padding: const EdgeInsets.all(AppSpacing.lg),
+                  child: Text(
+                    'No results found. Try another keyword.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 11, color: tokens.textMuted),
+                  ),
+                )
+              : GridView.builder(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.md,
+                    0,
+                    AppSpacing.md,
+                    AppSpacing.md,
+                  ),
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: columns,
+                    mainAxisSpacing: 8,
+                    crossAxisSpacing: 8,
+                    childAspectRatio: plugin.category == PluginCategory.photos
+                        ? 0.9
+                        : 0.92,
+                  ),
+                  itemCount: _pluginItems.length,
+                  itemBuilder: (context, index) =>
+                      _buildPluginAssetCard(tokens, _pluginItems[index]),
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildPluginAssetCard(AppTokens tokens, PluginAssetItem asset) {
+    Widget preview;
+    if (asset.kind == ElementKind.font) {
+      preview = Center(
+        child: Text(
+          'Aa',
+          style: TextStyle(
+            fontFamily: asset.fontFamily ?? asset.title,
+            fontSize: 28,
+            fontWeight: FontWeight.w500,
+            color: tokens.text,
+          ),
+        ),
+      );
+    } else if (asset.isSvg && asset.previewUrl.isNotEmpty) {
+      preview = SvgPicture.network(
+        asset.previewUrl,
+        fit: BoxFit.contain,
+        placeholderBuilder: (_) => const SizedBox(
+          width: 14,
+          height: 14,
+          child: CircularProgressIndicator(strokeWidth: 1.5),
+        ),
+      );
+    } else if (asset.previewUrl.isNotEmpty) {
+      preview = ClipRRect(
+        borderRadius: BorderRadius.circular(5),
+        child: Image.network(
+          asset.previewUrl,
+          fit: asset.kind == ElementKind.audio ? BoxFit.cover : BoxFit.contain,
+          errorBuilder: (_, _, _) =>
+              Icon(_iconForKind(asset.kind), size: 22, color: tokens.textMuted),
+        ),
+      );
+    } else {
+      preview = Icon(_iconForKind(asset.kind), size: 22, color: tokens.accent);
+    }
+
+    final payload = SelectedStickerInsert.pluginAsset(asset);
+    final card = InkWell(
+      onTap: () => widget.onInsert(payload),
+      borderRadius: BorderRadius.circular(AppRadius.control),
+      child: Container(
+        padding: const EdgeInsets.all(6),
+        decoration: BoxDecoration(
+          color: tokens.panel,
+          borderRadius: BorderRadius.circular(AppRadius.control),
+        ),
+        child: Column(
+          children: [
+            Expanded(child: Center(child: preview)),
+            const SizedBox(height: 3),
+            Text(
+              asset.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 9.5,
+                fontWeight: FontWeight.w600,
+                color: tokens.text,
+              ),
+            ),
+            Text(
+              asset.subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 8.5, color: tokens.textMuted),
+            ),
+          ],
+        ),
+      ),
+    );
+    return _wrapDraggable(
+      payload: payload,
+      card: card,
+      feedbackVisual: Center(child: preview),
+      width: 96,
+      height: 96,
     );
   }
 
