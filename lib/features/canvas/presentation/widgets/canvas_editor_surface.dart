@@ -14428,7 +14428,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                           .touch,
                                                                 ),
                                                                 _stackiGatedTool(
-                                                                  activeTool,
+                                                                  ref.read(
+                                                                    activeToolProvider,
+                                                                  ),
                                                                 ),
                                                               );
                                                             },

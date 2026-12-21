@@ -182,6 +182,12 @@ test('authenticates a disposable account and saves project edits through library
     .last();
   await expect(mathToolItem).toBeVisible();
   await mathToolItem.click();
+  await expect(
+    page.getByRole('button', { name: 'Close tool launcher', exact: true }),
+  ).toBeHidden();
+  await expect(
+    page.getByRole('group', { name: /Math & Formula Tool/ }),
+  ).toBeVisible();
   const canvasWorkspace = page.getByRole('button', {
     name: 'Canvas workspace',
   });
