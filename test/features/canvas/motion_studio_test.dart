@@ -10,10 +10,12 @@ import 'package:varian/features/canvas/domain/motion_clip_exporter.dart';
 import 'package:varian/features/canvas/domain/motion_timeline_engine.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_services.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_surface.dart';
+import 'package:varian/features/canvas/presentation/widgets/motion_export_dialog.dart';
 import 'package:varian/features/canvas/presentation/widgets/upcoming_studio_views.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/motion_timeline_provider.dart';
 import 'package:varian/features/canvas/state/selection_provider.dart';
+import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 
 import '../../test_app.dart';
 
@@ -134,6 +136,198 @@ void main() {
         );
       },
     );
+
+    test(
+      'supports clip in/out visibility, cel mode auto-clipping, step easing, solo/mute, undo/redo, and JSON persistence',
+      () {
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        final notifier = container.read(motionTimelineProvider.notifier);
+
+        final nodeA = CanvasNode(
+          id: 'cel-1',
+          type: NodeType.drawing,
+          x: 50,
+          y: 50,
+          width: 80,
+          height: 80,
+          payload: ShapePayload(),
+        );
+        final nodeB = CanvasNode(
+          id: 'cel-2',
+          type: NodeType.rectangle,
+          x: 200,
+          y: 100,
+          width: 100,
+          height: 60,
+          payload: ShapePayload(),
+        );
+
+        // Cel mode enables onion skin and clips newly drawn nodes to frame window.
+        notifier.seekTo(1.0);
+        notifier.toggleCelMode();
+        expect(container.read(motionTimelineProvider).celModeEnabled, isTrue);
+        expect(container.read(motionTimelineProvider).onionSkinEnabled, isTrue);
+
+        notifier.registerNewNodeAtPlayhead(nodeA.id);
+        final stateAfterCel = container.read(motionTimelineProvider);
+        expect(stateAfterCel.tracks[nodeA.id]?.startTime, closeTo(1.0, 0.01));
+        expect(stateAfterCel.tracks[nodeA.id]?.endTime, greaterThan(1.0));
+
+        // Node A is hidden before 1.0s, visible at 1.02s, and hidden after endTime.
+        expect(
+          MotionTimelineEngine.evaluateNodes(
+            [nodeA],
+            stateAfterCel,
+            overrideTimeSeconds: 0.5,
+          ).first.visible,
+          isFalse,
+        );
+        expect(
+          MotionTimelineEngine.evaluateNodes(
+            [nodeA],
+            stateAfterCel,
+            overrideTimeSeconds: 1.02,
+          ).first.visible,
+          isTrue,
+        );
+        expect(
+          MotionTimelineEngine.evaluateNodes(
+            [nodeA],
+            stateAfterCel,
+            overrideTimeSeconds: 2.0,
+          ).first.visible,
+          isFalse,
+        );
+
+        // Step/Hold easing holds pose until next keyframe.
+        notifier.upsertKeyframe(
+          nodeB.id,
+          const MotionKeyframe(timeSeconds: 0.0, dx: 0),
+        );
+        notifier.upsertKeyframe(
+          nodeB.id,
+          const MotionKeyframe(
+            timeSeconds: 2.0,
+            dx: 120,
+            easing: MotionEasing.step,
+          ),
+        );
+        final holdMid = MotionTimelineEngine.evaluateSingleNode(
+          nodeB,
+          container.read(motionTimelineProvider),
+          overrideTimeSeconds: 1.5,
+        );
+        expect(holdMid.x, closeTo(nodeB.x, 0.01));
+        final holdEnd = MotionTimelineEngine.evaluateSingleNode(
+          nodeB,
+          container.read(motionTimelineProvider),
+          overrideTimeSeconds: 2.0,
+        );
+        expect(holdEnd.x, closeTo(nodeB.x + 120, 0.5));
+
+        // Motion paths compute trajectory samples for moving nodes.
+        final paths = MotionTimelineEngine.computeMotionPaths(
+          [nodeA, nodeB],
+          container.read(motionTimelineProvider),
+          selectedNodeIds: {nodeB.id},
+        );
+        expect(paths, hasLength(1));
+        expect(paths.first.nodeId, nodeB.id);
+        expect(paths.first.selected, isTrue);
+        expect(paths.first.keyframePoints, hasLength(2));
+
+        // Undo & Redo work cleanly.
+        expect(notifier.canUndo, isTrue);
+        notifier.moveKeyframe(nodeB.id, 2.0, 2.5);
+        expect(
+          container
+              .read(motionTimelineProvider)
+              .tracks[nodeB.id]!
+              .keyframes
+              .last
+              .timeSeconds,
+          closeTo(2.5, 0.01),
+        );
+        expect(notifier.undo(), isTrue);
+        expect(
+          container
+              .read(motionTimelineProvider)
+              .tracks[nodeB.id]!
+              .keyframes
+              .last
+              .timeSeconds,
+          closeTo(2.0, 0.01),
+        );
+        expect(notifier.redo(), isTrue);
+        expect(
+          container
+              .read(motionTimelineProvider)
+              .tracks[nodeB.id]!
+              .keyframes
+              .last
+              .timeSeconds,
+          closeTo(2.5, 0.01),
+        );
+
+        // Mute disables evaluation; Solo isolates track.
+        notifier.toggleTrackMute(nodeB.id);
+        expect(
+          MotionTimelineEngine.evaluateSingleNode(
+            nodeB,
+            container.read(motionTimelineProvider),
+            overrideTimeSeconds: 2.5,
+          ).x,
+          closeTo(nodeB.x, 0.01),
+        );
+        notifier.toggleTrackMute(nodeB.id);
+
+        // Full JSON round-trip persistence.
+        final savedJson = container.read(motionTimelineProvider).toJson();
+        final restored = MotionTimelineState.fromJson(savedJson);
+        expect(restored.tracks.keys, containsAll([nodeA.id, nodeB.id]));
+        expect(restored.celModeEnabled, isTrue);
+        expect(restored.onionSkinEnabled, isTrue);
+        expect(
+          restored.tracks[nodeB.id]!.keyframes.last.easing,
+          MotionEasing.step,
+        );
+      },
+    );
+
+    test('renders valid PNG frame sequence ZIP bytes', () async {
+      final baseNode = CanvasNode(
+        id: 'rect-zip',
+        type: NodeType.rectangle,
+        x: 20,
+        y: 20,
+        width: 100,
+        height: 60,
+        payload: ShapePayload(fill: const Color(0xFF0F172A)),
+      );
+      final timeline = MotionTimelineState(
+        durationSeconds: 0.5,
+        tracks: {
+          'rect-zip': MotionTimelineEngine.buildPresetTrack(
+            'rect-zip',
+            MotionPreset.fadeSlideUp,
+            durationSeconds: 0.5,
+          ),
+        },
+      );
+      final zipBytes = await MotionClipExporter.renderPngSequenceZipBytes(
+        baseNodes: [baseNode],
+        edges: const [],
+        timeline: timeline,
+        exportFps: 4,
+        maxWidth: 160,
+        maxHeight: 120,
+      );
+      // ZIP local file header magic: PK\x03\x04
+      expect(zipBytes.length, greaterThan(64));
+      expect(zipBytes[0], 0x50);
+      expect(zipBytes[1], 0x4B);
+    });
   });
 
   group('MotionClipExporter', () {
@@ -287,12 +481,95 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        // Tap Export GIF button
+        // Tap Export button
         await tester.tap(
           find.byKey(const ValueKey('motion-timeline-export-gif')),
         );
         await tester.pumpAndSettle();
         expect(exported, 1);
+
+        // Selected keyframe inspector allows changing easing and deleting keyframe
+        await tester.tap(
+          find.byKey(const ValueKey('motion-keyframe-motion-box-1')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('motion-selected-keyframe-bar')),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const ValueKey('motion-easing-spring')));
+        await tester.pumpAndSettle();
+        expect(
+          container
+              .read(motionTimelineProvider)
+              .tracks[node.id]!
+              .keyframes
+              .last
+              .easing,
+          MotionEasing.spring,
+        );
+
+        // Delete selected keyframe removes it cleanly
+        await tester.tap(find.byKey(const ValueKey('motion-keyframe-delete')));
+        await tester.pumpAndSettle();
+        expect(
+          container.read(motionTimelineProvider).tracks[node.id]!.keyframes,
+          hasLength(1),
+        );
+
+        // Toggle Cel mode + step frame + Onion Skin + Motion Paths
+        await tester.tap(
+          find.byKey(const ValueKey('motion-timeline-cel-toggle')),
+        );
+        await tester.pumpAndSettle();
+        expect(container.read(motionTimelineProvider).celModeEnabled, isTrue);
+        expect(container.read(motionTimelineProvider).onionSkinEnabled, isTrue);
+
+        await tester.tap(
+          find.byKey(const ValueKey('motion-timeline-step-next')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          container.read(motionTimelineProvider).playheadSeconds,
+          greaterThan(1.8),
+        );
+      },
+    );
+
+    testWidgets(
+      'MotionExportDialog returns selected format, fps, and resolution',
+      (tester) async {
+        MotionExportConfig? result;
+        await tester.pumpWidget(
+          testApp(
+            Builder(
+              builder: (context) => Scaffold(
+                body: ElevatedButton(
+                  onPressed: () async {
+                    result = await MotionExportDialog.show(
+                      context,
+                      timeline: const MotionTimelineState(durationSeconds: 3.0),
+                    );
+                  },
+                  child: const Text('Open Export'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Open Export'));
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const ValueKey('motion-export-format-pngSequenceZip')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('motion-export-confirm')));
+        await tester.pumpAndSettle();
+
+        expect(result, isNotNull);
+        expect(result!.format, MotionExportFormat.pngSequenceZip);
       },
     );
 
@@ -332,9 +609,8 @@ void main() {
         container.read(documentNodesProvider.notifier).addNode(testNode);
         container.read(selectionProvider.notifier).select(testNode.id);
 
-        await tester.tap(
-          find.byKey(const ValueKey('workspace-studio-tab-motion')),
-        );
+        container.read(workspaceStudioModeProvider.notifier).state =
+            WorkspaceStudioMode.motion;
         await tester.pumpAndSettle();
 
         expect(
@@ -351,6 +627,32 @@ void main() {
           isNotNull,
         );
 
+        // Cel mode auto-clips newly added drawings/shapes to the current frame window.
+        await tester.tap(
+          find.byKey(const ValueKey('motion-timeline-cel-toggle')),
+        );
+        await tester.pumpAndSettle();
+        container.read(motionTimelineProvider.notifier).seekTo(1.2);
+        await tester.pump();
+        final drawnNode = CanvasNode(
+          id: 'cel-drawn-1',
+          type: NodeType.rectangle,
+          name: 'Frame 2 Stroke',
+          x: 260,
+          y: 220,
+          width: 90,
+          height: 90,
+          payload: ShapePayload(),
+        );
+        container.read(documentNodesProvider.notifier).addNode(drawnNode);
+        await tester.pump();
+        final celTrack = container
+            .read(motionTimelineProvider)
+            .tracks[drawnNode.id];
+        expect(celTrack, isNotNull);
+        expect(celTrack!.startTime, closeTo(1.2, 0.02));
+        expect(celTrack.endTime, greaterThan(1.2));
+
         await tester.tap(
           find.byKey(const ValueKey('motion-timeline-play-toggle')),
         );
@@ -358,9 +660,8 @@ void main() {
         expect(container.read(motionTimelineProvider).isPlaying, isTrue);
 
         // Exiting Motion mode cleanly pauses playback.
-        await tester.tap(
-          find.byKey(const ValueKey('workspace-studio-tab-canvas')),
-        );
+        container.read(workspaceStudioModeProvider.notifier).state =
+            WorkspaceStudioMode.canvas;
         await tester.pumpAndSettle();
         expect(container.read(motionTimelineProvider).isPlaying, isFalse);
       },

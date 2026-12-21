@@ -22,6 +22,7 @@ import 'package:varian/features/canvas/domain/canvas_selection.dart';
 import 'package:varian/features/canvas/domain/canvas_node_hit_geometry.dart';
 import 'package:varian/features/canvas/domain/frame_projection.dart';
 import 'package:varian/features/canvas/domain/moodboard_peek_state.dart';
+import 'package:varian/features/canvas/domain/motion_timeline_engine.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
 import 'package:varian/features/canvas/utils/auto_layout_engine.dart';
 import 'package:varian/features/canvas/utils/brush_path_smoother.dart';
@@ -140,6 +141,8 @@ class CanvasPainter extends CustomPainter {
   final Map<String, StackiStyle>? styleOverrides;
   final ValueListenable<MoodboardPeekState>? moodboardPeekState;
   final CanvasLiveInteractionState? liveInteraction;
+  final MotionTimelineState? motionTimeline;
+  final List<CanvasNode>? motionBaseNodes;
 
   const CanvasPainter({
     required this.nodes,
@@ -197,6 +200,8 @@ class CanvasPainter extends CustomPainter {
     this.styleOverrides,
     this.moodboardPeekState,
     this.liveInteraction,
+    this.motionTimeline,
+    this.motionBaseNodes,
   }) : super(repaint: liveInteraction ?? moodboardPeekState);
 
   Rect? get _liveSelectionMarquee =>
@@ -251,6 +256,15 @@ class CanvasPainter extends CustomPainter {
           renderTokens: palette,
         );
       }
+    }
+
+    if (renderNodes &&
+        motionTimeline != null &&
+        motionTimeline!.onionSkinEnabled &&
+        !motionTimeline!.isPlaying &&
+        motionBaseNodes != null &&
+        motionBaseNodes!.isNotEmpty) {
+      _paintMotionOnionSkins(canvas, worldViewportRect);
     }
 
     final activeFrameBlurLayers = <(String frameId, bool restoresClip)>[];
@@ -488,6 +502,7 @@ class CanvasPainter extends CustomPainter {
       _paintBrushCursor(canvas);
 
       _paintSelectionHighlights(canvas);
+      _paintMotionPaths(canvas, palette);
       _paintStackiOverlays(canvas);
       _paintQuickCreateHandles(canvas, palette);
       _paintAutoLayoutDropZone(canvas, palette);
@@ -3003,6 +3018,134 @@ class CanvasPainter extends CustomPainter {
         !mapEquals(oldDelegate.styleOverrides, styleOverrides) ||
         oldDelegate.moodboardPeekState != moodboardPeekState ||
         oldDelegate.liveInteraction != liveInteraction ||
+        oldDelegate.motionTimeline != motionTimeline ||
+        oldDelegate.motionBaseNodes != motionBaseNodes ||
         oldDelegate.spinnerAngleOverrides != spinnerAngleOverrides;
+  }
+
+  void _paintMotionOnionSkins(Canvas canvas, Rect worldViewportRect) {
+    final timeline = motionTimeline;
+    final baseNodes = motionBaseNodes;
+    if (timeline == null || baseNodes == null || baseNodes.isEmpty) return;
+    final step = timeline.frameDurationSeconds;
+    final frames = timeline.onionSkinFrames.clamp(1, 5);
+    final t = timeline.playheadSeconds;
+
+    final samples = <({double time, Color tint, double alpha})>[
+      for (var i = frames; i >= 1; i--)
+        if (t - step * i >= 0.0)
+          (
+            time: (t - step * i).clamp(0.0, timeline.durationSeconds),
+            tint: const Color(0xFF2563EB),
+            alpha: (0.28 / i).clamp(0.08, 0.28),
+          ),
+      for (var i = 1; i <= math.min(2, frames); i++)
+        if (t + step * i <= timeline.durationSeconds)
+          (
+            time: (t + step * i).clamp(0.0, timeline.durationSeconds),
+            tint: const Color(0xFFE76E50),
+            alpha: (0.22 / i).clamp(0.08, 0.22),
+          ),
+    ];
+
+    for (final sample in samples) {
+      final evaluated = MotionTimelineEngine.evaluateNodes(
+        baseNodes,
+        timeline,
+        overrideTimeSeconds: sample.time,
+      );
+      canvas.saveLayer(
+        worldViewportRect,
+        Paint()
+          ..color = Color.fromRGBO(255, 255, 255, sample.alpha)
+          ..colorFilter = ColorFilter.mode(
+            sample.tint.withValues(alpha: 0.45),
+            BlendMode.srcATop,
+          ),
+      );
+      for (final node in evaluated) {
+        if (!node.visible || node.type == NodeType.embed) continue;
+        if (!node.bounds.inflate(24).overlaps(worldViewportRect)) continue;
+        NodePainter.paint(
+          canvas,
+          node,
+          isSelected: false,
+          renderTokens: renderTokens ?? CanvasRenderTokens.dark,
+          designTokens: designTokens,
+          imageCache: imageCache,
+        );
+      }
+      canvas.restore();
+    }
+  }
+
+  void _paintMotionPaths(Canvas canvas, CanvasRenderTokens palette) {
+    final timeline = motionTimeline;
+    final baseNodes = motionBaseNodes;
+    if (timeline == null ||
+        baseNodes == null ||
+        !timeline.showMotionPaths ||
+        timeline.tracks.isEmpty) {
+      return;
+    }
+    final safeZoom = viewport.zoom.isFinite && viewport.zoom > 0
+        ? viewport.zoom
+        : 1.0;
+    final paths = MotionTimelineEngine.computeMotionPaths(
+      baseNodes,
+      timeline,
+      selectedNodeIds: selectedNodeIds,
+    );
+    if (paths.isEmpty) return;
+
+    for (final motionPath in paths) {
+      final strokeColor = motionPath.selected
+          ? palette.selection
+          : palette.selection.withValues(alpha: 0.45);
+      final linePaint = Paint()
+        ..color = strokeColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = (motionPath.selected ? 1.8 : 1.2) / safeZoom;
+
+      final samples = motionPath.samples;
+      if (samples.length >= 2) {
+        final path = Path()..moveTo(samples.first.dx, samples.first.dy);
+        for (var i = 1; i < samples.length; i++) {
+          path.lineTo(samples[i].dx, samples[i].dy);
+        }
+        canvas.drawPath(path, linePaint);
+
+        // Velocity dots along the trajectory communicate easing spacing.
+        final dotPaint = Paint()
+          ..color = strokeColor.withValues(
+            alpha: motionPath.selected ? 0.72 : 0.4,
+          )
+          ..style = PaintingStyle.fill;
+        final dotRadius = 2.0 / safeZoom;
+        for (var i = 1; i < samples.length - 1; i += 2) {
+          canvas.drawCircle(samples[i], dotRadius, dotPaint);
+        }
+      }
+
+      // Keyframe diamond anchors on canvas.
+      final diamondSize = (motionPath.selected ? 5.5 : 4.0) / safeZoom;
+      final fillPaint = Paint()
+        ..color = motionPath.selected ? palette.selection : palette.canvas
+        ..style = PaintingStyle.fill;
+      final borderPaint = Paint()
+        ..color = motionPath.selected ? palette.canvas : strokeColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4 / safeZoom;
+      for (final point in motionPath.keyframePoints) {
+        final diamond = Path()
+          ..moveTo(point.dx, point.dy - diamondSize)
+          ..lineTo(point.dx + diamondSize, point.dy)
+          ..lineTo(point.dx, point.dy + diamondSize)
+          ..lineTo(point.dx - diamondSize, point.dy)
+          ..close();
+        canvas.drawPath(diamond, fillPaint);
+        canvas.drawPath(diamond, borderPaint);
+      }
+    }
   }
 }

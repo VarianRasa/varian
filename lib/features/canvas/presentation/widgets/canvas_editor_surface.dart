@@ -86,6 +86,7 @@ import 'package:varian/features/canvas/domain/atelier_html_importer.dart';
 import 'package:varian/features/canvas/domain/dev_framework_codegen.dart';
 import 'package:varian/features/canvas/domain/motion_clip_exporter.dart';
 import 'package:varian/features/canvas/domain/motion_timeline_engine.dart';
+import 'package:varian/features/canvas/presentation/widgets/motion_export_dialog.dart';
 import 'package:varian/features/canvas/domain/sticky_clustering_engine.dart';
 import 'package:varian/features/canvas/presentation/widgets/board_a11y_dialog.dart';
 import 'package:varian/features/canvas/domain/tldraw_editor_api.dart';
@@ -1225,8 +1226,122 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     );
   }
 
+  /// Returns nodes evaluated at the Motion playhead when in Motion Studio so
+  /// hit-testing, selection, resize, and rotation match what the user sees.
+  List<CanvasNode> _effectiveMotionNodes(List<CanvasNode> baseNodes) {
+    if (ref.read(workspaceStudioModeProvider) != WorkspaceStudioMode.motion) {
+      return baseNodes;
+    }
+    final motionState = ref.read(motionTimelineProvider);
+    if (motionState.tracks.isEmpty) return baseNodes;
+    final recordingIds = _motionRecordDragOrigins?.keys.toSet();
+    if (motionState.isRecording &&
+        (_isDraggingNodes || _resizingNodeId != null) &&
+        recordingIds != null &&
+        recordingIds.isNotEmpty) {
+      final evaluated = MotionTimelineEngine.evaluateNodes(
+        baseNodes,
+        motionState,
+      );
+      return List<CanvasNode>.generate(baseNodes.length, (i) {
+        final base = baseNodes[i];
+        return recordingIds.contains(base.id) ? base : evaluated[i];
+      }, growable: false);
+    }
+    return MotionTimelineEngine.evaluateNodes(baseNodes, motionState);
+  }
+
+  /// Prepares [targetIds] for live drag/resize/rotate in Motion REC mode by
+  /// caching their true base poses and snapping them to their current animated
+  /// pose for the gesture duration so objects never jump back to 0s.
+  void _beginMotionRecordTransform(
+    List<CanvasNode> baseNodes,
+    Set<String> targetIds,
+  ) {
+    if (ref.read(workspaceStudioModeProvider) != WorkspaceStudioMode.motion) {
+      return;
+    }
+    final motionState = ref.read(motionTimelineProvider);
+    if (!motionState.isRecording || targetIds.isEmpty) return;
+    final origins = <String, CanvasNode>{};
+    final seeded = <CanvasNode>[];
+    for (final node in baseNodes) {
+      if (!targetIds.contains(node.id)) continue;
+      origins[node.id] = node;
+      if (motionState.tracks.containsKey(node.id)) {
+        final evaluated = MotionTimelineEngine.evaluateSingleNode(
+          node,
+          motionState,
+        );
+        if (evaluated.visible &&
+            ((evaluated.x - node.x).abs() > 0.01 ||
+                (evaluated.y - node.y).abs() > 0.01 ||
+                (evaluated.width - node.width).abs() > 0.01 ||
+                (evaluated.height - node.height).abs() > 0.01 ||
+                (evaluated.rotation - node.rotation).abs() > 0.0005 ||
+                (evaluated.opacity - node.opacity).abs() > 0.001)) {
+          seeded.add(evaluated);
+        }
+      }
+    }
+    _motionRecordDragOrigins = origins;
+    if (seeded.isNotEmpty) {
+      ref
+          .read(documentNodesProvider.notifier)
+          .updateNodes(seeded, historyName: 'Stage motion pose');
+    }
+  }
+
+  /// Commits recorded transform deltas (drag, resize, rotate, opacity) to
+  /// keyframes at the current playhead and restores true base poses.
+  void _commitMotionRecordTransform() {
+    final recordOrigins = _motionRecordDragOrigins;
+    _motionRecordDragOrigins = null;
+    if (recordOrigins == null ||
+        ref.read(workspaceStudioModeProvider) != WorkspaceStudioMode.motion) {
+      return;
+    }
+    final motionNotifier = ref.read(motionTimelineProvider.notifier);
+    final motionState = ref.read(motionTimelineProvider);
+    final currentNodes = ref.read(documentNodesProvider);
+    final restoreNodes = <CanvasNode>[];
+    for (final moved in currentNodes) {
+      final base = recordOrigins[moved.id];
+      if (base == null) continue;
+      final evaluatedPrev = MotionTimelineEngine.evaluateSingleNode(
+        base,
+        motionState,
+      );
+      final changed =
+          (moved.x - evaluatedPrev.x).abs() > 0.5 ||
+          (moved.y - evaluatedPrev.y).abs() > 0.5 ||
+          (moved.width - evaluatedPrev.width).abs() > 0.5 ||
+          (moved.height - evaluatedPrev.height).abs() > 0.5 ||
+          (moved.rotation - evaluatedPrev.rotation).abs() > 0.005 ||
+          (moved.opacity - evaluatedPrev.opacity).abs() > 0.005 ||
+          (moved.x - base.x).abs() > 0.5 ||
+          (moved.y - base.y).abs() > 0.5 ||
+          (moved.width - base.width).abs() > 0.5 ||
+          (moved.rotation - base.rotation).abs() > 0.005;
+      if (changed) {
+        motionNotifier.recordDeltaFromBase(base, moved);
+        if (motionState.playheadSeconds > 0.02 ||
+            motionState.tracks.containsKey(base.id)) {
+          restoreNodes.add(base);
+        }
+      } else if (motionState.tracks.containsKey(base.id)) {
+        restoreNodes.add(base);
+      }
+    }
+    if (restoreNodes.isNotEmpty) {
+      ref
+          .read(documentNodesProvider.notifier)
+          .updateNodes(restoreNodes, historyName: 'Anchor motion base pose');
+    }
+  }
+
   CanvasNode? _hitTestForSelection(Offset worldPosition) {
-    final nodes = ref.read(documentNodesProvider);
+    final nodes = _effectiveMotionNodes(ref.read(documentNodesProvider));
     final preferences = ref.read(
       canvasSelectionPreferencesProvider(widget.projectId),
     );
@@ -6470,6 +6585,67 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       _finalizePenPath(isClosed: false);
       return true;
     }
+    if (ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.motion &&
+        !_hasEditableFocus()) {
+      final motionNotifier = ref.read(motionTimelineProvider.notifier);
+      final motionState = ref.read(motionTimelineProvider);
+      if (key == LogicalKeyboardKey.space && !primaryModifier && !alt) {
+        motionNotifier.togglePlay();
+        return true;
+      }
+      if (key == LogicalKeyboardKey.comma && !primaryModifier && !alt) {
+        if (shift) {
+          final sel = ref.read(selectionProvider);
+          motionNotifier.jumpToAdjacentKeyframe(
+            -1,
+            nodeId: sel.length == 1 ? sel.first : null,
+          );
+        } else {
+          motionNotifier.stepFrame(-1);
+        }
+        return true;
+      }
+      if (key == LogicalKeyboardKey.period && !primaryModifier && !alt) {
+        if (shift) {
+          final sel = ref.read(selectionProvider);
+          motionNotifier.jumpToAdjacentKeyframe(
+            1,
+            nodeId: sel.length == 1 ? sel.first : null,
+          );
+        } else {
+          motionNotifier.stepFrame(1);
+        }
+        return true;
+      }
+      if (key == LogicalKeyboardKey.keyK && !primaryModifier && !alt) {
+        final sel = ref.read(selectionProvider);
+        if (sel.isNotEmpty) {
+          for (final id in sel) {
+            final sample = motionState.tracks[id]?.sampleAt(
+              motionState.playheadSeconds,
+            );
+            motionNotifier.upsertKeyframe(
+              id,
+              (sample ?? MotionKeyframe.identity).copyWith(
+                timeSeconds: motionState.playheadSeconds,
+              ),
+            );
+          }
+          return true;
+        }
+      }
+      if (key == LogicalKeyboardKey.keyO && !primaryModifier && !alt) {
+        motionNotifier.toggleOnionSkin();
+        return true;
+      }
+      if ((key == LogicalKeyboardKey.delete ||
+              key == LogicalKeyboardKey.backspace) &&
+          motionState.selectedKeyframe != null) {
+        final selKf = motionState.selectedKeyframe!;
+        motionNotifier.removeKeyframe(selKf.nodeId, selKf.timeSeconds);
+        return true;
+      }
+    }
     return false;
   }
 
@@ -9919,36 +10095,62 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     List<CanvasNode> pageNodes,
     List<CanvasEdge> edges,
     CanvasRenderTokens renderTokens,
-    DesignTokenSet? designTokens,
-  ) async {
+    DesignTokenSet? designTokens, {
+    MotionExportConfig? config,
+  }) async {
     if (_isMotionExporting) return;
+    final motionNotifier = ref.read(motionTimelineProvider.notifier);
+    final timeline = ref.read(motionTimelineProvider);
+    if (timeline.isPlaying) {
+      motionNotifier.pause();
+    }
+    final chosen =
+        config ?? await MotionExportDialog.show(context, timeline: timeline);
+    if (chosen == null || !mounted) return;
+
     setState(() => _isMotionExporting = true);
     try {
-      final motionNotifier = ref.read(motionTimelineProvider.notifier);
-      final timeline = ref.read(motionTimelineProvider);
-      if (timeline.isPlaying) {
-        motionNotifier.pause();
-      }
-      final result = await MotionClipExporter.exportAnimatedGif(
-        baseNodes: pageNodes,
-        edges: edges,
-        timeline: timeline,
-        renderTokens: renderTokens,
-        designTokens: designTokens,
-        imageCache: _imageCache,
-      );
+      final result = switch (chosen.format) {
+        MotionExportFormat.gif => await MotionClipExporter.exportAnimatedGif(
+          baseNodes: pageNodes,
+          edges: edges,
+          timeline: timeline,
+          renderTokens: renderTokens,
+          designTokens: designTokens,
+          imageCache: _imageCache,
+          exportFps: chosen.fps,
+          maxWidth: chosen.resolution.maxWidth,
+          maxHeight: chosen.resolution.maxHeight,
+        ),
+        MotionExportFormat.pngSequenceZip =>
+          await MotionClipExporter.exportPngSequenceZip(
+            baseNodes: pageNodes,
+            edges: edges,
+            timeline: timeline,
+            renderTokens: renderTokens,
+            designTokens: designTokens,
+            imageCache: _imageCache,
+            exportFps: chosen.fps,
+            maxWidth: chosen.resolution.maxWidth,
+            maxHeight: chosen.resolution.maxHeight,
+            transparentBackground: chosen.transparentBackground,
+          ),
+        MotionExportFormat.jsonSpec =>
+          await MotionClipExporter.exportMotionJson(timeline: timeline),
+      };
       if (!mounted) return;
       if (result.outcome == ExportSaveOutcome.saved) {
+        final kb = math.max(1, (result.byteLength / 1024).round());
         showUiToast(
           context,
-          'Exported ${result.frameCount}-frame Motion GIF (${(result.byteLength / 1024).round()} KB)',
+          'Exported ${chosen.format.label} (${result.frameCount} frames, $kb KB)',
         );
       }
     } catch (error) {
       if (mounted) {
         showUiToast(
           context,
-          'Motion GIF export failed: $error',
+          'Motion export failed: $error',
           variant: UiToastVariant.error,
         );
       }
@@ -11672,7 +11874,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       }
       if (next == WorkspaceStudioMode.motion &&
           ref.read(activeToolProvider) != CanvasTool.select &&
-          ref.read(activeToolProvider) != CanvasTool.hand) {
+          ref.read(activeToolProvider) != CanvasTool.hand &&
+          ref.read(activeToolProvider) != CanvasTool.brush &&
+          ref.read(activeToolProvider) != CanvasTool.pen) {
         ref.read(activeToolProvider.notifier).setTool(CanvasTool.select);
       }
       if (next == WorkspaceStudioMode.drawing) {
@@ -11746,6 +11950,19 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (!_collaborationReadOnly && widget.services.enableAutosave) {
       _autosaveController = ref.watch(autosaveControllerProvider);
     }
+    ref.listen<List<CanvasNode>>(documentNodesProvider, (previous, next) {
+      if (previous == null || next.length <= previous.length) return;
+      if (ref.read(workspaceStudioModeProvider) != WorkspaceStudioMode.motion) {
+        return;
+      }
+      final prevIds = {for (final n in previous) n.id};
+      final motionNotifier = ref.read(motionTimelineProvider.notifier);
+      for (final node in next) {
+        if (!prevIds.contains(node.id)) {
+          motionNotifier.registerNewNodeAtPlayhead(node.id);
+        }
+      }
+    });
     final allNodes = ref.watch(documentNodesProvider);
     final atelierPanelOpen = ref.watch(atelierPanelProvider) != null;
     final nodes = CanvasNavigationMath.nodesForPage(
@@ -13231,21 +13448,47 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                         nodes,
                                                         preview: previewStyle,
                                                       );
-                                                  final displayNodes =
-                                                      studioMode ==
-                                                              WorkspaceStudioMode
-                                                                  .motion &&
-                                                          motionTimelineState
-                                                              .tracks
-                                                              .isNotEmpty &&
-                                                          !(motionTimelineState
-                                                                  .isRecording &&
-                                                              _isDraggingNodes)
-                                                      ? MotionTimelineEngine.evaluateNodes(
+                                                  final displayNodes = () {
+                                                    if (studioMode !=
+                                                            WorkspaceStudioMode
+                                                                .motion ||
+                                                        motionTimelineState
+                                                            .tracks
+                                                            .isEmpty) {
+                                                      return laidOutNodes;
+                                                    }
+                                                    final evaluated =
+                                                        MotionTimelineEngine.evaluateNodes(
                                                           laidOutNodes,
                                                           motionTimelineState,
-                                                        )
-                                                      : laidOutNodes;
+                                                        );
+                                                    final liveIds =
+                                                        motionTimelineState
+                                                                .isRecording &&
+                                                            (_isDraggingNodes ||
+                                                                _resizingNodeId !=
+                                                                    null)
+                                                        ? _motionRecordDragOrigins
+                                                              ?.keys
+                                                              .toSet()
+                                                        : null;
+                                                    if (liveIds == null ||
+                                                        liveIds.isEmpty) {
+                                                      return evaluated;
+                                                    }
+                                                    return List<
+                                                      CanvasNode
+                                                    >.generate(
+                                                      laidOutNodes.length,
+                                                      (i) =>
+                                                          liveIds.contains(
+                                                            laidOutNodes[i].id,
+                                                          )
+                                                          ? laidOutNodes[i]
+                                                          : evaluated[i],
+                                                      growable: false,
+                                                    );
+                                                  }();
                                                   final previewBoards = displayNodes
                                                       .where(
                                                         (node) =>
@@ -13397,6 +13640,18 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                     liveInteraction:
                                                         renderForeground
                                                         ? _liveInteraction
+                                                        : null,
+                                                    motionTimeline:
+                                                        studioMode ==
+                                                            WorkspaceStudioMode
+                                                                .motion
+                                                        ? motionTimelineState
+                                                        : null,
+                                                    motionBaseNodes:
+                                                        studioMode ==
+                                                            WorkspaceStudioMode
+                                                                .motion
+                                                        ? laidOutNodes
                                                         : null,
                                                     spinnerAngleOverrides:
                                                         _spinnerAnimatedAngles,
@@ -19315,6 +19570,42 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                 }
               }),
               onUpdateNode: (updated) {
+                if (ref.read(workspaceStudioModeProvider) ==
+                    WorkspaceStudioMode.motion) {
+                  final motionState = ref.read(motionTimelineProvider);
+                  if (motionState.isRecording &&
+                      motionState.playheadSeconds > 0.02) {
+                    final base = ref
+                        .read(documentNodesProvider)
+                        .where((n) => n.id == updated.id)
+                        .firstOrNull;
+                    if (base != null) {
+                      final transformChanged =
+                          (updated.x - base.x).abs() > 0.01 ||
+                          (updated.y - base.y).abs() > 0.01 ||
+                          (updated.width - base.width).abs() > 0.01 ||
+                          (updated.height - base.height).abs() > 0.01 ||
+                          (updated.rotation - base.rotation).abs() > 0.0005 ||
+                          (updated.opacity - base.opacity).abs() > 0.001;
+                      if (transformChanged) {
+                        ref
+                            .read(motionTimelineProvider.notifier)
+                            .recordDeltaFromBase(base, updated);
+                        final payloadChanged =
+                            updated.payload.toJson().toString() !=
+                            base.payload.toJson().toString();
+                        if (payloadChanged) {
+                          ref
+                              .read(documentNodesProvider.notifier)
+                              .updateNode(
+                                base.copyWith(payload: updated.payload),
+                              );
+                        }
+                        return;
+                      }
+                    }
+                  }
+                }
                 ref.read(documentNodesProvider.notifier).updateNode(updated);
               },
               onUpdateEdge: (updated) {
@@ -33678,9 +33969,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       // bbox corners. Absent in every other mode.
       if (_startStackiHandleDrag(worldPos, zoom)) return;
 
-      // 1. Check if clicking on a resize handle first
+      // 1. Check if clicking on a resize handle first (evaluated in Motion mode)
+      final hitNodes = _effectiveMotionNodes(nodes);
       final handleHit = CanvasHitTester.hitTestHandle(
-        nodes,
+        hitNodes,
         selectedIds,
         worldPos,
         additionalHitTest: _hitTestTextPathLabel,
@@ -33688,6 +33980,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       );
 
       if (handleHit != null) {
+        _beginMotionRecordTransform(nodes, {handleHit.$1});
+        final liveNodes = ref.read(documentNodesProvider);
         ref
             .read(documentNodesProvider.notifier)
             .beginTransaction(
@@ -33701,7 +33995,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             );
         _resizingNodeId = handleHit.$1;
         _activeResizeHandle = handleHit.$2;
-        final target = nodes.firstWhere((n) => n.id == handleHit.$1);
+        final target = liveNodes.firstWhere((n) => n.id == handleHit.$1);
         if (_activeResizeHandle == ResizeHandle.curveControl &&
             (target.type == NodeType.line || target.type == NodeType.arrow) &&
             target.payload is ShapePayload &&
@@ -33877,12 +34171,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       // cycling does not change the drag target mid-gesture.
       final hit = _pointerDownSelectionNodeId == null
           ? CanvasHitTester.hitTest(
-              nodes,
+              hitNodes,
               worldPos,
               additionalHitTest: _hitTestTextPathLabel,
               zoom: ref.read(viewportProvider).zoom,
             )
-          : nodes
+          : hitNodes
                 .where((node) => node.id == _pointerDownSelectionNodeId)
                 .firstOrNull;
 
@@ -33900,12 +34194,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           return;
         }
         _isDraggingNodes = true;
-        final motionState = ref.read(motionTimelineProvider);
-        if (ref.read(workspaceStudioModeProvider) ==
-                WorkspaceStudioMode.motion &&
-            motionState.isRecording) {
-          _motionRecordDragOrigins = {for (final n in nodes) n.id: n};
-        }
+        _beginMotionRecordTransform(nodes, effectiveSelection);
         ref
             .read(documentNodesProvider.notifier)
             .beginTransaction(name: 'Move selection');
@@ -35237,36 +35526,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
     if (_isDraggingNodes) {
       ref.read(documentNodesProvider.notifier).reparentNodes();
-      final recordOrigins = _motionRecordDragOrigins;
-      _motionRecordDragOrigins = null;
-      if (recordOrigins != null &&
-          ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.motion) {
-        final motionNotifier = ref.read(motionTimelineProvider.notifier);
-        final motionState = ref.read(motionTimelineProvider);
-        final currentNodes = ref.read(documentNodesProvider);
-        final restoreNodes = <CanvasNode>[];
-        for (final moved in currentNodes) {
-          final base = recordOrigins[moved.id];
-          if (base == null) continue;
-          if ((moved.x - base.x).abs() > 0.5 ||
-              (moved.y - base.y).abs() > 0.5 ||
-              (moved.width - base.width).abs() > 0.5 ||
-              (moved.rotation - base.rotation).abs() > 0.005) {
-            motionNotifier.recordDeltaFromBase(base, moved);
-            if (motionState.playheadSeconds > 0.05) {
-              restoreNodes.add(base);
-            }
-          }
-        }
-        if (restoreNodes.isNotEmpty) {
-          ref
-              .read(documentNodesProvider.notifier)
-              .updateNodes(
-                restoreNodes,
-                historyName: 'Anchor motion base pose',
-              );
-        }
-      }
+      _commitMotionRecordTransform();
+    } else if (_resizingNodeId != null && _motionRecordDragOrigins != null) {
+      _commitMotionRecordTransform();
     }
 
     if (_selectionMarquee != null) {

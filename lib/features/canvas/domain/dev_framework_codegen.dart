@@ -1951,9 +1951,12 @@ struct ${componentName}View: View {
 
   static String _cssEasing(MotionEasing easing) => switch (easing) {
     MotionEasing.linear => 'linear',
+    MotionEasing.easeIn => 'cubic-bezier(0.32, 0, 0.67, 0)',
     MotionEasing.easeInOut => 'cubic-bezier(0.65, 0, 0.35, 1)',
     MotionEasing.easeOut => 'cubic-bezier(0.33, 1, 0.68, 1)',
     MotionEasing.spring => 'cubic-bezier(0.34, 1.56, 0.64, 1)',
+    MotionEasing.bounce => 'cubic-bezier(0.34, 1.56, 0.64, 1)',
+    MotionEasing.step => 'steps(1, end)',
   };
 
   static String _fmtCssNum(double value, {int decimals = 3}) {
