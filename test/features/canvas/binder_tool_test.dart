@@ -116,6 +116,7 @@ void main() {
       bool reduced = false,
       bool dark = false,
       bool editable = true,
+      bool active = true,
       BinderStickerTargets? targets,
       double width = 620,
       double height = 450,
@@ -145,7 +146,7 @@ void main() {
                         node: live,
                         stickerTargets: targets,
                         editable: editable,
-                        active: true,
+                        active: active,
                       ),
                     );
                   },
@@ -358,6 +359,112 @@ void main() {
         await drag.up();
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'one tap selects a pasted sticker without turning or resizing the book',
+      (tester) async {
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        final node = makeNode().copyWith(
+          payload: BinderPayload(
+            currentSpread: 0,
+            spreads: buildEmptyBinderSpreads(),
+          ),
+        );
+        final targets = BinderStickerTargets();
+        container.read(documentNodesProvider.notifier).addNode(node);
+        await tester.pumpWidget(
+          wrap(node, container, width: 480, height: 340, targets: targets),
+        );
+        BinderPayload saved() =>
+            container.read(documentNodesProvider).single.payload
+                as BinderPayload;
+        BinderScrap item() => saved().spreads.first.scraps.single;
+        expect(
+          targets.insert(
+            node.id,
+            BinderScrapCatalog.byKind('polaroid_portrait')!,
+          ),
+          isTrue,
+        );
+        await tester.pumpAndSettle();
+        final art = find.byWidgetPredicate(
+          (w) => w is CustomPaint && w.painter is BinderScrapPainter,
+        );
+        final center = tester.getCenter(art);
+        await tester.tapAt(center);
+        await tester.pumpAndSettle();
+        expect(tester.getCenter(art), center);
+        expect(saved().currentSpread, 0);
+        expect(find.text('stick'), findsNothing);
+        Future<void> press(String label) async {
+          await tester.tap(find.byTooltip(label));
+          await tester.pumpAndSettle();
+        }
+
+        await press('Make larger');
+        expect(item().scale, greaterThan(1));
+        await press('Make smaller');
+        expect(item().scale, closeTo(1, .001));
+        await press('Rotate right');
+        expect(item().rotation, greaterThan(0));
+        await tester.dragFrom(center, const Offset(-150, 32));
+        await tester.pumpAndSettle();
+        expect(item().side, BinderPageSide.left);
+        expect(item().y, greaterThan(.5));
+        await press('Done');
+        expect(find.byTooltip('Make larger'), findsNothing);
+        await tester.tap(art);
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('Make larger'), findsOneWidget);
+        await tester.tapAt(center);
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('Make larger'), findsNothing);
+        await tester.dragFrom(center, const Offset(-160, 0));
+        await tester.pumpAndSettle();
+        expect(saved().currentSpread, 1);
+      },
+    );
+
+    testWidgets(
+      'canvas tap selects the frontmost sticker as the book becomes active',
+      (tester) async {
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        final targets = BinderStickerTargets();
+        final node = makeNode().copyWith(
+          payload: BinderPayload(
+            currentSpread: 0,
+            spreads: buildEmptyBinderSpreads(),
+          ),
+        );
+        container.read(documentNodesProvider.notifier).addNode(node);
+        await tester.pumpWidget(
+          wrap(node, container, targets: targets, active: false),
+        );
+        for (final template in BinderScrapCatalog.items.take(2)) {
+          expect(targets.insert(node.id, template), isTrue);
+          await tester.pumpAndSettle();
+        }
+        final art = find.byWidgetPredicate(
+          (w) => w is CustomPaint && w.painter is BinderScrapPainter,
+        );
+        targets.selectAt(node.id, tester.getCenter(art.last));
+        await tester.pumpWidget(wrap(node, container, targets: targets));
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('Make larger'), findsOneWidget);
+        await tester.tap(find.byTooltip('Make larger'));
+        await tester.pumpAndSettle();
+        final saved =
+            container.read(documentNodesProvider).single.payload
+                as BinderPayload;
+        expect(saved.spreads.first.scraps.first.scale, 1);
+        expect(saved.spreads.first.scraps.last.scale, greaterThan(1));
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(find.byTooltip('Make larger'), findsNothing);
       },
     );
 

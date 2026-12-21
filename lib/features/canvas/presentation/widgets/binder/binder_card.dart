@@ -29,6 +29,10 @@ const _kSerifFallback = ['Times New Roman', 'Noto Serif', 'serif'];
 class BinderStickerTargets {
   final _books = <String, _BinderNodeState>{};
 
+  void selectAt(String nodeId, Offset globalPosition) {
+    _books[nodeId]?._selectAt(globalPosition);
+  }
+
   bool insert(
     String nodeId,
     BinderScrapTemplate template, {
@@ -68,6 +72,7 @@ class _BinderNodeState extends ConsumerState<BinderNode>
   double _dragDistance = 0;
   double _travel = 1;
   bool _tools = false;
+  bool _quickEdit = false;
   bool _keyboardFocus = false;
   bool _pointerFocus = false;
   final _focus = FocusNode();
@@ -82,6 +87,7 @@ class _BinderNodeState extends ConsumerState<BinderNode>
   String? get _selectedScrapId => _selection;
   set _selectedScrapId(String? value) {
     _selection = value;
+    if (value == null) _quickEdit = false;
     _replacing = false;
   }
 
@@ -124,7 +130,11 @@ class _BinderNodeState extends ConsumerState<BinderNode>
   bool get isClosed => currentSpread < 0;
 
   bool get showTools => widget.active && widget.editable && _tools;
-  BinderMode get mode => showTools ? payload.mode : BinderMode.turn;
+  BinderMode get mode => _quickEdit
+      ? BinderMode.stick
+      : showTools
+      ? payload.mode
+      : BinderMode.turn;
   bool get reduced => MediaQuery.disableAnimationsOf(context);
 
   @override
@@ -165,9 +175,11 @@ class _BinderNodeState extends ConsumerState<BinderNode>
         oldWidget.node.id != widget.node.id ||
         (oldWidget.active && !widget.active)) {
       _dragBase = _destination = _localSpread = null;
+      if (_quickEdit) _selectedScrapId = null;
       _replacing = false;
       _position.value = currentSpread.toDouble();
     }
+    if (_quickEdit && _findSelectedScrap() == null) _selectedScrapId = null;
   }
 
   void _detach(BinderNode book) {
@@ -198,11 +210,12 @@ class _BinderNodeState extends ConsumerState<BinderNode>
   void _toggleTools() {
     if (!widget.active || !widget.editable || _dragBase != null) return;
     _commitInlineEdit();
+    final closingTools = _tools;
     setState(() {
-      _tools = !_tools;
+      _tools = !_tools && !_quickEdit;
       _selectedScrapId = null;
     });
-    if (!_tools) _resetCameraFront();
+    if (closingTools) _resetCameraFront();
   }
 
   void _setMode(BinderMode next) {
@@ -410,6 +423,53 @@ class _BinderNodeState extends ConsumerState<BinderNode>
         currentSpread: nextSpreads.length - 1,
       ),
     );
+  }
+
+  // Follow the paint order from front to back. The spread transform includes
+  // viewport zoom, canvas rotation and the binder camera.
+  bool _selectAt(Offset globalPosition) {
+    if (!widget.editable ||
+        widget.node.locked ||
+        !widget.node.visible ||
+        isClosed ||
+        mode != BinderMode.turn ||
+        _dragBase != null ||
+        _position.isAnimating) {
+      return false;
+    }
+    final box = _spreadKey.currentContext?.findRenderObject() as RenderBox?;
+    if (box == null || !box.hasSize) return false;
+    final point = box.globalToLocal(globalPosition);
+    final page = spreads[currentSpread];
+    for (final side in BinderPageSide.values.reversed) {
+      for (final item in page.scrapsOn(side).reversed) {
+        final delta =
+            point -
+            Offset(
+              (item.x + (side == BinderPageSide.right ? 1 : 0)) * _pageW,
+              item.y * _pageH,
+            );
+        final cos = math.cos(item.rotation);
+        final sin = math.sin(item.rotation);
+        if ((delta.dx * cos + delta.dy * sin).abs() <=
+                item.baseWidth * item.scale / 2 &&
+            (delta.dy * cos - delta.dx * sin).abs() <=
+                item.baseHeight * item.scale / 2) {
+          setState(() {
+            _tools = false;
+            _quickEdit = true;
+            _selectedScrapId = item.id;
+          });
+          if (!widget.active) {
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted && widget.active && _quickEdit) _focusFromPointer();
+            });
+          }
+          return true;
+        }
+      }
+    }
+    return false;
   }
 
   BinderScrap? _findSelectedScrap() {
@@ -649,7 +709,8 @@ class _BinderNodeState extends ConsumerState<BinderNode>
           _commitInlineEdit();
         } else if (key == LogicalKeyboardKey.escape && _replacing) {
           setState(() => _replacing = false);
-        } else if (key == LogicalKeyboardKey.escape && showTools) {
+        } else if (key == LogicalKeyboardKey.escape &&
+            (showTools || _quickEdit)) {
           _toggleTools();
         } else if (key == LogicalKeyboardKey.keyE && widget.editable) {
           _toggleTools();
@@ -696,7 +757,7 @@ class _BinderNodeState extends ConsumerState<BinderNode>
             final w = constraints.maxWidth;
             final h = constraints.maxHeight;
             final top = showTools ? 48.0 : 0.0;
-            final bottom = sticking
+            final bottom = sticking && !_quickEdit
                 ? 152.0
                 : showTools
                 ? 48.0
@@ -727,7 +788,7 @@ class _BinderNodeState extends ConsumerState<BinderNode>
                         ? 'Closed'
                         : 'Spread ${currentSpread + 1} of ${spreads.length}',
                     hint: widget.editable
-                        ? 'Hold to edit. Use arrow keys to turn pages.'
+                        ? 'Tap a sticker to edit it. Hold for tools. Use arrow keys to turn pages.'
                         : 'Use arrow keys to turn pages.',
                     onIncrease: turning && currentSpread < spreads.length - 1
                         ? () => _step(1)
@@ -754,6 +815,7 @@ class _BinderNodeState extends ConsumerState<BinderNode>
                           if (!widget.active) return;
                           _focusFromPointer();
                           if (turning && !isClosed) {
+                            if (_selectAt(d.globalPosition)) return;
                             _step(d.localPosition.dx < w / 2 ? -1 : 1);
                           } else if (sticking) {
                             _commitInlineEdit();
@@ -816,6 +878,16 @@ class _BinderNodeState extends ConsumerState<BinderNode>
                           style: const TextStyle(color: _kInkTitle),
                         ),
                       ),
+                    ),
+                  ),
+                if (_quickEdit && scrap != null)
+                  Positioned(
+                    left: 0,
+                    right: 0,
+                    top: scrap.y >= .5 ? 0 : null,
+                    bottom: scrap.y < .5 ? 0 : null,
+                    child: Center(
+                      child: _paper(_buildScrapActionToolbar(scrap)),
                     ),
                   ),
                 if (showTools) ...[
@@ -975,7 +1047,31 @@ class _BinderNodeState extends ConsumerState<BinderNode>
   }
 
   Widget _buildScrapActionToolbar(BinderScrap scrap) {
-    Widget btn(String label, VoidCallback action) => _button(label, action);
+    Widget btn(String label, VoidCallback action) {
+      if (!_quickEdit || _replacing) return _button(label, action);
+      final (icon, hint) = switch (label) {
+        '↺ rotate' => (Icons.rotate_left, 'Rotate left'),
+        'rotate ↻' => (Icons.rotate_right, 'Rotate right'),
+        'smaller' => (Icons.remove, 'Make smaller'),
+        'larger' => (Icons.add, 'Make larger'),
+        'forward' => (Icons.flip_to_front, 'Bring forward'),
+        'backward' => (Icons.flip_to_back, 'Send backward'),
+        'edit' => (Icons.edit_outlined, 'Edit text'),
+        'remove' => (Icons.delete_outline, 'Remove sticker'),
+        'replace' => (Icons.swap_horiz, 'Replace sticker'),
+        _ => (Icons.check, 'Done'),
+      };
+      return IconButton(
+        tooltip: hint,
+        onPressed: action,
+        icon: Icon(icon, size: AppIconSize.large, color: _kInkTitle),
+        constraints: const BoxConstraints.tightFor(width: 42, height: 42),
+        style: const ButtonStyle(
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        ),
+      );
+    }
+
     if (_replacing) {
       return Row(
         mainAxisSize: MainAxisSize.min,
@@ -1017,6 +1113,7 @@ class _BinderNodeState extends ConsumerState<BinderNode>
           btn('backward', () => _shiftScrapZ(-1)),
           btn('edit', () => _startInlineScrapEdit(scrap)),
           btn('remove', _deleteSelectedScrap),
+          if (_quickEdit) btn('done', _toggleTools),
         ],
       ),
     );
@@ -1383,7 +1480,7 @@ class _BinderNodeState extends ConsumerState<BinderNode>
             Positioned.fill(
               child: GestureDetector(
                 behavior: HitTestBehavior.opaque,
-                onDoubleTapDown: editing
+                onDoubleTapDown: editing && !_quickEdit
                     ? (d) => _addEditableNoteAt(
                         side,
                         d.localPosition.dx / _pageW,
@@ -1400,7 +1497,7 @@ class _BinderNodeState extends ConsumerState<BinderNode>
                       ),
               ),
             ),
-            if (editing && page.scrapsOn(side).isEmpty)
+            if (editing && !_quickEdit && page.scrapsOn(side).isEmpty)
               const Center(
                 child: IgnorePointer(
                   child: Text(
@@ -1552,6 +1649,15 @@ class _BinderNodeState extends ConsumerState<BinderNode>
         fit: BoxFit.contain,
         errorBuilder: (_, _, _) => const Icon(Icons.broken_image_outlined),
       );
+      if (isSelected) {
+        visual = DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            border: Border.all(color: const Color(0xFF4F46E5), width: 1.4),
+          ),
+          child: visual,
+        );
+      }
     } else if (scrap.imageDataUrl != null &&
         scrap.imageDataUrl!.startsWith('data:image/')) {
       visual = Stack(
@@ -1598,57 +1704,59 @@ class _BinderNodeState extends ConsumerState<BinderNode>
       top: scrap.y * pageH - sh * 0.5,
       width: sw,
       height: sh,
-      child: GestureDetector(
-        behavior: HitTestBehavior.opaque,
-        dragStartBehavior: DragStartBehavior.down,
-        onPanStart: isEditing
-            ? null
-            : (details) {
-                final box =
-                    _spreadKey.currentContext?.findRenderObject() as RenderBox?;
-                if (box == null) return;
-                final center = Offset(
-                  (scrap.x + (scrap.side == BinderPageSide.left ? 0 : 1)) *
-                      pageW,
-                  scrap.y * pageH,
-                );
-                _grabOffset =
-                    box.globalToLocal(details.globalPosition) - center;
-                setState(() {
-                  _selectedScrapId = scrap.id;
-                  _moving = scrap;
-                });
-              },
-        onPanUpdate: isEditing
-            ? null
-            : (details) {
-                if (_moving?.id != scrap.id) return;
-                final box =
-                    _spreadKey.currentContext?.findRenderObject() as RenderBox?;
-                if (box == null) return;
-                final point =
-                    box.globalToLocal(details.globalPosition) - _grabOffset;
-                final right = point.dx >= pageW;
-                setState(
-                  () => _moving = scrap.copyWith(
-                    side: right ? BinderPageSide.right : BinderPageSide.left,
-                    x: (point.dx / pageW - (right ? 1 : 0)).clamp(0.0, 1.0),
-                    y: (point.dy / pageH).clamp(0.0, 1.0),
-                  ),
-                );
-              },
-        onPanCancel: () => setState(() => _moving = null),
-        onPanEnd: isEditing
-            ? null
-            : (_) {
-                final moving = _moving;
-                if (moving != null && moving.id == scrap.id) {
-                  _updateScrap(moving);
-                }
-                setState(() => _moving = null);
-              },
-        child: Transform.rotate(
-          angle: scrap.rotation,
+      child: Transform.rotate(
+        angle: scrap.rotation,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          dragStartBehavior: DragStartBehavior.down,
+          onPanStart: isEditing
+              ? null
+              : (details) {
+                  final box =
+                      _spreadKey.currentContext?.findRenderObject()
+                          as RenderBox?;
+                  if (box == null) return;
+                  final center = Offset(
+                    (scrap.x + (scrap.side == BinderPageSide.left ? 0 : 1)) *
+                        pageW,
+                    scrap.y * pageH,
+                  );
+                  _grabOffset =
+                      box.globalToLocal(details.globalPosition) - center;
+                  setState(() {
+                    _selectedScrapId = scrap.id;
+                    _moving = scrap;
+                  });
+                },
+          onPanUpdate: isEditing
+              ? null
+              : (details) {
+                  if (_moving?.id != scrap.id) return;
+                  final box =
+                      _spreadKey.currentContext?.findRenderObject()
+                          as RenderBox?;
+                  if (box == null) return;
+                  final point =
+                      box.globalToLocal(details.globalPosition) - _grabOffset;
+                  final right = point.dx >= pageW;
+                  setState(
+                    () => _moving = scrap.copyWith(
+                      side: right ? BinderPageSide.right : BinderPageSide.left,
+                      x: (point.dx / pageW - (right ? 1 : 0)).clamp(0.0, 1.0),
+                      y: (point.dy / pageH).clamp(0.0, 1.0),
+                    ),
+                  );
+                },
+          onPanCancel: () => setState(() => _moving = null),
+          onPanEnd: isEditing
+              ? null
+              : (_) {
+                  final moving = _moving;
+                  if (moving != null && moving.id == scrap.id) {
+                    _updateScrap(moving);
+                  }
+                  setState(() => _moving = null);
+                },
           child: isEditing && _inlineController != null
               ? Container(
                   padding: const EdgeInsets.all(6),

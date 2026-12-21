@@ -30655,6 +30655,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             ? ref.read(selectionProvider).toSet()
             : null;
         _applyClickSelection(hit.id, extendSelection: extendSelection);
+        if (hit.type == NodeType.binder &&
+            !extendSelection &&
+            !hit.locked &&
+            _canMutateCanvas &&
+            !_collaborationReadOnly &&
+            !_stackiInspectBlocksMutation) {
+          _binderTargets.selectAt(hit.id, details.globalPosition);
+        }
         if (isMoodboardCoverTap) {
           unawaited(_presentBoard(hit, savedSelection: preTapSelection));
         }
