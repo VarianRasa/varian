@@ -669,6 +669,7 @@ void main() {
           find.byKey(const ValueKey('inline-embed-audio-toggle')),
           findsOneWidget,
         );
+        expect(find.text('Audio On'), findsOneWidget);
 
         // Verify Snap menu opens Area / Full Page / Visible options.
         await tester.tap(find.byKey(const ValueKey('inline-embed-snap-menu')));
@@ -876,6 +877,7 @@ void main() {
           find.byKey(const ValueKey('inline-embed-audio-toggle')),
           findsOneWidget,
         );
+        expect(find.text('Audio On'), findsOneWidget);
         expect(tester.takeException(), isNull);
 
         await tester.pump(const Duration(seconds: 7));

@@ -47,7 +47,9 @@ class _ChromiumStreamViewState extends State<ChromiumStreamView> {
   BrowserWsClient? _ws;
   StreamSubscription<String>? _msgSub;
   StreamSubscription<void>? _doneSub;
-  Uint8List? _frameBytes;
+  final ValueNotifier<Uint8List?> _frameNotifier = ValueNotifier<Uint8List?>(
+    null,
+  );
   bool _connecting = true;
   String? _error;
   Size _viewportSize = const Size(640, 480);
@@ -167,11 +169,13 @@ class _ChromiumStreamViewState extends State<ChromiumStreamView> {
           if (b64 != null && b64.isNotEmpty && mounted) {
             final bytes = base64Decode(b64);
             widget.controller.pushFrame(bytes);
-            setState(() {
-              _frameBytes = bytes;
-              _connecting = false;
-              _error = null;
-            });
+            _frameNotifier.value = bytes;
+            if (_connecting || _error != null) {
+              setState(() {
+                _connecting = false;
+                _error = null;
+              });
+            }
           }
         case 'meta':
           final u = msg['url'] as String?;
@@ -393,6 +397,7 @@ class _ChromiumStreamViewState extends State<ChromiumStreamView> {
   @override
   void dispose() {
     _resizeDebounce?.cancel();
+    _frameNotifier.dispose();
     _focusNode.dispose();
     unawaited(_disconnect());
     super.dispose();
@@ -401,7 +406,7 @@ class _ChromiumStreamViewState extends State<ChromiumStreamView> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
-    if (_error != null && _frameBytes == null) {
+    if (_error != null && _frameNotifier.value == null) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(14),
@@ -486,18 +491,19 @@ class _ChromiumStreamViewState extends State<ChromiumStreamView> {
                 );
               }
             },
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                if (_frameBytes != null)
-                  Image.memory(
-                    _frameBytes!,
-                    fit: BoxFit.fill,
-                    gaplessPlayback: true,
-                    filterQuality: FilterQuality.medium,
-                  )
-                else
-                  Container(
+            child: RepaintBoundary(
+              child: ValueListenableBuilder<Uint8List?>(
+                valueListenable: _frameNotifier,
+                builder: (context, frameBytes, _) {
+                  if (frameBytes != null) {
+                    return Image.memory(
+                      frameBytes,
+                      fit: BoxFit.fill,
+                      gaplessPlayback: true,
+                      filterQuality: FilterQuality.low,
+                    );
+                  }
+                  return Container(
                     color: Colors.white,
                     alignment: Alignment.center,
                     child: Column(
@@ -516,8 +522,9 @@ class _ChromiumStreamViewState extends State<ChromiumStreamView> {
                         ),
                       ],
                     ),
-                  ),
-              ],
+                  );
+                },
+              ),
             ),
           ),
         );

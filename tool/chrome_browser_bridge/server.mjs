@@ -298,6 +298,7 @@ class CdpTabSession {
     this.currentTitle = '';
     this.closed = false;
     this.lastFrameAt = 0;
+    this.lastFrameSentAt = 0;
     this.fallbackShotTimer = null;
   }
 
@@ -412,10 +413,10 @@ class CdpTabSession {
     }
     await this.sendCdp('Page.startScreencast', {
       format: 'jpeg',
-      quality: 78,
+      quality: 60,
       maxWidth: this.width,
       maxHeight: this.height,
-      everyNthFrame: 1,
+      everyNthFrame: 2,
     });
   }
 
@@ -453,8 +454,18 @@ class CdpTabSession {
 
     if (msg.method === 'Page.screencastFrame' && msg.params) {
       const { data, sessionId, metadata } = msg.params;
-      this.lastFrameAt = Date.now();
+      const now = Date.now();
+      this.lastFrameAt = now;
       this.sendCdp('Page.screencastFrameAck', { sessionId }).catch(() => {});
+      // Backpressure & rate cap (~30 FPS): drop stale frames rather than
+      // building up a multi-second video queue behind live audio.
+      if (
+        this.client.socket.writableLength > 192 * 1024 ||
+        now - this.lastFrameSentAt < 33
+      ) {
+        return;
+      }
+      this.lastFrameSentAt = now;
       this.client.sendJson({
         type: 'frame',
         data,
@@ -916,18 +927,25 @@ export async function startChromeBridgeServer(options = {}) {
             '-flags', 'low_delay',
             '-analyzeduration', '0',
             '-probesize', '32',
+            '-thread_queue_size', '16',
             '-f', 'pulse',
-            '-fragment_size', '1024',
+            '-fragment_size', '512',
             '-i', `${sinkName}.monitor`,
             '-ac', '2',
             '-ar', '44100',
             '-codec:a', 'libmp3lame',
-            '-b:a', '128k',
+            '-b:a', '96k',
+            '-reservoir', '0',
+            '-write_xing', '0',
+            '-id3v2_version', '0',
             '-flush_packets', '1',
             '-f', 'mp3',
             'pipe:1',
           ],
-          { stdio: ['ignore', 'pipe', 'pipe'], env: process.env },
+          {
+            stdio: ['ignore', 'pipe', 'pipe'],
+            env: { ...process.env, PULSE_LATENCY_MSEC: '25' },
+          },
         );
         let headersSent = false;
         const stopFf = () => {
