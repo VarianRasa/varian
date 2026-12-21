@@ -400,6 +400,24 @@ class ObsidianDocsEditorState extends State<ObsidianDocsEditor> {
     widget.focusNode.requestFocus();
   }
 
+  String _transformDocsLink(String rawLink) {
+    final trimmed = rawLink.trim();
+    final lower = trimmed.toLowerCase();
+    if (lower.startsWith('varian-canvas://') ||
+        lower.startsWith('canvas://') ||
+        lower.startsWith('varian-note://') ||
+        lower.startsWith('varian-callout://') ||
+        lower.startsWith('varian-task://') ||
+        lower.startsWith('http://') ||
+        lower.startsWith('https://') ||
+        lower.startsWith('mailto:') ||
+        lower.startsWith('tel:') ||
+        lower.startsWith('sms:')) {
+      return trimmed;
+    }
+    return 'https://$trimmed';
+  }
+
   quill.DefaultStyles _buildDocsStyles(AppTokens tokens) {
     const zeroH = quill.HorizontalSpacing(0, 0);
     const zeroV = quill.VerticalSpacing(0, 0);
@@ -635,6 +653,14 @@ class ObsidianDocsEditorState extends State<ObsidianDocsEditor> {
                   AppSpacing.xl * 3,
                 ),
                 customStyles: _buildDocsStyles(tokens),
+                customLinkPrefixes: const [
+                  'varian-canvas://',
+                  'canvas://',
+                  'varian-note://',
+                  'varian-callout://',
+                  'varian-task://',
+                ],
+                transformLink: _transformDocsLink,
                 onLaunchUrl: (url) => unawaited(widget.onTapLink(url)),
                 embedBuilders: [
                   const _DocsDividerEmbedBuilder(),

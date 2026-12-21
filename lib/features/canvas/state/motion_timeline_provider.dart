@@ -317,9 +317,21 @@ class MotionTimelineNotifier extends StateNotifier<MotionTimelineState> {
   }) {
     final baseCenter = baseNode.bounds.center;
     final movedCenter = movedNode.bounds.center;
-    final scale = baseNode.width > 1.0
-        ? (movedNode.width / baseNode.width).clamp(0.05, 6.0)
-        : 1.0;
+    final hasWidth = baseNode.width > 1.0;
+    final hasHeight = baseNode.height > 1.0;
+    final widthChanged = (movedNode.width - baseNode.width).abs() > 0.5;
+    final heightChanged = (movedNode.height - baseNode.height).abs() > 0.5;
+    double rawScale = 1.0;
+    if (hasWidth && hasHeight && widthChanged && heightChanged) {
+      final sx = movedNode.width / baseNode.width;
+      final sy = movedNode.height / baseNode.height;
+      rawScale = math.sqrt((sx * sy).clamp(0.0025, 36.0));
+    } else if (hasWidth && widthChanged) {
+      rawScale = movedNode.width / baseNode.width;
+    } else if (hasHeight && heightChanged) {
+      rawScale = movedNode.height / baseNode.height;
+    }
+    final scale = rawScale.clamp(0.05, 6.0);
     final rotDeg = (movedNode.rotation - baseNode.rotation) * 180.0 / math.pi;
     final relOpacity = baseNode.opacity > 0.01
         ? (movedNode.opacity / baseNode.opacity).clamp(0.0, 1.0)

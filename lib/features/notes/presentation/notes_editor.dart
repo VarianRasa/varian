@@ -1717,29 +1717,66 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
 
   Future<void> _openPreviewLink(String? href) async {
     if (href == null) return;
-    if (href.startsWith('varian-callout://')) {
-      _togglePreviewCallout(href);
+    final normalizedHref = href.trim();
+    final unwrappedInternal = RegExp(
+      r'^https?://((?:varian-canvas|varian-note|varian-callout|varian-task)://.+)$',
+      caseSensitive: false,
+    ).firstMatch(normalizedHref)?.group(1);
+    final effectiveHref = unwrappedInternal ?? normalizedHref;
+    if (effectiveHref.startsWith('varian-callout://')) {
+      _togglePreviewCallout(effectiveHref);
       return;
     }
-    if (href.startsWith('varian-task://')) {
-      _togglePreviewTask(href);
+    if (effectiveHref.startsWith('varian-task://')) {
+      _togglePreviewTask(effectiveHref);
       return;
     }
-    final canvasProjectId = NotesCanvasBridge.parseCanvasProjectId(href);
+    final canvasProjectId = NotesCanvasBridge.parseCanvasProjectId(
+      effectiveHref,
+    );
     if (canvasProjectId != null) {
       if (widget.onOpenCanvasProject != null) {
         widget.onOpenCanvasProject!(canvasProjectId);
       } else {
-        GoRouter.maybeOf(
-          context,
-        )?.push('/project/${Uri.encodeComponent(canvasProjectId)}');
+        final router = GoRouter.maybeOf(context);
+        if (router != null) {
+          router.push('/project/${Uri.encodeComponent(canvasProjectId)}');
+        } else if (mounted) {
+          showUiToast(
+            context,
+            'Could not open canvas project.',
+            variant: UiToastVariant.warning,
+          );
+        }
       }
       return;
     }
-    final uri = Uri.tryParse(href);
+    if (effectiveHref.toLowerCase().startsWith('varian-canvas://') ||
+        effectiveHref.toLowerCase().startsWith('canvas://')) {
+      if (mounted) {
+        showUiToast(
+          context,
+          'This canvas link is invalid or missing a project ID.',
+          variant: UiToastVariant.warning,
+        );
+      }
+      return;
+    }
+    final uri = Uri.tryParse(effectiveHref);
     if (uri != null &&
         (uri.scheme == 'http' || uri.scheme == 'https') &&
         uri.host.isNotEmpty) {
+      if (uri.host.toLowerCase() == 'varian-canvas' ||
+          uri.host.toLowerCase() == 'varian-note') {
+        if (mounted) {
+          showUiToast(
+            context,
+            'This internal Varian link could not be opened.',
+            variant: UiToastVariant.warning,
+          );
+        }
+        return;
+      }
       try {
         final launcher =
             widget.externalLinkLauncher ??
@@ -1763,7 +1800,7 @@ class NotesEditorState extends ConsumerState<NotesEditor> {
       }
       return;
     }
-    if (!href.startsWith('varian-note://')) return;
+    if (!effectiveHref.startsWith('varian-note://')) return;
     final id = uri == null
         ? null
         : Uri.decodeComponent(

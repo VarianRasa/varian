@@ -3,7 +3,10 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../../domain/models/drawing_payload.dart';
 import '../../../domain/models/node.dart';
+import '../../../domain/models/node_payload.dart';
+import '../../../domain/models/vector_path_payload.dart';
 
 /// Interpolation curve applied between adjacent motion keyframes.
 enum MotionEasing {
@@ -572,48 +575,283 @@ class MotionTimelineState {
   static const Object _sentinel = Object();
 }
 
+/// Accumulated 2D similarity transform (`p -> t + scale * R(angle) * p`)
+/// plus multiplicative opacity and visibility for hierarchical motion evaluation.
+class _MotionTransform2D {
+  final double tx;
+  final double ty;
+  final double scale;
+  final double angleRad;
+  final double opacity;
+  final bool visible;
+
+  const _MotionTransform2D({
+    this.tx = 0.0,
+    this.ty = 0.0,
+    this.scale = 1.0,
+    this.angleRad = 0.0,
+    this.opacity = 1.0,
+    this.visible = true,
+  });
+
+  static const _MotionTransform2D identity = _MotionTransform2D();
+
+  bool get isIdentity =>
+      visible &&
+      tx.abs() <= 1e-6 &&
+      ty.abs() <= 1e-6 &&
+      (scale - 1.0).abs() <= 1e-6 &&
+      angleRad.abs() <= 1e-6 &&
+      (opacity - 1.0).abs() <= 1e-6;
+
+  factory _MotionTransform2D.fromSample({
+    required Offset pivot,
+    required double dx,
+    required double dy,
+    required double scale,
+    required double angleRad,
+    required double opacity,
+    required bool visible,
+  }) {
+    final cosA = math.cos(angleRad);
+    final sinA = math.sin(angleRad);
+    final rotPivotX = pivot.dx * cosA - pivot.dy * sinA;
+    final rotPivotY = pivot.dx * sinA + pivot.dy * cosA;
+    return _MotionTransform2D(
+      tx: pivot.dx + dx - scale * rotPivotX,
+      ty: pivot.dy + dy - scale * rotPivotY,
+      scale: scale,
+      angleRad: angleRad,
+      opacity: opacity,
+      visible: visible,
+    );
+  }
+
+  /// Composes `this` (ancestor) after [inner] (descendant): `p -> this(inner(p))`.
+  _MotionTransform2D compose(_MotionTransform2D inner) {
+    final cosA = math.cos(angleRad);
+    final sinA = math.sin(angleRad);
+    final rotTx = inner.tx * cosA - inner.ty * sinA;
+    final rotTy = inner.tx * sinA + inner.ty * cosA;
+    return _MotionTransform2D(
+      tx: tx + scale * rotTx,
+      ty: ty + scale * rotTy,
+      scale: (scale * inner.scale).clamp(0.01, 36.0),
+      angleRad: angleRad + inner.angleRad,
+      opacity: (opacity * inner.opacity).clamp(0.0, 1.0),
+      visible: visible && inner.visible,
+    );
+  }
+
+  Offset transformPoint(Offset p) {
+    final cosA = math.cos(angleRad);
+    final sinA = math.sin(angleRad);
+    return Offset(
+      tx + scale * (p.dx * cosA - p.dy * sinA),
+      ty + scale * (p.dx * sinA + p.dy * cosA),
+    );
+  }
+}
+
 /// Pure evaluation, motion-path sampling, and preset composition helpers for canvas Motion tracks.
 class MotionTimelineEngine {
   const MotionTimelineEngine._();
 
-  /// Applies keyframe transforms and clip visibility at [state.playheadSeconds] to matching nodes.
+  /// Resolves explicit `parentId` links and `GroupPayload.childNodeIds` fallback
+  /// links into a single child -> parent lookup map.
+  static Map<String, String> resolveParentMap(List<CanvasNode> nodes) {
+    final byId = {for (final node in nodes) node.id: node};
+    final parentById = <String, String>{};
+    for (final node in nodes) {
+      final parentId = node.parentId;
+      if (parentId != null &&
+          parentId != node.id &&
+          byId.containsKey(parentId)) {
+        parentById[node.id] = parentId;
+      }
+    }
+    for (final node in nodes) {
+      if (node.type == NodeType.group && node.payload is GroupPayload) {
+        final group = node.payload as GroupPayload;
+        for (final childId in group.childNodeIds) {
+          if (childId != node.id &&
+              byId.containsKey(childId) &&
+              !parentById.containsKey(childId)) {
+            parentById[childId] = node.id;
+          }
+        }
+      }
+    }
+    return parentById;
+  }
+
+  /// Returns all descendant node IDs under [rootIds] (excluding [rootIds] themselves).
+  static Set<String> collectDescendantIds(
+    List<CanvasNode> nodes,
+    Iterable<String> rootIds,
+  ) {
+    final parentById = resolveParentMap(nodes);
+    final childrenByParent = <String, List<String>>{};
+    for (final entry in parentById.entries) {
+      childrenByParent.putIfAbsent(entry.value, () => []).add(entry.key);
+    }
+    final roots = rootIds.toSet();
+    final descendants = <String>{};
+    final queue = <String>[...roots];
+    var cursor = 0;
+    while (cursor < queue.length) {
+      final current = queue[cursor++];
+      for (final childId in childrenByParent[current] ?? const <String>[]) {
+        if (!roots.contains(childId) && descendants.add(childId)) {
+          queue.add(childId);
+        }
+      }
+    }
+    return descendants;
+  }
+
+  static NodePayload _scalePayloadForMotion(
+    CanvasNode node, {
+    required double scaledW,
+    required double scaledH,
+    required double scale,
+  }) {
+    if ((scale - 1.0).abs() <= 1e-4) return node.payload;
+    final scaleX = node.width > 1e-4 ? scaledW / node.width : scale;
+    final scaleY = node.height > 1e-4 ? scaledH / node.height : scale;
+    final avgScale = ((scaleX + scaleY) * 0.5).clamp(0.05, 16.0);
+    final payload = node.payload;
+    if (payload is DrawingPayload) {
+      return payload.copyWith(
+        points: payload.points
+            .map((p) => Offset(p.dx * scaleX, p.dy * scaleY))
+            .toList(growable: false),
+        cutouts: payload.cutouts.isEmpty
+            ? payload.cutouts
+            : payload.cutouts
+                  .map(
+                    (c) => EraserCutout(
+                      position: Offset(
+                        c.position.dx * scaleX,
+                        c.position.dy * scaleY,
+                      ),
+                      radius: math.max(0.5, c.radius * avgScale),
+                    ),
+                  )
+                  .toList(growable: false),
+        strokeWidth: (payload.strokeWidth * avgScale).clamp(0.5, 400.0),
+      );
+    }
+    if (payload is VectorPathPayload) {
+      BezierPoint scaleBezier(BezierPoint bp) => bp.copyWith(
+        point: Offset(bp.point.dx * scaleX, bp.point.dy * scaleY),
+        handleIn: Offset(bp.handleIn.dx * scaleX, bp.handleIn.dy * scaleY),
+        handleOut: Offset(bp.handleOut.dx * scaleX, bp.handleOut.dy * scaleY),
+        cornerRadius: bp.cornerRadius * avgScale,
+      );
+      return payload.copyWith(
+        points: payload.points.map(scaleBezier).toList(growable: false),
+        subpaths: payload.subpaths.isEmpty
+            ? payload.subpaths
+            : payload.subpaths
+                  .map((sp) => sp.map(scaleBezier).toList(growable: false))
+                  .toList(growable: false),
+        strokeWidth: payload.strokeWidth > 0
+            ? (payload.strokeWidth * avgScale).clamp(0.25, 400.0)
+            : 0.0,
+      );
+    }
+    return payload;
+  }
+
+  /// Applies keyframe transforms and clip visibility at [state.playheadSeconds]
+  /// to matching nodes and propagates ancestor/group transforms down the tree.
   static List<CanvasNode> evaluateNodes(
     List<CanvasNode> baseNodes,
     MotionTimelineState state, {
     double? overrideTimeSeconds,
   }) {
-    if (state.tracks.isEmpty) return baseNodes;
+    if (state.tracks.isEmpty || baseNodes.isEmpty) return baseNodes;
     final t = (overrideTimeSeconds ?? state.playheadSeconds).clamp(
       0.0,
       state.durationSeconds,
     );
     final anySolo = state.hasAnySoloTrack;
+    final byId = {for (final node in baseNodes) node.id: node};
+    final parentById = resolveParentMap(baseNodes);
+    final resolvedTransforms = <String, _MotionTransform2D>{};
+    final visiting = <String>{};
+
+    _MotionTransform2D localTransformFor(CanvasNode node) {
+      final track = state.tracks[node.id];
+      if (track == null || track.isEmpty) return _MotionTransform2D.identity;
+      if (track.muted || (anySolo && !track.solo)) {
+        return _MotionTransform2D.identity;
+      }
+      if (!track.isVisibleAt(t)) {
+        return const _MotionTransform2D(visible: false);
+      }
+      if (track.keyframes.isEmpty) return _MotionTransform2D.identity;
+      final sample = track.sampleAt(t);
+      return _MotionTransform2D.fromSample(
+        pivot: node.bounds.center,
+        dx: sample.dx,
+        dy: sample.dy,
+        scale: sample.scale,
+        angleRad: sample.rotationDeg * math.pi / 180.0,
+        opacity: sample.opacity,
+        visible: true,
+      );
+    }
+
+    _MotionTransform2D resolveTotalTransform(String nodeId) {
+      final cached = resolvedTransforms[nodeId];
+      if (cached != null) return cached;
+      final node = byId[nodeId];
+      if (node == null || !visiting.add(nodeId)) {
+        return _MotionTransform2D.identity;
+      }
+      final parentId = parentById[nodeId];
+      final parentTransform = parentId != null
+          ? resolveTotalTransform(parentId)
+          : _MotionTransform2D.identity;
+      final localTransform = localTransformFor(node);
+      final total = parentTransform.compose(localTransform);
+      visiting.remove(nodeId);
+      resolvedTransforms[nodeId] = total;
+      return total;
+    }
+
     var mutated = false;
     final evaluated = List<CanvasNode>.generate(baseNodes.length, (index) {
       final node = baseNodes[index];
-      final track = state.tracks[node.id];
-      if (track == null || track.isEmpty) return node;
-      if (track.muted || (anySolo && !track.solo)) return node;
-
-      final visibleAtTime = track.isVisibleAt(t);
-      if (!visibleAtTime) {
-        mutated = true;
+      final total = resolveTotalTransform(node.id);
+      if (total.isIdentity) return node;
+      mutated = true;
+      if (!total.visible) {
         return node.copyWith(visible: false);
       }
-
-      if (track.keyframes.isEmpty) return node;
-      mutated = true;
-      final sample = track.sampleAt(t);
-      final center = node.bounds.center;
-      final scaledW = math.max(4.0, node.width * sample.scale);
-      final scaledH = math.max(4.0, node.height * sample.scale);
+      final newCenter = total.transformPoint(node.bounds.center);
+      final minDim =
+          (node.payload is DrawingPayload || node.payload is VectorPathPayload)
+          ? 1.0
+          : 4.0;
+      final scaledW = math.max(minDim, node.width * total.scale);
+      final scaledH = math.max(minDim, node.height * total.scale);
+      final scaledPayload = _scalePayloadForMotion(
+        node,
+        scaledW: scaledW,
+        scaledH: scaledH,
+        scale: total.scale,
+      );
       return node.copyWith(
-        x: center.dx - (scaledW / 2) + sample.dx,
-        y: center.dy - (scaledH / 2) + sample.dy,
+        x: newCenter.dx - (scaledW / 2),
+        y: newCenter.dy - (scaledH / 2),
         width: scaledW,
         height: scaledH,
-        rotation: node.rotation + (sample.rotationDeg * math.pi / 180.0),
-        opacity: (node.opacity * sample.opacity).clamp(0.0, 1.0),
+        rotation: node.rotation + total.angleRad,
+        opacity: (node.opacity * total.opacity).clamp(0.0, 1.0),
+        payload: scaledPayload,
       );
     }, growable: false);
     return mutated ? evaluated : baseNodes;
@@ -642,11 +880,17 @@ class MotionTimelineEngine {
     int samplesPerSegment = 14,
   }) {
     if (!state.showMotionPaths || state.tracks.isEmpty) return const [];
+    final anySolo = state.hasAnySoloTrack;
     final paths = <MotionPathPreview>[];
     for (final node in baseNodes) {
       if (!node.visible) continue;
       final track = state.tracks[node.id];
-      if (track == null || track.muted || track.keyframes.length < 2) continue;
+      if (track == null ||
+          track.muted ||
+          (anySolo && !track.solo) ||
+          track.keyframes.length < 2) {
+        continue;
+      }
       final baseCenter = node.bounds.center;
       final keyPoints = <Offset>[
         for (final k in track.keyframes)

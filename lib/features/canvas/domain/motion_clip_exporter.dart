@@ -9,7 +9,9 @@ import 'package:image/image.dart' as img;
 
 import '../../../domain/models/connector_edge.dart';
 import '../../../domain/models/design_tokens.dart';
+import '../../../domain/models/drawing_payload.dart';
 import '../../../domain/models/node.dart';
+import '../../../domain/models/node_payload.dart';
 import '../../../domain/models/viewport.dart';
 import '../../export/data/export_file_saver.dart';
 import '../presentation/painters/canvas_painter.dart';
@@ -213,7 +215,21 @@ class MotionClipExporter {
       );
       for (final node in frameNodes) {
         if (!node.visible) continue;
-        final b = node.bounds;
+        var b = node.bounds;
+        if (node.rotation.abs() > 1e-4) {
+          final c = b.center;
+          final cosA = math.cos(node.rotation);
+          final sinA = math.sin(node.rotation);
+          final hw = b.width / 2;
+          final hh = b.height / 2;
+          final ex = hw * cosA.abs() + hh * sinA.abs();
+          final ey = hw * sinA.abs() + hh * cosA.abs();
+          b = Rect.fromLTRB(c.dx - ex, c.dy - ey, c.dx + ex, c.dy + ey);
+        }
+        if (node.type == NodeType.drawing && node.payload is DrawingPayload) {
+          final dp = node.payload as DrawingPayload;
+          b = b.inflate(math.max(4.0, dp.strokeWidth));
+        }
         if (b.left < minX) minX = b.left;
         if (b.top < minY) minY = b.top;
         if (b.right > maxX) maxX = b.right;
@@ -288,8 +304,13 @@ class MotionClipExporter {
         Paint()..color = renderTokens.canvas,
       );
     }
+    // Group containers only paint editor chrome; MotionTimelineEngine already
+    // propagated group transforms, opacity, and clip visibility to members.
+    final exportNodes = frameNodes
+        .where((node) => node.type != NodeType.group)
+        .toList(growable: false);
     CanvasPainter(
-      nodes: frameNodes,
+      nodes: exportNodes,
       edges: edges,
       viewport: viewport,
       selectedNodeIds: const <String>{},

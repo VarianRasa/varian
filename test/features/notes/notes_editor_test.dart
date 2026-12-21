@@ -2789,6 +2789,60 @@ $x$
   );
 
   testWidgets(
+    'reading mode unwraps accidental https://varian-canvas:// links without calling external launcher',
+    (tester) async {
+      final notes = _FakeWorkspaceNotesNotifier('account-a');
+      final openedCanvasIds = <String>[];
+      final externalUris = <Uri>[];
+
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1200, 800);
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            workspaceNotesProvider.overrideWith((ref) => notes),
+            obsidianWorkspaceProvider.overrideWith(
+              (ref) =>
+                  ObsidianWorkspaceController()
+                    ..setViewMode(ObsidianViewMode.reading),
+            ),
+          ],
+          child: testApp(
+            NotesEditor(
+              noteId: 'note-1',
+              onOpenCanvasProject: openedCanvasIds.add,
+              externalLinkLauncher: (uri) async {
+                externalUris.add(uri);
+                return true;
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await _completeOpen(
+        tester,
+        notes,
+        _note(
+          markdown: '[Open Canvas: Pitch](https://varian-canvas://proj-xyz)',
+        ),
+      );
+
+      final linkFinder = find.text('Open Canvas: Pitch');
+      expect(linkFinder, findsOneWidget);
+      await tester.tap(linkFinder);
+      await tester.pumpAndSettle();
+
+      expect(openedCanvasIds, ['proj-xyz']);
+      expect(externalUris, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     '/canvas slash command opens project picker and inserts canvas markdown link',
     (tester) async {
       SharedPreferences.setMockInitialValues({

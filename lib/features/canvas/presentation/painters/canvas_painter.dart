@@ -258,7 +258,7 @@ class CanvasPainter extends CustomPainter {
       }
     }
 
-    if (renderNodes &&
+    if ((renderNodes || renderEdges) &&
         motionTimeline != null &&
         motionTimeline!.onionSkinEnabled &&
         !motionTimeline!.isPlaying &&
@@ -446,10 +446,17 @@ class CanvasPainter extends CustomPainter {
             deferClippingRestore = restoresClip;
           }
         }
+        final nodeBackdropColor = NodePainter.resolveBackdropColor(
+          nodeToPaint,
+          nodeMap,
+          parentIds: parentIds,
+          fallbackCanvasColor: palette.canvas,
+        );
         NodePainter.paint(
           canvas,
           nodeToPaint,
           renderTokens: palette,
+          backdropColor: nodeBackdropColor,
           textPathNode: textPathNode,
           designTokens: designTokens,
           imageCache: imageCache,
@@ -3054,6 +3061,11 @@ class CanvasPainter extends CustomPainter {
         timeline,
         overrideTimeSeconds: sample.time,
       );
+      final evaluatedById = {for (final n in evaluated) n.id: n};
+      final evaluatedParents = CanvasSelectionMath.effectiveParentIds(
+        evaluated,
+      );
+      final orderedEvaluated = CanvasSelectionMath.paintOrder(evaluated);
       canvas.saveLayer(
         worldViewportRect,
         Paint()
@@ -3063,9 +3075,24 @@ class CanvasPainter extends CustomPainter {
             BlendMode.srcATop,
           ),
       );
-      for (final node in evaluated) {
-        if (!node.visible || node.type == NodeType.embed) continue;
-        if (!node.bounds.inflate(24).overlaps(worldViewportRect)) continue;
+      for (final node in orderedEvaluated) {
+        if (node.type == NodeType.embed || node.type == NodeType.group) {
+          continue;
+        }
+        if (!CanvasSelectionMath.isVisibleInTree(
+          node,
+          evaluatedById,
+          parentIds: evaluatedParents,
+        )) {
+          continue;
+        }
+        final inflateBy =
+            node.type == NodeType.drawing && node.payload is DrawingPayload
+            ? math.max(24.0, (node.payload as DrawingPayload).strokeWidth * 3)
+            : 24.0;
+        if (!node.bounds.inflate(inflateBy).overlaps(worldViewportRect)) {
+          continue;
+        }
         NodePainter.paint(
           canvas,
           node,

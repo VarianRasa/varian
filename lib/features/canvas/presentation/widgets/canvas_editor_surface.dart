@@ -495,6 +495,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   double _browserPanelWidth = 360.0;
   double? _browserPanelHeight;
   Map<String, CanvasNode>? _motionRecordDragOrigins;
+  Set<String>? _motionRecordTargetIds;
   AutoLayoutDropZone? _activeDropZone;
   String? _resizingNodeId;
   int? _activeOrthogonalSegmentIndex;
@@ -1251,9 +1252,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     return MotionTimelineEngine.evaluateNodes(baseNodes, motionState);
   }
 
-  /// Prepares [targetIds] for live drag/resize/rotate in Motion REC mode by
-  /// caching their true base poses and snapping them to their current animated
-  /// pose for the gesture duration so objects never jump back to 0s.
+  /// Prepares [targetIds] (and any descendants of grouped/container targets)
+  /// for live drag/resize/rotate in Motion REC mode by caching their true base
+  /// poses and snapping them to their current animated pose for the gesture
+  /// duration so objects never jump back to 0s.
   void _beginMotionRecordTransform(
     List<CanvasNode> baseNodes,
     Set<String> targetIds,
@@ -1263,27 +1265,36 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
     final motionState = ref.read(motionTimelineProvider);
     if (!motionState.isRecording || targetIds.isEmpty) return;
+    final descendantIds = MotionTimelineEngine.collectDescendantIds(
+      baseNodes,
+      targetIds,
+    );
+    final trackedIds = <String>{...targetIds, ...descendantIds};
+    final evaluatedById = {
+      for (final evaluated in MotionTimelineEngine.evaluateNodes(
+        baseNodes,
+        motionState,
+      ))
+        evaluated.id: evaluated,
+    };
     final origins = <String, CanvasNode>{};
     final seeded = <CanvasNode>[];
     for (final node in baseNodes) {
-      if (!targetIds.contains(node.id)) continue;
+      if (!trackedIds.contains(node.id)) continue;
       origins[node.id] = node;
-      if (motionState.tracks.containsKey(node.id)) {
-        final evaluated = MotionTimelineEngine.evaluateSingleNode(
-          node,
-          motionState,
-        );
-        if (evaluated.visible &&
-            ((evaluated.x - node.x).abs() > 0.01 ||
-                (evaluated.y - node.y).abs() > 0.01 ||
-                (evaluated.width - node.width).abs() > 0.01 ||
-                (evaluated.height - node.height).abs() > 0.01 ||
-                (evaluated.rotation - node.rotation).abs() > 0.0005 ||
-                (evaluated.opacity - node.opacity).abs() > 0.001)) {
-          seeded.add(evaluated);
-        }
+      final evaluated = evaluatedById[node.id];
+      if (evaluated != null &&
+          evaluated.visible &&
+          ((evaluated.x - node.x).abs() > 0.01 ||
+              (evaluated.y - node.y).abs() > 0.01 ||
+              (evaluated.width - node.width).abs() > 0.01 ||
+              (evaluated.height - node.height).abs() > 0.01 ||
+              (evaluated.rotation - node.rotation).abs() > 0.0005 ||
+              (evaluated.opacity - node.opacity).abs() > 0.001)) {
+        seeded.add(evaluated);
       }
     }
+    _motionRecordTargetIds = Set<String>.from(targetIds);
     _motionRecordDragOrigins = origins;
     if (seeded.isNotEmpty) {
       ref
@@ -1293,25 +1304,53 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   /// Commits recorded transform deltas (drag, resize, rotate, opacity) to
-  /// keyframes at the current playhead and restores true base poses.
+  /// keyframes at the current playhead and restores true base poses for
+  /// recorded nodes and all of their group/container descendants.
   void _commitMotionRecordTransform() {
     final recordOrigins = _motionRecordDragOrigins;
+    final recordTargets = _motionRecordTargetIds ?? recordOrigins?.keys.toSet();
     _motionRecordDragOrigins = null;
+    _motionRecordTargetIds = null;
     if (recordOrigins == null ||
+        recordTargets == null ||
         ref.read(workspaceStudioModeProvider) != WorkspaceStudioMode.motion) {
       return;
     }
     final motionNotifier = ref.read(motionTimelineProvider.notifier);
     final motionState = ref.read(motionTimelineProvider);
     final currentNodes = ref.read(documentNodesProvider);
-    final restoreNodes = <CanvasNode>[];
-    for (final moved in currentNodes) {
-      final base = recordOrigins[moved.id];
-      if (base == null) continue;
-      final evaluatedPrev = MotionTimelineEngine.evaluateSingleNode(
-        base,
+    final currentById = {for (final node in currentNodes) node.id: node};
+    final preGestureBaseNodes = [
+      for (final node in currentNodes) recordOrigins[node.id] ?? node,
+    ];
+    final parentMap = MotionTimelineEngine.resolveParentMap(
+      preGestureBaseNodes,
+    );
+    final evaluatedPrevById = {
+      for (final evaluated in MotionTimelineEngine.evaluateNodes(
+        preGestureBaseNodes,
         motionState,
-      );
+      ))
+        evaluated.id: evaluated,
+    };
+
+    bool hasAncestorInTargets(String nodeId) {
+      final seen = <String>{nodeId};
+      var parentId = parentMap[nodeId];
+      while (parentId != null && seen.add(parentId)) {
+        if (recordTargets.contains(parentId)) return true;
+        parentId = parentMap[parentId];
+      }
+      return false;
+    }
+
+    final restoredRoots = <String>{};
+    for (final targetId in recordTargets) {
+      if (hasAncestorInTargets(targetId)) continue;
+      final base = recordOrigins[targetId];
+      final moved = currentById[targetId];
+      if (base == null || moved == null) continue;
+      final evaluatedPrev = evaluatedPrevById[targetId] ?? base;
       final changed =
           (moved.x - evaluatedPrev.x).abs() > 0.5 ||
           (moved.y - evaluatedPrev.y).abs() > 0.5 ||
@@ -1322,21 +1361,65 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           (moved.x - base.x).abs() > 0.5 ||
           (moved.y - base.y).abs() > 0.5 ||
           (moved.width - base.width).abs() > 0.5 ||
+          (moved.height - base.height).abs() > 0.5 ||
           (moved.rotation - base.rotation).abs() > 0.005;
-      if (changed) {
-        motionNotifier.recordDeltaFromBase(base, moved);
-        if (motionState.playheadSeconds > 0.02 ||
-            motionState.tracks.containsKey(base.id)) {
-          restoreNodes.add(base);
+
+      // Subtract ancestor motion transforms if recording a child inside an
+      // animated group/frame so ancestor deltas are never double-counted.
+      CanvasNode referenceBase = base;
+      if (parentMap.containsKey(targetId) && motionState.tracks.isNotEmpty) {
+        final tracksWithoutSelf = Map<String, NodeMotionTrack>.from(
+          motionState.tracks,
+        )..remove(targetId);
+        final parentOnlyState = motionState.copyWith(tracks: tracksWithoutSelf);
+        final parentEvaluated = MotionTimelineEngine.evaluateNodes(
+          preGestureBaseNodes,
+          parentOnlyState,
+        );
+        for (final candidate in parentEvaluated) {
+          if (candidate.id == targetId) {
+            referenceBase = candidate;
+            break;
+          }
         }
-      } else if (motionState.tracks.containsKey(base.id)) {
-        restoreNodes.add(base);
+      }
+
+      if (changed) {
+        motionNotifier.recordDeltaFromBase(referenceBase, moved);
+        if (motionState.playheadSeconds > 0.02 ||
+            motionState.tracks.containsKey(base.id) ||
+            (evaluatedPrev.x - base.x).abs() > 0.01 ||
+            (evaluatedPrev.y - base.y).abs() > 0.01) {
+          restoredRoots.add(base.id);
+        }
+      } else if (motionState.tracks.containsKey(base.id) ||
+          (evaluatedPrev.x - base.x).abs() > 0.01 ||
+          (evaluatedPrev.y - base.y).abs() > 0.01 ||
+          (evaluatedPrev.width - base.width).abs() > 0.01 ||
+          (evaluatedPrev.height - base.height).abs() > 0.01 ||
+          (evaluatedPrev.rotation - base.rotation).abs() > 0.0005 ||
+          (evaluatedPrev.opacity - base.opacity).abs() > 0.001) {
+        restoredRoots.add(base.id);
       }
     }
-    if (restoreNodes.isNotEmpty) {
-      ref
-          .read(documentNodesProvider.notifier)
-          .updateNodes(restoreNodes, historyName: 'Anchor motion base pose');
+
+    if (restoredRoots.isNotEmpty) {
+      final restoreIds = <String>{
+        ...restoredRoots,
+        ...MotionTimelineEngine.collectDescendantIds(
+          preGestureBaseNodes,
+          restoredRoots,
+        ),
+      };
+      final restoreNodes = <CanvasNode>[
+        for (final id in restoreIds)
+          if (recordOrigins[id] != null) recordOrigins[id]!,
+      ];
+      if (restoreNodes.isNotEmpty) {
+        ref
+            .read(documentNodesProvider.notifier)
+            .updateNodes(restoreNodes, historyName: 'Anchor motion base pose');
+      }
     }
   }
 
@@ -10473,12 +10556,19 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         nodeMap,
         parentIds: parentIds,
       );
+      final backdropColor = NodePainter.resolveBackdropColor(
+        node,
+        nodeMap,
+        parentIds: parentIds,
+        fallbackCanvasColor: renderTokens.canvas,
+      );
       layers.add(
         _buildCanvasNodeLayer(
           node: node,
           selected: selected,
           viewport: viewport,
           renderTokens: renderTokens,
+          backdropColor: backdropColor,
           designTokens: designTokens,
           clipFrames: clipFrames,
           useLiveAudio: node.id == liveAudioId,
@@ -10607,6 +10697,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     required bool selected,
     required canvas_model.Viewport viewport,
     required CanvasRenderTokens renderTokens,
+    Color? backdropColor,
     required DesignTokenSet designTokens,
     required List<CanvasNode> clipFrames,
     required bool useLiveAudio,
@@ -11362,6 +11453,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           painter: _CanvasNodeLayerPainter(
             node: nodeToPaint,
             renderTokens: renderTokens,
+            backdropColor: backdropColor,
             designTokens: designTokens,
             zoom: viewport.zoom,
             imageCache: _imageCache,
@@ -19591,9 +19683,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                         ref
                             .read(motionTimelineProvider.notifier)
                             .recordDeltaFromBase(base, updated);
+                        final sizeChanged =
+                            (updated.width - base.width).abs() > 0.01 ||
+                            (updated.height - base.height).abs() > 0.01;
+                        final isScalableGeometry =
+                            base.payload is DrawingPayload ||
+                            base.payload is VectorPathPayload;
                         final payloadChanged =
+                            !(sizeChanged && isScalableGeometry) &&
                             updated.payload.toJson().toString() !=
-                            base.payload.toJson().toString();
+                                base.payload.toJson().toString();
                         if (payloadChanged) {
                           ref
                               .read(documentNodesProvider.notifier)
@@ -20362,31 +20461,54 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         isFlipCardNode ||
         isTextNode ||
         isMindMapNode;
+    final nodesById = {for (final n in nodes) n.id: n};
+    final Color inlineBackdropColor = NodePainter.resolveBackdropColor(
+      node,
+      nodesById,
+      fallbackCanvasColor: tokens.blueprintCanvas,
+    );
+    final Color effectiveTextBackdrop =
+        isTextNode && textPayload?.backgroundColor != null
+        ? Color.alphaBlend(textPayload!.backgroundColor!, inlineBackdropColor)
+        : inlineBackdropColor;
+    final Color effectiveShapeBackdrop = () {
+      if (!isShapeNode ||
+          node.type == NodeType.line ||
+          node.type == NodeType.arrow) {
+        return inlineBackdropColor;
+      }
+      final fillAlpha = (shapePayload!.fill.a * shapePayload.fillOpacity).clamp(
+        0.0,
+        1.0,
+      );
+      if (fillAlpha >= 0.99) return shapePayload.fill;
+      if (fillAlpha <= 0.0) return inlineBackdropColor;
+      return Color.alphaBlend(
+        shapePayload.fill.withValues(alpha: fillAlpha),
+        inlineBackdropColor,
+      );
+    }();
     final Color seamlessTextColor = _editingFrameLabel
         ? tokens.blueprintInk
         : isShapeNode
-        ? ((node.type == NodeType.line || node.type == NodeType.arrow)
-              ? ensureWcagTextContrast(
-                  shapePayload!.labelColor,
-                  tokens.blueprintCanvas,
-                  darkFallback: tokens.blueprintInk,
-                  lightFallback: const Color(0xFFF8FAFC),
-                )
-              : ensureWcagTextContrast(
-                  shapePayload!.labelColor,
-                  (shapePayload.fill.a * shapePayload.fillOpacity) >= 0.45
-                      ? shapePayload.fill
-                      : tokens.blueprintCanvas,
-                  darkFallback: const Color(0xFF0F172A),
-                  lightFallback: const Color(0xFFF8FAFC),
-                ))
+        ? ensureWcagTextContrast(
+            shapePayload!.labelColor,
+            effectiveShapeBackdrop,
+            darkFallback: const Color(0xFF0F172A),
+            lightFallback: const Color(0xFFF8FAFC),
+          )
         : isStickyNoteNode
         ? ensureWcagTextContrast(
             stickyPayload!.textColor,
             stickyPayload.backgroundColor,
           )
         : isTextNode
-        ? ensureWcagTextContrast(textPayload!.color, tokens.blueprintCanvas)
+        ? ensureWcagTextContrast(
+            textPayload!.color,
+            effectiveTextBackdrop,
+            darkFallback: const Color(0xFF0F172A),
+            lightFallback: const Color(0xFFF8FAFC),
+          )
         : isFlipCardNode
         ? ensureWcagTextContrast(
             tokens.text,
@@ -20395,6 +20517,22 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                 : flipCardPayload.frontColor,
           )
         : tokens.text;
+    final Color activeSelectionBackdrop = isShapeNode
+        ? effectiveShapeBackdrop
+        : isStickyNoteNode
+        ? stickyPayload!.backgroundColor
+        : isTextNode
+        ? effectiveTextBackdrop
+        : isFlipCardNode
+        ? (flipCardPayload!.isFlipped
+              ? flipCardPayload.backColor
+              : flipCardPayload.frontColor)
+        : inlineBackdropColor;
+    final bool isDarkInlineBackdrop =
+        activeSelectionBackdrop.computeLuminance() < 0.45;
+    final Color seamlessSelectionColor = isDarkInlineBackdrop
+        ? const Color(0xFF38BDF8).withValues(alpha: 0.42)
+        : const Color(0xFF2563EB).withValues(alpha: 0.28);
     final double seamlessFontSize =
         (_editingFrameLabel
             ? 12.0
@@ -20756,66 +20894,73 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       ? (_) => _commitInlineEdit()
                       : null,
                 )
-              : ScrollConfiguration(
-                  behavior: ScrollConfiguration.of(
-                    context,
-                  ).copyWith(scrollbars: false),
-                  child: TextField(
-                    key: ValueKey('inline-text-field-${node.id}'),
-                    controller: _editController,
-                    focusNode: _editFocusNode,
-                    scrollController: _inlineTextScrollController,
-                    scrollPhysics: const NeverScrollableScrollPhysics(),
-                    autofocus: true,
-                    maxLines: _editingFrameLabel ? 1 : null,
-                    expands: !_editingFrameLabel,
-                    minLines: _editingFrameLabel ? 1 : null,
-                    keyboardType: _editingFrameLabel
-                        ? TextInputType.text
-                        : TextInputType.multiline,
-                    textInputAction: _editingFrameLabel
-                        ? TextInputAction.done
-                        : TextInputAction.newline,
-                    textAlign: inlineTextAlign,
-                    textAlignVertical: _editingFrameLabel
-                        ? TextAlignVertical.bottom
-                        : seamlessTextAlignVertical,
-                    autocorrect: textPayload?.spellCheckEnabled ?? true,
-                    enableSuggestions: textPayload?.spellCheckEnabled ?? true,
-                    // Override every border slot explicitly so ThemeData's
-                    // focusedBorder never draws a thick outline box on canvas.
-                    decoration: const InputDecoration(
-                      isCollapsed: true,
-                      contentPadding: EdgeInsets.zero,
-                      filled: false,
-                      fillColor: Colors.transparent,
-                      hoverColor: Colors.transparent,
-                      focusColor: Colors.transparent,
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      disabledBorder: InputBorder.none,
-                      errorBorder: InputBorder.none,
-                      focusedErrorBorder: InputBorder.none,
-                      hintText: null,
-                    ),
-                    onChanged: _updateInlineEditTransient,
-                    onSubmitted: _editingFrameLabel
-                        ? (_) => _commitInlineEdit()
-                        : null,
-                    style: TextStyle(
-                      color: seamlessTextColor,
-                      fontSize: seamlessFontSize.clamp(6.0, 200.0),
-                      fontFamily: seamlessFontFamily,
-                      fontWeight: seamlessFontWeight,
-                      fontStyle: textPayload?.fontStyle ?? FontStyle.normal,
-                      height: seamlessLineHeight,
-                      letterSpacing: textPayload?.letterSpacing,
-                    ),
+              : TextSelectionTheme(
+                  data: TextSelectionThemeData(
                     cursorColor: seamlessTextColor,
-                    cursorWidth: 1.8,
-                    cursorRadius: const Radius.circular(1.0),
-                    showCursor: true,
+                    selectionColor: seamlessSelectionColor,
+                    selectionHandleColor: seamlessTextColor,
+                  ),
+                  child: ScrollConfiguration(
+                    behavior: ScrollConfiguration.of(
+                      context,
+                    ).copyWith(scrollbars: false),
+                    child: TextField(
+                      key: ValueKey('inline-text-field-${node.id}'),
+                      controller: _editController,
+                      focusNode: _editFocusNode,
+                      scrollController: _inlineTextScrollController,
+                      scrollPhysics: const NeverScrollableScrollPhysics(),
+                      autofocus: true,
+                      maxLines: _editingFrameLabel ? 1 : null,
+                      expands: !_editingFrameLabel,
+                      minLines: _editingFrameLabel ? 1 : null,
+                      keyboardType: _editingFrameLabel
+                          ? TextInputType.text
+                          : TextInputType.multiline,
+                      textInputAction: _editingFrameLabel
+                          ? TextInputAction.done
+                          : TextInputAction.newline,
+                      textAlign: inlineTextAlign,
+                      textAlignVertical: _editingFrameLabel
+                          ? TextAlignVertical.bottom
+                          : seamlessTextAlignVertical,
+                      autocorrect: textPayload?.spellCheckEnabled ?? true,
+                      enableSuggestions: textPayload?.spellCheckEnabled ?? true,
+                      // Override every border slot explicitly so ThemeData's
+                      // focusedBorder never draws a thick outline box on canvas.
+                      decoration: const InputDecoration(
+                        isCollapsed: true,
+                        contentPadding: EdgeInsets.zero,
+                        filled: false,
+                        fillColor: Colors.transparent,
+                        hoverColor: Colors.transparent,
+                        focusColor: Colors.transparent,
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        disabledBorder: InputBorder.none,
+                        errorBorder: InputBorder.none,
+                        focusedErrorBorder: InputBorder.none,
+                        hintText: null,
+                      ),
+                      onChanged: _updateInlineEditTransient,
+                      onSubmitted: _editingFrameLabel
+                          ? (_) => _commitInlineEdit()
+                          : null,
+                      style: TextStyle(
+                        color: seamlessTextColor,
+                        fontSize: seamlessFontSize.clamp(6.0, 200.0),
+                        fontFamily: seamlessFontFamily,
+                        fontWeight: seamlessFontWeight,
+                        fontStyle: textPayload?.fontStyle ?? FontStyle.normal,
+                        height: seamlessLineHeight,
+                        letterSpacing: textPayload?.letterSpacing,
+                      ),
+                      cursorColor: seamlessTextColor,
+                      cursorWidth: 1.8,
+                      cursorRadius: const Radius.circular(1.0),
+                      showCursor: true,
+                    ),
                   ),
                 ),
         ),
@@ -36895,6 +37040,7 @@ class _LeftStudioResizeHandleState extends State<_LeftStudioResizeHandle> {
 class _CanvasNodeLayerPainter extends CustomPainter {
   final CanvasNode node;
   final CanvasRenderTokens renderTokens;
+  final Color? backdropColor;
   final DesignTokenSet designTokens;
   final double zoom;
   final CanvasImageCache imageCache;
@@ -36905,6 +37051,7 @@ class _CanvasNodeLayerPainter extends CustomPainter {
   const _CanvasNodeLayerPainter({
     required this.node,
     required this.renderTokens,
+    this.backdropColor,
     required this.designTokens,
     required this.zoom,
     required this.imageCache,
@@ -36922,6 +37069,7 @@ class _CanvasNodeLayerPainter extends CustomPainter {
       canvas,
       node.copyWith(x: 0.0, y: 0.0),
       renderTokens: renderTokens,
+      backdropColor: backdropColor,
       designTokens: designTokens,
       imageCache: imageCache,
       stackiStyleOverride: stackiStyleOverride,
@@ -36936,6 +37084,7 @@ class _CanvasNodeLayerPainter extends CustomPainter {
   bool shouldRepaint(covariant _CanvasNodeLayerPainter oldDelegate) {
     return oldDelegate.node != node ||
         oldDelegate.renderTokens != renderTokens ||
+        oldDelegate.backdropColor != backdropColor ||
         oldDelegate.designTokens != designTokens ||
         oldDelegate.zoom != zoom ||
         oldDelegate.stackiStyleOverride != stackiStyleOverride ||

@@ -450,5 +450,52 @@ Write **bold**, *italic*, <u>underlined</u>, and ==highlighted== text with [[Pro
         );
       },
     );
+
+    testWidgets(
+      'preserves varian-canvas:// and varian-note:// schemes without prepending https:// in Docs mode',
+      (tester) async {
+        final markdownController = TextEditingController(
+          text:
+              '[Open Canvas: My Board](varian-canvas://proj-123)\n\n[Internal](varian-note://note-9)',
+        );
+        final focusNode = FocusNode();
+        final scrollController = ScrollController();
+        addTearDown(() {
+          markdownController.dispose();
+          focusNode.dispose();
+          scrollController.dispose();
+        });
+
+        await tester.pumpWidget(
+          testApp(
+            SizedBox.expand(
+              child: ObsidianDocsEditor(
+                markdownController: markdownController,
+                focusNode: focusNode,
+                scrollController: scrollController,
+                onTapLink: (_) async {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final quillEditor = tester.widget<quill.QuillEditor>(
+          find.byKey(const ValueKey('note-docs-quill-editor')),
+        );
+        expect(
+          quillEditor.config.customLinkPrefixes,
+          containsAll(['varian-canvas://', 'varian-note://']),
+        );
+        final transform = quillEditor.config.transformLink;
+        expect(transform, isNotNull);
+        expect(
+          transform!('varian-canvas://proj-123'),
+          'varian-canvas://proj-123',
+        );
+        expect(transform('varian-note://note-9'), 'varian-note://note-9');
+        expect(transform('example.com'), 'https://example.com');
+      },
+    );
   });
 }
