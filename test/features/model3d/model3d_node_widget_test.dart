@@ -627,6 +627,98 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('external 3D controls bar centers precisely beneath card', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1000, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    for (final cardCenterX in [260.0, 500.0, 740.0]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: AppTheme.lightTheme,
+          home: AppThemeScope(
+            data: AppTheme.lightTheme,
+            child: Scaffold(
+              body: Stack(
+                children: [
+                  Positioned.fill(
+                    child: CustomSingleChildLayout(
+                      delegate: Model3DExternalControlsLayoutDelegate(
+                        centerX: cardCenterX,
+                        top: 320,
+                      ),
+                      child: Model3DExternalControlsBar(
+                        displayName: 'porsche.glb',
+                        fileSizeText: '21.0 MB',
+                        autoRotate: false,
+                        canMove: true,
+                        canEdit: true,
+                        onDragDelta: (_) {},
+                        onAutoRotateChanged: (_) {},
+                        onCameraAction: (_) {},
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final barRect = tester.getRect(
+        find.byKey(const ValueKey('model3d-external-controls-bar')),
+      );
+      expect(barRect.center.dx, closeTo(cardCenterX, 0.5));
+      expect(barRect.top, closeTo(320.0, 0.5));
+    }
+
+    // Clamps cleanly inside the viewport edge when the card is near the border.
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: AppTheme.lightTheme,
+        home: AppThemeScope(
+          data: AppTheme.lightTheme,
+          child: Scaffold(
+            body: Stack(
+              children: [
+                Positioned.fill(
+                  child: CustomSingleChildLayout(
+                    delegate: const Model3DExternalControlsLayoutDelegate(
+                      centerX: 40,
+                      top: 590,
+                    ),
+                    child: Model3DExternalControlsBar(
+                      displayName: 'porsche.glb',
+                      fileSizeText: '21.0 MB',
+                      autoRotate: false,
+                      canMove: true,
+                      canEdit: true,
+                      onDragDelta: (_) {},
+                      onAutoRotateChanged: (_) {},
+                      onCameraAction: (_) {},
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final clampedRect = tester.getRect(
+      find.byKey(const ValueKey('model3d-external-controls-bar')),
+    );
+    expect(clampedRect.left, greaterThanOrEqualTo(12.0));
+    expect(clampedRect.bottom, lessThanOrEqualTo(600.0 - 12.0));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('renders UV and texture channel preview data', (tester) async {
     tester.view.physicalSize = const Size(240, 180);
     tester.view.devicePixelRatio = 1;

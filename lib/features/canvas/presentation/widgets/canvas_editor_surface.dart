@@ -16824,13 +16824,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         payload.showDescription && payload.descriptionPlacement == 'outside';
     final belowGap =
         (showDimensions ? 38.0 : 12.0) + (hasOutsideCaption ? 38.0 : 0.0);
-    final maxBarWidth = math.max(160.0, viewportSize.width - 24.0);
-    final barTop = (bottomCenter.dy + belowGap)
-        .clamp(
-          AppSpacing.md,
-          math.max(AppSpacing.md, viewportSize.height - 56.0),
-        )
-        .toDouble();
+    final barTop = bottomCenter.dy + belowGap;
     final canEdit =
         !_collaborationReadOnly &&
         !node.locked &&
@@ -16840,36 +16834,27 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         ? viewport.zoom
         : 1.0;
 
-    return Positioned(
+    return Positioned.fill(
       key: ValueKey('model3d-external-controls-layer-${node.id}'),
-      left: 12.0,
-      right: 12.0,
-      top: barTop,
-      child: Align(
-        alignment: Alignment(
-          viewportSize.width <= 24.0
-              ? 0.0
-              : (((bottomCenter.dx - viewportSize.width / 2) /
-                        ((viewportSize.width - 24.0) / 2))
-                    .clamp(-1.0, 1.0)),
-          0.0,
+      child: CustomSingleChildLayout(
+        delegate: Model3DExternalControlsLayoutDelegate(
+          centerX: bottomCenter.dx,
+          top: barTop,
+          edgePadding: AppSpacing.lg,
         ),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: maxBarWidth),
-          child: Model3DExternalControlsBar(
-            displayName: payload.displayName,
-            fileSizeText: payload.fileSizeText,
-            autoRotate: payload.autoRotate,
-            canMove: canEdit,
-            canEdit: canEdit,
-            onDragDelta: canEdit
-                ? (delta) => _moveNodeByDelta(node, delta, safeZoom)
-                : null,
-            onResetView: () => _resetModel3DView(node),
-            onAutoRotateChanged: (value) => _setModel3DAutoRotate(node, value),
-            onCameraAction: (action) =>
-                _dispatchModel3DCameraAction(node, action),
-          ),
+        child: Model3DExternalControlsBar(
+          displayName: payload.displayName,
+          fileSizeText: payload.fileSizeText,
+          autoRotate: payload.autoRotate,
+          canMove: canEdit,
+          canEdit: canEdit,
+          onDragDelta: canEdit
+              ? (delta) => _moveNodeByDelta(node, delta, safeZoom)
+              : null,
+          onResetView: () => _resetModel3DView(node),
+          onAutoRotateChanged: (value) => _setModel3DAutoRotate(node, value),
+          onCameraAction: (action) =>
+              _dispatchModel3DCameraAction(node, action),
         ),
       ),
     );

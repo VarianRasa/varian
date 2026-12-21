@@ -31,6 +31,56 @@ class Model3DCameraCommand {
   const Model3DCameraCommand({required this.sequence, required this.action});
 }
 
+/// Centers [Model3DExternalControlsBar] on [centerX] in canvas-stack space,
+/// clamping to the available viewport bounds only when it would clip.
+class Model3DExternalControlsLayoutDelegate extends SingleChildLayoutDelegate {
+  final double centerX;
+  final double top;
+  final double edgePadding;
+
+  const Model3DExternalControlsLayoutDelegate({
+    required this.centerX,
+    required this.top,
+    this.edgePadding = 12.0,
+  });
+
+  @override
+  BoxConstraints getConstraintsForChild(BoxConstraints constraints) =>
+      BoxConstraints(
+        maxWidth: (constraints.maxWidth - edgePadding * 2).clamp(
+          0.0,
+          double.infinity,
+        ),
+        maxHeight: (constraints.maxHeight - edgePadding * 2).clamp(
+          0.0,
+          double.infinity,
+        ),
+      );
+
+  @override
+  Offset getPositionForChild(Size size, Size childSize) {
+    final maxLeft = size.width - childSize.width - edgePadding;
+    final left = maxLeft <= edgePadding
+        ? (size.width - childSize.width) / 2
+        : (centerX - childSize.width / 2)
+              .clamp(edgePadding, maxLeft)
+              .toDouble();
+    final maxTop = size.height - childSize.height - edgePadding;
+    final clampedTop = maxTop <= edgePadding
+        ? edgePadding
+        : top.clamp(edgePadding, maxTop).toDouble();
+    return Offset(left, clampedTop);
+  }
+
+  @override
+  bool shouldRelayout(
+    covariant Model3DExternalControlsLayoutDelegate oldDelegate,
+  ) =>
+      oldDelegate.centerX != centerX ||
+      oldDelegate.top != top ||
+      oldDelegate.edgePadding != edgePadding;
+}
+
 /// Compact floating toolbar rendered outside a selected 3D model so camera
 /// actions and drag-to-move never obstruct the rendered geometry.
 class Model3DExternalControlsBar extends StatefulWidget {
