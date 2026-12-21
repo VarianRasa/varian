@@ -766,7 +766,7 @@ class NotesLinkElementBuilder extends MarkdownElementBuilder {
     }
 
     final canvasProjectId = NotesCanvasBridge.parseCanvasProjectId(href);
-    if (canvasProjectId != null && resolveNoteById != null) {
+    if (canvasProjectId != null) {
       final label = element.textContent.trim().isEmpty
           ? 'Canvas: $canvasProjectId'
           : element.textContent;

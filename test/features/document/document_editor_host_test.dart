@@ -10,6 +10,7 @@ import 'package:varian/features/canvas/presentation/widgets/canvas_editor_panel_
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_services.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_surface.dart';
 import 'package:varian/features/canvas/presentation/widgets/inspector_panel.dart';
+import 'package:varian/features/canvas/presentation/widgets/card_inline_editors.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/selection_provider.dart';
 import 'package:varian/features/document/presentation/document_editor_screen.dart';
@@ -56,14 +57,15 @@ void main() {
     await tester.tapAt(documentPosition);
     await tester.pumpAndSettle();
 
-    expect(find.byType(DocumentEditorScreen), findsOneWidget);
-    await _renameSaveAndReturn(tester, 'Canvas host saved');
-
-    expect(find.byType(DocumentEditorScreen), findsNothing);
-    expect(
-      container.read(documentNodesProvider).single.name,
+    final editor = find.byType(DocumentInlineEditor);
+    expect(editor, findsOneWidget);
+    await tester.enterText(
+      find.descendant(of: editor, matching: find.byType(TextField)).first,
       'Canvas host saved',
     );
+    await tester.tap(find.descendant(of: editor, matching: find.text('Save')));
+    await tester.pumpAndSettle();
+    expect(editor, findsNothing);
     expect(
       (container.read(documentNodesProvider).single.payload as DocumentPayload)
           .title,
@@ -175,24 +177,13 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 80));
 
-    expect(find.byType(DocumentEditorScreen), findsOneWidget);
-    // Wide layout shows the SAVE & CLOSE text button; narrow/docked widths
-    // collapse to the icon button with tooltip (see _buildHeaderActions).
-    // Reuse the shared helper's fallback so both layouts save and return.
-    final saveAndClose = find.text('SAVE & CLOSE');
-    if (saveAndClose.evaluate().isNotEmpty) {
-      await tester.ensureVisible(saveAndClose);
-      await tester.tap(saveAndClose);
-    } else {
-      final compact = find.byTooltip('Save and close');
-      expect(compact, findsOneWidget);
-      await tester.ensureVisible(compact);
-      await tester.tap(compact);
-    }
+    final editor = find.byType(DocumentInlineEditor);
+    expect(editor, findsOneWidget);
+    await tester.tap(find.descendant(of: editor, matching: find.text('Save')));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
-    expect(find.byType(DocumentEditorScreen), findsNothing);
+    expect(editor, findsNothing);
     final savedPayload =
         container.read(documentNodesProvider).single.payload as DocumentPayload;
     final savedDelta = jsonDecode(savedPayload.deltaJson!) as List;

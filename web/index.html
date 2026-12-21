@@ -175,7 +175,9 @@
           .toLowerCase()
           .split(':')[0];
         var path = (window.location.pathname || '').toLowerCase();
-        var isPlusHost = host.indexOf('plus.') === 0 || host === 'plus-varian.web.app';
+        var isPlusHost = host.indexOf('plus.') === 0 ||
+          host === 'plus-varian.web.app' ||
+          host === 'plus-varian.pages.dev';
         if (isPlusHost || path.indexOf('/plus') === 0) {
           document.documentElement.classList.add('is-exhibit');
         }
@@ -186,7 +188,7 @@
           var appleTitle = document.querySelector('meta[name="apple-mobile-web-app-title"]');
           if (appleTitle) appleTitle.setAttribute('content', 'Varian Plus');
         }
-        if (host === 'varian.web.app') {
+        if (host === 'varian.web.app' || host === 'varian.pages.dev') {
           document.documentElement.classList.add('no-boot-splash');
         }
       } catch (_) {}

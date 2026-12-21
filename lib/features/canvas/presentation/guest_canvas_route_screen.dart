@@ -18,6 +18,7 @@ import 'package:varian/features/canvas/state/design_token_provider.dart';
 import 'package:varian/features/canvas/state/document_assets_provider.dart';
 import 'package:varian/features/canvas/state/document_edges_provider.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
+import 'package:varian/features/canvas/state/motion_timeline_provider.dart';
 import 'package:varian/features/canvas/state/selection_provider.dart';
 import 'package:varian/features/canvas/state/viewport_provider.dart';
 import 'package:varian/features/history/history_provider.dart';
@@ -140,6 +141,9 @@ class _GuestCanvasRouteScreenState
     ref.read(documentEdgesProvider.notifier).setEdges(document.edges);
     ref.read(documentAssetsProvider.notifier).setManifest(document.assets);
     ref.read(designTokenSetProvider.notifier).setSet(document.tokens);
+    ref
+        .read(motionTimelineProvider.notifier)
+        .loadFromJson(document.metadata['motionTimeline']);
     ref.read(viewportProvider.notifier).setViewport(document.viewport);
     ref.read(selectionProvider.notifier).clear();
     ref.read(historyProvider.notifier).clear();

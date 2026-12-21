@@ -69,23 +69,31 @@ class EdgePainter {
       ..strokeCap = StrokeCap.round
       ..strokeJoin = StrokeJoin.round;
 
+    final seed = edge.id.hashCode;
     if (edge.strokeStyle == StrokeStyle.dashed) {
-      _drawDashedPath(canvas, shaftPath, linePaint, dashWidth: 6, dashSpace: 4);
+      _drawDashedPath(
+        canvas,
+        ArrowheadPainter.pencilizePath(shaftPath, seed: seed),
+        linePaint,
+        dashWidth: 6,
+        dashSpace: 4,
+      );
     } else if (edge.strokeStyle == StrokeStyle.dotted) {
-      _drawDashedPath(canvas, shaftPath, linePaint, dashWidth: 2, dashSpace: 3);
-    } else if (edge.strokeStyle == StrokeStyle.draw) {
-      canvas.drawPath(shaftPath, linePaint);
-      canvas.drawPath(
-        shaftPath.shift(const Offset(0.8, -0.7)),
-        Paint()
-          ..color = linePaint.color.withValues(alpha: linePaint.color.a * 0.45)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = max(0.8, linePaint.strokeWidth * 0.65)
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round,
+      _drawDashedPath(
+        canvas,
+        ArrowheadPainter.pencilizePath(shaftPath, seed: seed),
+        linePaint,
+        dashWidth: 2,
+        dashSpace: 3,
       );
     } else {
-      canvas.drawPath(shaftPath, linePaint);
+      ArrowheadPainter.paintPencilStroke(
+        canvas,
+        shaftPath,
+        color: edge.strokeColor,
+        strokeWidth: edge.strokeWidth,
+        seed: seed,
+      );
     }
 
     final fallbackStartAngle = _segmentAngle(points.first, points[1]);

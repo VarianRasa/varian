@@ -1444,8 +1444,6 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
           ];
 
           final dockHeight = AppControlSize.minimumHitTarget + 6.0;
-          final safeDockBottom = MediaQuery.paddingOf(context).bottom;
-          final totalDockHeight = dockHeight + safeDockBottom;
 
           final dockStack = Stack(
             clipBehavior: Clip.none,
@@ -1465,7 +1463,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
               SizedBox(
                 key: const ValueKey('canvas-toolbar-sidebar-scroll'),
                 width: dockWidth,
-                height: totalDockHeight,
+                height: dockHeight,
                 child: CompositedTransformTarget(
                   link: _dockLink,
                   child: AppFloatingBar(
@@ -1476,11 +1474,11 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                     border: dockEdgeBorder,
                     boxShadow: dockEdgeShadow,
                     borderRadius: dockBottomRadius,
-                    padding: EdgeInsets.fromLTRB(
+                    padding: const EdgeInsets.fromLTRB(
                       AppSpacing.xs,
                       AppSpacing.xxs,
                       AppSpacing.xs,
-                      safeDockBottom,
+                      0,
                     ),
                     child: SizedBox(
                       height: dockHeight - AppSpacing.xxs,
@@ -1729,6 +1727,8 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                                 button: true,
                                 toggled: _toolLauncherOpen,
                                 label: 'Tools & Search (+)',
+                                onTap: _toggleToolLauncher,
+                                excludeSemantics: true,
                                 child: Material(
                                   color: Colors.transparent,
                                   child: UiPressable(
@@ -1816,9 +1816,9 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
             children: [
               Positioned(
                 left: dockLeft,
-                bottom: -AppBorder.thin,
+                bottom: safeBottomInset - AppBorder.thin,
                 width: dockWidth,
-                height: totalDockHeight + AppBorder.thin,
+                height: dockHeight + AppBorder.thin,
                 child: revealToolbar,
               ),
               // Tool panels emerge centered above the toolbar dock.

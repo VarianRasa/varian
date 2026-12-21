@@ -262,8 +262,12 @@ void main() {
         await tester.pumpAndSettle();
 
         for (final palette in appColorThemeChoices) {
-          final tile = find.byKey(ValueKey('app-color-theme-${palette.name}'));
+          final tile = find.byKey(
+            ValueKey('appearance-palette-${palette.name}'),
+          );
           expect(tile, findsOneWidget);
+          await tester.ensureVisible(tile);
+          await tester.pumpAndSettle();
           for (final text in tester.widgetList<Text>(
             find.descendant(of: tile, matching: find.byType(Text)),
           )) {
@@ -2171,7 +2175,9 @@ void main() {
       if (entity is! File || !entity.path.endsWith('.dart')) continue;
       final normalizedPath = entity.path.replaceAll('\\', '/');
       if (normalizedPath.endsWith('/app/theme.dart') ||
-          normalizedPath.contains('/painters/')) {
+          normalizedPath.contains('/painters/') ||
+          normalizedPath.endsWith('/binder/binder_scrap_painter.dart') ||
+          normalizedPath.endsWith('/domain/canva_template_catalog.dart')) {
         continue;
       }
       final source = entity.readAsStringSync();
@@ -2186,8 +2192,8 @@ void main() {
       isEmpty,
       reason:
           'UI typography tracking must use AppTypography tokens. '
-          'Canvas painter text has authored content geometry and stays scoped '
-          'to its renderer. Found: ${violations.join(', ')}',
+          'Canvas artwork and template content retain their authored geometry. '
+          'Found: ${violations.join(', ')}',
     );
   });
 

@@ -2995,14 +2995,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   }
 
   Future<void> _showTemplatePicker(BuildContext context) async {
-    await showUiDialog<void>(
-      context: context,
-      builder: (_) => TemplatePickerDialog(
-        onSelected: (template) {
-          _createTemplateProject(context, template.id);
-        },
-        onOpenWizard: () => unawaited(_showProjectTemplateWizard(context)),
-      ),
+    await TemplatePickerDialog.show(
+      context,
+      onSelected: (template) {
+        _createTemplateProject(context, template.id);
+      },
+      onOpenWizard: () => unawaited(_showProjectTemplateWizard(context)),
     );
   }
 

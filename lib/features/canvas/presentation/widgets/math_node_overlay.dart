@@ -12,6 +12,7 @@ import '../../../../app/theme.dart';
 import '../../../../domain/models/node.dart';
 import '../../../../domain/models/node_payload.dart';
 import '../../../../domain/models/viewport.dart' as canvas_model;
+import '../../domain/canvas_navigation.dart';
 import '../../domain/math_node_engine.dart';
 import '../../state/document_nodes_provider.dart';
 import '../../state/selection_provider.dart';
@@ -28,11 +29,15 @@ import '../../state/selection_provider.dart';
 class MathNodeOverlay extends ConsumerStatefulWidget {
   final canvas_model.Viewport viewport;
   final bool readOnly;
+  final String? activePageId;
+  final String? defaultPageId;
 
   const MathNodeOverlay({
     super.key,
     required this.viewport,
     required this.readOnly,
+    this.activePageId,
+    this.defaultPageId,
   });
 
   /// World-space position of the top-right output port on a Math node.
@@ -346,7 +351,11 @@ class _MathNodeOverlayState extends ConsumerState<MathNodeOverlay> {
 
   @override
   Widget build(BuildContext context) {
-    final allNodes = ref.watch(documentNodesProvider);
+    final allNodes = CanvasNavigationMath.nodesForPage(
+      ref.watch(documentNodesProvider),
+      widget.activePageId,
+      defaultPageId: widget.defaultPageId,
+    );
     final selectedIds = ref.watch(selectionProvider);
     final mathNodes = allNodes
         .where(

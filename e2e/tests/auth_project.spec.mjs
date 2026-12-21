@@ -167,9 +167,9 @@ test('authenticates a disposable account and saves project edits through library
 
   const canvasNodeText = `E2E canvas node ${unique}`;
   const formula = `${Date.now() % 100_000} + 7`;
-  await page.getByRole('switch', { name: 'Tools & Search (+)' }).click({
-    timeout: 15_000,
-  });
+  const toolLauncher = page.getByRole('switch', { name: 'Tools & Search (+)' });
+  await expect(toolLauncher).toBeVisible();
+  await toolLauncher.dispatchEvent('click');
   await expect(
     page.getByRole('button', { name: 'Close tool launcher', exact: true }),
   ).toBeVisible();
@@ -182,31 +182,31 @@ test('authenticates a disposable account and saves project edits through library
     .last();
   await expect(mathToolItem).toBeVisible();
   await mathToolItem.click();
+  await expect(
+    page.getByRole('button', { name: 'Close tool launcher', exact: true }),
+  ).toBeHidden();
+  await expect(
+    page.getByRole('group', { name: /Math & Formula Tool/ }),
+  ).toBeVisible();
   const canvasWorkspace = page.getByRole('button', {
     name: 'Canvas workspace',
   });
   await canvasWorkspace.dispatchEvent('click');
   const formulaEditor = page.getByRole('textbox').last();
-  await expect(formulaEditor).toBeVisible();
+  await expect(formulaEditor).toBeFocused();
+  // Use the editor Flutter focused. Interacting with its semantics proxy can
+  // move browser focus while Flutter swaps the underlying text input.
+  await page.keyboard.press('Control+A');
+  await page.keyboard.insertText(formula);
+  await expect(formulaEditor).toHaveValue(formula);
+
   await page.getByText('Title', { exact: true }).click({ timeout: 15_000 });
   const noteEditor = page.getByRole('textbox', {
     name: 'Optional title or step note...',
   });
-  await expect(noteEditor).toBeVisible();
-  // Flutter web's semantics text input updates on keyboard events; `fill`
-  // changes the proxy DOM value without reliably updating this TextField.
-  await noteEditor.click();
-  await noteEditor.pressSequentially(canvasNodeText);
+  await expect(noteEditor).toBeFocused();
+  await page.keyboard.insertText(canvasNodeText);
   await expect(noteEditor).toHaveValue(canvasNodeText);
-  // Same keyboard-event caveat as the note editor: fill() does not update
-  // the Flutter semantics TextField value for the formula field either.
-  // The field seeds the quadratic placeholder template as its value, so
-  // select-all + type replaces it.
-  await formulaEditor.click();
-  await formulaEditor.pressSequentially(formula);
-  await formulaEditor.press('Control+A');
-  await formulaEditor.pressSequentially(formula);
-  await expect(formulaEditor).toHaveValue(formula);
   await page.getByRole('button', { name: 'Done', exact: true }).click();
   await expect(page.getByText(canvasNodeText, { exact: true })).toBeVisible();
   await expect(

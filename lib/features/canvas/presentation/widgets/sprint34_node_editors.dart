@@ -344,6 +344,7 @@ class _CodeBlockEditorDialogState extends State<CodeBlockEditorDialog> {
 /// The poll-inline-question key is the test/host contract.
 class PollInlineEditor extends StatefulWidget {
   final PollPayload payload;
+  final String? currentUserId;
   final ValueChanged<PollPayload> onChanged;
   final VoidCallback onSave;
   final VoidCallback onCancel;
@@ -351,6 +352,7 @@ class PollInlineEditor extends StatefulWidget {
   const PollInlineEditor({
     super.key,
     required this.payload,
+    this.currentUserId,
     required this.onChanged,
     required this.onSave,
     required this.onCancel,
@@ -409,6 +411,7 @@ class _PollInlineEditorState extends State<PollInlineEditor> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
+    final voterId = widget.currentUserId;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
@@ -420,10 +423,31 @@ class _PollInlineEditorState extends State<PollInlineEditor> {
         ),
         const SizedBox(height: AppSpacing.sm),
         for (final option in widget.payload.options) ...[
-          UiTextField(
-            key: ValueKey('poll-inline-option-${option.id}'),
-            controller: _optionControllers[option.id],
-            hint: option.label,
+          Row(
+            children: [
+              Expanded(
+                child: UiTextField(
+                  key: ValueKey('poll-inline-option-${option.id}'),
+                  controller: _optionControllers[option.id],
+                  hint: option.label,
+                ),
+              ),
+              if (voterId != null) ...[
+                const SizedBox(width: AppSpacing.xs),
+                UiButton(
+                  key: ValueKey('poll-inline-vote-${option.id}'),
+                  size: UiButtonSize.sm,
+                  variant: option.voterIds.contains(voterId)
+                      ? UiButtonVariant.primary
+                      : UiButtonVariant.outline,
+                  onPressed: () {
+                    final voted = widget.payload.withVote(option.id, voterId);
+                    widget.onChanged(voted);
+                  },
+                  child: Text('${option.voterIds.length}'),
+                ),
+              ],
+            ],
           ),
           const SizedBox(height: AppSpacing.xs),
         ],

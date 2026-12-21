@@ -87,6 +87,8 @@ class CanvasToolArtwork extends StatelessWidget {
     CanvasTool.colorSwatch => -0.09,
     CanvasTool.codeBlock => -0.075,
     CanvasTool.flipCard => 0.08,
+    CanvasTool.binder => -0.055,
+    CanvasTool.sticker => 0.085,
     CanvasTool.todoList => 0.06,
     CanvasTool.calendar => -0.06,
     CanvasTool.kanban => 0.055,
@@ -169,6 +171,8 @@ class CanvasToolArtwork extends StatelessWidget {
     CanvasTool.videoCard ||
     CanvasTool.audioCard => const Color(0xFF334155),
     CanvasTool.colorSwatch || CanvasTool.flipCard => const Color(0xFFEC4899),
+    CanvasTool.binder => const Color(0xFFCE77B7),
+    CanvasTool.sticker => const Color(0xFFF472B6),
     CanvasTool.image || CanvasTool.fileCard => const Color(0xFF0284C7),
     _ => const Color(0xFF64748B),
   };
@@ -219,6 +223,8 @@ class CanvasToolArtwork extends StatelessWidget {
     CanvasTool.colorSwatch => LucideIcons.palette,
     CanvasTool.codeBlock => LucideIcons.code,
     CanvasTool.flipCard => LucideIcons.flipHorizontal2,
+    CanvasTool.binder => LucideIcons.bookHeart,
+    CanvasTool.sticker => LucideIcons.sticker,
 
     // Structure
     CanvasTool.todoList => LucideIcons.listTodo,
@@ -439,7 +445,7 @@ class _CanvasObjectMiniaturePainter extends CustomPainter {
           fontWeight: fontWeight,
           color: color,
           height: 1.0,
-          letterSpacing: -0.1,
+          letterSpacing: AppTypography.controlLabelTracking,
         ),
       ),
       textDirection: TextDirection.ltr,
@@ -1124,6 +1130,88 @@ class _CanvasObjectMiniaturePainter extends CustomPainter {
           canvas.drawCircle(Offset(6.4, row.$1 + 0.6), 1.15, _solid(row.$2));
           _drawBar(canvas, 8.8, row.$1, row.$3, 1.2, const Color(0xFF94A3B8));
         }
+      case CanvasTool.binder:
+        // Miniature plush pink journal cover with X-ribbon bow & heart charm
+        _drawBar(
+          canvas,
+          17.5,
+          6.2,
+          3.8,
+          2.4,
+          const Color(0xFF82C350),
+          radius: 0.5,
+        );
+        _drawBar(
+          canvas,
+          16.5,
+          11.4,
+          4.2,
+          5.2,
+          const Color(0xFFFAF9F7),
+          radius: 0.5,
+        );
+        final bookRect = RRect.fromRectAndRadius(
+          const Rect.fromLTRB(4.0, 3.0, 18.6, 21.2),
+          const Radius.circular(2.6),
+        );
+        canvas.drawRRect(bookRect, _solid(const Color(0xFFCE77B7)));
+        canvas.drawRRect(
+          bookRect,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 0.8
+            ..color = const Color(0xFF9E4C88),
+        );
+        // Horizontal wrap ribbon + X bow tails
+        final ribPaint = Paint()
+          ..color = const Color(0xFFE7A9D6)
+          ..strokeWidth = 2.0
+          ..strokeCap = StrokeCap.round;
+        canvas.drawLine(
+          const Offset(4.4, 11.2),
+          const Offset(18.2, 11.2),
+          ribPaint,
+        );
+        canvas.drawLine(
+          const Offset(6.6, 6.2),
+          const Offset(16.0, 16.2),
+          ribPaint,
+        );
+        canvas.drawLine(
+          const Offset(16.0, 6.2),
+          const Offset(6.6, 16.2),
+          ribPaint,
+        );
+        // Heart charm dangling under knot
+        canvas.drawCircle(
+          const Offset(11.3, 14.3),
+          1.8,
+          _solid(const Color(0xFFFFC1E8)),
+        );
+      case CanvasTool.sticker:
+        // Die-cut puffy sticker sheet with peeled corner
+        final body = RRect.fromRectAndRadius(
+          const Rect.fromLTRB(4.0, 4.0, 20.0, 20.0),
+          const Radius.circular(5.5),
+        );
+        canvas.drawRRect(body, _solid(const Color(0xFFFDF2F8)));
+        canvas.drawRRect(
+          body,
+          Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.0
+            ..color = const Color(0xFFF472B6),
+        );
+        canvas.drawCircle(
+          const Offset(12.0, 12.0),
+          5.0,
+          _solid(const Color(0xFFEC4899)),
+        );
+        canvas.drawCircle(
+          const Offset(10.3, 10.2),
+          1.3,
+          _solid(const Color(0xFFFCE7F3)),
+        );
       case CanvasTool.checklist:
         _drawCanvasCard(
           canvas,

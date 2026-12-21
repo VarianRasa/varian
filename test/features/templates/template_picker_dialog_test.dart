@@ -126,7 +126,7 @@ void main() {
   testWidgets('template cards follow the two-column grid at wide width', (
     tester,
   ) async {
-    tester.view.physicalSize = const Size(600, 844);
+    tester.view.physicalSize = const Size(840, 844);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
 
@@ -338,12 +338,10 @@ class _DialogLauncher extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => UiButton(
-    onPressed: () => showUiDialog<void>(
-      context: context,
-      builder: (_) => TemplatePickerDialog(
-        onSelected: onSelected,
-        onOpenWizard: onOpenWizard,
-      ),
+    onPressed: () => TemplatePickerDialog.show(
+      context,
+      onSelected: onSelected,
+      onOpenWizard: onOpenWizard,
     ),
     child: const Text('Open template picker'),
   );

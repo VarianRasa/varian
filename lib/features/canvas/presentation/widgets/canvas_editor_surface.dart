@@ -68,19 +68,32 @@ import 'package:varian/features/canvas/domain/frame_projection.dart';
 import 'package:varian/features/canvas/domain/board_a11y_checker.dart';
 import 'package:varian/features/canvas/domain/kanban_table_converter.dart';
 import 'package:varian/features/canvas/presentation/widgets/planner_card.dart';
+import 'package:varian/features/canvas/presentation/widgets/binder/binder_card.dart';
+import 'package:varian/features/canvas/presentation/widgets/binder/binder_scrap_catalog.dart';
+import 'package:varian/features/stickers/presentation/sticker_canvas_widget.dart';
+import 'package:varian/features/stickers/presentation/stickers_panel.dart';
+import 'package:varian/features/browser/data/browser_engine_provider.dart';
+import 'package:varian/features/browser/data/browser_state_service.dart';
+import 'package:varian/features/browser/data/browser_video_recorder.dart';
+import 'package:varian/features/canvas/data/web_clipboard_paste.dart';
+import 'package:varian/features/browser/presentation/widgets/browser_panel.dart';
+import 'package:varian/features/stickers/data/community_stickers_service.dart';
+import 'package:varian/features/stickers/data/third_party_plugins_service.dart';
 import 'package:varian/features/canvas/domain/draw_shape_recognizer.dart';
+import 'package:varian/features/canvas/domain/canva_template_catalog.dart';
 import 'package:varian/features/canvas/domain/deck_template_composer.dart';
 import 'package:varian/features/canvas/domain/atelier_html_importer.dart';
 import 'package:varian/features/canvas/domain/dev_framework_codegen.dart';
 import 'package:varian/features/canvas/domain/motion_clip_exporter.dart';
 import 'package:varian/features/canvas/domain/motion_timeline_engine.dart';
+import 'package:varian/features/canvas/presentation/widgets/motion_export_dialog.dart';
 import 'package:varian/features/canvas/domain/sticky_clustering_engine.dart';
-import 'package:varian/features/canvas/presentation/widgets/ai_flow_node_dialog.dart';
 import 'package:varian/features/canvas/presentation/widgets/board_a11y_dialog.dart';
-import 'package:varian/features/canvas/presentation/widgets/color_picker_dialog.dart';
 import 'package:varian/features/canvas/domain/tldraw_editor_api.dart';
 import 'package:varian/features/canvas/presentation/widgets/math_card_widget.dart';
 import 'package:varian/features/canvas/presentation/widgets/sprint34_node_editors.dart';
+import 'package:varian/features/canvas/presentation/widgets/spinner_wheel_inline_editor.dart';
+import 'package:varian/features/canvas/presentation/widgets/sketch_card_editor_dialog.dart';
 import 'package:varian/features/canvas/utils/color_swatch_utils.dart';
 import 'package:varian/features/ai/data/image_artifact_store.dart';
 import 'package:varian/domain/models/durable_asset_reference.dart';
@@ -189,7 +202,8 @@ import 'package:varian/features/drawing_paper/domain/services/drawing_paper_pers
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/drawing_studio_screen.dart';
 import 'package:varian/features/drawing_paper/presentation/dialogs/paper_template_dialog.dart';
-import 'package:varian/features/canvas/presentation/widgets/sketch_card_editor_dialog.dart';
+import 'package:varian/features/canvas/presentation/widgets/alignment_scale_inline_editor.dart';
+import 'package:varian/features/canvas/presentation/widgets/card_inline_editors.dart';
 import 'package:varian/features/canvas/presentation/widgets/annotation_pin_editor_dialog.dart';
 import 'package:varian/features/canvas/presentation/widgets/file_preview/file_preview_router.dart';
 import 'package:varian/features/canvas/presentation/widgets/file_preview/file_preview_type.dart';
@@ -199,11 +213,9 @@ import 'package:varian/features/canvas/presentation/widgets/canvas_editor_servic
 import 'package:varian/features/canvas/presentation/widgets/canvas_minimap.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_precision_dialog.dart';
 import 'package:varian/features/mermaid/domain/mermaid_conversion.dart';
-import 'package:varian/features/mermaid/presentation/mermaid_editor_dialog.dart';
 import 'package:varian/features/mermaid/presentation/mermaid_node_preview.dart';
 import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
 import 'package:varian/features/canvas/utils/minimap_geometry.dart';
-import 'package:varian/features/document/presentation/document_editor_screen.dart';
 import 'package:varian/features/diagrams/domain/diagram_shape_catalog.dart';
 import 'package:varian/features/export/data/export_file_saver.dart';
 import 'package:varian/features/export/domain/portable_asset_collector.dart';
@@ -244,6 +256,7 @@ import 'package:varian/features/model3d/data/model3d_artifact_store.dart';
 import 'package:varian/features/model3d/data/model3d_import_service.dart';
 import 'package:varian/data/remote/external_url_policy.dart';
 import 'package:varian/features/model3d/data/model3d_validation.dart';
+import 'package:varian/features/model3d/presentation/model3d_external_controls_bar.dart';
 import 'package:varian/features/model3d/presentation/model3d_node_widget.dart';
 import 'package:varian/features/media/data/media_artifact_store.dart';
 import 'package:varian/data/artifacts/artifact_store_bundle.dart';
@@ -386,6 +399,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       AppControlSize.minimumHitTarget / 2 - 2;
 
   final GlobalKey _canvasKey = GlobalKey();
+  final _binderTargets = BinderStickerTargets();
   final Map<String, AnimationController> _spinnerControllers = {};
   Map<String, double> _spinnerAnimatedAngles = const {};
   // CSS `transition` replay (Step 4): per-node baseline style captured
@@ -477,7 +491,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   bool _isResizingLeftStudio = false;
   bool _rightStylePanelCollapsed = false;
   bool _rightStyleEmptyOpen = false;
+  bool _showStickersPanel = false;
+  bool _showBrowserPanel = false;
+  bool _browserPanelExpanded = false;
+  double _browserPanelWidth = 360.0;
+  double? _browserPanelHeight;
   Map<String, CanvasNode>? _motionRecordDragOrigins;
+  Set<String>? _motionRecordTargetIds;
   AutoLayoutDropZone? _activeDropZone;
   String? _resizingNodeId;
   int? _activeOrthogonalSegmentIndex;
@@ -559,8 +579,20 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   bool _editingTimeline = false;
   bool _editingChart = false;
   bool _editingMath = false;
+  bool _editingCodeBlock = false;
+  bool _editingPoll = false;
+  bool _editingSpinnerWheel = false;
+  bool _editingAlignmentScale = false;
+  bool _editingSketchCard = false;
+  bool _editingColorSwatch = false;
+  bool _editingMermaid = false;
+  bool _editingAiFlow = false;
+  bool _editingDocument = false;
+  NodePayload? _inlineDraftPayload;
   final TextEditingController _editController = TextEditingController();
   final FocusNode _editFocusNode = FocusNode();
+  final WebClipboardPasteListener _webClipboardPaste =
+      createWebClipboardPasteListener();
   final ScrollController _inlineTextScrollController = ScrollController();
   Timer? _chartTapTimer;
   String? _chartPointerNodeId;
@@ -592,6 +624,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   late final Model3DArtifactStore _model3DArtifactStore;
   late final AssetLibraryMaterializer _assetLibraryMaterializer;
   final Map<String, int> _model3DResetCommands = {};
+  final Map<String, Model3DCameraCommand> _model3DCameraCommands = {};
+  int _model3DCameraCommandSequence = 0;
+  String? _pinnedModel3DNodeId;
   int _artifactOperationGeneration = 0;
   int _canvasMutationGeneration = 0;
   int? _assetLibraryMaterializerGeneration;
@@ -1195,8 +1230,218 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     );
   }
 
+  /// Returns nodes evaluated at the Motion playhead when in Motion Studio so
+  /// hit-testing, selection, resize, and rotation match what the user sees.
+  List<CanvasNode> _effectiveMotionNodes(List<CanvasNode> baseNodes) {
+    if (ref.read(workspaceStudioModeProvider) != WorkspaceStudioMode.motion) {
+      return baseNodes;
+    }
+    final motionState = ref.read(motionTimelineProvider);
+    if (motionState.tracks.isEmpty) return baseNodes;
+    final recordingIds = _motionRecordDragOrigins?.keys.toSet();
+    if (motionState.isRecording &&
+        (_isDraggingNodes || _resizingNodeId != null) &&
+        recordingIds != null &&
+        recordingIds.isNotEmpty) {
+      final evaluated = MotionTimelineEngine.evaluateNodes(
+        baseNodes,
+        motionState,
+      );
+      return List<CanvasNode>.generate(baseNodes.length, (i) {
+        final base = baseNodes[i];
+        return recordingIds.contains(base.id) ? base : evaluated[i];
+      }, growable: false);
+    }
+    return MotionTimelineEngine.evaluateNodes(baseNodes, motionState);
+  }
+
+  /// Prepares [targetIds] (and any descendants of grouped/container targets)
+  /// for live drag/resize/rotate in Motion REC mode by caching their true base
+  /// poses and snapping them to their current animated pose for the gesture
+  /// duration so objects never jump back to 0s.
+  void _beginMotionRecordTransform(
+    List<CanvasNode> baseNodes,
+    Set<String> targetIds,
+  ) {
+    if (ref.read(workspaceStudioModeProvider) != WorkspaceStudioMode.motion) {
+      return;
+    }
+    final motionState = ref.read(motionTimelineProvider);
+    if (!motionState.isRecording || targetIds.isEmpty) return;
+    final descendantIds = MotionTimelineEngine.collectDescendantIds(
+      baseNodes,
+      targetIds,
+    );
+    final trackedIds = <String>{...targetIds, ...descendantIds};
+    final evaluatedById = {
+      for (final evaluated in MotionTimelineEngine.evaluateNodes(
+        baseNodes,
+        motionState,
+      ))
+        evaluated.id: evaluated,
+    };
+    final origins = <String, CanvasNode>{};
+    final seeded = <CanvasNode>[];
+    for (final node in baseNodes) {
+      if (!trackedIds.contains(node.id)) continue;
+      origins[node.id] = node;
+      final evaluated = evaluatedById[node.id];
+      if (evaluated != null &&
+          evaluated.visible &&
+          ((evaluated.x - node.x).abs() > 0.01 ||
+              (evaluated.y - node.y).abs() > 0.01 ||
+              (evaluated.width - node.width).abs() > 0.01 ||
+              (evaluated.height - node.height).abs() > 0.01 ||
+              (evaluated.rotation - node.rotation).abs() > 0.0005 ||
+              (evaluated.opacity - node.opacity).abs() > 0.001)) {
+        seeded.add(evaluated);
+      }
+    }
+    _motionRecordTargetIds = Set<String>.from(targetIds);
+    _motionRecordDragOrigins = origins;
+    if (seeded.isNotEmpty) {
+      ref
+          .read(documentNodesProvider.notifier)
+          .updateNodes(seeded, historyName: 'Stage motion pose');
+    }
+  }
+
+  /// Commits recorded transform deltas (drag, resize, rotate, opacity) to
+  /// keyframes at the current playhead and restores true base poses for
+  /// recorded nodes and all of their group/container descendants.
+  void _commitMotionRecordTransform() {
+    final recordOrigins = _motionRecordDragOrigins;
+    final recordTargets = _motionRecordTargetIds ?? recordOrigins?.keys.toSet();
+    _motionRecordDragOrigins = null;
+    _motionRecordTargetIds = null;
+    if (recordOrigins == null ||
+        recordTargets == null ||
+        ref.read(workspaceStudioModeProvider) != WorkspaceStudioMode.motion) {
+      return;
+    }
+    final motionNotifier = ref.read(motionTimelineProvider.notifier);
+    final motionState = ref.read(motionTimelineProvider);
+    final currentNodes = ref.read(documentNodesProvider);
+    final currentById = {for (final node in currentNodes) node.id: node};
+    final preGestureBaseNodes = [
+      for (final node in currentNodes) recordOrigins[node.id] ?? node,
+    ];
+    final parentMap = MotionTimelineEngine.resolveParentMap(
+      preGestureBaseNodes,
+    );
+    final evaluatedPrevById = {
+      for (final evaluated in MotionTimelineEngine.evaluateNodes(
+        preGestureBaseNodes,
+        motionState,
+      ))
+        evaluated.id: evaluated,
+    };
+
+    bool hasAncestorInTargets(String nodeId) {
+      final seen = <String>{nodeId};
+      var parentId = parentMap[nodeId];
+      while (parentId != null && seen.add(parentId)) {
+        if (recordTargets.contains(parentId)) return true;
+        parentId = parentMap[parentId];
+      }
+      return false;
+    }
+
+    final restoredRoots = <String>{};
+    for (final targetId in recordTargets) {
+      if (hasAncestorInTargets(targetId)) continue;
+      final base = recordOrigins[targetId];
+      final moved = currentById[targetId];
+      if (base == null || moved == null) continue;
+      final evaluatedPrev = evaluatedPrevById[targetId] ?? base;
+      final changed =
+          (moved.x - evaluatedPrev.x).abs() > 0.5 ||
+          (moved.y - evaluatedPrev.y).abs() > 0.5 ||
+          (moved.width - evaluatedPrev.width).abs() > 0.5 ||
+          (moved.height - evaluatedPrev.height).abs() > 0.5 ||
+          (moved.rotation - evaluatedPrev.rotation).abs() > 0.005 ||
+          (moved.opacity - evaluatedPrev.opacity).abs() > 0.005 ||
+          (moved.x - base.x).abs() > 0.5 ||
+          (moved.y - base.y).abs() > 0.5 ||
+          (moved.width - base.width).abs() > 0.5 ||
+          (moved.height - base.height).abs() > 0.5 ||
+          (moved.rotation - base.rotation).abs() > 0.005;
+
+      // Subtract ancestor motion transforms if recording a child inside an
+      // animated group/frame so ancestor deltas are never double-counted.
+      CanvasNode referenceBase = base;
+      if (parentMap.containsKey(targetId) && motionState.tracks.isNotEmpty) {
+        final tracksWithoutSelf = Map<String, NodeMotionTrack>.from(
+          motionState.tracks,
+        )..remove(targetId);
+        final parentOnlyState = motionState.copyWith(tracks: tracksWithoutSelf);
+        final parentEvaluated = MotionTimelineEngine.evaluateNodes(
+          preGestureBaseNodes,
+          parentOnlyState,
+        );
+        for (final candidate in parentEvaluated) {
+          if (candidate.id == targetId) {
+            referenceBase = candidate;
+            break;
+          }
+        }
+      }
+
+      if (changed) {
+        motionNotifier.recordDeltaFromBase(referenceBase, moved);
+        if (motionState.playheadSeconds > 0.02 ||
+            motionState.tracks.containsKey(base.id) ||
+            (evaluatedPrev.x - base.x).abs() > 0.01 ||
+            (evaluatedPrev.y - base.y).abs() > 0.01) {
+          restoredRoots.add(base.id);
+        }
+      } else if (motionState.tracks.containsKey(base.id) ||
+          (evaluatedPrev.x - base.x).abs() > 0.01 ||
+          (evaluatedPrev.y - base.y).abs() > 0.01 ||
+          (evaluatedPrev.width - base.width).abs() > 0.01 ||
+          (evaluatedPrev.height - base.height).abs() > 0.01 ||
+          (evaluatedPrev.rotation - base.rotation).abs() > 0.0005 ||
+          (evaluatedPrev.opacity - base.opacity).abs() > 0.001) {
+        restoredRoots.add(base.id);
+      }
+    }
+
+    if (restoredRoots.isNotEmpty) {
+      final restoreIds = <String>{
+        ...restoredRoots,
+        ...MotionTimelineEngine.collectDescendantIds(
+          preGestureBaseNodes,
+          restoredRoots,
+        ),
+      };
+      final restoreNodes = <CanvasNode>[
+        for (final id in restoreIds)
+          if (recordOrigins[id] != null) recordOrigins[id]!,
+      ];
+      if (restoreNodes.isNotEmpty) {
+        ref
+            .read(documentNodesProvider.notifier)
+            .updateNodes(restoreNodes, historyName: 'Anchor motion base pose');
+      }
+    }
+  }
+
+  List<CanvasNode> _nodesOnActivePage(Iterable<CanvasNode> allNodes) {
+    if (!_navigationLoaded) return allNodes.toList(growable: false);
+    final defaultPageId = _navigationState.pages.isNotEmpty
+        ? _navigationState.pages.first.id
+        : null;
+    return CanvasNavigationMath.nodesForPage(
+      allNodes,
+      _navigationState.activePageId,
+      defaultPageId: defaultPageId,
+    );
+  }
+
   CanvasNode? _hitTestForSelection(Offset worldPosition) {
-    final nodes = ref.read(documentNodesProvider);
+    final nodes = _effectiveMotionNodes(
+      _nodesOnActivePage(ref.read(documentNodesProvider)),
+    );
     final preferences = ref.read(
       canvasSelectionPreferencesProvider(widget.projectId),
     );
@@ -1256,6 +1501,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   @override
   void initState() {
     super.initState();
+    _webClipboardPaste.listen(
+      shouldIgnore: _shouldIgnoreWebCanvasPaste,
+      onImagePasted: (dataUrl, mimeType) =>
+          unawaited(_insertPastedImageDataUrl(dataUrl, mimeType: mimeType)),
+      onTextPasted: _handleExternalTextPaste,
+    );
     if (widget.focusItemId != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -1798,10 +2049,24 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final raw = await durable.store.readViewport(widget.projectId);
     if (raw != null && raw.isNotEmpty) {
       try {
-        return CanvasNavigationState.fromJson(jsonDecode(raw));
+        final decoded = jsonDecode(raw);
+        if (decoded is Map && decoded.containsKey('pages')) {
+          return CanvasNavigationState.fromJson(decoded);
+        }
       } catch (_) {
-        // Fall through to the compatibility adapter below.
+        // Fall through to document navigation / compatibility adapter below.
       }
+    }
+    try {
+      final loadedDoc = await durable.store.loadCanvasDocument(
+        widget.projectId,
+      );
+      final docNav = loadedDoc?.navigation;
+      if (docNav != null && docNav.isNotEmpty) {
+        return CanvasNavigationState.fromJson(docNav);
+      }
+    } catch (_) {
+      // Fall through to the compatibility adapter below.
     }
     return ref
         .read(localStorageServiceProvider)
@@ -1962,6 +2227,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         _navigationState.pages.map((item) => item.order),
       ),
     );
+    ref.read(documentNodesProvider.notifier).setActivePageId(page.id);
     _commitCanvasNavigation(
       _navigationState.copyWith(
         pages: [..._navigationState.pages, page],
@@ -1980,7 +2246,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.atelier &&
         _canMutateCanvas &&
         !_stackiInspectBlocksMutation) {
-      ref.read(documentNodesProvider.notifier).setActivePageId(page.id);
       final viewportSize = _canvasKey.currentContext?.size;
       final center = viewportSize == null || viewportSize.isEmpty
           ? const Offset(720, 408)
@@ -2890,7 +3155,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final isMiddleButton = (event.buttons & kMiddleMouseButton) != 0;
     final isSecondaryButton = (event.buttons & kSecondaryMouseButton) != 0;
     if ((isMiddleButton || isSecondaryButton) &&
-        !_isPointerOverSelectedModel(event.position)) {
+        !_isPointerOverInteractiveNode(event.position)) {
       _mousePanPointer = event.pointer;
       _mousePanButton = isMiddleButton
           ? kMiddleMouseButton
@@ -3053,7 +3318,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _handleCanvasPointerSignal(PointerSignalEvent pointerSignal) {
-    if (_isPointerOverSelectedModel(pointerSignal.position)) return;
+    if (_isPointerOverInteractiveNode(pointerSignal.position)) return;
     if (pointerSignal is PointerScaleEvent) {
       GestureBinding.instance.pointerSignalResolver.register(pointerSignal, (
         event,
@@ -3110,7 +3375,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _handleCanvasPointerPanZoomUpdate(PointerPanZoomUpdateEvent event) {
-    if (_isPointerOverSelectedModel(event.position)) return;
+    if (_isPointerOverInteractiveNode(event.position)) return;
     if (event.scale.isFinite &&
         event.scale > 0 &&
         event.scale != _trackpadZoomScale) {
@@ -5752,13 +6017,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<void> _showWorkspaceTemplatePicker(BuildContext context) async {
-    await showUiDialog<void>(
-      context: context,
-      builder: (_) => TemplatePickerDialog(
-        onSelected: (template) =>
-            unawaited(_createWorkspaceTemplateProject(context, template.id)),
-        onOpenWizard: () => unawaited(_showWorkspaceTemplateWizard(context)),
-      ),
+    await TemplatePickerDialog.show(
+      context,
+      onSelected: (template) =>
+          unawaited(_createWorkspaceTemplateProject(context, template.id)),
+      onOpenWizard: () => unawaited(_showWorkspaceTemplateWizard(context)),
     );
   }
 
@@ -6400,6 +6663,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       }
       if (_connectorEditEdgeId != null) {
         _cancelConnectorEdit();
+      } else if (_pinnedModel3DNodeId != null) {
+        setState(() => _pinnedModel3DNodeId = null);
       } else if (_arrowDraftPoints.isNotEmpty) {
         _finalizeArrowDraft();
       } else if (_activePenPoints.isNotEmpty) {
@@ -6431,6 +6696,67 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (key == LogicalKeyboardKey.enter && _activePenPoints.isNotEmpty) {
       _finalizePenPath(isClosed: false);
       return true;
+    }
+    if (ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.motion &&
+        !_hasEditableFocus()) {
+      final motionNotifier = ref.read(motionTimelineProvider.notifier);
+      final motionState = ref.read(motionTimelineProvider);
+      if (key == LogicalKeyboardKey.space && !primaryModifier && !alt) {
+        motionNotifier.togglePlay();
+        return true;
+      }
+      if (key == LogicalKeyboardKey.comma && !primaryModifier && !alt) {
+        if (shift) {
+          final sel = ref.read(selectionProvider);
+          motionNotifier.jumpToAdjacentKeyframe(
+            -1,
+            nodeId: sel.length == 1 ? sel.first : null,
+          );
+        } else {
+          motionNotifier.stepFrame(-1);
+        }
+        return true;
+      }
+      if (key == LogicalKeyboardKey.period && !primaryModifier && !alt) {
+        if (shift) {
+          final sel = ref.read(selectionProvider);
+          motionNotifier.jumpToAdjacentKeyframe(
+            1,
+            nodeId: sel.length == 1 ? sel.first : null,
+          );
+        } else {
+          motionNotifier.stepFrame(1);
+        }
+        return true;
+      }
+      if (key == LogicalKeyboardKey.keyK && !primaryModifier && !alt) {
+        final sel = ref.read(selectionProvider);
+        if (sel.isNotEmpty) {
+          for (final id in sel) {
+            final sample = motionState.tracks[id]?.sampleAt(
+              motionState.playheadSeconds,
+            );
+            motionNotifier.upsertKeyframe(
+              id,
+              (sample ?? MotionKeyframe.identity).copyWith(
+                timeSeconds: motionState.playheadSeconds,
+              ),
+            );
+          }
+          return true;
+        }
+      }
+      if (key == LogicalKeyboardKey.keyO && !primaryModifier && !alt) {
+        motionNotifier.toggleOnionSkin();
+        return true;
+      }
+      if ((key == LogicalKeyboardKey.delete ||
+              key == LogicalKeyboardKey.backspace) &&
+          motionState.selectedKeyframe != null) {
+        final selKf = motionState.selectedKeyframe!;
+        motionNotifier.removeKeyframe(selKf.nodeId, selKf.timeSeconds);
+        return true;
+      }
     }
     return false;
   }
@@ -6653,6 +6979,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   bool _hasEditableFocus() {
     final node = FocusManager.instance.primaryFocus;
+    if (node?.debugLabel == 'varian_chrome_stream_focus') return true;
     return node?.context?.findAncestorStateOfType<EditableTextState>() != null;
   }
 
@@ -7618,7 +7945,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             : null,
         child: ConstrainedBox(
           constraints: BoxConstraints(
-            minHeight: bezelTitleLip ?? AppControlSize.minimumHitTarget,
+            minHeight: AppControlSize.minimumHitTarget,
             maxWidth: 260,
           ),
           child: Align(
@@ -9071,6 +9398,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   @override
   void dispose() {
+    _webClipboardPaste.dispose();
     _cursorScreenNotifier.dispose();
     _boardHold?.cancel();
     _previewBoard.dispose();
@@ -9474,6 +9802,40 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     });
   }
 
+  void _resetInlineEditFlags() {
+    _editingTodoList = false;
+    _editingTableMatrix = false;
+    _editingColumn = false;
+    _editingNestedBoard = false;
+    _editingActionButton = false;
+    _editingComponent = false;
+    _editingMatrix2x2 = false;
+    _editingTimeline = false;
+    _editingChart = false;
+    _editingMath = false;
+    _editingCodeBlock = false;
+    _editingPoll = false;
+    _editingSpinnerWheel = false;
+    _editingAlignmentScale = false;
+    _editingSketchCard = false;
+    _editingColorSwatch = false;
+    _editingMermaid = false;
+    _editingAiFlow = false;
+    _editingDocument = false;
+    _editingFrameLabel = false;
+    _inlineDraftPayload = null;
+  }
+
+  void _startCardInlineEdit(CanvasNode node, VoidCallback setFlag) {
+    if (!_canMutateCanvas || node.locked) return;
+    setState(() {
+      _editingNodeId = node.id;
+      _resetInlineEditFlags();
+      _inlineEditOriginalNode = node;
+      setFlag();
+    });
+  }
+
   void _finishCardEditOverlay() {
     final original = _inlineEditOriginalNode;
     if (original != null && !_canMutateCanvas) {
@@ -9493,16 +9855,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
     setState(() {
       _editingNodeId = null;
-      _editingTodoList = false;
-      _editingTableMatrix = false;
-      _editingColumn = false;
-      _editingNestedBoard = false;
-      _editingActionButton = false;
-      _editingComponent = false;
-      _editingMatrix2x2 = false;
-      _editingTimeline = false;
-      _editingChart = false;
-      _editingMath = false;
+      _resetInlineEditFlags();
       _inlineEditOriginalNode = null;
     });
   }
@@ -9527,44 +9880,32 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         );
     setState(() {
       _editingNodeId = null;
-      _editingTodoList = false;
-      _editingTableMatrix = false;
-      _editingColumn = false;
-      _editingNestedBoard = false;
-      _editingActionButton = false;
-      _editingComponent = false;
-      _editingMatrix2x2 = false;
-      _editingTimeline = false;
-      _editingChart = false;
-      _editingMath = false;
+      _resetInlineEditFlags();
       _inlineEditOriginalNode = null;
     });
   }
 
   Future<void> _openSketchCardEditor(CanvasNode node) async {
-    // Batch 12 round 7: combined predicate on entry + submit recheck.
-    if (!_canMutateCanvas || node.locked) return;
-    await _openDockedEditorPanel<void>(
-      title: 'Sketch Card',
-      icon: LucideIcons.penTool,
-      preferredWidth: 680,
-      preferredHeight: 480,
-      builder: (_) => SketchCardEditorDialog(
-        node: node,
-        onSave: (updatedPayload) {
-          // Round 8: re-read the stored node — the entry snapshot's
-          // lock state may be stale.
-          final stored = ref
-              .read(documentNodesProvider)
-              .where((candidate) => candidate.id == node.id)
-              .firstOrNull;
-          if (!_canMutateCanvas || stored == null || stored.locked) return;
-          ref
-              .read(documentNodesProvider.notifier)
-              .updateNode(node.copyWith(payload: updatedPayload));
-        },
-      ),
-    );
+    if (!_canMutateCanvas ||
+        node.locked ||
+        node.payload is! SketchCardPayload) {
+      return;
+    }
+    final zoom = ref.read(viewportProvider).zoom;
+    if (AppResponsive.isNarrow(context) ||
+        node.width * zoom < 240 ||
+        node.height * zoom < 160) {
+      await showUiDialog<void>(
+        context: context,
+        useDock: false,
+        builder: (_) => SketchCardEditorDialog(
+          node: node,
+          onSave: (payload) => _finishCardInlineEdit(node, payload),
+        ),
+      );
+      return;
+    }
+    _startCardInlineEdit(node, () => _editingSketchCard = true);
   }
 
   void _openOrCreateDrawingPaperStudio() {
@@ -9719,6 +10060,40 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     _focusCreatedAiNode(frameNode);
   }
 
+  void _insertCanvaTemplate(
+    CanvaTemplateSpec spec,
+    CanvaTemplatePalette palette,
+  ) {
+    if (!_canMutateCanvas) return;
+    final pageId = _navigationLoaded ? _navigationState.activePageId : null;
+    final pageNodes = CanvasNavigationMath.nodesForPage(
+      ref.read(documentNodesProvider),
+      pageId,
+    );
+    final existingFrames = _sortedDeckFrames(pageNodes);
+    final viewportSize = MediaQuery.sizeOf(context);
+    final centerWorld = ref
+        .read(viewportProvider.notifier)
+        .toWorld(Offset(viewportSize.width / 2, viewportSize.height / 2));
+    final composedNodes = CanvaTemplateCatalog.compose(
+      spec: spec,
+      paletteOverride: palette,
+      existingFrames: existingFrames,
+      fallbackCenterWorld: centerWorld,
+      pageId: pageId,
+    );
+    final nodesNotifier = ref.read(documentNodesProvider.notifier);
+    nodesNotifier.beginTransaction(name: 'Insert ${spec.title}');
+    for (final node in composedNodes) {
+      nodesNotifier.addNode(node);
+    }
+    nodesNotifier.commitTransaction();
+
+    final frameNode = composedNodes.first;
+    ref.read(selectionProvider.notifier).select(frameNode.id);
+    _focusCreatedAiNode(frameNode);
+  }
+
   void _duplicateSelectedDeckSlide(List<CanvasNode> pageNodes) {
     // Batch 12 round 6: combined predicate.
     if (!_canMutateCanvas) return;
@@ -9795,7 +10170,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       name: 'Insert ${framework.label} ${blueprint.label}',
     );
     for (final node in generated) {
-      nodesNotifier.addNode(node);
+      nodesNotifier.addNode(node, adoptContainedNodes: false);
     }
     nodesNotifier.commitTransaction();
     ref.read(selectionProvider.notifier).select(generated.first.id);
@@ -9819,7 +10194,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final nodesNotifier = ref.read(documentNodesProvider.notifier);
     nodesNotifier.beginTransaction(name: 'Render ${framework.label} component');
     for (final node in generated) {
-      nodesNotifier.addNode(node);
+      nodesNotifier.addNode(node, adoptContainedNodes: false);
     }
     nodesNotifier.commitTransaction();
     ref.read(selectionProvider.notifier).select(generated.first.id);
@@ -9847,36 +10222,147 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     List<CanvasNode> pageNodes,
     List<CanvasEdge> edges,
     CanvasRenderTokens renderTokens,
-    DesignTokenSet? designTokens,
-  ) async {
+    DesignTokenSet? designTokens, {
+    MotionExportConfig? config,
+  }) async {
     if (_isMotionExporting) return;
+    final motionNotifier = ref.read(motionTimelineProvider.notifier);
+    final timeline = ref.read(motionTimelineProvider);
+    if (timeline.isPlaying) {
+      motionNotifier.pause();
+    }
+    final chosen =
+        config ?? await MotionExportDialog.show(context, timeline: timeline);
+    if (chosen == null || !mounted) return;
+
     setState(() => _isMotionExporting = true);
+    var isCancelled = false;
+    final progressNotifier = ValueNotifier<({int current, int total})>((
+      current: 0,
+      total: 0,
+    ));
+    var dialogOpen = false;
+    Future<void>? dialogClosedFuture;
+    if (chosen.format == MotionExportFormat.gif && mounted) {
+      dialogOpen = true;
+      dialogClosedFuture =
+          showDialog<void>(
+            context: context,
+            barrierDismissible: false,
+            builder: (dialogContext) => PopScope(
+              canPop: false,
+              child: AlertDialog(
+                title: const Text('Exporting Motion GIF'),
+                content: ValueListenableBuilder<({int current, int total})>(
+                  valueListenable: progressNotifier,
+                  builder: (context, progress, _) {
+                    final total = progress.total;
+                    final current = progress.current;
+                    final ratio = total > 0 ? current / total : null;
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        LinearProgressIndicator(value: ratio),
+                        const SizedBox(height: AppSpacing.sm),
+                        Text(
+                          total > 0
+                              ? 'Rendering frame $current of $total…'
+                              : 'Preparing frames…',
+                        ),
+                      ],
+                    );
+                  },
+                ),
+                actions: [
+                  UiButton(
+                    variant: UiButtonVariant.ghost,
+                    onPressed: () {
+                      isCancelled = true;
+                      if (dialogOpen && Navigator.of(dialogContext).canPop()) {
+                        dialogOpen = false;
+                        Navigator.of(dialogContext).pop();
+                      }
+                    },
+                    child: const Text('Cancel'),
+                  ),
+                ],
+              ),
+            ),
+          ).whenComplete(() {
+            dialogOpen = false;
+            progressNotifier.dispose();
+          });
+      unawaited(dialogClosedFuture);
+    }
     try {
-      final motionNotifier = ref.read(motionTimelineProvider.notifier);
-      final timeline = ref.read(motionTimelineProvider);
-      if (timeline.isPlaying) {
-        motionNotifier.pause();
+      final result = switch (chosen.format) {
+        MotionExportFormat.gif => await MotionClipExporter.exportAnimatedGif(
+          baseNodes: pageNodes,
+          edges: edges,
+          timeline: timeline,
+          renderTokens: renderTokens,
+          designTokens: designTokens,
+          imageCache: _imageCache,
+          exportFps: chosen.fps,
+          maxWidth: chosen.resolution.maxWidth,
+          maxHeight: chosen.resolution.maxHeight,
+          onProgress: (current, total) {
+            if (!isCancelled) {
+              progressNotifier.value = (current: current, total: total);
+            }
+          },
+          isCancelled: () => isCancelled,
+        ),
+        MotionExportFormat.pngSequenceZip =>
+          await MotionClipExporter.exportPngSequenceZip(
+            baseNodes: pageNodes,
+            edges: edges,
+            timeline: timeline,
+            renderTokens: renderTokens,
+            designTokens: designTokens,
+            imageCache: _imageCache,
+            exportFps: chosen.fps,
+            maxWidth: chosen.resolution.maxWidth,
+            maxHeight: chosen.resolution.maxHeight,
+            transparentBackground: chosen.transparentBackground,
+          ),
+        MotionExportFormat.jsonSpec =>
+          await MotionClipExporter.exportMotionJson(timeline: timeline),
+      };
+      if (dialogOpen && mounted && Navigator.of(context).canPop()) {
+        dialogOpen = false;
+        Navigator.of(context).pop();
       }
-      final result = await MotionClipExporter.exportAnimatedGif(
-        baseNodes: pageNodes,
-        edges: edges,
-        timeline: timeline,
-        renderTokens: renderTokens,
-        designTokens: designTokens,
-        imageCache: _imageCache,
-      );
+      if (dialogClosedFuture == null) {
+        progressNotifier.dispose();
+      }
       if (!mounted) return;
       if (result.outcome == ExportSaveOutcome.saved) {
+        final kb = math.max(1, (result.byteLength / 1024).round());
         showUiToast(
           context,
-          'Exported ${result.frameCount}-frame Motion GIF (${(result.byteLength / 1024).round()} KB)',
+          'Exported ${chosen.format.label} (${result.frameCount} frames, $kb KB)',
+        );
+      } else if (result.outcome == ExportSaveOutcome.canceled) {
+        showUiToast(
+          context,
+          'Motion export canceled.',
+          variant: UiToastVariant.info,
         );
       }
     } catch (error) {
+      if (dialogOpen && mounted && Navigator.of(context).canPop()) {
+        dialogOpen = false;
+        Navigator.of(context).pop();
+      }
+      if (dialogClosedFuture == null) {
+        progressNotifier.dispose();
+      }
       if (mounted) {
         showUiToast(
           context,
-          'Motion GIF export failed: $error',
+          'Motion export failed: $error',
           variant: UiToastVariant.error,
         );
       }
@@ -10017,31 +10503,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (!_canMutateCanvas || node.locked || node.payload is! MermaidPayload) {
       return;
     }
-    await _openDockedEditorPanel<void>(
-      title: 'Mermaid Diagram',
-      icon: LucideIcons.gitBranch,
-      preferredWidth: 760,
-      preferredHeight: 500,
-      builder: (_) => MermaidEditorDialog(
-        node: node,
-        readOnly: !_canMutateCanvas,
-        onSave: (updatedPayload) {
-          if (!_canMutateCanvas) return;
-          final current = ref
-              .read(documentNodesProvider)
-              .where((candidate) => candidate.id == node.id)
-              .firstOrNull;
-          if (current == null ||
-              current.locked ||
-              current.payload is! MermaidPayload) {
-            return;
-          }
-          ref
-              .read(documentNodesProvider.notifier)
-              .updateMermaidSource(current.id, updatedPayload);
-        },
-      ),
-    );
+    _startCardInlineEdit(node, () => _editingMermaid = true);
   }
 
   void _openChartDataEditor(CanvasNode node) {
@@ -10223,12 +10685,19 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         nodeMap,
         parentIds: parentIds,
       );
+      final backdropColor = NodePainter.resolveBackdropColor(
+        node,
+        nodeMap,
+        parentIds: parentIds,
+        fallbackCanvasColor: renderTokens.canvas,
+      );
       layers.add(
         _buildCanvasNodeLayer(
           node: node,
           selected: selected,
           viewport: viewport,
           renderTokens: renderTokens,
+          backdropColor: backdropColor,
           designTokens: designTokens,
           clipFrames: clipFrames,
           useLiveAudio: node.id == liveAudioId,
@@ -10251,6 +10720,36 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       );
       if (outsideCaptionLayer != null) {
         layers.add(outsideCaptionLayer);
+      }
+    }
+    if (_pinnedModel3DNodeId != null &&
+        !selectedIds.contains(_pinnedModel3DNodeId)) {
+      _pinnedModel3DNodeId = null;
+    }
+    if (selectedIds.length == 1) {
+      final selectedNode = nodeMap[selectedIds.single];
+      final selectedPayload = selectedNode?.payload;
+      if (selectedNode != null &&
+          selectedNode.type == NodeType.model3d &&
+          selectedPayload is Model3DPayload &&
+          selectedPayload.showToolbar &&
+          selectedNode.visible &&
+          CanvasSelectionMath.isVisibleInTree(
+            selectedNode,
+            nodeMap,
+            parentIds: parentIds,
+          )) {
+        final controlsLayer = _buildModel3DExternalControlsLayer(
+          node: selectedNode,
+          payload: selectedPayload,
+          viewport: viewport,
+          viewportSize: viewportSize,
+          nodeMap: nodeMap,
+          parentIds: parentIds,
+        );
+        if (controlsLayer != null) {
+          layers.add(controlsLayer);
+        }
       }
     }
     return layers;
@@ -10327,6 +10826,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     required bool selected,
     required canvas_model.Viewport viewport,
     required CanvasRenderTokens renderTokens,
+    Color? backdropColor,
     required DesignTokenSet designTokens,
     required List<CanvasNode> clipFrames,
     required bool useLiveAudio,
@@ -10391,7 +10891,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             _editingMatrix2x2 ||
             _editingTimeline ||
             _editingChart ||
-            _editingMath)) {
+            _editingMath ||
+            _editingCodeBlock ||
+            _editingPoll ||
+            _editingAlignmentScale ||
+            _editingSketchCard ||
+            _editingColorSwatch ||
+            _editingMermaid ||
+            _editingAiFlow ||
+            _editingDocument)) {
       nodeToPaint = renderNode.copyWith(visible: false);
     } else if (renderNode.payload is SpinnerWheelPayload &&
         _spinnerAnimatedAngles.containsKey(renderNode.id)) {
@@ -10455,6 +10963,56 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           ),
         ),
       );
+    } else if (payload is BinderPayload) {
+      final active =
+          selected &&
+          ref.watch(selectionProvider).length == 1 &&
+          ref.watch(activeToolProvider) == CanvasTool.select;
+      final writable =
+          _canMutateCanvas && !node.locked && !_stackiInspectBlocksMutation;
+      child = Transform.rotate(
+        angle: node.rotation,
+        child: Opacity(
+          opacity: node.opacity,
+          child: FittedBox(
+            fit: BoxFit.fill,
+            child: SizedBox(
+              width: math.max(480.0, node.width),
+              height: math.max(340.0, node.height),
+              child: ExcludeFocus(
+                excluding: !active,
+                child: IgnorePointer(
+                  ignoring: !active,
+                  child: BinderNode(
+                    key: ValueKey('binder-${node.id}'),
+                    stickerTargets: _binderTargets,
+                    onShowStickers: () => setState(() {
+                      _showStickersPanel = true;
+                      _showBrowserPanel = false;
+                    }),
+                    node: node,
+                    editable: writable,
+                    active: active,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    } else if (payload is StickerPayload) {
+      child = IgnorePointer(
+        child: Transform.rotate(
+          angle: node.rotation,
+          child: Opacity(
+            opacity: node.opacity,
+            child: FittedBox(
+              fit: BoxFit.contain,
+              child: StickerCanvasNode(node: node, selected: selected),
+            ),
+          ),
+        ),
+      );
     } else if (isAtelierMode &&
         payload is LinkPayload &&
         _isAtelierLink(node)) {
@@ -10475,6 +11033,19 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       StackiTextDecorationMode.underline
                   ? TextDecoration.underline
                   : TextDecoration.none,
+            ),
+          ),
+        ),
+      );
+    } else if (payload is StickerPayload) {
+      child = IgnorePointer(
+        child: Transform.rotate(
+          angle: node.rotation,
+          child: Opacity(
+            opacity: node.opacity,
+            child: FittedBox(
+              fit: BoxFit.contain,
+              child: StickerCanvasNode(node: node, selected: selected),
             ),
           ),
         ),
@@ -10585,6 +11156,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         ),
       );
     } else if (node.type == NodeType.model3d && payload is Model3DPayload) {
+      final isPinned = _pinnedModel3DNodeId == node.id;
       child = Transform.rotate(
         angle: node.rotation,
         child: FittedBox(
@@ -10599,13 +11171,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                 artifactStore: _model3DArtifactStore,
                 payload: payload,
                 readOnly: _collaborationReadOnly,
-                canMove: !_collaborationReadOnly && selected,
+                canMove: !_collaborationReadOnly && selected && !isPinned,
                 selected: selected,
-                interactive: selected,
+                interactive: selected && isPinned,
+                pinned: isPinned,
                 width: node.width,
                 height: node.height,
                 resetCommand: _model3DResetCommands[node.id] ?? 0,
                 retryCommand: _model3DRetryCommands[node.id] ?? 0,
+                cameraCommand: _model3DCameraCommands[node.id],
                 canvasColor: renderTokens.canvas,
                 panelColor: renderTokens.canvas,
                 borderColor: selected
@@ -10615,6 +11189,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                 mutedColor: renderTokens.textMuted,
                 onSelect: () =>
                     ref.read(selectionProvider.notifier).select(node.id),
+                onDoubleTap: () => _toggleModel3DPinned(node),
                 onAutoRotateChanged: _collaborationReadOnly
                     ? null
                     : (value) => _setModel3DAutoRotate(node, value),
@@ -10625,9 +11200,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     ? null
                     : (bytes, width, height) =>
                           _captureModel3DSnapshot(node, bytes, width, height),
-                // The header receives deltas in the logical node space after
-                // the viewport transform, so it is already in world units.
-                onDragDelta: (delta) => _moveNodeByDelta(node, delta, 1.0),
+                // When not pinned, dragging the surface moves the node in
+                // logical world space; when pinned, dragging orbits the camera.
+                onDragDelta: isPinned
+                    ? null
+                    : (delta) => _moveNodeByDelta(node, delta, 1.0),
                 onSecondaryTap: (globalPosition) =>
                     _showModel3DContextMenu(globalPosition, node),
               ),
@@ -10712,10 +11289,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             opacity: node.opacity,
             child: GestureDetector(
               behavior: HitTestBehavior.translucent,
-              onPanUpdate: _collaborationReadOnly
-                  ? null
-                  : (details) =>
-                        _moveNodeByDelta(node, details.delta, viewport.zoom),
               onSecondaryTapUp: _collaborationReadOnly
                   ? null
                   : (details) {
@@ -10726,15 +11299,64 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                         Offset(node.x, node.y),
                       );
                     },
-              child: SkeuomorphicCardSurface(
-                selected: selected,
-                child: InlineEmbedCardWidget(
-                  payload: payload,
-                  readOnly: _collaborationReadOnly || node.locked,
-                  onSelect: () =>
-                      ref.read(selectionProvider.notifier).select(node.id),
-                  onSubmitUrl: (url) => _applyEmbedUrl(node, url),
-                  onOpenViewer: () => _openEmbed(node),
+              child: FittedBox(
+                fit: BoxFit.fill,
+                child: SizedBox(
+                  width: node.width,
+                  height: node.height,
+                  child: InlineEmbedCardWidget(
+                    payload: payload,
+                    selected: selected,
+                    readOnly: _collaborationReadOnly,
+                    pinned: node.locked,
+                    onTogglePinned: _collaborationReadOnly
+                        ? null
+                        : () => ref
+                              .read(documentNodesProvider.notifier)
+                              .updateNode(node.copyWith(locked: !node.locked)),
+                    // Inside FittedBox(scale: viewport.zoom), gesture deltas
+                    // are already in node/world units, so pass zoom=1.0.
+                    onHeaderDragDelta: (_collaborationReadOnly || node.locked)
+                        ? null
+                        : (delta) => _moveNodeByDelta(node, delta, 1.0),
+                    onResizeDelta: (_collaborationReadOnly || node.locked)
+                        ? null
+                        : (delta) {
+                            final current =
+                                ref
+                                    .read(documentNodesProvider)
+                                    .where((n) => n.id == node.id)
+                                    .firstOrNull ??
+                                node;
+                            final nextW = (current.width + delta.dx).clamp(
+                              260.0,
+                              1920.0,
+                            );
+                            final nextH = (current.height + delta.dy).clamp(
+                              200.0,
+                              1280.0,
+                            );
+                            ref
+                                .read(documentNodesProvider.notifier)
+                                .updateNode(
+                                  current.copyWith(width: nextW, height: nextH),
+                                );
+                          },
+                    chromeEngineUrl: ref.watch(browserEngineProvider).connected
+                        ? ref.watch(browserEngineProvider).httpUrl
+                        : null,
+                    chromeEngineToken:
+                        ref.watch(browserEngineProvider).connected
+                        ? ref.watch(browserEngineProvider).authToken
+                        : null,
+                    onOpenInSideBrowser: _openUrlInSideBrowser,
+                    onInsertImageToCanvas: _insertGlobalSticker,
+                    onInsertRecordingToCanvas: _insertBrowserRecording,
+                    onSelect: () =>
+                        ref.read(selectionProvider.notifier).select(node.id),
+                    onSubmitUrl: (url) => _applyEmbedUrl(node, url),
+                    onOpenViewer: () => _openEmbed(node),
+                  ),
                 ),
               ),
             ),
@@ -10960,6 +11582,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           painter: _CanvasNodeLayerPainter(
             node: nodeToPaint,
             renderTokens: renderTokens,
+            backdropColor: backdropColor,
             designTokens: designTokens,
             zoom: viewport.zoom,
             imageCache: _imageCache,
@@ -11286,6 +11909,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           _arrowDraftPoints.isNotEmpty) {
         _finalizeArrowDraft(returnToSelect: false);
       }
+      if (next == CanvasTool.sticker) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          setState(() => _showStickersPanel = true);
+          ref.read(activeToolProvider.notifier).setTool(CanvasTool.select);
+        });
+      }
     });
     // Atelier Insert panel (merge plan, batch 3): consume mediated
     // insert requests here — the surface is the only mutation door.
@@ -11465,7 +12095,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       }
       if (next == WorkspaceStudioMode.motion &&
           ref.read(activeToolProvider) != CanvasTool.select &&
-          ref.read(activeToolProvider) != CanvasTool.hand) {
+          ref.read(activeToolProvider) != CanvasTool.hand &&
+          ref.read(activeToolProvider) != CanvasTool.brush &&
+          ref.read(activeToolProvider) != CanvasTool.pen) {
         ref.read(activeToolProvider.notifier).setTool(CanvasTool.select);
       }
       if (next == WorkspaceStudioMode.drawing) {
@@ -11539,12 +12171,22 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (!_collaborationReadOnly && widget.services.enableAutosave) {
       _autosaveController = ref.watch(autosaveControllerProvider);
     }
+    ref.listen<List<CanvasNode>>(documentNodesProvider, (previous, next) {
+      if (previous == null || next.length <= previous.length) return;
+      if (ref.read(workspaceStudioModeProvider) != WorkspaceStudioMode.motion) {
+        return;
+      }
+      final prevIds = {for (final n in previous) n.id};
+      final motionNotifier = ref.read(motionTimelineProvider.notifier);
+      for (final node in next) {
+        if (!prevIds.contains(node.id)) {
+          motionNotifier.registerNewNodeAtPlayhead(node.id);
+        }
+      }
+    });
     final allNodes = ref.watch(documentNodesProvider);
     final atelierPanelOpen = ref.watch(atelierPanelProvider) != null;
-    final nodes = CanvasNavigationMath.nodesForPage(
-      allNodes,
-      _navigationLoaded ? _navigationState.activePageId : null,
-    );
+    final nodes = _nodesOnActivePage(allNodes);
     if (widget.services.trackVideoObjectUrls) _trackVideoObjectUrls(nodes);
     final allEdges = ref.watch(documentEdgesProvider);
     final visibleNodeIds = nodes.map((node) => node.id).toSet();
@@ -12852,6 +13494,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                   is DiagramShapeDefinition ||
                                               details.data is ChartType ||
                                               details.data is CanvasTool ||
+                                              details.data
+                                                  is SelectedStickerInsert ||
                                               // Atelier palette/component
                                               // drags (merge plan, batch 8);
                                               // vetoed explicitly in the
@@ -13022,21 +13666,47 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                         nodes,
                                                         preview: previewStyle,
                                                       );
-                                                  final displayNodes =
-                                                      studioMode ==
-                                                              WorkspaceStudioMode
-                                                                  .motion &&
-                                                          motionTimelineState
-                                                              .tracks
-                                                              .isNotEmpty &&
-                                                          !(motionTimelineState
-                                                                  .isRecording &&
-                                                              _isDraggingNodes)
-                                                      ? MotionTimelineEngine.evaluateNodes(
+                                                  final displayNodes = () {
+                                                    if (studioMode !=
+                                                            WorkspaceStudioMode
+                                                                .motion ||
+                                                        motionTimelineState
+                                                            .tracks
+                                                            .isEmpty) {
+                                                      return laidOutNodes;
+                                                    }
+                                                    final evaluated =
+                                                        MotionTimelineEngine.evaluateNodes(
                                                           laidOutNodes,
                                                           motionTimelineState,
-                                                        )
-                                                      : laidOutNodes;
+                                                        );
+                                                    final liveIds =
+                                                        motionTimelineState
+                                                                .isRecording &&
+                                                            (_isDraggingNodes ||
+                                                                _resizingNodeId !=
+                                                                    null)
+                                                        ? _motionRecordDragOrigins
+                                                              ?.keys
+                                                              .toSet()
+                                                        : null;
+                                                    if (liveIds == null ||
+                                                        liveIds.isEmpty) {
+                                                      return evaluated;
+                                                    }
+                                                    return List<
+                                                      CanvasNode
+                                                    >.generate(
+                                                      laidOutNodes.length,
+                                                      (i) =>
+                                                          liveIds.contains(
+                                                            laidOutNodes[i].id,
+                                                          )
+                                                          ? laidOutNodes[i]
+                                                          : evaluated[i],
+                                                      growable: false,
+                                                    );
+                                                  }();
                                                   final previewBoards = displayNodes
                                                       .where(
                                                         (node) =>
@@ -13101,6 +13771,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                     required bool renderNodes,
                                                     required bool
                                                     renderForeground,
+                                                    bool
+                                                        renderTopLevelEdgesOnly =
+                                                        false,
+                                                    bool
+                                                        renderContainedEdgesOnly =
+                                                        false,
                                                   }) => CanvasPainter(
                                                     nodes: displayNodes,
                                                     edges: edges,
@@ -13188,6 +13864,18 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                     liveInteraction:
                                                         renderForeground
                                                         ? _liveInteraction
+                                                        : null,
+                                                    motionTimeline:
+                                                        studioMode ==
+                                                            WorkspaceStudioMode
+                                                                .motion
+                                                        ? motionTimelineState
+                                                        : null,
+                                                    motionBaseNodes:
+                                                        studioMode ==
+                                                            WorkspaceStudioMode
+                                                                .motion
+                                                        ? laidOutNodes
                                                         : null,
                                                     spinnerAngleOverrides:
                                                         _spinnerAnimatedAngles,
@@ -13697,6 +14385,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                           onPointerSignal:
                                                               _handleCanvasPointerSignal,
                                                           child: Semantics(
+                                                            key: const ValueKey(
+                                                              'canvas-workspace-semantics',
+                                                            ),
                                                             container: true,
                                                             explicitChildNodes:
                                                                 true,
@@ -13737,7 +14428,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                           .touch,
                                                                 ),
                                                                 _stackiGatedTool(
-                                                                  activeTool,
+                                                                  ref.read(
+                                                                    activeToolProvider,
+                                                                  ),
                                                                 ),
                                                               );
                                                             },
@@ -13912,6 +14605,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                               false,
                                                                           renderForeground:
                                                                               false,
+                                                                          renderTopLevelEdgesOnly:
+                                                                              true,
                                                                         ),
                                                                         size: Size
                                                                             .infinite,
@@ -13939,6 +14634,27 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                               null
                                                                           ? _moodboardPeekState
                                                                           : null,
+                                                                    ),
+                                                                    RepaintBoundary(
+                                                                      key: const ValueKey(
+                                                                        'canvas-contained-edges-repaint-boundary',
+                                                                      ),
+                                                                      child: IgnorePointer(
+                                                                        child: CustomPaint(
+                                                                          painter: buildCanvasPainter(
+                                                                            renderEdges:
+                                                                                true,
+                                                                            renderNodes:
+                                                                                false,
+                                                                            renderForeground:
+                                                                                false,
+                                                                            renderContainedEdgesOnly:
+                                                                                true,
+                                                                          ),
+                                                                          size:
+                                                                              Size.infinite,
+                                                                        ),
+                                                                      ),
                                                                     ),
                                                                     RepaintBoundary(
                                                                       key: const ValueKey(
@@ -14013,6 +14729,21 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                           viewport: viewport,
                                                           readOnly:
                                                               _collaborationReadOnly,
+                                                          activePageId:
+                                                              _navigationLoaded
+                                                              ? _navigationState
+                                                                    .activePageId
+                                                              : null,
+                                                          defaultPageId:
+                                                              _navigationLoaded &&
+                                                                  _navigationState
+                                                                      .pages
+                                                                      .isNotEmpty
+                                                              ? _navigationState
+                                                                    .pages
+                                                                    .first
+                                                                    .id
+                                                              : null,
                                                         ),
                                                       ),
                                                       if (moodboardPeek != null)
@@ -15961,6 +16692,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                             selectedNodeIds: selectedIds,
                                             onInsertDeckFrame:
                                                 _addDeckPresetFrame,
+                                            onInsertCanvaTemplate:
+                                                _insertCanvaTemplate,
                                             onFocusFrame: (frameNode) {
                                               ref
                                                   .read(
@@ -16452,6 +17185,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           modelUrl: null,
           storagePath: result.storagePath,
           artifactReference: artifactReference,
+          transparentBackground: true,
         ),
       );
       return PreparedDocumentAssetNode(
@@ -16579,6 +17313,101 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       _model3DResetCommands[node.id] =
           (_model3DResetCommands[node.id] ?? 0) + 1;
     });
+  }
+
+  void _toggleModel3DPinned(CanvasNode node) {
+    if (node.type != NodeType.model3d) return;
+    ref.read(selectionProvider.notifier).select(node.id);
+    setState(() {
+      if (_pinnedModel3DNodeId == node.id) {
+        _pinnedModel3DNodeId = null;
+      } else {
+        _pinnedModel3DNodeId = node.id;
+        _isDraggingNodes = false;
+        _dragStart = null;
+      }
+    });
+  }
+
+  void _dispatchModel3DCameraAction(
+    CanvasNode node,
+    Model3DCameraAction action,
+  ) {
+    if (node.type != NodeType.model3d) return;
+    if (action == Model3DCameraAction.resetView) {
+      _resetModel3DView(node);
+      return;
+    }
+    final isWriteAction =
+        action == Model3DCameraAction.captureBookmark ||
+        action == Model3DCameraAction.captureSnapshot;
+    if (isWriteAction && _collaborationReadOnly) return;
+    setState(() {
+      _model3DCameraCommands[node.id] = Model3DCameraCommand(
+        sequence: ++_model3DCameraCommandSequence,
+        action: action,
+      );
+    });
+  }
+
+  Widget? _buildModel3DExternalControlsLayer({
+    required CanvasNode node,
+    required Model3DPayload payload,
+    required canvas_model.Viewport viewport,
+    required Size viewportSize,
+    required Map<String, CanvasNode> nodeMap,
+    required Map<String, String?> parentIds,
+  }) {
+    final ancestors = FrameProjection.ancestorsFor(node, nodeMap);
+    final bounds = CanvasNodeHitGeometry.visualWorldBounds(
+      node,
+      ancestors: ancestors,
+    );
+    final viewportNotifier = ref.read(viewportProvider.notifier);
+    final bottomCenter = viewportNotifier.toScreen(
+      Offset(bounds.center.dx, bounds.bottom),
+    );
+    final showDimensions = ref
+        .read(canvasPrecisionProvider(widget.projectId))
+        .showObjectDimensions;
+    final hasOutsideCaption =
+        payload.showDescription && payload.descriptionPlacement == 'outside';
+    final belowGap =
+        (showDimensions ? 38.0 : 12.0) + (hasOutsideCaption ? 38.0 : 0.0);
+    final barTop = bottomCenter.dy + belowGap;
+    final canEdit =
+        !_collaborationReadOnly &&
+        !node.locked &&
+        _canMutateCanvas &&
+        !_stackiInspectBlocksMutation;
+    final safeZoom = viewport.zoom.isFinite && viewport.zoom > 0
+        ? viewport.zoom
+        : 1.0;
+
+    return Positioned.fill(
+      key: ValueKey('model3d-external-controls-layer-${node.id}'),
+      child: CustomSingleChildLayout(
+        delegate: Model3DExternalControlsLayoutDelegate(
+          centerX: bottomCenter.dx,
+          top: barTop,
+          edgePadding: AppSpacing.lg,
+        ),
+        child: Model3DExternalControlsBar(
+          displayName: payload.displayName,
+          fileSizeText: payload.fileSizeText,
+          autoRotate: payload.autoRotate,
+          canMove: canEdit,
+          canEdit: canEdit,
+          onDragDelta: canEdit
+              ? (delta) => _moveNodeByDelta(node, delta, safeZoom)
+              : null,
+          onResetView: () => _resetModel3DView(node),
+          onAutoRotateChanged: (value) => _setModel3DAutoRotate(node, value),
+          onCameraAction: (action) =>
+              _dispatchModel3DCameraAction(node, action),
+        ),
+      ),
+    );
   }
 
   void _setModel3DAutoRotate(CanvasNode node, bool value) {
@@ -16807,7 +17636,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
   }
 
-  bool _isPointerOverSelectedModel(Offset globalPosition) {
+  bool _isPointerOverInteractiveNode(Offset globalPosition) {
     final renderObject = _canvasKey.currentContext?.findRenderObject();
     if (renderObject is! RenderBox) return false;
     final localPosition = renderObject.globalToLocal(globalPosition);
@@ -16820,7 +17649,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         .any(
           (node) =>
               node.visible &&
-              node.type == NodeType.model3d &&
+              ((node.type == NodeType.model3d &&
+                      node.id == _pinnedModel3DNodeId) ||
+                  (node.type == NodeType.binder &&
+                      selectedIds.length == 1 &&
+                      ref.read(activeToolProvider) == CanvasTool.select)) &&
               selectedIds.contains(node.id) &&
               node.bounds.contains(worldPosition),
         );
@@ -16887,6 +17720,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       } else {
         unawaited(_spawnNodeAt(data, worldPosition));
       }
+    } else if (data is SelectedStickerInsert) {
+      _insertGlobalSticker(
+        data,
+        worldPosition: worldPosition,
+        globalPosition: details.offset,
+      );
     } else if (data is AtelierDragPayload) {
       if (data.actionName != null) {
         // Security review (batch 8 follow-up): resolve against the
@@ -17905,43 +18744,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<void> _openColorSwatchPicker(CanvasNode node) async {
-    // Round 10: combined predicate on entry + color callback.
-    if (node.locked || !_canMutateCanvas) return;
-    final payload = node.payload;
-    if (payload is! ColorSwatchPayload) return;
-    await showUiDialog<void>(
-      context: context,
-      builder: (dialogContext) => ColorPickerDialog(
-        dialogContext: dialogContext,
-        dialogLabel: 'Color Swatch Picker',
-        title: 'Color Swatch',
-        currentColor: payload.color,
-        onColorChanged: (color) {
-          final latest = ref
-              .read(documentNodesProvider)
-              .where((candidate) => candidate.id == node.id)
-              .firstOrNull;
-          if (latest == null ||
-              latest.locked ||
-              !_canMutateCanvas ||
-              latest.payload is! ColorSwatchPayload) {
-            return;
-          }
-          final current = latest.payload as ColorSwatchPayload;
-          ref
-              .read(documentNodesProvider.notifier)
-              .updateNode(
-                latest.copyWith(
-                  payload: ColorSwatchPayload(
-                    label: current.label,
-                    color: color,
-                    colorHex: formatSwatchColorHex(color),
-                  ),
-                ),
-              );
-        },
-      ),
-    );
+    if (node.locked ||
+        !_canMutateCanvas ||
+        node.payload is! ColorSwatchPayload) {
+      return;
+    }
+    _startCardInlineEdit(node, () => _editingColorSwatch = true);
   }
 
   Widget _buildBezelOverlayHeader(
@@ -18230,6 +19038,625 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     );
   }
 
+  void _openUrlInSideBrowser(String url) {
+    setState(() {
+      _showBrowserPanel = true;
+      _showStickersPanel = false;
+    });
+    ref.read(browserStateProvider.notifier).navigateActive(url);
+  }
+
+  bool _shouldIgnoreWebCanvasPaste() {
+    if (!mounted || !_canMutateCanvas) return true;
+    if (_editingNodeId != null ||
+        _documentTitleFocusNode.hasFocus ||
+        _aiPromptFocusNode.hasFocus ||
+        _editFocusNode.hasFocus) {
+      return true;
+    }
+    final focus = FocusManager.instance.primaryFocus;
+    if (focus != null &&
+        focus != _canvasKeyboardFocusNode &&
+        focus.context?.findAncestorWidgetOfExactType<EditableText>() != null) {
+      return true;
+    }
+    if (_showBrowserPanel &&
+        focus != null &&
+        focus != _canvasKeyboardFocusNode) {
+      return true;
+    }
+    return false;
+  }
+
+  Future<void> _insertPastedImageDataUrl(
+    String dataUrl, {
+    required String mimeType,
+  }) async {
+    if (!mounted || !_canMutateCanvas) return;
+    double w = 320;
+    double h = 240;
+    try {
+      final comma = dataUrl.indexOf(',');
+      if (comma > 0) {
+        final bytes = base64Decode(dataUrl.substring(comma + 1));
+        final codec = await ui.instantiateImageCodec(bytes);
+        final frame = await codec.getNextFrame();
+        final iw = frame.image.width.toDouble();
+        final ih = frame.image.height.toDouble();
+        frame.image.dispose();
+        codec.dispose();
+        if (iw > 0 && ih > 0) {
+          const maxSide = 420.0;
+          final scale = math.min(1.0, maxSide / math.max(iw, ih));
+          w = (iw * scale).clamp(64.0, maxSide);
+          h = (ih * scale).clamp(64.0, maxSide);
+        }
+      }
+    } catch (_) {}
+    if (!mounted || !_canMutateCanvas) return;
+    final size = MediaQuery.sizeOf(context);
+    final center = ref
+        .read(viewportProvider.notifier)
+        .toWorld(Offset(size.width * 0.45, size.height * 0.48));
+    final node = CanvasNode(
+      id: const Uuid().v4(),
+      type: NodeType.sticker,
+      x: center.dx - w / 2,
+      y: center.dy - h / 2,
+      width: w,
+      height: h,
+      name: 'Pasted image',
+      payload: StickerPayload(
+        title: 'Pasted image',
+        category: BinderScrapCategory.photos,
+        source: StickerSource.upload,
+        imageDataUrl: dataUrl,
+      ),
+    );
+    ref.read(documentNodesProvider.notifier).addNode(node);
+    ref.read(selectionProvider.notifier).select(node.id);
+    _focusCreatedAiNode(node);
+  }
+
+  void _handleExternalTextPaste(String text) {
+    if (!mounted || !_canMutateCanvas) return;
+    if (_clipboardNodes.isNotEmpty) return;
+    final isImageUrl = RegExp(
+      r'^https?://.+\.(png|jpe?g|webp|gif)(\?.*)?$',
+      caseSensitive: false,
+    ).hasMatch(text);
+    if (isImageUrl) {
+      final size = MediaQuery.sizeOf(context);
+      final center = ref
+          .read(viewportProvider.notifier)
+          .toWorld(Offset(size.width * 0.45, size.height * 0.48));
+      final node = CanvasNode(
+        id: const Uuid().v4(),
+        type: NodeType.sticker,
+        x: center.dx - 160,
+        y: center.dy - 120,
+        width: 320,
+        height: 240,
+        name: 'Pasted image',
+        payload: StickerPayload(
+          title: 'Pasted image',
+          category: BinderScrapCategory.photos,
+          source: StickerSource.upload,
+          imageDataUrl: text,
+        ),
+      );
+      ref.read(documentNodesProvider.notifier).addNode(node);
+      ref.read(selectionProvider.notifier).select(node.id);
+      _focusCreatedAiNode(node);
+      return;
+    }
+    final isWebUrl = RegExp(
+      r'^https?://[^\s]+$',
+      caseSensitive: false,
+    ).hasMatch(text);
+    if (isWebUrl) {
+      _addBrowserLinkCard(text, browserHostLabel(text));
+    }
+  }
+
+  void _addBrowserLinkCard(String url, String title) {
+    if (!_canMutateCanvas) return;
+    final size = MediaQuery.sizeOf(context);
+    final center = ref
+        .read(viewportProvider.notifier)
+        .toWorld(Offset(size.width * 0.42, size.height * 0.46));
+    final node = CanvasNode(
+      id: const Uuid().v4(),
+      type: NodeType.linkCard,
+      x: center.dx - 150,
+      y: center.dy - 64,
+      width: 300,
+      height: 128,
+      name: title,
+      payload: LinkPayload(title: title, url: url),
+    );
+    ref.read(documentNodesProvider.notifier).addNode(node);
+    ref.read(selectionProvider.notifier).select(node.id);
+    _focusCreatedAiNode(node);
+  }
+
+  void _insertBrowserRecording(BrowserRecordingResult rec, String title) {
+    if (!_canMutateCanvas) return;
+    final size = MediaQuery.sizeOf(context);
+    final center = ref
+        .read(viewportProvider.notifier)
+        .toWorld(Offset(size.width * 0.42, size.height * 0.46));
+    final secs = (rec.durationMs / 1000).round().clamp(0, 3599);
+    final durText = '${secs ~/ 60}:${(secs % 60).toString().padLeft(2, '0')}';
+
+    final CanvasNode node;
+    if (rec.videoUrl != null && rec.videoUrl!.isNotEmpty) {
+      node = CanvasNode(
+        id: const Uuid().v4(),
+        type: NodeType.videoCard,
+        x: center.dx - 180,
+        y: center.dy - 120,
+        width: 360,
+        height: 240,
+        name: title,
+        payload: VideoPayload(
+          title: title,
+          videoUrl: rec.videoUrl,
+          posterUrl: rec.posterDataUrl,
+          durationText: durText,
+          durationMs: rec.durationMs,
+          videoWidth: rec.width,
+          videoHeight: rec.height,
+        ),
+      );
+    } else {
+      final dataUrl = 'data:${rec.mimeType};base64,${base64Encode(rec.bytes)}';
+      node = CanvasNode(
+        id: const Uuid().v4(),
+        type: NodeType.sticker,
+        x: center.dx - 160,
+        y: center.dy - 120,
+        width: 320,
+        height: 240,
+        name: title,
+        payload: StickerPayload(
+          title: title,
+          category: BinderScrapCategory.stickers,
+          source: StickerSource.upload,
+          imageDataUrl: dataUrl,
+        ),
+      );
+    }
+    ref.read(documentNodesProvider.notifier).addNode(node);
+    ref.read(selectionProvider.notifier).select(node.id);
+    _focusCreatedAiNode(node);
+  }
+
+  void _addBrowserEmbedCard(String url, String title) {
+    if (!_canMutateCanvas) return;
+    final size = MediaQuery.sizeOf(context);
+    final center = ref
+        .read(viewportProvider.notifier)
+        .toWorld(Offset(size.width * 0.42, size.height * 0.46));
+    final uri = Uri.tryParse(url);
+    final provider = uri == null || uri.host.isEmpty
+        ? 'Web'
+        : uri.host.replaceFirst(RegExp(r'^www\.'), '');
+    final node = CanvasNode(
+      id: const Uuid().v4(),
+      type: NodeType.embed,
+      x: center.dx - 240,
+      y: center.dy - 160,
+      width: 480,
+      height: 320,
+      name: title,
+      payload: EmbedPayload(provider: provider, url: url, title: title),
+    );
+    ref.read(documentNodesProvider.notifier).addNode(node);
+    ref.read(selectionProvider.notifier).select(node.id);
+    _focusCreatedAiNode(node);
+  }
+
+  void _insertGlobalSticker(
+    SelectedStickerInsert insert, {
+    Offset? worldPosition,
+    Offset? globalPosition,
+  }) {
+    if (!_canMutateCanvas ||
+        _stackiInspectBlocksMutation ||
+        _collaborationReadOnly) {
+      return;
+    }
+    final template = insert.binderTemplate;
+    if (template != null) {
+      final selected = ref.read(selectionProvider);
+      for (final node in ref.read(documentNodesProvider).reversed) {
+        if (node.type != NodeType.binder || node.locked || !node.visible) {
+          continue;
+        }
+        if (globalPosition == null &&
+            (selected.length != 1 || !selected.contains(node.id))) {
+          continue;
+        }
+        if (_binderTargets.insert(
+          node.id,
+          template,
+          globalPosition: globalPosition,
+        )) {
+          return;
+        }
+      }
+    }
+
+    final size = MediaQuery.sizeOf(context);
+    final worldCenter =
+        worldPosition ??
+        ref
+            .read(viewportProvider.notifier)
+            .toWorld(Offset(size.width * 0.45, size.height * 0.48));
+    final id = const Uuid().v4();
+    final CanvasNode node;
+
+    if (insert.builtInFont != null) {
+      final f = insert.builtInFont!;
+      node = CanvasNode(
+        id: id,
+        type: NodeType.text,
+        x: worldCenter.dx - 130,
+        y: worldCenter.dy - 28,
+        width: 260,
+        height: 56,
+        payload: TextPayload(
+          text: f.label,
+          fontFamily: f.family,
+          fontSize: 32,
+          fontWeight: FontWeight.w600,
+          color: _canvasObjectDefaults.ink,
+        ),
+      );
+    } else if (insert.builtInElement != null) {
+      final item = insert.builtInElement!;
+      if (item.category == ElementCategory.templates &&
+          item.templateKind == 'tpl_note') {
+        node = CanvasNode(
+          id: id,
+          type: NodeType.stickyNote,
+          x: worldCenter.dx - 90,
+          y: worldCenter.dy - 70,
+          width: 180,
+          height: 140,
+          payload: StickyNotePayload(
+            text: item.sampleText,
+            backgroundColor: item.color,
+          ),
+        );
+      } else if (item.category == ElementCategory.templates) {
+        final isQuote = item.templateKind == 'tpl_quote';
+        final isCaption = item.templateKind == 'tpl_caption';
+        final isHeadline = item.templateKind == 'tpl_headline';
+        node = CanvasNode(
+          id: id,
+          type: NodeType.text,
+          x: worldCenter.dx - (isCaption ? 110 : 150),
+          y: worldCenter.dy - (isCaption ? 22 : 34),
+          width: isCaption ? 220 : 300,
+          height: isCaption ? 44 : (isQuote ? 76 : 68),
+          payload: TextPayload(
+            text: item.sampleText,
+            fontFamily: isHeadline ? 'Playfair Display' : 'Inter',
+            fontSize: isHeadline ? 34 : (isCaption ? 13 : 17),
+            fontWeight: isCaption || isHeadline
+                ? FontWeight.w700
+                : FontWeight.w600,
+            letterSpacing: isCaption ? 1.4 : 0.0,
+            color: isCaption ? Colors.white : _canvasObjectDefaults.ink,
+            backgroundColor: (isQuote || isCaption) ? item.color : null,
+            backgroundRadius: isCaption ? 6 : 10,
+            backgroundPadding: isCaption ? 10 : 14,
+            textAlign: (isQuote || isCaption)
+                ? TextAlign.center
+                : TextAlign.left,
+          ),
+        );
+      } else if (item.category == ElementCategory.shapes) {
+        final isCircle = item.templateKind == 'shape_circle';
+        final isDiamond = item.templateKind == 'shape_diamond';
+        node = CanvasNode(
+          id: id,
+          type: isCircle
+              ? NodeType.ellipse
+              : (isDiamond ? NodeType.diamond : NodeType.rectangle),
+          x: worldCenter.dx - 64,
+          y: worldCenter.dy - (item.templateKind == 'shape_pill' ? 28 : 64),
+          width: 128,
+          height: item.templateKind == 'shape_pill' ? 56 : 128,
+          payload: ShapePayload(
+            fill: item.color,
+            stroke: Colors.transparent,
+            cornerRadius: item.templateKind == 'shape_pill' ? 999 : 14,
+          ),
+        );
+      } else if (item.category == ElementCategory.logos) {
+        final isSeal = item.templateKind == 'logo_seal';
+        final isWordmark = item.templateKind == 'logo_wordmark';
+        final isPill = item.templateKind == 'logo_pill';
+        final w = isSeal
+            ? 124.0
+            : (isWordmark ? 188.0 : (isPill ? 148.0 : 128.0));
+        final h = isSeal
+            ? 124.0
+            : (isWordmark ? 76.0 : (isPill ? 56.0 : 104.0));
+        node = CanvasNode(
+          id: id,
+          type: NodeType.sticker,
+          x: worldCenter.dx - w * 0.5,
+          y: worldCenter.dy - h * 0.5,
+          width: w,
+          height: h,
+          payload: StickerPayload(
+            title: item.title,
+            category: BinderScrapCategory.stickers,
+            source: StickerSource.builtIn,
+            logoVariant: item.templateKind,
+            text: item.sampleText,
+            subtext: item.subtext ?? '',
+            accentColor: item.color.toARGB32(),
+          ),
+        );
+      } else {
+        node = CanvasNode(
+          id: id,
+          type: NodeType.sticker,
+          x: worldCenter.dx - 48,
+          y: worldCenter.dy - 48,
+          width: 96,
+          height: 96,
+          payload: StickerPayload(
+            title: item.title,
+            category: BinderScrapCategory.stickers,
+            source: StickerSource.builtIn,
+            iconKey: item.templateKind,
+            accentColor: item.color.toARGB32(),
+          ),
+        );
+      }
+    } else if (insert.pluginAsset != null) {
+      final asset = insert.pluginAsset!;
+      switch (asset.kind) {
+        case ElementKind.font:
+          final family = asset.fontFamily ?? asset.title;
+          if (asset.fontUrl != null) {
+            unawaited(ensureFontLoaded(family: family, url: asset.fontUrl!));
+          }
+          node = CanvasNode(
+            id: id,
+            type: NodeType.text,
+            x: worldCenter.dx - 140,
+            y: worldCenter.dy - 30,
+            width: 280,
+            height: 60,
+            payload: TextPayload(
+              text: family,
+              fontFamily: family,
+              fontSize: 32,
+              fontWeight: FontWeight.w500,
+              color: _canvasObjectDefaults.ink,
+            ),
+          );
+        case ElementKind.video:
+          node = CanvasNode(
+            id: id,
+            type: NodeType.videoCard,
+            x: worldCenter.dx - 180,
+            y: worldCenter.dy - 110,
+            width: 360,
+            height: 220,
+            payload: VideoPayload(
+              title: asset.title,
+              videoUrl: asset.nasaId == null ? asset.assetUrl : null,
+              posterUrl: asset.previewUrl.isNotEmpty ? asset.previewUrl : null,
+              durationText: '',
+            ),
+          );
+          if (asset.nasaId != null) {
+            unawaited(
+              ref
+                  .read(thirdPartyPluginsServiceProvider)
+                  .resolveNasaVideoMp4(asset.nasaId!)
+                  .then((mp4Url) {
+                    if (mp4Url == null || !mounted) return;
+                    final current = ref
+                        .read(documentNodesProvider)
+                        .where((n) => n.id == id)
+                        .firstOrNull;
+                    if (current != null && current.payload is VideoPayload) {
+                      ref
+                          .read(documentNodesProvider.notifier)
+                          .updateNode(
+                            current.copyWith(
+                              payload: (current.payload as VideoPayload)
+                                  .copyWith(videoUrl: mp4Url),
+                            ),
+                          );
+                    }
+                  }),
+            );
+          }
+        case ElementKind.audio:
+          node = CanvasNode(
+            id: id,
+            type: NodeType.audioCard,
+            x: worldCenter.dx - 160,
+            y: worldCenter.dy - 48,
+            width: 320,
+            height: 96,
+            payload: AudioPayload(
+              trackName: asset.title,
+              artist: asset.subtitle,
+              audioUrl: asset.assetUrl,
+              durationText: '0:30',
+            ),
+          );
+        case ElementKind.logo:
+        case ElementKind.icon:
+        case ElementKind.image:
+        case ElementKind.gif:
+        case ElementKind.shape:
+        case ElementKind.model3d:
+        case ElementKind.file:
+          node = CanvasNode(
+            id: id,
+            type: NodeType.sticker,
+            x: worldCenter.dx - 68,
+            y: worldCenter.dy - 68,
+            width: 136,
+            height: 136,
+            payload: StickerPayload(
+              title: asset.title,
+              category: insert.category,
+              source: StickerSource.plugin,
+              imageUrl: asset.assetUrl.isNotEmpty
+                  ? asset.assetUrl
+                  : asset.previewUrl,
+              pluginId: asset.pluginId,
+              authorName: asset.subtitle,
+            ),
+          );
+      }
+    } else if (insert.builtInTemplate != null) {
+      final t = insert.builtInTemplate!;
+      node = CanvasNode(
+        id: id,
+        type: NodeType.sticker,
+        x: worldCenter.dx - t.width * 0.65,
+        y: worldCenter.dy - t.height * 0.65,
+        width: t.width * 1.3,
+        height: t.height * 1.3,
+        payload: StickerPayload(
+          title: t.label,
+          category: t.category,
+          source: StickerSource.builtIn,
+          scrapKind: t.kind,
+          text: t.defaultText,
+          subtext: t.defaultSubtext,
+          accentColor: t.accentColor,
+        ),
+      );
+    } else {
+      final cs = insert.communitySticker!;
+      final remoteUrl = cs.isLocalOnly ? null : cs.publicUrl;
+      switch (cs.elementKind) {
+        case ElementKind.model3d:
+          node = CanvasNode(
+            id: id,
+            type: NodeType.model3d,
+            x: worldCenter.dx - 160,
+            y: worldCenter.dy - 140,
+            width: 320,
+            height: 280,
+            payload: Model3DPayload(
+              fileName: cs.fileName.isNotEmpty
+                  ? cs.fileName
+                  : '${cs.title}.glb',
+              fileSizeText: formatElementBytes(cs.sizeBytes),
+              modelUrl: remoteUrl,
+              transparentBackground: true,
+            ),
+          );
+        case ElementKind.video:
+          node = CanvasNode(
+            id: id,
+            type: NodeType.videoCard,
+            x: worldCenter.dx - 180,
+            y: worldCenter.dy - 110,
+            width: 360,
+            height: 220,
+            payload: VideoPayload(
+              title: cs.title,
+              videoUrl: remoteUrl,
+              durationText: '',
+            ),
+          );
+        case ElementKind.audio:
+          node = CanvasNode(
+            id: id,
+            type: NodeType.audioCard,
+            x: worldCenter.dx - 160,
+            y: worldCenter.dy - 48,
+            width: 320,
+            height: 96,
+            payload: AudioPayload(
+              trackName: cs.title,
+              artist: cs.authorName,
+              audioUrl: remoteUrl,
+              durationText: '',
+            ),
+          );
+        case ElementKind.font:
+          if (remoteUrl != null) {
+            unawaited(ensureFontLoaded(family: cs.title, url: remoteUrl));
+          }
+          node = CanvasNode(
+            id: id,
+            type: NodeType.text,
+            x: worldCenter.dx - 140,
+            y: worldCenter.dy - 30,
+            width: 280,
+            height: 60,
+            payload: TextPayload(
+              text: cs.title,
+              fontFamily: cs.title,
+              fontSize: 30,
+              fontWeight: FontWeight.w500,
+              color: _canvasObjectDefaults.ink,
+            ),
+          );
+        case ElementKind.file:
+          final ext = CommunityStickersService.extensionOf(cs.fileName);
+          node = CanvasNode(
+            id: id,
+            type: NodeType.fileCard,
+            x: worldCenter.dx - 120,
+            y: worldCenter.dy - 68,
+            width: 240,
+            height: 136,
+            payload: FilePayload(
+              fileName: cs.fileName.isNotEmpty ? cs.fileName : cs.title,
+              fileExtension: ext.isEmpty ? 'FILE' : ext.toUpperCase(),
+              fileSizeText: formatElementBytes(cs.sizeBytes),
+              remoteUrl: remoteUrl,
+            ),
+          );
+        case ElementKind.image:
+        case ElementKind.gif:
+        case ElementKind.logo:
+        case ElementKind.icon:
+        case ElementKind.shape:
+          node = CanvasNode(
+            id: id,
+            type: NodeType.sticker,
+            x: worldCenter.dx - 75,
+            y: worldCenter.dy - 75,
+            width: 150,
+            height: 150,
+            payload: StickerPayload(
+              title: cs.title,
+              category: cs.scrapCategory,
+              source: cs.isLocalOnly
+                  ? StickerSource.upload
+                  : StickerSource.community,
+              imageUrl: remoteUrl,
+              imageDataUrl: cs.isLocalOnly ? cs.localDataUrl : null,
+              communityId: cs.isLocalOnly ? null : cs.id,
+              authorName: cs.authorName,
+            ),
+          );
+      }
+    }
+    ref.read(documentNodesProvider.notifier).addNode(node);
+    ref.read(selectionProvider.notifier).select(node.id);
+  }
+
   List<Widget> _buildRightStylePanelOverlay(
     Size canvasSize, {
     required double topInset,
@@ -18250,6 +19677,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final selectedIds = ref.read(selectionProvider);
     final nodes = ref.read(documentNodesProvider);
     final edges = ref.read(documentEdgesProvider);
+    final hasOpenBinder =
+        selectedIds.length == 1 &&
+        nodes.any(
+          (n) =>
+              n.id == selectedIds.first &&
+              n.visible &&
+              !n.locked &&
+              n.type == NodeType.binder &&
+              n.payload is BinderPayload &&
+              !(n.payload as BinderPayload).isClosed,
+        );
 
     final selectedNodes = selectedIds.isEmpty
         ? const <CanvasNode>[]
@@ -18310,7 +19748,86 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               canComment: !widget.readOnly && _collaborationCanComment,
               collapsed: effectiveCollapsed,
               bezelMode: bezelMode,
+              stickersOpen: _showStickersPanel,
+              onToggleStickers: () => setState(() {
+                _showStickersPanel = !_showStickersPanel;
+                if (_showStickersPanel) _showBrowserPanel = false;
+              }),
+              stickersPanelBuilder: (context, panelWidth) => StickersPanel(
+                embedded: true,
+                width: panelWidth,
+                hasActiveBinder: hasOpenBinder,
+                onInsert: _insertGlobalSticker,
+                onClose: () => setState(() => _showStickersPanel = false),
+              ),
+              browserOpen: _showBrowserPanel,
+              browserExpanded: _browserPanelExpanded,
+              browserPanelWidth: _browserPanelWidth,
+              onToggleBrowser: () => setState(() {
+                _showBrowserPanel = !_showBrowserPanel;
+                if (_showBrowserPanel) _showStickersPanel = false;
+              }),
+              browserPanelBuilder: (context, panelWidth) {
+                final maxBrowserHeight = availableHeight;
+                final maxBrowserWidth = math.max(
+                  300.0,
+                  canvasSize.width - 76.0,
+                );
+                final effectiveBrowserHeight =
+                    (_browserPanelHeight ?? maxBrowserHeight)
+                        .clamp(
+                          math.min(280.0, maxBrowserHeight),
+                          maxBrowserHeight,
+                        )
+                        .toDouble();
+                return SizedBox(
+                  height: effectiveBrowserHeight,
+                  child: BrowserPanel(
+                    width: panelWidth,
+                    expanded: _browserPanelWidth >= 500.0,
+                    onToggleExpanded: () => setState(() {
+                      _browserPanelExpanded = _browserPanelWidth < 500.0;
+                      _browserPanelWidth = _browserPanelExpanded
+                          ? math.min(580.0, maxBrowserWidth)
+                          : 360.0;
+                    }),
+                    onResizeWidthDelta: (dx) => setState(() {
+                      _browserPanelWidth = (_browserPanelWidth + dx).clamp(
+                        260.0,
+                        maxBrowserWidth,
+                      );
+                      _browserPanelExpanded = _browserPanelWidth >= 500.0;
+                    }),
+                    onResetWidth: () => setState(() {
+                      _browserPanelWidth = 360.0;
+                      _browserPanelExpanded = false;
+                    }),
+                    onResizeHeightDelta: (dy) => setState(() {
+                      final base = _browserPanelHeight ?? maxBrowserHeight;
+                      _browserPanelHeight = (base + dy).clamp(
+                        math.min(280.0, maxBrowserHeight),
+                        maxBrowserHeight,
+                      );
+                    }),
+                    onClose: () => setState(() => _showBrowserPanel = false),
+                    onSendLinkToCanvas: _addBrowserLinkCard,
+                    onSendEmbedToCanvas: _addBrowserEmbedCard,
+                    onInsertImageToCanvas: _insertGlobalSticker,
+                    onInsertRecordingToCanvas: _insertBrowserRecording,
+                    onPasteFromClipboard: _pasteClipboard,
+                  ),
+                );
+              },
               onToggleCollapsed: () => setState(() {
+                if (_showStickersPanel || _showBrowserPanel) {
+                  _showStickersPanel = false;
+                  _showBrowserPanel = false;
+                  _rightStylePanelCollapsed = false;
+                  if (bezelMode && !hasActiveTarget) {
+                    _rightStyleEmptyOpen = true;
+                  }
+                  return;
+                }
                 if (hasActiveTarget) {
                   _rightStylePanelCollapsed = !_rightStylePanelCollapsed;
                 } else if (bezelMode) {
@@ -18320,6 +19837,49 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                 }
               }),
               onUpdateNode: (updated) {
+                if (ref.read(workspaceStudioModeProvider) ==
+                    WorkspaceStudioMode.motion) {
+                  final motionState = ref.read(motionTimelineProvider);
+                  if (motionState.isRecording &&
+                      motionState.playheadSeconds > 0.02) {
+                    final base = ref
+                        .read(documentNodesProvider)
+                        .where((n) => n.id == updated.id)
+                        .firstOrNull;
+                    if (base != null) {
+                      final transformChanged =
+                          (updated.x - base.x).abs() > 0.01 ||
+                          (updated.y - base.y).abs() > 0.01 ||
+                          (updated.width - base.width).abs() > 0.01 ||
+                          (updated.height - base.height).abs() > 0.01 ||
+                          (updated.rotation - base.rotation).abs() > 0.0005 ||
+                          (updated.opacity - base.opacity).abs() > 0.001;
+                      if (transformChanged) {
+                        ref
+                            .read(motionTimelineProvider.notifier)
+                            .recordDeltaFromBase(base, updated);
+                        final sizeChanged =
+                            (updated.width - base.width).abs() > 0.01 ||
+                            (updated.height - base.height).abs() > 0.01;
+                        final isScalableGeometry =
+                            base.payload is DrawingPayload ||
+                            base.payload is VectorPathPayload;
+                        final payloadChanged =
+                            !(sizeChanged && isScalableGeometry) &&
+                            updated.payload.toJson().toString() !=
+                                base.payload.toJson().toString();
+                        if (payloadChanged) {
+                          ref
+                              .read(documentNodesProvider.notifier)
+                              .updateNode(
+                                base.copyWith(payload: updated.payload),
+                              );
+                        }
+                        return;
+                      }
+                    }
+                  }
+                }
                 ref.read(documentNodesProvider.notifier).updateNode(updated);
               },
               onUpdateEdge: (updated) {
@@ -18393,6 +19953,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     }
                   : null,
               onPrimaryEditNode: _triggerPrimaryEditForNode,
+              onModel3dCameraAction: _dispatchModel3DCameraAction,
+              model3dPinned:
+                  singleNode != null && _pinnedModel3DNodeId == singleNode.id,
+              onToggleModel3dPinned: _toggleModel3DPinned,
+              onResetModel3d: _resetModel3DView,
+              onRetryModel3d: _retryModel3DPreview,
+              onReplaceModel3d: _replaceModel3D,
               onToggleMediaViewMode: _toggleMediaLinkEmbedView,
               onUploadUniversalFile: _pickFileForExistingNode,
               onEnableMediaPreview: (node) =>
@@ -18584,6 +20151,169 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       height: overlayHeight,
       child: child,
     );
+    if (_editingCodeBlock && node.payload is CodeBlockPayload) {
+      return [
+        positioned(
+          CodeBlockInlineEditor(
+            key: ValueKey('code-inline-editor-${node.id}'),
+            payload: node.payload as CodeBlockPayload,
+            onCancel: _finishCardEditOverlay,
+            onSave: (payload) => _finishCardInlineEdit(node, payload),
+          ),
+          'code-inline-position-${node.id}',
+        ),
+      ];
+    }
+    if (_editingPoll && node.payload is PollPayload) {
+      final draft = (_inlineDraftPayload is PollPayload
+          ? _inlineDraftPayload as PollPayload
+          : node.payload as PollPayload);
+      return [
+        positionedRotatedLocalRect(
+          key: 'poll-inline-position-${node.id}',
+          localLeft: 0.0,
+          localTop: 0.0,
+          width: math.max(280.0, overlayWidth),
+          child: UiSurface(
+            padding: const EdgeInsets.all(AppSpacing.sm),
+            color: tokens.panelElevated,
+            child: SingleChildScrollView(
+              child: PollInlineEditor(
+                key: ValueKey('poll-inline-editor-${node.id}'),
+                payload: draft,
+                currentUserId: _activeInteractiveUserId,
+                onChanged: (next) => setState(() => _inlineDraftPayload = next),
+                onCancel: _finishCardEditOverlay,
+                onSave: () =>
+                    _finishCardInlineEdit(node, _inlineDraftPayload ?? draft),
+              ),
+            ),
+          ),
+        ),
+      ];
+    }
+    if (_editingSpinnerWheel && node.payload is SpinnerWheelPayload) {
+      final draft = (_inlineDraftPayload is SpinnerWheelPayload
+          ? _inlineDraftPayload as SpinnerWheelPayload
+          : node.payload as SpinnerWheelPayload);
+      return [
+        positionedRotatedLocalRect(
+          key: 'spinner-inline-position-${node.id}',
+          localLeft: 0.0,
+          localTop: 0.0,
+          width: math.max(280.0, overlayWidth),
+          height: math.max(240.0, overlayHeight),
+          child: UiSurface(
+            padding: const EdgeInsets.all(AppSpacing.sm),
+            color: tokens.panelElevated,
+            child: SpinnerWheelInlineEditor(
+              key: ValueKey('spinner-inline-editor-${node.id}'),
+              payload: draft,
+              onChanged: (next) => setState(() => _inlineDraftPayload = next),
+              onCancel: _finishCardEditOverlay,
+              onSave: () =>
+                  _finishCardInlineEdit(node, _inlineDraftPayload ?? draft),
+            ),
+          ),
+        ),
+      ];
+    }
+    if (_editingAlignmentScale && node.payload is AlignmentScalePayload) {
+      final draft = (_inlineDraftPayload is AlignmentScalePayload
+          ? _inlineDraftPayload as AlignmentScalePayload
+          : node.payload as AlignmentScalePayload);
+      return [
+        positioned(
+          SingleChildScrollView(
+            child: AlignmentScaleInlineEditor(
+              key: ValueKey('alignment-scale-inline-editor-${node.id}'),
+              payload: draft,
+              currentUserId: _activeInteractiveUserId,
+              onChanged: (next) => setState(() => _inlineDraftPayload = next),
+              onCancel: _finishCardEditOverlay,
+              onSave: () =>
+                  _finishCardInlineEdit(node, _inlineDraftPayload ?? draft),
+            ),
+          ),
+          'alignment-scale-inline-position-${node.id}',
+        ),
+      ];
+    }
+    if (_editingSketchCard && node.payload is SketchCardPayload) {
+      return [
+        positioned(
+          SketchCardInlineEditor(
+            key: ValueKey('sketch-inline-editor-${node.id}'),
+            node: node,
+            onCancel: _finishCardEditOverlay,
+            onSave: (payload) => _finishCardInlineEdit(node, payload),
+          ),
+          'sketch-inline-position-${node.id}',
+        ),
+      ];
+    }
+    if (_editingColorSwatch && node.payload is ColorSwatchPayload) {
+      return [
+        positioned(
+          ColorSwatchInlineEditor(
+            key: ValueKey('swatch-inline-editor-${node.id}'),
+            payload: node.payload as ColorSwatchPayload,
+            onCancel: _finishCardEditOverlay,
+            onSave: (payload) => _finishCardInlineEdit(node, payload),
+          ),
+          'swatch-inline-position-${node.id}',
+        ),
+      ];
+    }
+    if (_editingMermaid && node.payload is MermaidPayload) {
+      return [
+        positioned(
+          MermaidInlineEditor(
+            key: ValueKey('mermaid-inline-editor-${node.id}'),
+            payload: node.payload as MermaidPayload,
+            onCancel: _finishCardEditOverlay,
+            onSave: (payload) => _finishCardInlineEdit(node, payload),
+          ),
+          'mermaid-inline-position-${node.id}',
+        ),
+      ];
+    }
+    if (_editingAiFlow && node.payload is AiFlowNodePayload) {
+      return [
+        positioned(
+          AiFlowNodeInlineEditor(
+            key: ValueKey('ai-flow-inline-editor-${node.id}'),
+            payload: node.payload as AiFlowNodePayload,
+            onCancel: _finishCardEditOverlay,
+            onSave: (payload) => _finishCardInlineEdit(node, payload),
+            onRun: (payload) {
+              _finishCardInlineEdit(node, payload);
+              final latest =
+                  ref
+                      .read(documentNodesProvider)
+                      .where((c) => c.id == node.id)
+                      .firstOrNull ??
+                  node.copyWith(payload: payload);
+              unawaited(_runAiFlowNode(latest));
+            },
+          ),
+          'ai-flow-inline-position-${node.id}',
+        ),
+      ];
+    }
+    if (_editingDocument && node.payload is DocumentPayload) {
+      return [
+        positioned(
+          DocumentInlineEditor(
+            key: ValueKey('document-inline-editor-${node.id}'),
+            payload: node.payload as DocumentPayload,
+            onCancel: _finishCardEditOverlay,
+            onSave: (payload) => _finishCardInlineEdit(node, payload),
+          ),
+          'document-inline-position-${node.id}',
+        ),
+      ];
+    }
     if (_editingTodoList && node.payload is TodoListPayload) {
       return [
         positioned(
@@ -18637,14 +20367,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
     if (_editingActionButton && node.payload is ActionButtonPayload) {
       return [
-        positioned(
-          ActionButtonInlineEditor(
+        positionedRotatedLocalRect(
+          key: 'action-button-inline-position-${node.id}',
+          localLeft: 0.0,
+          localTop: 0.0,
+          width: math.max(300.0, overlayWidth),
+          child: ActionButtonInlineEditor(
             key: ValueKey('action-button-inline-editor-${node.id}'),
             payload: node.payload as ActionButtonPayload,
             onCancel: _finishCardEditOverlay,
             onSave: (payload) => _finishCardInlineEdit(node, payload),
           ),
-          'action-button-inline-position-${node.id}',
         ),
       ];
     }
@@ -18936,31 +20669,54 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         isFlipCardNode ||
         isTextNode ||
         isMindMapNode;
+    final nodesById = {for (final n in nodes) n.id: n};
+    final Color inlineBackdropColor = NodePainter.resolveBackdropColor(
+      node,
+      nodesById,
+      fallbackCanvasColor: tokens.blueprintCanvas,
+    );
+    final Color effectiveTextBackdrop =
+        isTextNode && textPayload?.backgroundColor != null
+        ? Color.alphaBlend(textPayload!.backgroundColor!, inlineBackdropColor)
+        : inlineBackdropColor;
+    final Color effectiveShapeBackdrop = () {
+      if (!isShapeNode ||
+          node.type == NodeType.line ||
+          node.type == NodeType.arrow) {
+        return inlineBackdropColor;
+      }
+      final fillAlpha = (shapePayload!.fill.a * shapePayload.fillOpacity).clamp(
+        0.0,
+        1.0,
+      );
+      if (fillAlpha >= 0.99) return shapePayload.fill;
+      if (fillAlpha <= 0.0) return inlineBackdropColor;
+      return Color.alphaBlend(
+        shapePayload.fill.withValues(alpha: fillAlpha),
+        inlineBackdropColor,
+      );
+    }();
     final Color seamlessTextColor = _editingFrameLabel
         ? tokens.blueprintInk
         : isShapeNode
-        ? ((node.type == NodeType.line || node.type == NodeType.arrow)
-              ? ensureWcagTextContrast(
-                  shapePayload!.labelColor,
-                  tokens.blueprintCanvas,
-                  darkFallback: tokens.blueprintInk,
-                  lightFallback: const Color(0xFFF8FAFC),
-                )
-              : ensureWcagTextContrast(
-                  shapePayload!.labelColor,
-                  (shapePayload.fill.a * shapePayload.fillOpacity) >= 0.45
-                      ? shapePayload.fill
-                      : tokens.blueprintCanvas,
-                  darkFallback: const Color(0xFF0F172A),
-                  lightFallback: const Color(0xFFF8FAFC),
-                ))
+        ? ensureWcagTextContrast(
+            shapePayload!.labelColor,
+            effectiveShapeBackdrop,
+            darkFallback: const Color(0xFF0F172A),
+            lightFallback: const Color(0xFFF8FAFC),
+          )
         : isStickyNoteNode
         ? ensureWcagTextContrast(
             stickyPayload!.textColor,
             stickyPayload.backgroundColor,
           )
         : isTextNode
-        ? ensureWcagTextContrast(textPayload!.color, tokens.blueprintCanvas)
+        ? ensureWcagTextContrast(
+            textPayload!.color,
+            effectiveTextBackdrop,
+            darkFallback: const Color(0xFF0F172A),
+            lightFallback: const Color(0xFFF8FAFC),
+          )
         : isFlipCardNode
         ? ensureWcagTextContrast(
             tokens.text,
@@ -18969,6 +20725,22 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                 : flipCardPayload.frontColor,
           )
         : tokens.text;
+    final Color activeSelectionBackdrop = isShapeNode
+        ? effectiveShapeBackdrop
+        : isStickyNoteNode
+        ? stickyPayload!.backgroundColor
+        : isTextNode
+        ? effectiveTextBackdrop
+        : isFlipCardNode
+        ? (flipCardPayload!.isFlipped
+              ? flipCardPayload.backColor
+              : flipCardPayload.frontColor)
+        : inlineBackdropColor;
+    final bool isDarkInlineBackdrop =
+        activeSelectionBackdrop.computeLuminance() < 0.45;
+    final Color seamlessSelectionColor = isDarkInlineBackdrop
+        ? const Color(0xFF38BDF8).withValues(alpha: 0.42)
+        : const Color(0xFF2563EB).withValues(alpha: 0.28);
     final double seamlessFontSize =
         (_editingFrameLabel
             ? 12.0
@@ -19330,66 +21102,73 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       ? (_) => _commitInlineEdit()
                       : null,
                 )
-              : ScrollConfiguration(
-                  behavior: ScrollConfiguration.of(
-                    context,
-                  ).copyWith(scrollbars: false),
-                  child: TextField(
-                    key: ValueKey('inline-text-field-${node.id}'),
-                    controller: _editController,
-                    focusNode: _editFocusNode,
-                    scrollController: _inlineTextScrollController,
-                    scrollPhysics: const NeverScrollableScrollPhysics(),
-                    autofocus: true,
-                    maxLines: _editingFrameLabel ? 1 : null,
-                    expands: !_editingFrameLabel,
-                    minLines: _editingFrameLabel ? 1 : null,
-                    keyboardType: _editingFrameLabel
-                        ? TextInputType.text
-                        : TextInputType.multiline,
-                    textInputAction: _editingFrameLabel
-                        ? TextInputAction.done
-                        : TextInputAction.newline,
-                    textAlign: inlineTextAlign,
-                    textAlignVertical: _editingFrameLabel
-                        ? TextAlignVertical.bottom
-                        : seamlessTextAlignVertical,
-                    autocorrect: textPayload?.spellCheckEnabled ?? true,
-                    enableSuggestions: textPayload?.spellCheckEnabled ?? true,
-                    // Override every border slot explicitly so ThemeData's
-                    // focusedBorder never draws a thick outline box on canvas.
-                    decoration: const InputDecoration(
-                      isCollapsed: true,
-                      contentPadding: EdgeInsets.zero,
-                      filled: false,
-                      fillColor: Colors.transparent,
-                      hoverColor: Colors.transparent,
-                      focusColor: Colors.transparent,
-                      border: InputBorder.none,
-                      enabledBorder: InputBorder.none,
-                      focusedBorder: InputBorder.none,
-                      disabledBorder: InputBorder.none,
-                      errorBorder: InputBorder.none,
-                      focusedErrorBorder: InputBorder.none,
-                      hintText: null,
-                    ),
-                    onChanged: _updateInlineEditTransient,
-                    onSubmitted: _editingFrameLabel
-                        ? (_) => _commitInlineEdit()
-                        : null,
-                    style: TextStyle(
-                      color: seamlessTextColor,
-                      fontSize: seamlessFontSize.clamp(6.0, 200.0),
-                      fontFamily: seamlessFontFamily,
-                      fontWeight: seamlessFontWeight,
-                      fontStyle: textPayload?.fontStyle ?? FontStyle.normal,
-                      height: seamlessLineHeight,
-                      letterSpacing: textPayload?.letterSpacing,
-                    ),
+              : TextSelectionTheme(
+                  data: TextSelectionThemeData(
                     cursorColor: seamlessTextColor,
-                    cursorWidth: 1.8,
-                    cursorRadius: const Radius.circular(1.0),
-                    showCursor: true,
+                    selectionColor: seamlessSelectionColor,
+                    selectionHandleColor: seamlessTextColor,
+                  ),
+                  child: ScrollConfiguration(
+                    behavior: ScrollConfiguration.of(
+                      context,
+                    ).copyWith(scrollbars: false),
+                    child: TextField(
+                      key: ValueKey('inline-text-field-${node.id}'),
+                      controller: _editController,
+                      focusNode: _editFocusNode,
+                      scrollController: _inlineTextScrollController,
+                      scrollPhysics: const NeverScrollableScrollPhysics(),
+                      autofocus: true,
+                      maxLines: _editingFrameLabel ? 1 : null,
+                      expands: !_editingFrameLabel,
+                      minLines: _editingFrameLabel ? 1 : null,
+                      keyboardType: _editingFrameLabel
+                          ? TextInputType.text
+                          : TextInputType.multiline,
+                      textInputAction: _editingFrameLabel
+                          ? TextInputAction.done
+                          : TextInputAction.newline,
+                      textAlign: inlineTextAlign,
+                      textAlignVertical: _editingFrameLabel
+                          ? TextAlignVertical.bottom
+                          : seamlessTextAlignVertical,
+                      autocorrect: textPayload?.spellCheckEnabled ?? true,
+                      enableSuggestions: textPayload?.spellCheckEnabled ?? true,
+                      // Override every border slot explicitly so ThemeData's
+                      // focusedBorder never draws a thick outline box on canvas.
+                      decoration: const InputDecoration(
+                        isCollapsed: true,
+                        contentPadding: EdgeInsets.zero,
+                        filled: false,
+                        fillColor: Colors.transparent,
+                        hoverColor: Colors.transparent,
+                        focusColor: Colors.transparent,
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        disabledBorder: InputBorder.none,
+                        errorBorder: InputBorder.none,
+                        focusedErrorBorder: InputBorder.none,
+                        hintText: null,
+                      ),
+                      onChanged: _updateInlineEditTransient,
+                      onSubmitted: _editingFrameLabel
+                          ? (_) => _commitInlineEdit()
+                          : null,
+                      style: TextStyle(
+                        color: seamlessTextColor,
+                        fontSize: seamlessFontSize.clamp(6.0, 200.0),
+                        fontFamily: seamlessFontFamily,
+                        fontWeight: seamlessFontWeight,
+                        fontStyle: textPayload?.fontStyle ?? FontStyle.normal,
+                        height: seamlessLineHeight,
+                        letterSpacing: textPayload?.letterSpacing,
+                      ),
+                      cursorColor: seamlessTextColor,
+                      cursorWidth: 1.8,
+                      cursorRadius: const Radius.circular(1.0),
+                      showCursor: true,
+                    ),
                   ),
                 ),
         ),
@@ -23449,6 +25228,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (hit == null) return;
     ref.read(selectionProvider.notifier).select(hit.id);
 
+    if (hit.type == NodeType.model3d) {
+      return;
+    }
+
     if (hit.type == NodeType.fileCard && hit.payload is FilePayload) {
       _openFilePayload(hit, hit.payload as FilePayload);
       return;
@@ -23538,19 +25321,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         !hit.locked &&
         !_collaborationReadOnly &&
         hit.payload is SpinnerWheelPayload) {
-      final payload = hit.payload as SpinnerWheelPayload;
-      final seed =
-          DateTime.now().microsecondsSinceEpoch ^
-          hit.id.hashCode ^
-          (payload.selectedIndex ?? 0);
-      final updatedNode = hit.copyWith(
-        payload: payload.spinDeterministic(seed),
-      );
-      ref
-          .read(documentNodesProvider.notifier)
-          .executeCommand(
-            UpdateNodeCommand(oldNode: hit, newNode: updatedNode),
-          );
+      _startCardInlineEdit(hit, () {
+        _editingSpinnerWheel = true;
+        _inlineDraftPayload = hit.payload;
+      });
       return;
     }
 
@@ -23734,6 +25508,22 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
 
     if (hit.type == NodeType.columnContainer) {
+      if (hit.payload is ColumnPayload &&
+          (hit.payload as ColumnPayload).isCollapsed) {
+        if (_canMutateCanvas && !hit.locked) {
+          final expanded = hit.copyWith(
+            payload: (hit.payload as ColumnPayload).copyWith(
+              isCollapsed: false,
+            ),
+          );
+          ref
+              .read(documentNodesProvider.notifier)
+              .executeCommand(
+                UpdateNodeCommand(oldNode: hit, newNode: expanded),
+              );
+        }
+        return;
+      }
       _startColumnInlineEdit(hit);
       return;
     }
@@ -24941,55 +26731,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<void> _openAiFlowNodeDialog(CanvasNode flowNode) async {
-    if (!mounted || flowNode.payload is! AiFlowNodePayload) return;
-    final payload = flowNode.payload as AiFlowNodePayload;
-    final allNodes = ref.read(documentNodesProvider);
-    final allEdges = ref.read(documentEdgesProvider);
-    final upstreamCount = AiFlowGraphRunner.collectUpstreamInputs(
-      flowNodeId: flowNode.id,
-      allNodes: allNodes,
-      allEdges: allEdges,
-    ).length;
-
-    final result = await _openDockedEditorPanel<AiFlowDialogResult>(
-      title: 'AI Flow',
-      icon: LucideIcons.sparkles,
-      preferredWidth: 620,
-      preferredHeight: 480,
-      builder: (_) => AiFlowNodeDialog(
-        initialPayload: payload,
-        upstreamInputCount: upstreamCount,
-        canRun: !_collaborationReadOnly && !flowNode.locked,
-      ),
-    );
-    if (!mounted || result == null) return;
-    if (_collaborationReadOnly || flowNode.locked) {
-      showUiToast(
-        context,
-        'Cannot edit this AI Flow node in read-only or locked mode.',
-        variant: UiToastVariant.warning,
-      );
+    if (!mounted ||
+        !_canMutateCanvas ||
+        flowNode.locked ||
+        flowNode.payload is! AiFlowNodePayload) {
       return;
     }
-
-    final currentNodes = ref.read(documentNodesProvider);
-    final currentNode = currentNodes
-        .where((node) => node.id == flowNode.id)
-        .firstOrNull;
-    if (currentNode == null || currentNode.locked) return;
-    final updatedNode = currentNode.copyWith(
-      name: result.payload.title,
-      payload: result.payload,
-    );
-    ref
-        .read(documentNodesProvider.notifier)
-        .executeCommand(
-          UpdateNodeCommand(oldNode: currentNode, newNode: updatedNode),
-        );
-
-    if (result.shouldRunNow) {
-      await _runAiFlowNode(updatedNode);
-    }
+    _startCardInlineEdit(flowNode, () => _editingAiFlow = true);
   }
 
   String get _activeInteractiveUserId {
@@ -25001,24 +26749,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     return candidate.trim().isEmpty ? 'local-user' : candidate;
   }
 
-  void _commitInteractiveNodePayload(
-    CanvasNode originalNode,
-    NodePayload updatedPayload,
-  ) {
-    if (!mounted || _collaborationReadOnly) return;
-    final currentNodes = ref.read(documentNodesProvider);
-    final currentNode = currentNodes
-        .where((node) => node.id == originalNode.id)
-        .firstOrNull;
-    if (currentNode == null || currentNode.locked) return;
-    final updatedNode = currentNode.copyWith(payload: updatedPayload);
-    ref
-        .read(documentNodesProvider.notifier)
-        .executeCommand(
-          UpdateNodeCommand(oldNode: currentNode, newNode: updatedNode),
-        );
-  }
-
   Future<void> _openCodeBlockEditorDialog(CanvasNode node) async {
     if (!mounted ||
         node.locked ||
@@ -25026,17 +26756,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         node.payload is! CodeBlockPayload) {
       return;
     }
-    final result = await _openDockedEditorPanel<CodeBlockPayload>(
-      title: 'Code Block',
-      icon: LucideIcons.code,
-      preferredWidth: 680,
-      preferredHeight: 480,
-      builder: (_) => CodeBlockEditorDialog(
-        initialPayload: node.payload as CodeBlockPayload,
-      ),
-    );
-    if (result == null) return;
-    _commitInteractiveNodePayload(node, result);
+    _startCardInlineEdit(node, () => _editingCodeBlock = true);
   }
 
   Future<void> _openPollInteractionDialog(CanvasNode node) async {
@@ -25046,18 +26766,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         node.payload is! PollPayload) {
       return;
     }
-    final result = await _openDockedEditorPanel<PollPayload>(
-      title: 'Poll',
-      icon: LucideIcons.chartColumn,
-      preferredWidth: 560,
-      preferredHeight: 460,
-      builder: (_) => PollInteractionDialog(
-        initialPayload: node.payload as PollPayload,
-        currentUserId: _activeInteractiveUserId,
-      ),
-    );
-    if (result == null) return;
-    _commitInteractiveNodePayload(node, result);
+    _startCardInlineEdit(node, () {
+      _editingPoll = true;
+      _inlineDraftPayload = node.payload;
+    });
   }
 
   Future<void> _openAlignmentScaleInteractionDialog(CanvasNode node) async {
@@ -25067,18 +26779,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         node.payload is! AlignmentScalePayload) {
       return;
     }
-    final result = await _openDockedEditorPanel<AlignmentScalePayload>(
-      title: 'Alignment Scale',
-      icon: LucideIcons.slidersHorizontal,
-      preferredWidth: 560,
-      preferredHeight: 440,
-      builder: (_) => AlignmentScaleInteractionDialog(
-        initialPayload: node.payload as AlignmentScalePayload,
-        currentUserId: _activeInteractiveUserId,
-      ),
-    );
-    if (result == null) return;
-    _commitInteractiveNodePayload(node, result);
+    _startCardInlineEdit(node, () {
+      _editingAlignmentScale = true;
+      _inlineDraftPayload = node.payload;
+    });
   }
 
   Future<void> _runSelectedAiFlowNode() async {
@@ -26465,6 +28169,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             assetId: assetId,
             storagePath: durableAssetReference(reference),
             artifactReference: validModel3DArtifactReference(reference),
+            transparentBackground: true,
           ),
         );
       case DocumentAssetKind.document:
@@ -27586,62 +29291,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   };
 
   void _openDocumentEditor(CanvasNode node) {
-    // Batch 12 round 8: combined predicate on entry + saves.
-    if (!_canMutateCanvas || node.locked) return;
-    final payload = node.payload as DocumentPayload;
-    VoidCallback? flushDraft;
-    Widget buildEditor(
-      DocumentPayload initialPayload, {
-      ValueChanged<VoidCallback?>? onRegisterDraftFlush,
-    }) => DocumentEditorScreen(
-      initialPayload: initialPayload,
-      onRegisterDraftFlush: onRegisterDraftFlush,
-      onSave: (updated) {
-        final latestNode = ref
-            .read(documentNodesProvider)
-            .firstWhere((n) => n.id == node.id, orElse: () => node);
-        if (!_canMutateCanvas || latestNode.locked) return;
-        ref
-            .read(documentNodesProvider.notifier)
-            .updateNode(
-              latestNode.copyWith(name: updated.title, payload: updated),
-            );
-      },
-      onSaveAndExit: (updated) {
-        final latestNode = ref
-            .read(documentNodesProvider)
-            .firstWhere((n) => n.id == node.id, orElse: () => node);
-        if (!_canMutateCanvas || latestNode.locked) return;
-        ref
-            .read(documentNodesProvider.notifier)
-            .updateNode(
-              latestNode.copyWith(name: updated.title, payload: updated),
-            );
-      },
-    );
-    unawaited(
-      _openDockedEditorPanel<void>(
-        title: payload.title.isEmpty ? 'Document' : payload.title,
-        icon: LucideIcons.fileText,
-        preferredWidth: 780,
-        preferredHeight: 520,
-        builder: (_) =>
-            buildEditor(payload, onRegisterDraftFlush: (cb) => flushDraft = cb),
-        onExpandFullScreen: () {
-          flushDraft?.call();
-          final latestNode = ref
-              .read(documentNodesProvider)
-              .firstWhere((n) => n.id == node.id, orElse: () => node);
-          final latestPayload = latestNode.payload is DocumentPayload
-              ? latestNode.payload as DocumentPayload
-              : payload;
-          Navigator.push(
-            context,
-            MaterialPageRoute(builder: (_) => buildEditor(latestPayload)),
-          );
-        },
-      ),
-    );
+    if (!_canMutateCanvas || node.locked || node.payload is! DocumentPayload) {
+      return;
+    }
+    _startCardInlineEdit(node, () => _editingDocument = true);
   }
 
   void _openVideoPlayer(CanvasNode node) {
@@ -27991,6 +29644,25 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   void _applyEmbedUrl(CanvasNode node, String submitted) {
     // Round 10: combined predicate on entry (body re-reads stored).
     if (!_canMutateCanvas || node.locked) return;
+    if (isChromeInternalUrl(submitted)) {
+      final latest = ref
+          .read(documentNodesProvider)
+          .firstWhere((n) => n.id == node.id, orElse: () => node);
+      if (latest.locked || latest.payload is! EmbedPayload) return;
+      final current = latest.payload as EmbedPayload;
+      ref
+          .read(documentNodesProvider.notifier)
+          .updateNode(
+            latest.copyWith(
+              payload: current.copyWith(
+                url: submitted.trim(),
+                provider: 'Chrome',
+                title: browserHostLabel(submitted),
+              ),
+            ),
+          );
+      return;
+    }
     try {
       final info = parseEmbedUrl(submitted);
       final latest = ref
@@ -28601,6 +30273,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           fileSizeText: picked.formattedSize,
           artifactReference: artifactReference,
           storagePath: storagePath,
+          transparentBackground: true,
         ),
         UniversalFileKind.file =>
           (old is FilePayload ? old : FilePayload()).copyWith(
@@ -29023,10 +30696,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     } else if (node.payload is MindMapPayload) {
       initialText = (node.payload as MindMapPayload).text;
     } else if (node.payload is MindMapNodePayload) {
+      initialText = (node.payload as MindMapNodePayload).text;
     } else if (node.payload is FlipCardPayload) {
       final fp = node.payload as FlipCardPayload;
       initialText = fp.isFlipped ? fp.backText : fp.frontText;
-      initialText = (node.payload as MindMapNodePayload).text;
     }
     _editController.text = initialText;
 
@@ -29593,6 +31266,76 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         );
       }
       if (hit != null) {
+        // Interactive single-click vote for Poll options
+        if (hit.type == NodeType.poll &&
+            !hit.locked &&
+            !_collaborationReadOnly &&
+            hit.payload is PollPayload) {
+          final payload = hit.payload as PollPayload;
+          if (payload.options.isNotEmpty) {
+            final localY = worldPos.dy - hit.y;
+            final localX = worldPos.dx - hit.x;
+            final headerHeight = math.min(46.0, hit.height * 0.28);
+            final bodyTop = headerHeight + 12.0;
+            final bodyBottom = hit.height - 12.0;
+            final bodyHeight = math.max(24.0, bodyBottom - bodyTop);
+            const rowGap = 8.0;
+            final rowHeight = math.max(
+              22.0,
+              math.min(
+                52.0,
+                (bodyHeight - rowGap * (payload.options.length - 1)) /
+                    payload.options.length,
+              ),
+            );
+            if (localX >= 12.0 && localX <= hit.width - 12.0) {
+              for (var i = 0; i < payload.options.length; i++) {
+                final y = bodyTop + i * (rowHeight + rowGap);
+                if (localY >= y && localY <= y + rowHeight) {
+                  final updatedNode = hit.copyWith(
+                    payload: payload.withVote(
+                      payload.options[i].id,
+                      _activeInteractiveUserId,
+                    ),
+                  );
+                  ref
+                      .read(documentNodesProvider.notifier)
+                      .executeCommand(
+                        UpdateNodeCommand(oldNode: hit, newNode: updatedNode),
+                      );
+                  return;
+                }
+              }
+            }
+          }
+        }
+
+        // Interactive single-click spin for Spinner Wheel center/wheel
+        if (hit.type == NodeType.spinnerWheel &&
+            !hit.locked &&
+            !_collaborationReadOnly &&
+            hit.payload is SpinnerWheelPayload) {
+          final payload = hit.payload as SpinnerWheelPayload;
+          final localCenter = Offset(hit.width / 2, hit.height / 2);
+          final dist = (worldPos - Offset(hit.x, hit.y) - localCenter).distance;
+          final radius = math.min(hit.width, hit.height) * 0.42;
+          if (dist <= radius) {
+            final seed =
+                DateTime.now().microsecondsSinceEpoch ^
+                hit.id.hashCode ^
+                (payload.selectedIndex ?? 0);
+            final updatedNode = hit.copyWith(
+              payload: payload.spinDeterministic(seed),
+            );
+            ref
+                .read(documentNodesProvider.notifier)
+                .executeCommand(
+                  UpdateNodeCommand(oldNode: hit, newNode: updatedNode),
+                );
+            return;
+          }
+        }
+
         // Interactive Toggle for Column Container Cards
         if (hit.type == NodeType.columnContainer &&
             hit.payload is ColumnPayload) {
@@ -29786,6 +31529,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             ? ref.read(selectionProvider).toSet()
             : null;
         _applyClickSelection(hit.id, extendSelection: extendSelection);
+        if (hit.type == NodeType.binder &&
+            !extendSelection &&
+            !hit.locked &&
+            _canMutateCanvas &&
+            !_collaborationReadOnly &&
+            !_stackiInspectBlocksMutation) {
+          _binderTargets.selectAt(hit.id, details.globalPosition);
+        }
         if (isMoodboardCoverTap) {
           unawaited(_presentBoard(hit, savedSelection: preTapSelection));
         }
@@ -29860,6 +31611,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         activeTool == CanvasTool.tableGrid ||
         activeTool == CanvasTool.todoList ||
         activeTool.plannerView != null ||
+        activeTool == CanvasTool.binder ||
+        activeTool == CanvasTool.sticker ||
         activeTool == CanvasTool.matrix2x2 ||
         activeTool == CanvasTool.timeline ||
         activeTool == CanvasTool.poll ||
@@ -31156,10 +32909,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         newNode = CanvasNode(
           id: id,
           type: NodeType.embed,
-          x: pos.dx - 140,
-          y: pos.dy - 90,
-          width: 280,
-          height: 180,
+          x: pos.dx - 240,
+          y: pos.dy - 160,
+          width: 480,
+          height: 320,
           payload: EmbedPayload(),
         );
         break;
@@ -31271,16 +33024,44 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       case CanvasTool.agenda:
       case CanvasTool.checklist:
       case CanvasTool.focusTimer:
-        final boardWidth = tool == CanvasTool.kanban ? 660.0 : 398.0;
+        final boardWidth = switch (tool) {
+          CanvasTool.kanban => 920.0,
+          CanvasTool.calendar => 420.0,
+          _ => 398.0,
+        };
         final boardHeight = switch (tool) {
-          CanvasTool.calendar => 632.0,
-          CanvasTool.focusTimer => 480.0,
-          _ => 400.0,
+          CanvasTool.calendar => 660.0,
+          CanvasTool.kanban => 540.0,
+          CanvasTool.focusTimer => 520.0,
+          _ => 460.0,
         };
         newNode = _newPlanner(
           id,
           tool,
           Rect.fromCenter(center: pos, width: boardWidth, height: boardHeight),
+        );
+        break;
+      case CanvasTool.binder:
+        newNode = _newBinder(
+          id,
+          Rect.fromCenter(center: pos, width: 620.0, height: 450.0),
+        );
+        break;
+      case CanvasTool.sticker:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.sticker,
+          x: pos.dx - 55,
+          y: pos.dy - 60,
+          width: 110,
+          height: 120,
+          payload: StickerPayload(
+            title: 'Puffy pink strawberry',
+            category: BinderScrapCategory.stickers,
+            source: StickerSource.builtIn,
+            scrapKind: 'strawberry_puffy',
+            accentColor: 0xFFF589B8,
+          ),
         );
         break;
       case CanvasTool.todoList:
@@ -31717,8 +33498,23 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     ),
   );
 
+  CanvasNode _newBinder(String id, Rect rect) => CanvasNode(
+    id: id,
+    type: NodeType.binder,
+    x: rect.left,
+    y: rect.top,
+    width: rect.width.clamp(480.0, 1280.0),
+    height: rect.height.clamp(340.0, 920.0),
+    payload: BinderPayload(
+      title: 'my journal book',
+      spreads: buildEmptyBinderSpreads(),
+    ),
+  );
+
   bool _isShapeTool(CanvasTool tool) {
     return tool.plannerView != null ||
+        tool == CanvasTool.binder ||
+        tool == CanvasTool.sticker ||
         tool == CanvasTool.todoList ||
         tool == CanvasTool.tableGrid ||
         tool == CanvasTool.columnContainer ||
@@ -32592,7 +34388,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (activeTool == CanvasTool.select) {
       final zoom = ref.read(viewportProvider).zoom;
       final selectedIds = ref.read(selectionProvider);
-      final nodes = ref.read(documentNodesProvider);
+      final nodes = _nodesOnActivePage(ref.read(documentNodesProvider));
 
       // Connector controls must win over node resize handles at shape borders.
       if (_startConnectorControlDrag(worldPos, zoom)) return;
@@ -32603,9 +34399,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       // bbox corners. Absent in every other mode.
       if (_startStackiHandleDrag(worldPos, zoom)) return;
 
-      // 1. Check if clicking on a resize handle first
+      // 1. Check if clicking on a resize handle first (evaluated in Motion mode)
+      final hitNodes = _effectiveMotionNodes(nodes);
       final handleHit = CanvasHitTester.hitTestHandle(
-        nodes,
+        hitNodes,
         selectedIds,
         worldPos,
         additionalHitTest: _hitTestTextPathLabel,
@@ -32613,6 +34410,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       );
 
       if (handleHit != null) {
+        _beginMotionRecordTransform(nodes, {handleHit.$1});
+        final liveNodes = ref.read(documentNodesProvider);
         ref
             .read(documentNodesProvider.notifier)
             .beginTransaction(
@@ -32626,7 +34425,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             );
         _resizingNodeId = handleHit.$1;
         _activeResizeHandle = handleHit.$2;
-        final target = nodes.firstWhere((n) => n.id == handleHit.$1);
+        final target = liveNodes.firstWhere((n) => n.id == handleHit.$1);
         if (_activeResizeHandle == ResizeHandle.curveControl &&
             (target.type == NodeType.line || target.type == NodeType.arrow) &&
             target.payload is ShapePayload &&
@@ -32802,12 +34601,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       // cycling does not change the drag target mid-gesture.
       final hit = _pointerDownSelectionNodeId == null
           ? CanvasHitTester.hitTest(
-              nodes,
+              hitNodes,
               worldPos,
               additionalHitTest: _hitTestTextPathLabel,
               zoom: ref.read(viewportProvider).zoom,
             )
-          : nodes
+          : hitNodes
                 .where((node) => node.id == _pointerDownSelectionNodeId)
                 .firstOrNull;
 
@@ -32818,18 +34617,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         if (!selectedIds.contains(hit.id)) {
           ref.read(selectionProvider.notifier).select(hit.id);
         }
-        if (_isProtectedBodyRoot(hit)) {
+        if (_isProtectedBodyRoot(hit) ||
+            (hit.type == NodeType.model3d && hit.id == _pinnedModel3DNodeId)) {
           _isDraggingNodes = false;
           _dragStart = null;
           return;
         }
         _isDraggingNodes = true;
-        final motionState = ref.read(motionTimelineProvider);
-        if (ref.read(workspaceStudioModeProvider) ==
-                WorkspaceStudioMode.motion &&
-            motionState.isRecording) {
-          _motionRecordDragOrigins = {for (final n in nodes) n.id: n};
-        }
+        _beginMotionRecordTransform(nodes, effectiveSelection);
         ref
             .read(documentNodesProvider.notifier)
             .beginTransaction(name: 'Move selection');
@@ -34161,41 +35956,24 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
     if (_isDraggingNodes) {
       ref.read(documentNodesProvider.notifier).reparentNodes();
-      final recordOrigins = _motionRecordDragOrigins;
-      _motionRecordDragOrigins = null;
-      if (recordOrigins != null &&
-          ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.motion) {
-        final motionNotifier = ref.read(motionTimelineProvider.notifier);
-        final motionState = ref.read(motionTimelineProvider);
-        final currentNodes = ref.read(documentNodesProvider);
-        final restoreNodes = <CanvasNode>[];
-        for (final moved in currentNodes) {
-          final base = recordOrigins[moved.id];
-          if (base == null) continue;
-          if ((moved.x - base.x).abs() > 0.5 ||
-              (moved.y - base.y).abs() > 0.5 ||
-              (moved.width - base.width).abs() > 0.5 ||
-              (moved.rotation - base.rotation).abs() > 0.005) {
-            motionNotifier.recordDeltaFromBase(base, moved);
-            if (motionState.playheadSeconds > 0.05) {
-              restoreNodes.add(base);
-            }
-          }
-        }
-        if (restoreNodes.isNotEmpty) {
-          ref
-              .read(documentNodesProvider.notifier)
-              .updateNodes(
-                restoreNodes,
-                historyName: 'Anchor motion base pose',
-              );
-        }
-      }
+      _commitMotionRecordTransform();
+    } else if (_resizingNodeId != null && _motionRecordDragOrigins != null) {
+      _commitMotionRecordTransform();
     }
 
     if (_selectionMarquee != null) {
-      final nodes = ref.read(documentNodesProvider);
-      final edges = ref.read(documentEdgesProvider);
+      final nodes = _nodesOnActivePage(ref.read(documentNodesProvider));
+      final nodeIds = {for (final node in nodes) node.id};
+      final edges = ref
+          .read(documentEdgesProvider)
+          .where(
+            (edge) =>
+                (edge.sourceNodeId == null ||
+                    nodeIds.contains(edge.sourceNodeId)) &&
+                (edge.targetNodeId == null ||
+                    nodeIds.contains(edge.targetNodeId)),
+          )
+          .toList(growable: false);
       final hits = CanvasHitTester.hitTestMarquee(nodes, _selectionMarquee!);
       final edgeHits = CanvasHitTester.hitTestMarqueeEdges(edges, {
         for (final node in nodes) node.id: node,
@@ -34663,6 +36441,26 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       case CanvasTool.focusTimer:
         newNode = _newPlanner(id, tool, rect);
         break;
+      case CanvasTool.binder:
+        newNode = _newBinder(id, rect);
+        break;
+      case CanvasTool.sticker:
+        newNode = CanvasNode(
+          id: id,
+          type: NodeType.sticker,
+          x: minX,
+          y: minY,
+          width: width.clamp(56.0, 480.0),
+          height: height.clamp(56.0, 480.0),
+          payload: StickerPayload(
+            title: 'Puffy pink strawberry',
+            category: BinderScrapCategory.stickers,
+            source: StickerSource.builtIn,
+            scrapKind: 'strawberry_puffy',
+            accentColor: 0xFFF589B8,
+          ),
+        );
+        break;
       case CanvasTool.todoList:
         newNode = CanvasNode(
           id: id,
@@ -35030,6 +36828,7 @@ class _ActionButtonInlineEditorState extends State<ActionButtonInlineEditor> {
       padding: const EdgeInsets.all(AppSpacing.sm),
       color: tokens.panel,
       child: Column(
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
@@ -35053,17 +36852,16 @@ class _ActionButtonInlineEditorState extends State<ActionButtonInlineEditor> {
             },
           ),
           const SizedBox(height: AppSpacing.xs),
-          Expanded(
-            child: UiTextField(
-              controller: _target,
-              label: switch (_type) {
-                CanvasActionButtonType.jumpToFrame => 'Destination frame ID',
-                CanvasActionButtonType.jumpToBookmark => 'Bookmark ID',
-                CanvasActionButtonType.runCommand => 'Canvas command',
-                CanvasActionButtonType.openUrl => 'Web address',
-              },
-            ),
+          UiTextField(
+            controller: _target,
+            label: switch (_type) {
+              CanvasActionButtonType.jumpToFrame => 'Destination frame ID',
+              CanvasActionButtonType.jumpToBookmark => 'Bookmark ID',
+              CanvasActionButtonType.runCommand => 'Canvas command',
+              CanvasActionButtonType.openUrl => 'Web address',
+            },
           ),
+          const SizedBox(height: AppSpacing.sm),
           Wrap(
             alignment: WrapAlignment.end,
             spacing: AppSpacing.xs,
@@ -35537,6 +37335,7 @@ class _LeftStudioResizeHandleState extends State<_LeftStudioResizeHandle> {
 class _CanvasNodeLayerPainter extends CustomPainter {
   final CanvasNode node;
   final CanvasRenderTokens renderTokens;
+  final Color? backdropColor;
   final DesignTokenSet designTokens;
   final double zoom;
   final CanvasImageCache imageCache;
@@ -35547,6 +37346,7 @@ class _CanvasNodeLayerPainter extends CustomPainter {
   const _CanvasNodeLayerPainter({
     required this.node,
     required this.renderTokens,
+    this.backdropColor,
     required this.designTokens,
     required this.zoom,
     required this.imageCache,
@@ -35564,6 +37364,7 @@ class _CanvasNodeLayerPainter extends CustomPainter {
       canvas,
       node.copyWith(x: 0.0, y: 0.0),
       renderTokens: renderTokens,
+      backdropColor: backdropColor,
       designTokens: designTokens,
       imageCache: imageCache,
       stackiStyleOverride: stackiStyleOverride,
@@ -35578,6 +37379,7 @@ class _CanvasNodeLayerPainter extends CustomPainter {
   bool shouldRepaint(covariant _CanvasNodeLayerPainter oldDelegate) {
     return oldDelegate.node != node ||
         oldDelegate.renderTokens != renderTokens ||
+        oldDelegate.backdropColor != backdropColor ||
         oldDelegate.designTokens != designTokens ||
         oldDelegate.zoom != zoom ||
         oldDelegate.stackiStyleOverride != stackiStyleOverride ||

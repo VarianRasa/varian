@@ -22,6 +22,7 @@ import 'package:varian/features/canvas/domain/canvas_selection.dart';
 import 'package:varian/features/canvas/domain/canvas_node_hit_geometry.dart';
 import 'package:varian/features/canvas/domain/frame_projection.dart';
 import 'package:varian/features/canvas/domain/moodboard_peek_state.dart';
+import 'package:varian/features/canvas/domain/motion_timeline_engine.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
 import 'package:varian/features/canvas/utils/auto_layout_engine.dart';
 import 'package:varian/features/canvas/utils/brush_path_smoother.dart';
@@ -96,6 +97,9 @@ class CanvasPainter extends CustomPainter {
   final bool renderEdges;
   final bool renderNodes;
   final bool renderForeground;
+  final bool renderTopLevelEdgesOnly;
+  final bool renderContainedEdgesOnly;
+  final bool showEditorGuides;
   final bool showRotationHandle;
   final bool isRotatingSelection;
   final bool showObjectDimensions;
@@ -140,6 +144,8 @@ class CanvasPainter extends CustomPainter {
   final Map<String, StackiStyle>? styleOverrides;
   final ValueListenable<MoodboardPeekState>? moodboardPeekState;
   final CanvasLiveInteractionState? liveInteraction;
+  final MotionTimelineState? motionTimeline;
+  final List<CanvasNode>? motionBaseNodes;
 
   const CanvasPainter({
     required this.nodes,
@@ -176,6 +182,9 @@ class CanvasPainter extends CustomPainter {
     this.renderEdges = true,
     this.renderNodes = true,
     this.renderForeground = true,
+    this.renderTopLevelEdgesOnly = false,
+    this.renderContainedEdgesOnly = false,
+    this.showEditorGuides = true,
     this.showRotationHandle = false,
     this.isRotatingSelection = false,
     this.showObjectDimensions = false,
@@ -197,6 +206,8 @@ class CanvasPainter extends CustomPainter {
     this.styleOverrides,
     this.moodboardPeekState,
     this.liveInteraction,
+    this.motionTimeline,
+    this.motionBaseNodes,
   }) : super(repaint: liveInteraction ?? moodboardPeekState);
 
   Rect? get _liveSelectionMarquee =>
@@ -234,9 +245,26 @@ class CanvasPainter extends CustomPainter {
     );
 
     final palette = renderTokens ?? CanvasRenderTokens.dark;
-    if (renderEdges) {
-      final nodeMap = {for (final n in nodes) n.id: n};
+    final edgeNodeMap = renderEdges
+        ? {for (final n in nodes) n.id: n}
+        : const <String, CanvasNode>{};
+    final edgeParentIds = renderEdges
+        ? CanvasSelectionMath.effectiveParentIds(nodes)
+        : const <String, String?>{};
+    bool isContainedEdge(CanvasEdge edge) {
+      if (edge.parentId != null) return true;
+      final srcParent = edge.sourceNodeId == null
+          ? null
+          : edgeParentIds[edge.sourceNodeId!];
+      final dstParent = edge.targetNodeId == null
+          ? null
+          : edgeParentIds[edge.targetNodeId!];
+      return srcParent != null || dstParent != null;
+    }
+
+    void paintFilteredEdges({required bool contained}) {
       for (final edge in edges) {
+        if (isContainedEdge(edge) != contained) continue;
         final preview = connectorEditPreview?.id == edge.id
             ? connectorEditPreview
             : null;
@@ -245,12 +273,25 @@ class CanvasPainter extends CustomPainter {
         EdgePainter.paint(
           canvas,
           edgeToPaint,
-          nodeMap,
+          edgeNodeMap,
           isSelected: isSelected,
           zoom: viewport.zoom,
           renderTokens: palette,
         );
       }
+    }
+
+    if (renderEdges && !renderContainedEdgesOnly) {
+      paintFilteredEdges(contained: false);
+    }
+
+    if ((renderNodes || renderEdges) &&
+        motionTimeline != null &&
+        motionTimeline!.onionSkinEnabled &&
+        !motionTimeline!.isPlaying &&
+        motionBaseNodes != null &&
+        motionBaseNodes!.isNotEmpty) {
+      _paintMotionOnionSkins(canvas, worldViewportRect);
     }
 
     final activeFrameBlurLayers = <(String frameId, bool restoresClip)>[];
@@ -294,6 +335,9 @@ class CanvasPainter extends CustomPainter {
         if (!effectiveBounds.overlaps(worldViewportRect)) continue;
         // Do not paint canvas node text if it is currently being edited in the inline TextField.
         if (node.id == editingNodeId && node.type == NodeType.text) continue;
+        // Interactive Browser cards render at fixed 100% scale via InlineEmbedCardWidget;
+        // skipping the zoom-scaled placeholder avoids ghost edges peeking behind when zoomed.
+        if (node.type == NodeType.embed) continue;
         final CanvasNode nodeToPaint;
         if (node.id == editingNodeId && node.payload is ShapePayload) {
           nodeToPaint = node.copyWith(
@@ -429,14 +473,22 @@ class CanvasPainter extends CustomPainter {
             deferClippingRestore = restoresClip;
           }
         }
+        final nodeBackdropColor = NodePainter.resolveBackdropColor(
+          nodeToPaint,
+          nodeMap,
+          parentIds: parentIds,
+          fallbackCanvasColor: palette.canvas,
+        );
         NodePainter.paint(
           canvas,
           nodeToPaint,
           renderTokens: palette,
+          backdropColor: nodeBackdropColor,
           textPathNode: textPathNode,
           designTokens: designTokens,
           imageCache: imageCache,
           isSelected: selectedNodeIds.contains(nodeToPaint.id),
+          showEditorGuides: showEditorGuides,
           // NodePainter applies the ancestor projection itself; do not
           // also apply _projectedCanvasMatrix above (double transform).
           frameAncestors: projectionAncestors,
@@ -473,6 +525,10 @@ class CanvasPainter extends CustomPainter {
       if (restoresClip) canvas.restore();
     }
 
+    if (renderEdges && !renderTopLevelEdgesOnly) {
+      paintFilteredEdges(contained: true);
+    }
+
     if (renderForeground) {
       // Paint real-time ephemeral layers
       _paintSelectedFrameLayoutGrids(canvas);
@@ -485,6 +541,7 @@ class CanvasPainter extends CustomPainter {
       _paintBrushCursor(canvas);
 
       _paintSelectionHighlights(canvas);
+      _paintMotionPaths(canvas, palette);
       _paintStackiOverlays(canvas);
       _paintQuickCreateHandles(canvas, palette);
       _paintAutoLayoutDropZone(canvas, palette);
@@ -1656,6 +1713,7 @@ class CanvasPainter extends CustomPainter {
         : 1.0;
     for (final node in nodes) {
       if (!selectedNodeIds.contains(node.id) || !node.visible) continue;
+      if (node.type == NodeType.binder) continue;
       if (node.id == editingNodeId && node.type == NodeType.text) continue;
       // Physical skeuomorphic cards express selection via lifted 3D shadow and
       // rim lighting rather than 2D CAD wireframe outlines, dots, or badges.
@@ -2641,6 +2699,7 @@ class CanvasPainter extends CustomPainter {
     Rect? unionBounds;
     for (final node in nodes) {
       if (!selectedNodeIds.contains(node.id) || !node.visible) continue;
+      if (node.type == NodeType.binder) continue;
       if (node.id == editingNodeId && node.type == NodeType.text) continue;
       // Physical skeuomorphic cards express selection via lifted 3D shadow and
       // rim lighting rather than 2D CAD wireframe outlines, dots, or badges.
@@ -2978,6 +3037,9 @@ class CanvasPainter extends CustomPainter {
         oldDelegate.renderEdges != renderEdges ||
         oldDelegate.renderNodes != renderNodes ||
         oldDelegate.renderForeground != renderForeground ||
+        oldDelegate.renderTopLevelEdgesOnly != renderTopLevelEdgesOnly ||
+        oldDelegate.renderContainedEdgesOnly != renderContainedEdgesOnly ||
+        oldDelegate.showEditorGuides != showEditorGuides ||
         oldDelegate.showRotationHandle != showRotationHandle ||
         oldDelegate.isRotatingSelection != isRotatingSelection ||
         oldDelegate.showObjectDimensions != showObjectDimensions ||
@@ -2998,6 +3060,154 @@ class CanvasPainter extends CustomPainter {
         !mapEquals(oldDelegate.styleOverrides, styleOverrides) ||
         oldDelegate.moodboardPeekState != moodboardPeekState ||
         oldDelegate.liveInteraction != liveInteraction ||
+        oldDelegate.motionTimeline != motionTimeline ||
+        oldDelegate.motionBaseNodes != motionBaseNodes ||
         oldDelegate.spinnerAngleOverrides != spinnerAngleOverrides;
+  }
+
+  void _paintMotionOnionSkins(Canvas canvas, Rect worldViewportRect) {
+    final timeline = motionTimeline;
+    final baseNodes = motionBaseNodes;
+    if (timeline == null || baseNodes == null || baseNodes.isEmpty) return;
+    final step = timeline.frameDurationSeconds;
+    final frames = timeline.onionSkinFrames.clamp(1, 5);
+    final t = timeline.playheadSeconds;
+
+    final samples = <({double time, Color tint, double alpha})>[
+      for (var i = frames; i >= 1; i--)
+        if (t - step * i >= 0.0)
+          (
+            time: (t - step * i).clamp(0.0, timeline.durationSeconds),
+            tint: const Color(0xFF2563EB),
+            alpha: (0.28 / i).clamp(0.08, 0.28),
+          ),
+      for (var i = 1; i <= math.min(2, frames); i++)
+        if (t + step * i <= timeline.durationSeconds)
+          (
+            time: (t + step * i).clamp(0.0, timeline.durationSeconds),
+            tint: const Color(0xFFE76E50),
+            alpha: (0.22 / i).clamp(0.08, 0.22),
+          ),
+    ];
+
+    for (final sample in samples) {
+      final evaluated = MotionTimelineEngine.evaluateNodes(
+        baseNodes,
+        timeline,
+        overrideTimeSeconds: sample.time,
+      );
+      final evaluatedById = {for (final n in evaluated) n.id: n};
+      final evaluatedParents = CanvasSelectionMath.effectiveParentIds(
+        evaluated,
+      );
+      final orderedEvaluated = CanvasSelectionMath.paintOrder(evaluated);
+      canvas.saveLayer(
+        worldViewportRect,
+        Paint()
+          ..color = Color.fromRGBO(255, 255, 255, sample.alpha)
+          ..colorFilter = ColorFilter.mode(
+            sample.tint.withValues(alpha: 0.45),
+            BlendMode.srcATop,
+          ),
+      );
+      for (final node in orderedEvaluated) {
+        if (node.type == NodeType.embed || node.type == NodeType.group) {
+          continue;
+        }
+        if (!CanvasSelectionMath.isVisibleInTree(
+          node,
+          evaluatedById,
+          parentIds: evaluatedParents,
+        )) {
+          continue;
+        }
+        final inflateBy =
+            node.type == NodeType.drawing && node.payload is DrawingPayload
+            ? math.max(24.0, (node.payload as DrawingPayload).strokeWidth * 3)
+            : 24.0;
+        if (!node.bounds.inflate(inflateBy).overlaps(worldViewportRect)) {
+          continue;
+        }
+        NodePainter.paint(
+          canvas,
+          node,
+          isSelected: false,
+          renderTokens: renderTokens ?? CanvasRenderTokens.dark,
+          designTokens: designTokens,
+          imageCache: imageCache,
+        );
+      }
+      canvas.restore();
+    }
+  }
+
+  void _paintMotionPaths(Canvas canvas, CanvasRenderTokens palette) {
+    final timeline = motionTimeline;
+    final baseNodes = motionBaseNodes;
+    if (timeline == null ||
+        baseNodes == null ||
+        !timeline.showMotionPaths ||
+        timeline.tracks.isEmpty) {
+      return;
+    }
+    final safeZoom = viewport.zoom.isFinite && viewport.zoom > 0
+        ? viewport.zoom
+        : 1.0;
+    final paths = MotionTimelineEngine.computeMotionPaths(
+      baseNodes,
+      timeline,
+      selectedNodeIds: selectedNodeIds,
+    );
+    if (paths.isEmpty) return;
+
+    for (final motionPath in paths) {
+      final strokeColor = motionPath.selected
+          ? palette.selection
+          : palette.selection.withValues(alpha: 0.45);
+      final linePaint = Paint()
+        ..color = strokeColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = (motionPath.selected ? 1.8 : 1.2) / safeZoom;
+
+      final samples = motionPath.samples;
+      if (samples.length >= 2) {
+        final path = Path()..moveTo(samples.first.dx, samples.first.dy);
+        for (var i = 1; i < samples.length; i++) {
+          path.lineTo(samples[i].dx, samples[i].dy);
+        }
+        canvas.drawPath(path, linePaint);
+
+        // Velocity dots along the trajectory communicate easing spacing.
+        final dotPaint = Paint()
+          ..color = strokeColor.withValues(
+            alpha: motionPath.selected ? 0.72 : 0.4,
+          )
+          ..style = PaintingStyle.fill;
+        final dotRadius = 2.0 / safeZoom;
+        for (var i = 1; i < samples.length - 1; i += 2) {
+          canvas.drawCircle(samples[i], dotRadius, dotPaint);
+        }
+      }
+
+      // Keyframe diamond anchors on canvas.
+      final diamondSize = (motionPath.selected ? 5.5 : 4.0) / safeZoom;
+      final fillPaint = Paint()
+        ..color = motionPath.selected ? palette.selection : palette.canvas
+        ..style = PaintingStyle.fill;
+      final borderPaint = Paint()
+        ..color = motionPath.selected ? palette.canvas : strokeColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1.4 / safeZoom;
+      for (final point in motionPath.keyframePoints) {
+        final diamond = Path()
+          ..moveTo(point.dx, point.dy - diamondSize)
+          ..lineTo(point.dx + diamondSize, point.dy)
+          ..lineTo(point.dx, point.dy + diamondSize)
+          ..lineTo(point.dx - diamondSize, point.dy)
+          ..close();
+        canvas.drawPath(diamond, fillPaint);
+        canvas.drawPath(diamond, borderPaint);
+      }
+    }
   }
 }

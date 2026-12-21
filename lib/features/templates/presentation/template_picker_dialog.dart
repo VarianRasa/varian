@@ -146,6 +146,18 @@ class TemplatePickerDialog extends StatelessWidget {
     super.key,
   });
 
+  static Future<void> show(
+    BuildContext context, {
+    required ValueChanged<DiagramTemplateMetadata> onSelected,
+    VoidCallback? onOpenWizard,
+  }) => showUiDialog<void>(
+    context: context,
+    builder: (dialogContext) => TemplatePickerDialog(
+      onSelected: onSelected,
+      onOpenWizard: onOpenWizard,
+    )._buildDialog(dialogContext),
+  );
+
   IconData _iconFor(DiagramTemplateMetadata template) {
     return switch (template.id) {
       'flowchart' => LucideIcons.gitFork,
@@ -163,7 +175,9 @@ class TemplatePickerDialog extends StatelessWidget {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => _buildDialog(context);
+
+  UiDialog _buildDialog(BuildContext context) {
     final copy = CreativeStudioLocalizations.of(context);
     final dialogMaxHeight = AppResponsive.dialogHeight(context, preferred: 720);
     final entries = templateCatalogEntries(

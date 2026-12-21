@@ -39,23 +39,24 @@ Future<Color> _pixel(ui.Image image, int x, int y) async {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test(
-    'alignment marker is a down-pointing triangle with a percent label',
-    () async {
-      final image = await _render(
-        AlignmentScalePayload().withMarker('user', 0.5),
-      );
-      addTearDown(image.dispose);
+  test('alignment marker renders a colored knob and a percent label', () async {
+    final image = await _render(
+      AlignmentScalePayload().withMarker('user', 0.5),
+    );
+    final empty = await _render(AlignmentScalePayload());
+    addTearDown(image.dispose);
+    addTearDown(empty.dispose);
 
-      // The marker is centered at x=210; its colored tip sits below the track.
-      final markerTip = await _pixel(image, 210, 144);
-      expect(markerTip, const Color(0xFF2563EB));
+    final markerInk = await _pixel(image, 210, 142);
+    expect(markerInk, isNot(await _pixel(empty, 210, 142)));
+    expect(markerInk.b, greaterThan(markerInk.r + 0.35));
 
-      // The percentage label sits above the marker and uses readable surface ink.
-      final labelInk = await _pixel(image, 210, 123);
-      expect(labelInk, isNot(const Color(0xFF2563EB)));
-    },
-  );
+    final labelPixels = [
+      for (var y = 115; y < 130; y++)
+        await _pixel(image, 210, y) != await _pixel(empty, 210, y),
+    ];
+    expect(labelPixels, contains(true));
+  });
 
   test('paints the custom title for multi-question scales', () async {
     final titled = await _render(

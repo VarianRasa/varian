@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:xml/xml.dart';
 
@@ -137,9 +138,650 @@ class MermaidSvgSanitizer {
   /// ignored; unsafe SVG is still rejected by [sanitize].
   static String normalizeForFlutter(String svg) {
     final safeSvg = sanitize(_flattenSafeForeignObjects(svg));
-    if (!safeSvg.contains('<style')) return safeSvg;
+    final styledSvg = safeSvg.contains('<style')
+        ? _inlineStyles(safeSvg)
+        : safeSvg;
+    return _normalizeTextForFlutter(styledSvg);
+  }
 
-    return _inlineStyles(safeSvg);
+  /// Prepares a sanitized Mermaid SVG specifically for `SvgPicture.string`
+  /// (`vector_graphics`), which discards `<marker>` elements and ignores
+  /// `marker-start` / `marker-end`. Native converters keep calling
+  /// [normalizeForFlutter] so marker semantics remain intact.
+  static String prepareForFlutterSvgWidget(String svg) {
+    final normalized = normalizeForFlutter(svg);
+    final document = XmlDocument.parse(normalized);
+    if (!_materializeMarkersForFlutter(document)) return normalized;
+    return sanitize(document.toXmlString());
+  }
+
+  /// Works around `flutter_svg` / `vector_graphics` text rendering bugs on
+  /// Mermaid SVG output:
+  /// 1. Nested `<tspan>` with `x`/`y` on outer tspan and none on inner tspan
+  ///    triggers double-translation inside transformed `<g>` nodes.
+  /// 2. `em` units on `<text>`/`<tspan>` coordinates are stripped as raw `px`.
+  /// 3. `dominant-baseline="central"|"middle"` is ignored by `vector_graphics`.
+  static String _normalizeTextForFlutter(String safeSvg) {
+    final document = XmlDocument.parse(safeSvg);
+    if (!_flattenTextElementsForFlutter(document)) return safeSvg;
+    return sanitize(document.toXmlString());
+  }
+
+  static double _effectiveFontSize(XmlElement element) {
+    XmlElement? current = element;
+    while (current != null) {
+      final styleDecls = _parseCssDeclarations(
+        current.getAttribute('style') ?? '',
+      );
+      final raw = styleDecls['font-size'] ?? current.getAttribute('font-size');
+      if (raw != null) {
+        final match = RegExp(
+          r'^\s*([+-]?(?:\d+\.?\d*|\.\d+))\s*(px|pt|em)?\s*$',
+          caseSensitive: false,
+        ).firstMatch(raw);
+        if (match != null) {
+          final value = double.tryParse(match.group(1)!);
+          if (value != null && value.isFinite && value > 0) {
+            final unit = (match.group(2) ?? 'px').toLowerCase();
+            if (unit == 'pt') return value * 96.0 / 72.0;
+            if (unit == 'em') {
+              final parent = current.parent;
+              final base = parent is XmlElement
+                  ? _effectiveFontSize(parent)
+                  : 16.0;
+              return value * base;
+            }
+            return value;
+          }
+        }
+      }
+      final parent = current.parent;
+      current = parent is XmlElement ? parent : null;
+    }
+    return 16.0;
+  }
+
+  static double? _parseSvgLength(String? raw, double fontSize) {
+    if (raw == null) return null;
+    final match = RegExp(
+      r'^\s*([+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?)\s*(px|em)?\s*$',
+      caseSensitive: false,
+    ).firstMatch(raw);
+    if (match == null) return null;
+    final value = double.tryParse(match.group(1)!);
+    if (value == null || !value.isFinite) return null;
+    final unit = (match.group(2) ?? 'px').toLowerCase();
+    return unit == 'em' ? value * fontSize : value;
+  }
+
+  static String _formatSvgNum(double value) {
+    final rounded = (value * 1000).round() / 1000;
+    if (rounded == rounded.roundToDouble()) return rounded.toInt().toString();
+    return rounded.toString();
+  }
+
+  static bool _flattenTextElementsForFlutter(XmlDocument document) {
+    final textElements = document.descendants
+        .whereType<XmlElement>()
+        .where((e) => e.name.local == 'text')
+        .toList(growable: false);
+    if (textElements.isEmpty) return false;
+
+    var changed = false;
+    for (final textEl in textElements) {
+      final parent = textEl.parent;
+      if (parent == null) continue;
+      final fontSize = _effectiveFontSize(textEl);
+      final tspans = textEl.descendants
+          .whereType<XmlElement>()
+          .where((e) => e.name.local == 'tspan')
+          .toList(growable: false);
+      final hasEmCoord = [
+        textEl.getAttribute('x'),
+        textEl.getAttribute('y'),
+        textEl.getAttribute('dx'),
+        textEl.getAttribute('dy'),
+      ].any((v) => v != null && v.toLowerCase().contains('em'));
+      final dominantBaseline =
+          (_parseCssDeclarations(
+                    textEl.getAttribute('style') ?? '',
+                  )['dominant-baseline'] ??
+                  textEl.getAttribute('dominant-baseline') ??
+                  '')
+              .trim()
+              .toLowerCase();
+      final needsBaselineShift =
+          dominantBaseline == 'central' || dominantBaseline == 'middle';
+
+      if (tspans.isEmpty) {
+        if (!hasEmCoord && !needsBaselineShift) continue;
+        final xVal = _parseSvgLength(textEl.getAttribute('x'), fontSize) ?? 0.0;
+        var yVal = _parseSvgLength(textEl.getAttribute('y'), fontSize) ?? 0.0;
+        final dxVal =
+            _parseSvgLength(textEl.getAttribute('dx'), fontSize) ?? 0.0;
+        final dyVal =
+            _parseSvgLength(textEl.getAttribute('dy'), fontSize) ?? 0.0;
+        yVal += dyVal;
+        if (needsBaselineShift) {
+          yVal += fontSize * 0.35;
+          textEl.removeAttribute('dominant-baseline');
+          final styleDecls = _parseCssDeclarations(
+            textEl.getAttribute('style') ?? '',
+          )..remove('dominant-baseline');
+          if (styleDecls.isEmpty) {
+            textEl.removeAttribute('style');
+          } else {
+            textEl.setAttribute(
+              'style',
+              styleDecls.entries.map((e) => '${e.key}:${e.value}').join(';'),
+            );
+          }
+        }
+        textEl.setAttribute('x', _formatSvgNum(xVal + dxVal));
+        textEl.setAttribute('y', _formatSvgNum(yVal));
+        textEl.removeAttribute('dx');
+        textEl.removeAttribute('dy');
+        changed = true;
+        continue;
+      }
+
+      // Flatten nested <tspan> trees into sibling flat <text> elements with
+      // numeric x/y coordinates so vector_graphics never double-translates.
+      final baseX = _parseSvgLength(textEl.getAttribute('x'), fontSize) ?? 0.0;
+      final baseY = _parseSvgLength(textEl.getAttribute('y'), fontSize) ?? 0.0;
+      final baseDx =
+          _parseSvgLength(textEl.getAttribute('dx'), fontSize) ?? 0.0;
+      final baseDy =
+          _parseSvgLength(textEl.getAttribute('dy'), fontSize) ?? 0.0;
+
+      final baseAttrs = <String, String>{};
+      for (final attr in textEl.attributes) {
+        final name = attr.name.qualified;
+        if (name == 'x' ||
+            name == 'y' ||
+            name == 'dx' ||
+            name == 'dy' ||
+            name == 'dominant-baseline' ||
+            name == 'alignment-baseline') {
+          continue;
+        }
+        baseAttrs[name] = attr.value;
+      }
+
+      final flattened = <XmlElement>[];
+      var curX = baseX + baseDx;
+      var curY = baseY + baseDy;
+      final lineRuns =
+          <({double x, double y, String text, Map<String, String> style})>[];
+
+      void collect(
+        XmlElement el,
+        double inheritedFontSize,
+        Map<String, String> inheritedStyle,
+      ) {
+        final fs = _effectiveFontSize(el);
+        final ownStyle = Map<String, String>.from(inheritedStyle);
+        for (final attrName in const [
+          'fill',
+          'fill-opacity',
+          'stroke',
+          'stroke-opacity',
+          'stroke-width',
+          'font-family',
+          'font-size',
+          'font-weight',
+          'font-style',
+          'letter-spacing',
+          'opacity',
+          'text-anchor',
+        ]) {
+          final value = el.getAttribute(attrName);
+          if (value != null && value.trim().isNotEmpty) {
+            ownStyle[attrName] = value.trim();
+          }
+        }
+        ownStyle.addAll(_parseCssDeclarations(el.getAttribute('style') ?? ''));
+        ownStyle.remove('dominant-baseline');
+        ownStyle.remove('alignment-baseline');
+
+        final rawX = el.getAttribute('x');
+        final rawY = el.getAttribute('y');
+        final rawDx = el.getAttribute('dx');
+        final rawDy = el.getAttribute('dy');
+        if (rawX != null) {
+          curX = _parseSvgLength(rawX, fs) ?? curX;
+        }
+        if (rawY != null) {
+          curY = _parseSvgLength(rawY, fs) ?? curY;
+        }
+        if (rawDx != null) {
+          curX += _parseSvgLength(rawDx, fs) ?? 0.0;
+        }
+        if (rawDy != null) {
+          curY += _parseSvgLength(rawDy, fs) ?? 0.0;
+        }
+
+        final buffer = StringBuffer();
+        void flushBuffer() {
+          final txt = buffer.toString();
+          buffer.clear();
+          if (txt.trim().isEmpty) return;
+          lineRuns.add((x: curX, y: curY, text: txt, style: ownStyle));
+        }
+
+        for (final child in el.children) {
+          if (child is XmlText) {
+            buffer.write(child.value);
+          } else if (child is XmlElement && child.name.local == 'tspan') {
+            flushBuffer();
+            collect(child, fs, ownStyle);
+          }
+        }
+        flushBuffer();
+      }
+
+      final rootStyle =
+          _parseCssDeclarations(textEl.getAttribute('style') ?? '')
+            ..remove('dominant-baseline')
+            ..remove('alignment-baseline');
+      collect(textEl, fontSize, rootStyle);
+
+      if (lineRuns.isEmpty) continue;
+
+      // Merge text runs that share the exact same y coordinate into one flat
+      // <text> line so multi-span inline text stays aligned as a single string.
+      final merged =
+          <
+            ({double x, double y, StringBuffer text, Map<String, String> style})
+          >[];
+      for (final run in lineRuns) {
+        if (merged.isNotEmpty && (merged.last.y - run.y).abs() < 0.5) {
+          merged.last.text.write(run.text);
+        } else {
+          merged.add((
+            x: run.x,
+            y: run.y,
+            text: StringBuffer(run.text),
+            style: run.style,
+          ));
+        }
+      }
+
+      for (final line in merged) {
+        final yAdj = needsBaselineShift ? line.y + fontSize * 0.35 : line.y;
+        final attrs = <XmlAttribute>[];
+        for (final entry in baseAttrs.entries) {
+          if (entry.key == 'style') continue;
+          attrs.add(XmlAttribute(XmlName(entry.key), entry.value));
+        }
+        attrs.add(XmlAttribute(XmlName('x'), _formatSvgNum(line.x)));
+        attrs.add(XmlAttribute(XmlName('y'), _formatSvgNum(yAdj)));
+        if (line.style.isNotEmpty) {
+          attrs.add(
+            XmlAttribute(
+              XmlName('style'),
+              line.style.entries.map((e) => '${e.key}:${e.value}').join(';'),
+            ),
+          );
+        }
+        flattened.add(
+          XmlElement(XmlName('text'), attrs, [XmlText(line.text.toString())]),
+        );
+      }
+
+      final idx = parent.children.indexOf(textEl);
+      if (idx >= 0) {
+        parent.children.removeAt(idx);
+        parent.children.insertAll(idx, flattened);
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  static bool _materializeMarkersForFlutter(XmlDocument document) {
+    final markers = <String, XmlElement>{};
+    for (final marker in document.descendants.whereType<XmlElement>()) {
+      if (marker.name.local != 'marker') continue;
+      final id = marker.getAttribute('id');
+      if (id != null && id.isNotEmpty) {
+        markers[id] = marker;
+      }
+    }
+    if (markers.isEmpty) return false;
+
+    String? markerIdFromValue(String? value) {
+      if (value == null || value.isEmpty) return null;
+      final match = RegExp(r'url\(\s*#([^)\s]+)\s*\)').firstMatch(value);
+      return match?.group(1);
+    }
+
+    var changed = false;
+    final candidates = document.descendants
+        .whereType<XmlElement>()
+        .where((e) => const {'path', 'line', 'polyline'}.contains(e.name.local))
+        .toList(growable: false);
+
+    for (final el in candidates) {
+      final parent = el.parent;
+      if (parent == null) continue;
+      final styleDecls = _parseCssDeclarations(el.getAttribute('style') ?? '');
+      final endId = markerIdFromValue(
+        styleDecls['marker-end'] ?? el.getAttribute('marker-end'),
+      );
+      final startId = markerIdFromValue(
+        styleDecls['marker-start'] ?? el.getAttribute('marker-start'),
+      );
+      if (endId == null && startId == null) continue;
+
+      final endpoints = _extractPathEndpoints(el);
+      if (endpoints == null) continue;
+
+      final strokeColor =
+          styleDecls['stroke'] ?? el.getAttribute('stroke') ?? '#333333';
+      final strokeWidth =
+          _parseSvgLength(
+            styleDecls['stroke-width'] ?? el.getAttribute('stroke-width'),
+            16.0,
+          ) ??
+          1.0;
+
+      final inserted = <XmlElement>[];
+      if (startId != null && markers.containsKey(startId)) {
+        final angleDeg =
+            math.atan2(
+              endpoints.$1.dy - endpoints.$2.dy,
+              endpoints.$1.dx - endpoints.$2.dx,
+            ) *
+            180.0 /
+            math.pi;
+        final built = _buildMaterializedMarkerGroup(
+          markers[startId]!,
+          atX: endpoints.$1.dx,
+          atY: endpoints.$1.dy,
+          angleDeg: angleDeg,
+          strokeColor: strokeColor,
+          strokeWidth: strokeWidth,
+        );
+        if (built != null) inserted.add(built);
+      }
+      if (endId != null && markers.containsKey(endId)) {
+        final angleDeg =
+            math.atan2(
+              endpoints.$4.dy - endpoints.$3.dy,
+              endpoints.$4.dx - endpoints.$3.dx,
+            ) *
+            180.0 /
+            math.pi;
+        final built = _buildMaterializedMarkerGroup(
+          markers[endId]!,
+          atX: endpoints.$4.dx,
+          atY: endpoints.$4.dy,
+          angleDeg: angleDeg,
+          strokeColor: strokeColor,
+          strokeWidth: strokeWidth,
+        );
+        if (built != null) inserted.add(built);
+      }
+
+      if (inserted.isEmpty) continue;
+      el.removeAttribute('marker-start');
+      el.removeAttribute('marker-end');
+      styleDecls.remove('marker-start');
+      styleDecls.remove('marker-end');
+      if (styleDecls.isEmpty) {
+        el.removeAttribute('style');
+      } else {
+        el.setAttribute(
+          'style',
+          styleDecls.entries.map((e) => '${e.key}:${e.value}').join(';'),
+        );
+      }
+
+      final idx = parent.children.indexOf(el);
+      if (idx >= 0) {
+        parent.children.insertAll(idx + 1, inserted);
+        changed = true;
+      }
+    }
+
+    return changed;
+  }
+
+  static XmlElement? _buildMaterializedMarkerGroup(
+    XmlElement marker, {
+    required double atX,
+    required double atY,
+    required double angleDeg,
+    required String strokeColor,
+    required double strokeWidth,
+  }) {
+    final shapeChildren = marker.children
+        .whereType<XmlElement>()
+        .where(
+          (e) => const {
+            'path',
+            'polygon',
+            'polyline',
+            'circle',
+            'line',
+            'rect',
+          }.contains(e.name.local),
+        )
+        .toList(growable: false);
+    if (shapeChildren.isEmpty) return null;
+
+    final markerWidth = _svgNumber(marker.getAttribute('markerWidth')) ?? 8.0;
+    final markerHeight = _svgNumber(marker.getAttribute('markerHeight')) ?? 8.0;
+    final refX = _svgNumber(marker.getAttribute('refX')) ?? 0.0;
+    final refY = _svgNumber(marker.getAttribute('refY')) ?? 0.0;
+    final markerUnits = (marker.getAttribute('markerUnits') ?? 'strokeWidth')
+        .trim();
+    final orient = (marker.getAttribute('orient') ?? 'auto').trim();
+
+    double vbW = markerWidth;
+    double vbH = markerHeight;
+    final viewBox = marker.getAttribute('viewBox');
+    if (viewBox != null) {
+      final parts = viewBox
+          .trim()
+          .split(RegExp(r'[\s,]+'))
+          .map(double.tryParse)
+          .whereType<double>()
+          .toList(growable: false);
+      if (parts.length == 4 && parts[2] > 0 && parts[3] > 0) {
+        vbW = parts[2];
+        vbH = parts[3];
+      }
+    }
+
+    final unitScale = markerUnits == 'userSpaceOnUse' ? 1.0 : strokeWidth;
+    final sx = (markerWidth * unitScale) / vbW;
+    final sy = (markerHeight * unitScale) / vbH;
+    final resolvedAngle = orient == 'auto' || orient == 'auto-start-reverse'
+        ? angleDeg
+        : (double.tryParse(orient) ?? 0.0);
+
+    final effectiveColor =
+        strokeColor.trim().isEmpty || strokeColor.trim() == 'none'
+        ? '#333333'
+        : strokeColor.trim();
+    final clonedChildren = <XmlElement>[];
+    for (final child in shapeChildren) {
+      final copy = child.copy();
+      final childStyle = _parseCssDeclarations(
+        copy.getAttribute('style') ?? '',
+      );
+      if (!childStyle.containsKey('fill') &&
+          copy.getAttribute('fill') == null) {
+        childStyle['fill'] = effectiveColor;
+      }
+      if (!childStyle.containsKey('stroke') &&
+          copy.getAttribute('stroke') == null) {
+        childStyle['stroke'] = effectiveColor;
+      }
+      copy.setAttribute(
+        'style',
+        childStyle.entries.map((e) => '${e.key}:${e.value}').join(';'),
+      );
+      clonedChildren.add(copy);
+    }
+
+    final transform =
+        'translate(${_formatSvgNum(atX)}, ${_formatSvgNum(atY)}) '
+        'rotate(${_formatSvgNum(resolvedAngle)}) '
+        'scale(${_formatSvgNum(sx)}, ${_formatSvgNum(sy)}) '
+        'translate(${_formatSvgNum(-refX)}, ${_formatSvgNum(-refY)})';
+
+    return XmlElement(XmlName('g'), [
+      XmlAttribute(XmlName('class'), 'materialized-marker'),
+      XmlAttribute(XmlName('transform'), transform),
+    ], clonedChildren);
+  }
+
+  /// Returns `(startPrev, start, endPrev, end)` coordinates in element space.
+  static (
+    ({double dx, double dy}),
+    ({double dx, double dy}),
+    ({double dx, double dy}),
+    ({double dx, double dy}),
+  )?
+  _extractPathEndpoints(XmlElement el) {
+    if (el.name.local == 'line') {
+      final x1 = _svgNumber(el.getAttribute('x1')) ?? 0.0;
+      final y1 = _svgNumber(el.getAttribute('y1')) ?? 0.0;
+      final x2 = _svgNumber(el.getAttribute('x2')) ?? 0.0;
+      final y2 = _svgNumber(el.getAttribute('y2')) ?? 0.0;
+      return (
+        (dx: x1, dy: y1),
+        (dx: x2, dy: y2),
+        (dx: x1, dy: y1),
+        (dx: x2, dy: y2),
+      );
+    }
+    if (el.name.local == 'polyline') {
+      final nums = RegExp(r'[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?')
+          .allMatches(el.getAttribute('points') ?? '')
+          .map((m) => double.parse(m.group(0)!))
+          .toList(growable: false);
+      if (nums.length < 4) return null;
+      return (
+        (dx: nums[0], dy: nums[1]),
+        (dx: nums[2], dy: nums[3]),
+        (dx: nums[nums.length - 4], dy: nums[nums.length - 3]),
+        (dx: nums[nums.length - 2], dy: nums[nums.length - 1]),
+      );
+    }
+    final d = el.getAttribute('d') ?? '';
+    if (d.isEmpty) return null;
+    final tokens = RegExp(
+      r'[MmLlHhVvCcSsQqTtZz]|[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?',
+    ).allMatches(d).map((m) => m.group(0)!).toList(growable: false);
+
+    final pts = <({double dx, double dy})>[];
+    var i = 0;
+    var cmd = '';
+    var cx = 0.0;
+    var cy = 0.0;
+    double nextNum() => double.parse(tokens[i++]);
+    bool hasNum() =>
+        i < tokens.length && !RegExp(r'^[A-Za-z]$').hasMatch(tokens[i]);
+
+    while (i < tokens.length) {
+      if (RegExp(r'^[A-Za-z]$').hasMatch(tokens[i])) {
+        cmd = tokens[i++];
+      }
+      if (cmd == 'Z' || cmd == 'z') continue;
+      if (!hasNum()) break;
+      switch (cmd) {
+        case 'M':
+          cx = nextNum();
+          cy = nextNum();
+          pts.add((dx: cx, dy: cy));
+          cmd = 'L';
+        case 'm':
+          cx += nextNum();
+          cy += nextNum();
+          pts.add((dx: cx, dy: cy));
+          cmd = 'l';
+        case 'L':
+          cx = nextNum();
+          cy = nextNum();
+          pts.add((dx: cx, dy: cy));
+        case 'l':
+          cx += nextNum();
+          cy += nextNum();
+          pts.add((dx: cx, dy: cy));
+        case 'H':
+          cx = nextNum();
+          pts.add((dx: cx, dy: cy));
+        case 'h':
+          cx += nextNum();
+          pts.add((dx: cx, dy: cy));
+        case 'V':
+          cy = nextNum();
+          pts.add((dx: cx, dy: cy));
+        case 'v':
+          cy += nextNum();
+          pts.add((dx: cx, dy: cy));
+        case 'C':
+          nextNum();
+          nextNum();
+          final c2x = nextNum();
+          final c2y = nextNum();
+          cx = nextNum();
+          cy = nextNum();
+          pts.add((dx: c2x, dy: c2y));
+          pts.add((dx: cx, dy: cy));
+        case 'c':
+          nextNum();
+          nextNum();
+          final c2x = cx + nextNum();
+          final c2y = cy + nextNum();
+          cx += nextNum();
+          cy += nextNum();
+          pts.add((dx: c2x, dy: c2y));
+          pts.add((dx: cx, dy: cy));
+        case 'S':
+        case 'Q':
+          final qx = nextNum();
+          final qy = nextNum();
+          cx = nextNum();
+          cy = nextNum();
+          pts.add((dx: qx, dy: qy));
+          pts.add((dx: cx, dy: cy));
+        case 's':
+        case 'q':
+          final qx = cx + nextNum();
+          final qy = cy + nextNum();
+          cx += nextNum();
+          cy += nextNum();
+          pts.add((dx: qx, dy: qy));
+          pts.add((dx: cx, dy: cy));
+        case 'T':
+          cx = nextNum();
+          cy = nextNum();
+          pts.add((dx: cx, dy: cy));
+        case 't':
+          cx += nextNum();
+          cy += nextNum();
+          pts.add((dx: cx, dy: cy));
+        default:
+          i++;
+      }
+    }
+    if (pts.length < 2) return null;
+    final start = pts.first;
+    final startNext = pts.firstWhere(
+      (p) => (p.dx - start.dx).abs() > 0.01 || (p.dy - start.dy).abs() > 0.01,
+      orElse: () => pts[1],
+    );
+    final end = pts.last;
+    final endPrev = pts.reversed.firstWhere(
+      (p) => (p.dx - end.dx).abs() > 0.01 || (p.dy - end.dy).abs() > 0.01,
+      orElse: () => pts[pts.length - 2],
+    );
+    return (start, startNext, endPrev, end);
   }
 
   static String _inlineStyles(String safeSvg) {

@@ -34,6 +34,7 @@ import 'package:varian/features/canvas/utils/canvas_image_cache.dart';
 import 'package:varian/features/drawing_paper/domain/models/raster_edit_operation.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_persistence.dart';
 import '../../test_app.dart';
+import 'select_workspace_studio.dart';
 
 class _TestPathProvider extends PathProviderPlatform {
   final String supportPath;
@@ -983,8 +984,7 @@ void main() {
     // Switching studio away clears any open panel.
     container.read(atelierPanelProvider.notifier).state = AtelierPanel.pages;
     await tester.pumpAndSettle();
-    await tester.tap(find.byKey(const ValueKey('workspace-studio-tab-canvas')));
-    await tester.pumpAndSettle();
+    await selectWorkspaceStudio(tester, WorkspaceStudioMode.canvas);
     expect(container.read(atelierPanelProvider), isNull);
     expect(tester.takeException(), isNull);
   });
@@ -1304,10 +1304,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(container.read(documentNodesProvider), isEmpty);
 
-      await tester.tap(
-        find.byKey(const ValueKey('workspace-studio-tab-atelier')),
-      );
-      await tester.pumpAndSettle();
+      await selectWorkspaceStudio(tester, WorkspaceStudioMode.atelier);
 
       final seeded = container.read(documentNodesProvider);
       expect(seeded, hasLength(3));
@@ -1366,10 +1363,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(
-        find.byKey(const ValueKey('workspace-studio-tab-atelier')),
-      );
-      await tester.pumpAndSettle();
+      await selectWorkspaceStudio(tester, WorkspaceStudioMode.atelier);
       expect(inspectContainer.read(documentNodesProvider), isEmpty);
       expect(tester.takeException(), isNull);
     },
@@ -1408,10 +1402,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(
-      find.byKey(const ValueKey('workspace-studio-tab-atelier')),
-    );
-    await tester.pumpAndSettle();
+    await selectWorkspaceStudio(tester, WorkspaceStudioMode.atelier);
     expect(viewerContainer.read(documentNodesProvider), isEmpty);
     expect(tester.takeException(), isNull);
   });

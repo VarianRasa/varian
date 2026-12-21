@@ -318,6 +318,7 @@ void main() {
         doubleSided: true,
         uvChecker: true,
         transparentBackground: true,
+        showToolbar: true,
       );
       final restored = Model3DPayload.fromJson(original.toJson());
       final legacy = Model3DPayload.fromJson({'fileName': 'legacy.glb'});
@@ -331,11 +332,13 @@ void main() {
       expect(restored.uvChecker, isTrue);
       expect(restored.inspectorSelection, Model3DInspectorSelection.uvChecker);
       expect(restored.transparentBackground, isTrue);
+      expect(restored.showToolbar, isTrue);
       expect(legacy.viewportMode, Model3DViewportMode.threeD);
       expect(legacy.renderMode, Model3DRenderMode.finalRender);
       expect(legacy.materialChannel, Model3DMaterialChannel.baseColor);
       expect(legacy.geometryMode, Model3DGeometryMode.none);
       expect(legacy.transparentBackground, isFalse);
+      expect(legacy.showToolbar, isFalse);
     },
   );
 

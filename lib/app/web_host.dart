@@ -62,11 +62,12 @@ Future<void> openCanvasEntryTarget(
 /// rules stay unit-testable without a browser.
 bool isPlusHostName(String host) {
   final normalized = host.trim().toLowerCase();
-  // The dedicated Firebase site for the landing (plus-varian.web.app)
-  // stands in for the plus.* subdomain until a custom domain is attached;
-  // `plus.varian.web.app` can never be registered because *.web.app
-  // subdomains are allocated per-site, not per-prefix.
-  return normalized.startsWith('plus.') || normalized == 'plus-varian.web.app';
+  // Dedicated Firebase Hosting and Cloudflare Pages landing sites stand in
+  // for the plus.* subdomain until a custom domain is attached; `*.web.app`
+  // and `*.pages.dev` allocate subdomains per project/site, not per prefix.
+  return normalized.startsWith('plus.') ||
+      normalized == 'plus-varian.web.app' ||
+      normalized == 'plus-varian.pages.dev';
 }
 
 bool _isLoopbackHost(String host) {
@@ -80,11 +81,12 @@ Uri? landingUriForHost(Uri current) {
   final host = current.host.trim().toLowerCase();
   if (host.isEmpty || _isLoopbackHost(host)) return null;
   if (host == 'plus-varian.web.app' || host == 'varian.web.app') {
-    // The two live Firebase sites: apex canvas <-> plus landing.
-    final landingHost = host == 'plus-varian.web.app'
-        ? host
-        : 'plus-varian.web.app';
-    return Uri(scheme: 'https', host: landingHost, path: '/');
+    // Live Firebase sites: apex canvas <-> plus landing.
+    return Uri(scheme: 'https', host: 'plus-varian.web.app', path: '/');
+  }
+  if (host == 'plus-varian.pages.dev' || host == 'varian.pages.dev') {
+    // Cloudflare Pages projects: apex canvas <-> plus landing.
+    return Uri(scheme: 'https', host: 'plus-varian.pages.dev', path: '/');
   }
   final apexHost = host.startsWith('plus.') ? host.substring(5) : host;
   if (apexHost.isEmpty || apexHost.startsWith('plus.')) return null;
@@ -103,6 +105,15 @@ UriOrString canvasEntryFor(Uri current) {
       Uri(
         scheme: current.scheme.isEmpty ? 'https' : current.scheme,
         host: 'varian.web.app',
+        path: '/',
+      ),
+    );
+  }
+  if (host == 'plus-varian.pages.dev') {
+    return ExternalUrlTarget(
+      Uri(
+        scheme: current.scheme.isEmpty ? 'https' : current.scheme,
+        host: 'varian.pages.dev',
         path: '/',
       ),
     );

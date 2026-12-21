@@ -21,6 +21,7 @@ import 'package:varian/features/canvas/state/tool_provider.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 
 import '../../test_app.dart';
+import 'select_workspace_studio.dart';
 
 void main() {
   setUp(() {
@@ -496,10 +497,7 @@ void main() {
 
         expect(container.read(activeToolProvider), CanvasTool.select);
 
-        await tester.tap(
-          find.byKey(const ValueKey('workspace-studio-tab-drawing')),
-        );
-        await tester.pumpAndSettle();
+        await selectWorkspaceStudio(tester, WorkspaceStudioMode.drawing);
 
         expect(container.read(activeToolProvider), CanvasTool.brush);
         expect(find.byKey(const ValueKey('brush-settings-pill')), findsNothing);
@@ -518,20 +516,19 @@ void main() {
 
         // Switching away from Drawing Studio switches off brush controls
         // and keeps toolbar floating settings pills absent across all modes.
-        for (final tabKey in const [
-          'workspace-studio-tab-canvas',
-          'workspace-studio-tab-drawing',
-          'workspace-studio-tab-motion',
-          'workspace-studio-tab-drawing',
-          'workspace-studio-tab-dev',
-          'workspace-studio-tab-drawing',
-          'workspace-studio-tab-decks',
-          'workspace-studio-tab-drawing',
-          'workspace-studio-tab-atelier',
+        for (final mode in const [
+          WorkspaceStudioMode.canvas,
+          WorkspaceStudioMode.drawing,
+          WorkspaceStudioMode.motion,
+          WorkspaceStudioMode.drawing,
+          WorkspaceStudioMode.dev,
+          WorkspaceStudioMode.drawing,
+          WorkspaceStudioMode.decks,
+          WorkspaceStudioMode.drawing,
+          WorkspaceStudioMode.atelier,
         ]) {
-          await tester.tap(find.byKey(ValueKey(tabKey)));
-          await tester.pumpAndSettle();
-          final expectBrushTools = tabKey == 'workspace-studio-tab-drawing';
+          await selectWorkspaceStudio(tester, mode);
+          final expectBrushTools = mode == WorkspaceStudioMode.drawing;
           expect(
             find.byKey(const ValueKey('brush-settings-pill')),
             findsNothing,
@@ -587,10 +584,7 @@ void main() {
 
         // Switching to Drawing Studio while a node is selected clears selection
         // and updates the right panel to Brush / Freehand.
-        await tester.tap(
-          find.byKey(const ValueKey('workspace-studio-tab-drawing')),
-        );
-        await tester.pumpAndSettle();
+        await selectWorkspaceStudio(tester, WorkspaceStudioMode.drawing);
 
         expect(container.read(activeToolProvider), CanvasTool.brush);
         expect(container.read(selectionProvider), isEmpty);

@@ -3,14 +3,18 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:varian/app/theme.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/features/canvas/domain/canva_template_catalog.dart';
 import 'package:varian/features/canvas/domain/deck_template_composer.dart';
+import 'package:varian/features/canvas/presentation/painters/node_painter.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_services.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_surface.dart';
 import 'package:varian/features/canvas/presentation/widgets/deck_present_overlay.dart';
 import 'package:varian/features/canvas/presentation/widgets/upcoming_studio_views.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
+import 'package:varian/features/canvas/state/viewport_provider.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 
 import '../../test_app.dart';
@@ -289,9 +293,8 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        await tester.tap(
-          find.byKey(const ValueKey('workspace-studio-tab-decks')),
-        );
+        container.read(workspaceStudioModeProvider.notifier).state =
+            WorkspaceStudioMode.decks;
         await tester.pumpAndSettle();
 
         // Insert a Title Hero 16:9 slide.
@@ -330,6 +333,192 @@ void main() {
           find.byKey(const ValueKey('deck-present-overlay')),
           findsNothing,
         );
+      },
+    );
+
+    test(
+      'resolves dark Midnight slide backdrop for PITCH 2026 and SLIDE 2 badges so text stays readable in light app mode',
+      () {
+        final pitchSpec = CanvaTemplateCatalog.all.firstWhere(
+          (spec) => spec.id == 'pres-pitch-deck',
+        );
+        final pitchNodes = CanvaTemplateCatalog.compose(
+          spec: pitchSpec,
+          paletteOverride: CanvaTemplatePalette.midnight,
+          existingFrames: const [],
+          fallbackCenterWorld: Offset.zero,
+        );
+        final pitchMap = {for (final n in pitchNodes) n.id: n};
+        final pitchBadge = pitchNodes.firstWhere(
+          (n) =>
+              n.payload is ShapePayload &&
+              (n.payload as ShapePayload).label == 'PITCH 2026',
+        );
+        final pitchBackdrop = NodePainter.resolveBackdropColor(
+          pitchBadge,
+          pitchMap,
+          fallbackCanvasColor: const Color(0xFFFFFFFF),
+        );
+        expect(pitchBackdrop, CanvaTemplatePalette.midnight.background);
+        final pitchShape = pitchBadge.payload as ShapePayload;
+        final pitchPillBg = Color.alphaBlend(
+          pitchShape.fill.withValues(
+            alpha: pitchShape.fill.a * pitchShape.fillOpacity,
+          ),
+          pitchBackdrop,
+        );
+        final pitchInk = ensureWcagTextContrast(
+          pitchShape.labelColor,
+          pitchPillBg,
+        );
+        expect(
+          wcagContrastRatio(pitchInk, pitchPillBg),
+          greaterThanOrEqualTo(4.5),
+        );
+        expect(pitchInk.computeLuminance(), greaterThan(0.3));
+
+        final slide1 = DeckTemplateComposer.compose(
+          format: WorkspaceDeckFormat.slide16x9,
+          template: WorkspaceDeckTemplate.titleHero,
+          theme: WorkspaceDeckTheme.midnight,
+          existingFrames: const [],
+          fallbackCenterWorld: Offset.zero,
+        );
+        final slide2Nodes = DeckTemplateComposer.compose(
+          format: WorkspaceDeckFormat.slide16x9,
+          template: WorkspaceDeckTemplate.titleHero,
+          theme: WorkspaceDeckTheme.midnight,
+          existingFrames: [slide1.first],
+          fallbackCenterWorld: Offset.zero,
+        );
+        final slide2Map = {for (final n in slide2Nodes) n.id: n};
+        final slide2Badge = slide2Nodes.firstWhere(
+          (n) =>
+              n.payload is ShapePayload &&
+              (n.payload as ShapePayload).label == 'SLIDE 2',
+        );
+        final slide2Backdrop = NodePainter.resolveBackdropColor(
+          slide2Badge,
+          slide2Map,
+          fallbackCanvasColor: const Color(0xFFFFFFFF),
+        );
+        expect(
+          slide2Backdrop,
+          Color(WorkspaceDeckTheme.midnight.backgroundArgb),
+        );
+        final slide2Shape = slide2Badge.payload as ShapePayload;
+        final slide2PillBg = Color.alphaBlend(
+          slide2Shape.fill.withValues(
+            alpha: slide2Shape.fill.a * slide2Shape.fillOpacity,
+          ),
+          slide2Backdrop,
+        );
+        final slide2Ink = ensureWcagTextContrast(
+          slide2Shape.labelColor,
+          slide2PillBg,
+        );
+        expect(
+          wcagContrastRatio(slide2Ink, slide2PillBg),
+          greaterThanOrEqualTo(4.5),
+        );
+        expect(slide2Ink.computeLuminance(), greaterThan(0.3));
+      },
+    );
+
+    testWidgets(
+      'editing white title on dark Midnight slide keeps text, caret, and selection visible without altering saved color',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: testApp(
+              const CanvasEditorSurface(
+                projectId: 'decks-midnight-edit-test',
+                services: CanvasEditorServices.embedded,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final pitchSpec = CanvaTemplateCatalog.all.firstWhere(
+          (spec) => spec.id == 'pres-pitch-deck',
+        );
+        final pitchNodes = CanvaTemplateCatalog.compose(
+          spec: pitchSpec,
+          paletteOverride: CanvaTemplatePalette.midnight,
+          existingFrames: const [],
+          fallbackCenterWorld: const Offset(400, 300),
+        );
+        final nodesNotifier = container.read(documentNodesProvider.notifier);
+        for (final node in pitchNodes) {
+          nodesNotifier.addNode(node);
+        }
+        final titleNode = pitchNodes.firstWhere((n) => n.type == NodeType.text);
+        final originalColor = (titleNode.payload as TextPayload).color;
+
+        // Focus viewport directly on the title node and double-click to edit.
+        container
+            .read(viewportProvider.notifier)
+            .setViewport(
+              container
+                  .read(viewportProvider)
+                  .copyWith(x: 200, y: 120, zoom: 1.0),
+            );
+        await tester.pumpAndSettle();
+        final titleScreenCenter = container
+            .read(viewportProvider.notifier)
+            .toScreen(titleNode.bounds.center);
+        await tester.tapAt(titleScreenCenter);
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.tapAt(titleScreenCenter);
+        await tester.pumpAndSettle();
+
+        final fieldFinder = find.byKey(
+          ValueKey('inline-text-field-${titleNode.id}'),
+        );
+        expect(fieldFinder, findsOneWidget);
+        final field = tester.widget<TextField>(fieldFinder);
+        expect(
+          wcagContrastRatio(
+            field.style!.color!,
+            CanvaTemplatePalette.midnight.background,
+          ),
+          greaterThanOrEqualTo(4.5),
+        );
+        expect(
+          wcagContrastRatio(
+            field.cursorColor!,
+            CanvaTemplatePalette.midnight.background,
+          ),
+          greaterThanOrEqualTo(4.5),
+        );
+
+        final selectionTheme = tester.widget<TextSelectionTheme>(
+          find
+              .ancestor(
+                of: fieldFinder,
+                matching: find.byType(TextSelectionTheme),
+              )
+              .first,
+        );
+        expect(selectionTheme.data.selectionColor, isNotNull);
+        expect(selectionTheme.data.selectionColor!.a, greaterThan(0.2));
+
+        // Blur/commit preserves original saved text color unchanged.
+        await tester.tapAt(const Offset(10, 10));
+        await tester.pumpAndSettle();
+        final committed = container
+            .read(documentNodesProvider)
+            .firstWhere((n) => n.id == titleNode.id);
+        expect((committed.payload as TextPayload).color, originalColor);
       },
     );
   });

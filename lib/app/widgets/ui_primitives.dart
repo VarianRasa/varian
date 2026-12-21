@@ -2223,7 +2223,13 @@ class _UiTextFieldState extends State<UiTextField> {
                     },
               onSubmitted: widget.onSubmitted,
               keyboardType: widget.keyboardType,
-              textInputAction: widget.textInputAction ?? TextInputAction.done,
+              textInputAction:
+                  widget.textInputAction ??
+                  (widget.keyboardType == TextInputType.multiline ||
+                          widget.expands ||
+                          (widget.maxLines != null && widget.maxLines! != 1)
+                      ? TextInputAction.newline
+                      : TextInputAction.done),
               textCapitalization: widget.textCapitalization,
               textDirection: widget.textDirection,
               autocorrect: widget.obscureText ? false : widget.autocorrect,

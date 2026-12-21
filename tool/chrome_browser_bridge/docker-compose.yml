@@ -1,0 +1,36 @@
+services:
+  chrome-engine:
+    build: .
+    restart: unless-stopped
+    shm_size: "1gb"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "9333"
+      CDP_PORT: "9222"
+      PROFILE_DIR: "/data/chrome-profile"
+      # Set a strong random token in .env or shell before running!
+      BRIDGE_TOKEN: "${BRIDGE_TOKEN:?Set BRIDGE_TOKEN before starting}"
+    volumes:
+      - chrome_profile:/data/chrome-profile
+    expose:
+      - "9333"
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      BROWSER_DOMAIN: "${BROWSER_DOMAIN:?Set BROWSER_DOMAIN to your domain}"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - chrome-engine
+
+volumes:
+  chrome_profile:
+  caddy_data:
+  caddy_config:

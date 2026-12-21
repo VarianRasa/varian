@@ -327,6 +327,9 @@ void main() {
   testWidgets(
     'bezel bars show compact silhouettes when unhovered and bloom liquidly on hover',
     (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'canvas_always_maximize_bezel_panels': false,
+      });
       await pumpBezelCanvas(
         tester,
         size: const Size(1440, 900),
@@ -385,6 +388,9 @@ void main() {
   testWidgets(
     'clicking a bezel bar or bottom toolbar latches it open until empty canvas tap',
     (tester) async {
+      SharedPreferences.setMockInitialValues({
+        'canvas_always_maximize_bezel_panels': false,
+      });
       await pumpBezelCanvas(
         tester,
         size: const Size(1440, 900),
@@ -574,14 +580,15 @@ void main() {
         ValueKey('canvas-bezel-reveal-bottom-right'),
       ];
 
+      // Default keeps all bezel panels expanded even after empty canvas tap.
       for (final key in revealKeys) {
         final state = tester.state<CanvasBezelLiquidRevealState>(
           find.byKey(key),
         );
-        expect(state.progress, equals(0.0));
+        expect(state.progress, equals(1.0));
       }
 
-      // Open settings menu and enable always maximize panels.
+      // Open settings menu and disable always maximize panels.
       await tester.tap(find.byKey(const Key('canvas-settings-menu')));
       await tester.pumpAndSettle();
 
@@ -593,14 +600,7 @@ void main() {
       await tester.tap(toggle);
       await tester.pumpAndSettle();
 
-      for (final key in revealKeys) {
-        final state = tester.state<CanvasBezelLiquidRevealState>(
-          find.byKey(key),
-        );
-        expect(state.progress, equals(1.0));
-      }
-
-      // Tapping empty canvas closes the menu but keeps all bezel panels maximized.
+      // Tapping empty canvas collapses bezel panels when always maximize is off.
       await tester.tapAt(const Offset(720, 450));
       await tester.pumpAndSettle();
 
@@ -608,10 +608,10 @@ void main() {
         final state = tester.state<CanvasBezelLiquidRevealState>(
           find.byKey(key),
         );
-        expect(state.progress, equals(1.0));
+        expect(state.progress, equals(0.0));
       }
 
-      // Switching back to minimize default retracts bezel panels on collapse.
+      // Re-enabling always maximize keeps all bezel panels expanded after tap.
       await tester.tap(find.byKey(const Key('canvas-settings-menu')));
       await tester.pumpAndSettle();
       await tester.ensureVisible(toggle);
@@ -625,7 +625,7 @@ void main() {
         final state = tester.state<CanvasBezelLiquidRevealState>(
           find.byKey(key),
         );
-        expect(state.progress, equals(0.0));
+        expect(state.progress, equals(1.0));
       }
 
       expect(tester.takeException(), isNull);

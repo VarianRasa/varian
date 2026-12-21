@@ -306,15 +306,17 @@ class AppAppearanceConfigurator extends ConsumerWidget {
                           : tokens.textMuted,
                     ),
                     const SizedBox(width: AppSpacing.xs),
-                    Text(
-                      copy.settingsCanvasPanelsMinimize,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: !keepPanelsMaximized
-                            ? tokens.text
-                            : tokens.textMuted,
-                        fontWeight: !keepPanelsMaximized
-                            ? FontWeight.w600
-                            : FontWeight.w500,
+                    Flexible(
+                      child: Text(
+                        copy.settingsCanvasPanelsMinimize,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: !keepPanelsMaximized
+                              ? tokens.text
+                              : tokens.textMuted,
+                          fontWeight: !keepPanelsMaximized
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                        ),
                       ),
                     ),
                   ],
@@ -340,15 +342,17 @@ class AppAppearanceConfigurator extends ConsumerWidget {
                           : tokens.textMuted,
                     ),
                     const SizedBox(width: AppSpacing.xs),
-                    Text(
-                      copy.settingsCanvasPanelsMaximize,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: keepPanelsMaximized
-                            ? tokens.text
-                            : tokens.textMuted,
-                        fontWeight: keepPanelsMaximized
-                            ? FontWeight.w600
-                            : FontWeight.w500,
+                    Flexible(
+                      child: Text(
+                        copy.settingsCanvasPanelsMaximize,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: keepPanelsMaximized
+                              ? tokens.text
+                              : tokens.textMuted,
+                          fontWeight: keepPanelsMaximized
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                        ),
                       ),
                     ),
                   ],
@@ -423,7 +427,7 @@ class AppAppearanceConfigurator extends ConsumerWidget {
                           if (showCanvasPanelsOption) {
                             ref
                                 .read(canvasPanelPreferencesProvider.notifier)
-                                .setKeepBezelPanelsMaximized(false);
+                                .setKeepBezelPanelsMaximized(true);
                           }
                         },
                   style: TextButton.styleFrom(

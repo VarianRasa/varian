@@ -1,5 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'binder_payload.dart';
+import 'sticker_payload.dart';
 import 'component_payload.dart';
 import 'connector_edge.dart';
 import 'drawing_paper_payload.dart';
@@ -15,6 +17,8 @@ import 'rich_text.dart';
 import 'vector_path_payload.dart';
 import 'durable_asset_reference.dart';
 
+export 'binder_payload.dart';
+export 'sticker_payload.dart';
 export 'mermaid_payload.dart';
 export 'image_editing.dart';
 
@@ -69,6 +73,8 @@ enum NodeType {
   spinnerWheel,
   aiFlowNode,
   mathNode,
+  binder,
+  sticker,
 }
 
 abstract class NodePayload {
@@ -94,6 +100,18 @@ abstract class NodePayload {
   static StackiStyle? readStackiStyle(Object? raw) {
     if (raw is! Map) return null;
     return StackiStyle.fromJson(Map<String, dynamic>.from(raw));
+  }
+
+  /// Decodes per-variant payload snapshots saved during card morphs.
+  static Map<String, Map<String, dynamic>> readMorphSnapshots(Object? raw) {
+    if (raw is! Map) return const {};
+    final out = <String, Map<String, dynamic>>{};
+    raw.forEach((key, value) {
+      if (key is String && value is Map) {
+        out[key] = Map<String, dynamic>.from(value);
+      }
+    });
+    return out.isEmpty ? const {} : Map.unmodifiable(out);
   }
 
   Map<String, dynamic> toJson();
@@ -193,6 +211,10 @@ abstract class NodePayload {
         return AiFlowNodePayload.fromJson(json);
       case NodeType.mathNode:
         return MathNodePayload.fromJson(json);
+      case NodeType.binder:
+        return BinderPayload.fromJson(json);
+      case NodeType.sticker:
+        return StickerPayload.fromJson(json);
     }
   }
 }
@@ -3022,6 +3044,7 @@ class DocumentPayload extends NodePayload {
   final double cornerRadius;
   final bool hasShadow;
   final bool showHeaderBar;
+  final Map<String, Map<String, dynamic>> morphSnapshots;
 
   DocumentPayload({
     this.title = 'Untitled Document',
@@ -3039,6 +3062,7 @@ class DocumentPayload extends NodePayload {
     this.cornerRadius = 6.0,
     this.hasShadow = true,
     this.showHeaderBar = false,
+    this.morphSnapshots = const {},
     super.stackiStyle,
   }) : blocks =
            blocks ??
@@ -3071,6 +3095,7 @@ class DocumentPayload extends NodePayload {
         cornerRadius: (json['cornerRadius'] as num?)?.toDouble() ?? 6.0,
         hasShadow: json['hasShadow'] as bool? ?? true,
         showHeaderBar: json['showHeaderBar'] as bool? ?? false,
+        morphSnapshots: NodePayload.readMorphSnapshots(json['morphSnapshots']),
         stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
       );
 
@@ -3091,6 +3116,7 @@ class DocumentPayload extends NodePayload {
     'cornerRadius': cornerRadius,
     'hasShadow': hasShadow,
     'showHeaderBar': showHeaderBar,
+    if (morphSnapshots.isNotEmpty) 'morphSnapshots': morphSnapshots,
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
@@ -3111,7 +3137,10 @@ class DocumentPayload extends NodePayload {
     cornerRadius: cornerRadius,
     hasShadow: hasShadow,
     showHeaderBar: showHeaderBar,
-
+    morphSnapshots: Map.unmodifiable({
+      for (final e in morphSnapshots.entries)
+        e.key: Map<String, dynamic>.from(e.value),
+    }),
     stackiStyle: stackiStyle,
   );
 
@@ -3135,6 +3164,7 @@ class DocumentPayload extends NodePayload {
     double? cornerRadius,
     bool? hasShadow,
     bool? showHeaderBar,
+    Map<String, Map<String, dynamic>>? morphSnapshots,
     StackiStyle? stackiStyle,
   }) {
     return DocumentPayload(
@@ -3154,6 +3184,7 @@ class DocumentPayload extends NodePayload {
       cornerRadius: cornerRadius ?? this.cornerRadius,
       hasShadow: hasShadow ?? this.hasShadow,
       showHeaderBar: showHeaderBar ?? this.showHeaderBar,
+      morphSnapshots: morphSnapshots ?? this.morphSnapshots,
     );
   }
 }
@@ -4126,11 +4157,13 @@ class ColorSwatchPayload extends NodePayload {
   final String label;
   final Color color;
   final String colorHex;
+  final Map<String, Map<String, dynamic>> morphSnapshots;
 
   ColorSwatchPayload({
     this.label = 'Brand Accent',
     this.color = const Color(0xFFF97316),
     this.colorHex = '#F97316',
+    this.morphSnapshots = const {},
     super.stackiStyle,
   });
 
@@ -4139,6 +4172,7 @@ class ColorSwatchPayload extends NodePayload {
         label: json['label'] as String? ?? 'Color Swatch',
         color: Color((json['color'] as num?)?.toInt() ?? 0xFFF97316),
         colorHex: json['colorHex'] as String? ?? '#F97316',
+        morphSnapshots: NodePayload.readMorphSnapshots(json['morphSnapshots']),
         stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
       );
 
@@ -4147,6 +4181,7 @@ class ColorSwatchPayload extends NodePayload {
     'label': label,
     'color': color.toARGB32(),
     'colorHex': colorHex,
+    if (morphSnapshots.isNotEmpty) 'morphSnapshots': morphSnapshots,
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
@@ -4155,6 +4190,10 @@ class ColorSwatchPayload extends NodePayload {
     label: label,
     color: color,
     colorHex: colorHex,
+    morphSnapshots: Map.unmodifiable({
+      for (final e in morphSnapshots.entries)
+        e.key: Map<String, dynamic>.from(e.value),
+    }),
     stackiStyle: stackiStyle,
   );
 
@@ -4163,6 +4202,7 @@ class ColorSwatchPayload extends NodePayload {
     label: label,
     color: color,
     colorHex: colorHex,
+    morphSnapshots: morphSnapshots,
     stackiStyle: style,
   );
 }
@@ -4618,6 +4658,7 @@ class ColumnPayload extends NodePayload {
   final bool hasShadow;
   final bool showProgressBar;
   final String filterMode; // 'all', 'active', 'done'
+  final Map<String, Map<String, dynamic>> morphSnapshots;
 
   // Compatibility getter for legacy callers
   List<String> get itemTitles => cards.map((c) => c.title).toList();
@@ -4640,6 +4681,7 @@ class ColumnPayload extends NodePayload {
     this.hasShadow = true,
     this.showProgressBar = false,
     this.filterMode = 'all',
+    this.morphSnapshots = const {},
 
     super.stackiStyle,
   }) : cards =
@@ -4710,6 +4752,7 @@ class ColumnPayload extends NodePayload {
       hasShadow: json['hasShadow'] as bool? ?? true,
       showProgressBar: json['showProgressBar'] as bool? ?? false,
       filterMode: json['filterMode'] as String? ?? 'all',
+      morphSnapshots: NodePayload.readMorphSnapshots(json['morphSnapshots']),
 
       stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
@@ -4730,6 +4773,7 @@ class ColumnPayload extends NodePayload {
     'hasShadow': hasShadow,
     'showProgressBar': showProgressBar,
     'filterMode': filterMode,
+    if (morphSnapshots.isNotEmpty) 'morphSnapshots': morphSnapshots,
 
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
@@ -4748,6 +4792,10 @@ class ColumnPayload extends NodePayload {
     hasShadow: hasShadow,
     showProgressBar: showProgressBar,
     filterMode: filterMode,
+    morphSnapshots: Map.unmodifiable({
+      for (final e in morphSnapshots.entries)
+        e.key: Map<String, dynamic>.from(e.value),
+    }),
 
     stackiStyle: stackiStyle,
   );
@@ -4765,6 +4813,7 @@ class ColumnPayload extends NodePayload {
     bool? hasShadow,
     bool? showProgressBar,
     String? filterMode,
+    Map<String, Map<String, dynamic>>? morphSnapshots,
 
     StackiStyle? stackiStyle,
   }) {
@@ -4781,6 +4830,7 @@ class ColumnPayload extends NodePayload {
       hasShadow: hasShadow ?? this.hasShadow,
       showProgressBar: showProgressBar ?? this.showProgressBar,
       filterMode: filterMode ?? this.filterMode,
+      morphSnapshots: morphSnapshots ?? this.morphSnapshots,
 
       stackiStyle: stackiStyle ?? this.stackiStyle,
     );
@@ -5631,6 +5681,7 @@ class TablePayload extends NodePayload {
   final bool showSummaryRow;
   final Map<int, String>
   summaryAggregates; // index -> 'SUM', 'AVG', 'MIN', 'MAX', 'COUNT'
+  final Map<String, Map<String, dynamic>> morphSnapshots;
 
   TablePayload({
     this.name = '',
@@ -5651,6 +5702,7 @@ class TablePayload extends NodePayload {
     this.hasShadow = true,
     this.showSummaryRow = false,
     this.summaryAggregates = const {},
+    this.morphSnapshots = const {},
 
     super.stackiStyle,
   }) : columnTypes = columnTypes ?? const [];
@@ -5702,6 +5754,7 @@ class TablePayload extends NodePayload {
           (k, v) => MapEntry(int.tryParse(k) ?? 0, v.toString()),
         ) ??
         const {},
+    morphSnapshots: NodePayload.readMorphSnapshots(json['morphSnapshots']),
 
     stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
   );
@@ -5724,6 +5777,7 @@ class TablePayload extends NodePayload {
     'summaryAggregates': summaryAggregates.map(
       (k, v) => MapEntry(k.toString(), v),
     ),
+    if (morphSnapshots.isNotEmpty) 'morphSnapshots': morphSnapshots,
 
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
@@ -5744,6 +5798,10 @@ class TablePayload extends NodePayload {
     hasShadow: hasShadow,
     showSummaryRow: showSummaryRow,
     summaryAggregates: Map<int, String>.from(summaryAggregates),
+    morphSnapshots: Map.unmodifiable({
+      for (final e in morphSnapshots.entries)
+        e.key: Map<String, dynamic>.from(e.value),
+    }),
 
     stackiStyle: stackiStyle,
   );
@@ -5763,6 +5821,7 @@ class TablePayload extends NodePayload {
     bool? hasShadow,
     bool? showSummaryRow,
     Map<int, String>? summaryAggregates,
+    Map<String, Map<String, dynamic>>? morphSnapshots,
 
     StackiStyle? stackiStyle,
   }) {
@@ -5781,6 +5840,7 @@ class TablePayload extends NodePayload {
       hasShadow: hasShadow ?? this.hasShadow,
       showSummaryRow: showSummaryRow ?? this.showSummaryRow,
       summaryAggregates: summaryAggregates ?? this.summaryAggregates,
+      morphSnapshots: morphSnapshots ?? this.morphSnapshots,
 
       stackiStyle: stackiStyle ?? this.stackiStyle,
     );
@@ -5822,11 +5882,17 @@ enum TodoPriority {
 enum PlannerView { calendar, kanban, agenda, checklist, focus }
 
 class FocusSession {
-  const FocusSession({this.minutes = 25, this.endsAt, this.pausedSeconds});
+  const FocusSession({
+    this.minutes = 25,
+    this.endsAt,
+    this.pausedSeconds,
+    this.taskId,
+  });
   static const durations = [5, 10, 15, 25, 30, 45, 60];
   final int minutes;
   final int? endsAt;
   final int? pausedSeconds;
+  final String? taskId;
 
   int remaining(int now) {
     final deadline = endsAt;
@@ -5837,18 +5903,41 @@ class FocusSession {
   FocusSession toggle(int now) {
     final seconds = remaining(now);
     if (endsAt != null && seconds > 0) {
-      return FocusSession(minutes: minutes, pausedSeconds: seconds);
+      return FocusSession(
+        minutes: minutes,
+        pausedSeconds: seconds,
+        taskId: taskId,
+      );
     }
     return FocusSession(
       minutes: minutes,
       endsAt: now + (seconds == 0 ? minutes * 60 : seconds) * 1000,
+      taskId: taskId,
     );
   }
+
+  FocusSession copyWith({
+    int? minutes,
+    int? endsAt,
+    bool clearEndsAt = false,
+    int? pausedSeconds,
+    bool clearPausedSeconds = false,
+    String? taskId,
+    bool clearTaskId = false,
+  }) => FocusSession(
+    minutes: minutes ?? this.minutes,
+    endsAt: clearEndsAt ? null : endsAt ?? this.endsAt,
+    pausedSeconds: clearPausedSeconds
+        ? null
+        : pausedSeconds ?? this.pausedSeconds,
+    taskId: clearTaskId ? null : taskId ?? this.taskId,
+  );
 
   Map<String, dynamic> toJson() => {
     'minutes': minutes,
     'endsAt': endsAt,
     'pausedSeconds': pausedSeconds,
+    if (taskId != null && taskId!.isNotEmpty) 'taskId': taskId,
   };
 
   factory FocusSession.fromJson(Map<String, dynamic> json) {
@@ -5858,23 +5947,29 @@ class FocusSession {
         : 25;
     final end = json['endsAt'];
     final paused = json['pausedSeconds'];
+    final rawTaskId = json['taskId'];
     return FocusSession(
       minutes: minutes,
       endsAt: end is int ? end : null,
       pausedSeconds: paused is int ? paused.clamp(0, minutes * 60) : null,
+      taskId: rawTaskId is String && rawTaskId.isNotEmpty ? rawTaskId : null,
     );
   }
 }
 
-enum TaskStage { todo, doing, done }
+enum TaskStage { todo, doing, review, done }
 
 class TodoItem {
   final String id;
   final String text;
+  final String description;
   final bool isDone;
   final bool inProgress;
+  final bool inReview;
   TaskStage get stage => isDone
       ? TaskStage.done
+      : inReview
+      ? TaskStage.review
       : inProgress
       ? TaskStage.doing
       : TaskStage.todo;
@@ -5883,11 +5978,24 @@ class TodoItem {
   final TodoPriority priority;
   final List<String> tags;
 
+  /// Parses comma-separated [assignee] names into a trimmed, non-empty list.
+  List<String> get assigneeList {
+    final raw = assignee?.trim();
+    if (raw == null || raw.isEmpty) return const [];
+    return raw
+        .split(',')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList(growable: false);
+  }
+
   TodoItem({
     required this.id,
     required this.text,
+    this.description = '',
     this.isDone = false,
     this.inProgress = false,
+    this.inReview = false,
     this.dueDate,
     this.assignee,
     this.priority = TodoPriority.none,
@@ -5897,8 +6005,10 @@ class TodoItem {
   Map<String, dynamic> toJson() => {
     'id': id,
     'text': text,
+    if (description.isNotEmpty) 'description': description,
     'isDone': isDone,
-    if (inProgress && !isDone) 'inProgress': true,
+    if (inProgress && !isDone && !inReview) 'inProgress': true,
+    if (inReview && !isDone) 'inReview': true,
     'dueDate': dueDate,
     'assignee': assignee,
     'priority': priority.name,
@@ -5908,8 +6018,10 @@ class TodoItem {
   factory TodoItem.fromJson(Map<String, dynamic> json) => TodoItem(
     id: json['id'] as String? ?? '',
     text: json['text'] as String? ?? '',
+    description: json['description'] as String? ?? '',
     isDone: json['isDone'] as bool? ?? false,
     inProgress: json['inProgress'] == true,
+    inReview: json['inReview'] == true,
     dueDate: json['dueDate'] as String?,
     assignee: json['assignee'] as String?,
     priority: TodoPriority.fromString(json['priority'] as String?),
@@ -5921,22 +6033,33 @@ class TodoItem {
   TodoItem copyWith({
     String? id,
     String? text,
+    String? description,
     bool? isDone,
+    bool? inReview,
     TaskStage? stage,
     bool clearDueDate = false,
     String? dueDate,
+    bool clearAssignee = false,
     String? assignee,
     TodoPriority? priority,
     List<String>? tags,
   }) => TodoItem(
     id: id ?? this.id,
     text: text ?? this.text,
+    description: description ?? this.description,
     isDone: stage != null ? stage == TaskStage.done : isDone ?? this.isDone,
     inProgress: stage != null
         ? stage == TaskStage.doing
-        : isDone == null && inProgress,
+        : (isDone != null || inReview == true)
+        ? false
+        : inProgress,
+    inReview: stage != null
+        ? stage == TaskStage.review
+        : (isDone != null)
+        ? false
+        : (inReview ?? this.inReview),
     dueDate: clearDueDate ? null : dueDate ?? this.dueDate,
-    assignee: assignee ?? this.assignee,
+    assignee: clearAssignee ? null : assignee ?? this.assignee,
     priority: priority ?? this.priority,
     tags: tags ?? this.tags,
   );
@@ -5957,6 +6080,7 @@ class TodoListPayload extends NodePayload {
   final bool hasShadow;
   final String filterMode; // 'all', 'active', 'completed'
   final bool showProgressBar;
+  final Map<String, Map<String, dynamic>> morphSnapshots;
 
   TodoListPayload({
     this.plannerView,
@@ -5973,6 +6097,7 @@ class TodoListPayload extends NodePayload {
     this.hasShadow = true,
     this.filterMode = 'all',
     this.showProgressBar = true,
+    this.morphSnapshots = const {},
 
     super.stackiStyle,
   });
@@ -6009,6 +6134,7 @@ class TodoListPayload extends NodePayload {
         hasShadow: json['hasShadow'] as bool? ?? true,
         filterMode: json['filterMode'] as String? ?? 'all',
         showProgressBar: json['showProgressBar'] as bool? ?? true,
+        morphSnapshots: NodePayload.readMorphSnapshots(json['morphSnapshots']),
 
         stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
       );
@@ -6033,6 +6159,7 @@ class TodoListPayload extends NodePayload {
         session.endsAt != null ||
         session.pausedSeconds != null)
       'focusSession': session.toJson(),
+    if (morphSnapshots.isNotEmpty) 'morphSnapshots': morphSnapshots,
 
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
@@ -6053,6 +6180,10 @@ class TodoListPayload extends NodePayload {
     hasShadow: hasShadow,
     filterMode: filterMode,
     showProgressBar: showProgressBar,
+    morphSnapshots: Map.unmodifiable({
+      for (final e in morphSnapshots.entries)
+        e.key: Map<String, dynamic>.from(e.value),
+    }),
 
     stackiStyle: stackiStyle,
   );
@@ -6072,6 +6203,7 @@ class TodoListPayload extends NodePayload {
     bool? hasShadow,
     String? filterMode,
     bool? showProgressBar,
+    Map<String, Map<String, dynamic>>? morphSnapshots,
 
     StackiStyle? stackiStyle,
   }) {
@@ -6090,6 +6222,7 @@ class TodoListPayload extends NodePayload {
       hasShadow: hasShadow ?? this.hasShadow,
       filterMode: filterMode ?? this.filterMode,
       showProgressBar: showProgressBar ?? this.showProgressBar,
+      morphSnapshots: morphSnapshots ?? this.morphSnapshots,
 
       stackiStyle: stackiStyle ?? this.stackiStyle,
     );
@@ -6443,12 +6576,14 @@ class CodeBlockPayload extends NodePayload {
   final String language;
   final String title;
   final bool showLineNumbers;
+  final Map<String, Map<String, dynamic>> morphSnapshots;
 
   CodeBlockPayload({
     this.code = '',
     this.language = 'dart',
     this.title = 'Code Block',
     this.showLineNumbers = true,
+    this.morphSnapshots = const {},
     super.hotspotTargetFrameId,
     super.stackiStyle,
   });
@@ -6466,6 +6601,7 @@ class CodeBlockPayload extends NodePayload {
           : 'dart',
       title: rawTitle is String ? rawTitle : 'Code Block',
       showLineNumbers: rawShowLineNumbers is bool ? rawShowLineNumbers : true,
+      morphSnapshots: NodePayload.readMorphSnapshots(json['morphSnapshots']),
       hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
       stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
@@ -6477,6 +6613,7 @@ class CodeBlockPayload extends NodePayload {
     'language': language,
     'title': title,
     'showLineNumbers': showLineNumbers,
+    if (morphSnapshots.isNotEmpty) 'morphSnapshots': morphSnapshots,
     if (hotspotTargetFrameId != null)
       'hotspotTargetFrameId': hotspotTargetFrameId,
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
@@ -6488,6 +6625,10 @@ class CodeBlockPayload extends NodePayload {
     language: language,
     title: title,
     showLineNumbers: showLineNumbers,
+    morphSnapshots: Map.unmodifiable({
+      for (final e in morphSnapshots.entries)
+        e.key: Map<String, dynamic>.from(e.value),
+    }),
     hotspotTargetFrameId: hotspotTargetFrameId,
     stackiStyle: stackiStyle,
   );
@@ -6501,6 +6642,7 @@ class CodeBlockPayload extends NodePayload {
     String? language,
     String? title,
     bool? showLineNumbers,
+    Map<String, Map<String, dynamic>>? morphSnapshots,
     String? hotspotTargetFrameId,
     StackiStyle? stackiStyle,
   }) => CodeBlockPayload(
@@ -6509,6 +6651,7 @@ class CodeBlockPayload extends NodePayload {
     language: language ?? this.language,
     title: title ?? this.title,
     showLineNumbers: showLineNumbers ?? this.showLineNumbers,
+    morphSnapshots: morphSnapshots ?? this.morphSnapshots,
     hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
   );
 }
@@ -6649,6 +6792,7 @@ class ActionButtonPayload extends NodePayload {
   final String? targetId;
   final Color accentColor;
   final List<ActionButtonStep> additionalActions;
+  final Map<String, Map<String, dynamic>> morphSnapshots;
 
   static const Object _unset = Object();
 
@@ -6658,6 +6802,7 @@ class ActionButtonPayload extends NodePayload {
     this.targetId,
     this.accentColor = const Color(0xFF2563EB),
     List<ActionButtonStep> additionalActions = const [],
+    this.morphSnapshots = const {},
     super.hotspotTargetFrameId,
     super.stackiStyle,
   }) : additionalActions = List.unmodifiable(
@@ -6693,6 +6838,7 @@ class ActionButtonPayload extends NodePayload {
                 )
                 .toList(growable: false)
           : const [],
+      morphSnapshots: NodePayload.readMorphSnapshots(json['morphSnapshots']),
       hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
       stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
@@ -6708,6 +6854,7 @@ class ActionButtonPayload extends NodePayload {
       'additionalActions': additionalActions
           .map((action) => action.toJson())
           .toList(growable: false),
+    if (morphSnapshots.isNotEmpty) 'morphSnapshots': morphSnapshots,
     if (hotspotTargetFrameId != null)
       'hotspotTargetFrameId': hotspotTargetFrameId,
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
@@ -6722,6 +6869,10 @@ class ActionButtonPayload extends NodePayload {
     additionalActions: additionalActions
         .map((action) => action.clone())
         .toList(growable: false),
+    morphSnapshots: Map.unmodifiable({
+      for (final e in morphSnapshots.entries)
+        e.key: Map<String, dynamic>.from(e.value),
+    }),
     hotspotTargetFrameId: hotspotTargetFrameId,
     stackiStyle: stackiStyle,
   );
@@ -6736,6 +6887,7 @@ class ActionButtonPayload extends NodePayload {
     Object? targetId = _unset,
     Color? accentColor,
     List<ActionButtonStep>? additionalActions,
+    Map<String, Map<String, dynamic>>? morphSnapshots,
     String? hotspotTargetFrameId,
     StackiStyle? stackiStyle,
   }) => ActionButtonPayload(
@@ -6744,6 +6896,7 @@ class ActionButtonPayload extends NodePayload {
     targetId: targetId == _unset ? this.targetId : targetId as String?,
     accentColor: accentColor ?? this.accentColor,
     additionalActions: additionalActions ?? this.additionalActions,
+    morphSnapshots: morphSnapshots ?? this.morphSnapshots,
     hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
     stackiStyle: stackiStyle ?? this.stackiStyle,
   );
@@ -6769,6 +6922,7 @@ class Matrix2x2Payload extends NodePayload {
   final String yAxisLabel;
   final List<String> quadrantLabels;
   final List<Color> quadrantColors;
+  final Map<String, Map<String, dynamic>> morphSnapshots;
 
   Matrix2x2Payload({
     this.title = 'Prioritization Matrix',
@@ -6776,6 +6930,7 @@ class Matrix2x2Payload extends NodePayload {
     this.yAxisLabel = 'Impact',
     List<String>? quadrantLabels,
     List<Color>? quadrantColors,
+    this.morphSnapshots = const {},
     super.hotspotTargetFrameId,
     super.stackiStyle,
   }) : quadrantLabels = List<String>.unmodifiable(
@@ -6848,10 +7003,31 @@ class Matrix2x2Payload extends NodePayload {
       yAxisLabel: rawYAxis is String ? rawYAxis : 'Impact',
       quadrantLabels: parsedLabels,
       quadrantColors: parsedColors,
+      morphSnapshots: NodePayload.readMorphSnapshots(json['morphSnapshots']),
       hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
       stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
+
+  /// Transposes X/Y axes semantically across the diagonal `x = y`:
+  /// swaps axis labels AND swaps top-left (index 0: low X, high Y) with
+  /// bottom-right (index 3: high X, low Y) labels and colors.
+  Matrix2x2Payload withSwappedAxes() => copyWith(
+    xAxisLabel: yAxisLabel,
+    yAxisLabel: xAxisLabel,
+    quadrantLabels: [
+      quadrantLabels[3],
+      quadrantLabels[1],
+      quadrantLabels[2],
+      quadrantLabels[0],
+    ],
+    quadrantColors: [
+      quadrantColors[3],
+      quadrantColors[1],
+      quadrantColors[2],
+      quadrantColors[0],
+    ],
+  );
 
   @override
   Map<String, dynamic> toJson() => {
@@ -6860,6 +7036,7 @@ class Matrix2x2Payload extends NodePayload {
     'yAxisLabel': yAxisLabel,
     'quadrantLabels': List<String>.from(quadrantLabels),
     'quadrantColors': [for (final color in quadrantColors) color.toARGB32()],
+    if (morphSnapshots.isNotEmpty) 'morphSnapshots': morphSnapshots,
     if (hotspotTargetFrameId != null)
       'hotspotTargetFrameId': hotspotTargetFrameId,
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
@@ -6872,6 +7049,10 @@ class Matrix2x2Payload extends NodePayload {
     yAxisLabel: yAxisLabel,
     quadrantLabels: List<String>.from(quadrantLabels),
     quadrantColors: List<Color>.from(quadrantColors),
+    morphSnapshots: Map.unmodifiable({
+      for (final e in morphSnapshots.entries)
+        e.key: Map<String, dynamic>.from(e.value),
+    }),
     hotspotTargetFrameId: hotspotTargetFrameId,
     stackiStyle: stackiStyle,
   );
@@ -6886,6 +7067,7 @@ class Matrix2x2Payload extends NodePayload {
     String? yAxisLabel,
     List<String>? quadrantLabels,
     List<Color>? quadrantColors,
+    Map<String, Map<String, dynamic>>? morphSnapshots,
     String? hotspotTargetFrameId,
     StackiStyle? stackiStyle,
   }) => Matrix2x2Payload(
@@ -6894,6 +7076,7 @@ class Matrix2x2Payload extends NodePayload {
     yAxisLabel: yAxisLabel ?? this.yAxisLabel,
     quadrantLabels: quadrantLabels ?? List<String>.from(this.quadrantLabels),
     quadrantColors: quadrantColors ?? List<Color>.from(this.quadrantColors),
+    morphSnapshots: morphSnapshots ?? this.morphSnapshots,
     hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
     stackiStyle: stackiStyle ?? this.stackiStyle,
   );
@@ -7046,11 +7229,13 @@ class TimelinePayload extends NodePayload {
   final String title;
   final List<String> periodLabels;
   final List<TimelineItem> items;
+  final Map<String, Map<String, dynamic>> morphSnapshots;
 
   TimelinePayload({
     this.title = 'Project Roadmap',
     List<String>? periodLabels,
     List<TimelineItem>? items,
+    this.morphSnapshots = const {},
     super.hotspotTargetFrameId,
     super.stackiStyle,
   }) : periodLabels = (periodLabels == null || periodLabels.isEmpty)
@@ -7083,6 +7268,7 @@ class TimelinePayload extends NodePayload {
       title: rawTitle is String ? rawTitle : 'Project Roadmap',
       periodLabels: parsedPeriods.isEmpty ? null : parsedPeriods,
       items: parsedItems,
+      morphSnapshots: NodePayload.readMorphSnapshots(json['morphSnapshots']),
       hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
       stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
@@ -7093,6 +7279,7 @@ class TimelinePayload extends NodePayload {
     'title': title,
     'periodLabels': List<String>.from(periodLabels),
     'items': [for (final item in items) item.toJson()],
+    if (morphSnapshots.isNotEmpty) 'morphSnapshots': morphSnapshots,
     if (hotspotTargetFrameId != null)
       'hotspotTargetFrameId': hotspotTargetFrameId,
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
@@ -7103,6 +7290,10 @@ class TimelinePayload extends NodePayload {
     title: title,
     periodLabels: List<String>.from(periodLabels),
     items: [for (final item in items) item.clone()],
+    morphSnapshots: Map.unmodifiable({
+      for (final e in morphSnapshots.entries)
+        e.key: Map<String, dynamic>.from(e.value),
+    }),
     hotspotTargetFrameId: hotspotTargetFrameId,
     stackiStyle: stackiStyle,
   );
@@ -7115,12 +7306,14 @@ class TimelinePayload extends NodePayload {
     String? title,
     List<String>? periodLabels,
     List<TimelineItem>? items,
+    Map<String, Map<String, dynamic>>? morphSnapshots,
     String? hotspotTargetFrameId,
     StackiStyle? stackiStyle,
   }) => TimelinePayload(
     title: title ?? this.title,
     periodLabels: periodLabels ?? List<String>.from(this.periodLabels),
     items: items ?? [for (final item in this.items) item.clone()],
+    morphSnapshots: morphSnapshots ?? this.morphSnapshots,
     hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
     stackiStyle: stackiStyle ?? this.stackiStyle,
   );

@@ -107,7 +107,7 @@ void main() {
       // Canvas panels minimize vs always maximize preference
       expect(
         container.read(canvasPanelPreferencesProvider).keepBezelPanelsMaximized,
-        isFalse,
+        isTrue,
       );
       final minimizePanels = find.byKey(
         const ValueKey('settings-canvas-panels-minimize'),
@@ -118,20 +118,20 @@ void main() {
       expect(minimizePanels, findsOneWidget);
       expect(maximizePanels, findsOneWidget);
 
-      await tester.ensureVisible(maximizePanels);
-      await tester.tap(maximizePanels);
-      await tester.pumpAndSettle();
-      expect(
-        container.read(canvasPanelPreferencesProvider).keepBezelPanelsMaximized,
-        isTrue,
-      );
-
       await tester.ensureVisible(minimizePanels);
       await tester.tap(minimizePanels);
       await tester.pumpAndSettle();
       expect(
         container.read(canvasPanelPreferencesProvider).keepBezelPanelsMaximized,
         isFalse,
+      );
+
+      await tester.ensureVisible(maximizePanels);
+      await tester.tap(maximizePanels);
+      await tester.pumpAndSettle();
+      expect(
+        container.read(canvasPanelPreferencesProvider).keepBezelPanelsMaximized,
+        isTrue,
       );
 
       expect(tester.takeException(), isNull);

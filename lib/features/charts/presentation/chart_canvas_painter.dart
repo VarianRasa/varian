@@ -496,19 +496,31 @@ class ChartCanvasPainter {
     CanvasRenderTokens tokens,
   ) {
     if (!payload.showAxes || payload.categories.isEmpty) return;
-    for (var index = 0; index < payload.categories.length; index++) {
-      final x = payload.categories.length == 1
-          ? plot.center.dx
-          : plot.left + plot.width * index / (payload.categories.length - 1);
+    final count = payload.categories.length;
+    final slotWidth = count == 1 ? plot.width : plot.width / count;
+    final labelWidth = math.max(12.0, math.min(48.0, slotWidth));
+    for (var index = 0; index < count; index++) {
+      final centerX = payload.chartType == ChartType.bar
+          ? plot.left + (plot.width / count) * (index + 0.5)
+          : (count == 1
+                ? plot.center.dx
+                : plot.left + plot.width * index / (count - 1));
+      final left = (centerX - labelWidth / 2)
+          .clamp(
+            plot.left - 4.0,
+            math.max(plot.left - 4.0, plot.right - labelWidth + 4.0),
+          )
+          .toDouble();
       _paintText(
         canvas,
         payload.categories[index],
-        Offset(x - 18, plot.bottom + 3),
+        Offset(left, plot.bottom + 3),
         TextStyle(
           color: tokens.textMuted,
           fontSize: AppTypography.metadataSize,
         ),
-        maxWidth: 36,
+        maxWidth: labelWidth,
+        textAlign: TextAlign.center,
       );
     }
   }
@@ -682,13 +694,20 @@ class ChartCanvasPainter {
     Offset offset,
     TextStyle style, {
     required double maxWidth,
+    TextAlign textAlign = TextAlign.start,
   }) {
-    final painter = TextPainter(
-      text: TextSpan(text: text, style: style),
-      textDirection: TextDirection.ltr,
-      maxLines: 1,
-      ellipsis: '…',
-    )..layout(maxWidth: math.max(1, maxWidth));
+    final safeMaxWidth = math.max(1.0, maxWidth);
+    final painter =
+        TextPainter(
+          text: TextSpan(text: text, style: style),
+          textAlign: textAlign,
+          textDirection: TextDirection.ltr,
+          maxLines: 1,
+          ellipsis: '…',
+        )..layout(
+          minWidth: textAlign == TextAlign.center ? safeMaxWidth : 0.0,
+          maxWidth: safeMaxWidth,
+        );
     painter.paint(canvas, offset);
   }
 

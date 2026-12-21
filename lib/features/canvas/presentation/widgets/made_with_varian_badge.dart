@@ -122,7 +122,8 @@ class _MadeWithVarianBadgeState extends State<MadeWithVarianBadge> {
                                 style: TextStyle(
                                   color: palette.foreground,
                                   fontSize: scaledFont,
-                                  letterSpacing: 0.5,
+                                  letterSpacing:
+                                      AppTypography.menuSectionTracking,
                                   height: 1.0,
                                   fontWeight: FontWeight.w800,
                                 ),

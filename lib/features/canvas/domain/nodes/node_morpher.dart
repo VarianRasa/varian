@@ -217,6 +217,7 @@ abstract final class NodeMorpher {
     final payload = node.payload;
     var title = 'Board';
     final items = <({String label, bool done})>[];
+    Map<String, Map<String, dynamic>> existingSnapshots = const {};
 
     if (payload is TablePayload) {
       title = payload.name.trim().isNotEmpty
@@ -232,27 +233,41 @@ abstract final class NodeMorpher {
           done: statusText.contains('done') || statusText.contains('complete'),
         ));
       }
+      existingSnapshots = payload.morphSnapshots;
     } else if (payload is TodoListPayload) {
       title = payload.title;
       for (final item in payload.items) {
         items.add((label: item.text, done: item.isDone));
       }
+      existingSnapshots = payload.morphSnapshots;
     } else if (payload is ColumnPayload) {
       title = payload.headerTitle;
       for (final card in payload.cards) {
         items.add((label: card.title, done: card.isDone));
       }
+      existingSnapshots = payload.morphSnapshots;
     } else if (payload is Matrix2x2Payload) {
       title = payload.title;
       for (final label in payload.quadrantLabels) {
         items.add((label: label, done: false));
       }
+      existingSnapshots = payload.morphSnapshots;
     } else if (payload is TimelinePayload) {
       title = payload.title;
       for (final item in payload.items) {
         items.add((label: item.title, done: item.isMilestone));
       }
+      existingSnapshots = payload.morphSnapshots;
     }
+
+    final currentJson = Map<String, dynamic>.from(payload.toJson())
+      ..remove('morphSnapshots');
+    final nextSnapshots = Map<String, Map<String, dynamic>>.unmodifiable({
+      for (final entry in existingSnapshots.entries)
+        entry.key: Map<String, dynamic>.from(entry.value),
+      node.type.name: currentJson,
+    });
+    final restoredJson = existingSnapshots[targetType.name];
 
     final normalizedItems = items.isEmpty
         ? <({String label, bool done})>[
@@ -265,60 +280,95 @@ abstract final class NodeMorpher {
     final NodePayload nextPayload;
     switch (targetType) {
       case NodeType.tableGrid:
-        nextPayload = TablePayload(
-          name: title,
-          columns: const ['Task', 'Status'],
-          rows: [
-            for (final entry in normalizedItems)
-              [entry.label, entry.done ? 'Done' : 'Active'],
-          ],
-        );
+        nextPayload = restoredJson != null
+            ? TablePayload.fromJson(
+                restoredJson,
+              ).copyWith(morphSnapshots: nextSnapshots)
+            : TablePayload(
+                name: title,
+                columns: const ['Task', 'Status'],
+                rows: [
+                  for (final entry in normalizedItems)
+                    [entry.label, entry.done ? 'Done' : 'Active'],
+                ],
+                morphSnapshots: nextSnapshots,
+              );
       case NodeType.todoList:
-        nextPayload = TodoListPayload(
-          title: title,
-          items: [
-            for (var i = 0; i < normalizedItems.length; i++)
-              TodoItem(
-                id: 'todo_${i + 1}',
-                text: normalizedItems[i].label,
-                isDone: normalizedItems[i].done,
-              ),
-          ],
-        );
+        nextPayload = restoredJson != null
+            ? TodoListPayload.fromJson(
+                restoredJson,
+              ).copyWith(morphSnapshots: nextSnapshots)
+            : TodoListPayload(
+                title: title,
+                items: [
+                  for (var i = 0; i < normalizedItems.length; i++)
+                    TodoItem(
+                      id: 'todo_${i + 1}',
+                      text: normalizedItems[i].label,
+                      isDone: normalizedItems[i].done,
+                    ),
+                ],
+                morphSnapshots: nextSnapshots,
+              );
       case NodeType.columnContainer:
-        nextPayload = ColumnPayload(
-          headerTitle: title,
-          cards: [
-            for (var i = 0; i < normalizedItems.length; i++)
-              ColumnCardItem(
-                id: 'col_${i + 1}',
-                title: normalizedItems[i].label,
-                isDone: normalizedItems[i].done,
-              ),
-          ],
-        );
+        nextPayload = restoredJson != null
+            ? ColumnPayload.fromJson(
+                restoredJson,
+              ).copyWith(morphSnapshots: nextSnapshots)
+            : ColumnPayload(
+                headerTitle: title,
+                cards: [
+                  for (var i = 0; i < normalizedItems.length; i++)
+                    ColumnCardItem(
+                      id: 'col_${i + 1}',
+                      title: normalizedItems[i].label,
+                      isDone: normalizedItems[i].done,
+                    ),
+                ],
+                morphSnapshots: nextSnapshots,
+              );
       case NodeType.matrix2x2:
-        final quadrants = List<String>.generate(
-          4,
-          (index) => index < normalizedItems.length
-              ? normalizedItems[index].label
-              : Matrix2x2Payload.defaultQuadrantLabels[index],
-        );
-        nextPayload = Matrix2x2Payload(title: title, quadrantLabels: quadrants);
+        if (restoredJson != null) {
+          nextPayload = Matrix2x2Payload.fromJson(
+            restoredJson,
+          ).copyWith(morphSnapshots: nextSnapshots);
+        } else {
+          final quadrants = List<String>.generate(
+            4,
+            (index) => index < normalizedItems.length
+                ? normalizedItems[index].label
+                : Matrix2x2Payload.defaultQuadrantLabels[index],
+          );
+          nextPayload = Matrix2x2Payload(
+            title: title,
+            quadrantLabels: quadrants,
+            morphSnapshots: nextSnapshots,
+          );
+        }
       case NodeType.timeline:
-        final total = normalizedItems.length;
-        final timelineItems = <TimelineItem>[
-          for (var i = 0; i < total; i++)
-            TimelineItem(
-              id: 'tl_${i + 1}',
-              title: normalizedItems[i].label,
-              startFraction: (i / total).clamp(0.0, 0.8),
-              endFraction: ((i + 1) / total).clamp(0.2, 0.98),
-              lane: i % 3,
-              isMilestone: normalizedItems[i].done,
-            ),
-        ];
-        nextPayload = TimelinePayload(title: title, items: timelineItems);
+        if (restoredJson != null) {
+          nextPayload = TimelinePayload.fromJson(
+            restoredJson,
+          ).copyWith(morphSnapshots: nextSnapshots);
+        } else {
+          final total = normalizedItems.length;
+          final timelineItems = <TimelineItem>[
+            for (var i = 0; i < total; i++)
+              TimelineItem(
+                id: 'tl_${i + 1}',
+                title: normalizedItems[i].label,
+                startFraction: (i / total).clamp(0.0, 0.8),
+                endFraction: ((i + 1) / total).clamp(0.2, 0.98),
+                lane: i % 3,
+                isMilestone: normalizedItems[i].done,
+              ),
+          ];
+          nextPayload = TimelinePayload(
+            title: title,
+            items: timelineItems,
+            morphSnapshots: nextSnapshots,
+          );
+        }
       default:
         return node;
     }
@@ -331,58 +381,101 @@ abstract final class NodeMorpher {
     var title = 'Block';
     var body = '';
     var color = const Color(0xFF2563EB);
+    Map<String, Map<String, dynamic>> existingSnapshots = const {};
 
     if (payload is DocumentPayload) {
       title = payload.title;
       body = payload.blocks
           .map((block) => block.spans.map((span) => span.text).join())
           .join('\n');
+      existingSnapshots = payload.morphSnapshots;
     } else if (payload is CodeBlockPayload) {
       title = payload.title;
       body = payload.code;
+      existingSnapshots = payload.morphSnapshots;
     } else if (payload is ActionButtonPayload) {
       title = payload.label;
       body = payload.label;
       color = payload.accentColor;
+      existingSnapshots = payload.morphSnapshots;
     } else if (payload is ColorSwatchPayload) {
       title = payload.label;
       body = payload.colorHex;
       color = payload.color;
+      existingSnapshots = payload.morphSnapshots;
     }
 
+    final currentJson = Map<String, dynamic>.from(payload.toJson())
+      ..remove('morphSnapshots');
+    final nextSnapshots = Map<String, Map<String, dynamic>>.unmodifiable({
+      for (final entry in existingSnapshots.entries)
+        entry.key: Map<String, dynamic>.from(entry.value),
+      node.type.name: currentJson,
+    });
+
+    final restoredJson = existingSnapshots[targetType.name];
     final NodePayload nextPayload;
     switch (targetType) {
       case NodeType.document:
-        nextPayload = DocumentPayload(
-          title: title.isEmpty ? 'Untitled Document' : title,
-          blocks: [
-            RichTextBlock(
-              spans: [
-                RichTextSpan(
-                  text: body.isEmpty ? 'Start writing your document...' : body,
-                ),
-              ],
-            ),
-          ],
-        );
+        nextPayload = restoredJson != null
+            ? DocumentPayload.fromJson(
+                restoredJson,
+              ).copyWith(morphSnapshots: nextSnapshots)
+            : DocumentPayload(
+                title: title.isEmpty ? 'Untitled Document' : title,
+                blocks: [
+                  RichTextBlock(
+                    spans: [
+                      RichTextSpan(
+                        text: body.isEmpty
+                            ? 'Start writing your document...'
+                            : body,
+                      ),
+                    ],
+                  ),
+                ],
+                morphSnapshots: nextSnapshots,
+              );
       case NodeType.codeBlock:
-        nextPayload = CodeBlockPayload(
-          title: title.isEmpty ? 'Code Block' : title,
-          code: body,
-        );
+        nextPayload = restoredJson != null
+            ? CodeBlockPayload.fromJson(
+                restoredJson,
+              ).copyWith(morphSnapshots: nextSnapshots)
+            : CodeBlockPayload(
+                title: title.isEmpty ? 'Code Block' : title,
+                code: body,
+                morphSnapshots: nextSnapshots,
+              );
       case NodeType.actionButton:
-        nextPayload = ActionButtonPayload(
-          label: title.isEmpty ? 'Run Action' : title,
-          accentColor: color,
-        );
+        nextPayload = restoredJson != null
+            ? ActionButtonPayload.fromJson(
+                restoredJson,
+              ).copyWith(morphSnapshots: nextSnapshots)
+            : ActionButtonPayload(
+                label: title.isEmpty ? 'Run Action' : title,
+                accentColor: color,
+                morphSnapshots: nextSnapshots,
+              );
       case NodeType.colorSwatch:
-        final hex =
-            '#${color.toARGB32().toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}';
-        nextPayload = ColorSwatchPayload(
-          label: title.isEmpty ? 'Color Swatch' : title,
-          color: color,
-          colorHex: hex,
-        );
+        if (restoredJson != null) {
+          final restored = ColorSwatchPayload.fromJson(restoredJson);
+          nextPayload = ColorSwatchPayload(
+            label: restored.label,
+            color: restored.color,
+            colorHex: restored.colorHex,
+            stackiStyle: restored.stackiStyle,
+            morphSnapshots: nextSnapshots,
+          );
+        } else {
+          final hex =
+              '#${color.toARGB32().toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}';
+          nextPayload = ColorSwatchPayload(
+            label: title.isEmpty ? 'Color Swatch' : title,
+            color: color,
+            colorHex: hex,
+            morphSnapshots: nextSnapshots,
+          );
+        }
       default:
         return node;
     }

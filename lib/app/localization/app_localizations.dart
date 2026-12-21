@@ -679,12 +679,12 @@ class CreativeStudioLocalizations {
   String get settingsCanvasPanels =>
       isIndonesian ? 'Panel kanvas' : 'Canvas panels';
   String get settingsCanvasPanelsDescription => isIndonesian
-      ? 'Pilih apakah panel bezel di kanvas otomatis terminimize (default) atau selalu maximize.'
-      : 'Keep bezel panels minimized until hover (default) or keep them always maximized.';
+      ? 'Pilih apakah panel bezel di kanvas selalu maximize (default) atau otomatis terminimize.'
+      : 'Keep bezel panels always maximized (default) or minimized until hover.';
   String get settingsCanvasPanelsMinimize =>
-      isIndonesian ? 'Minimize (Default)' : 'Minimize (Default)';
+      isIndonesian ? 'Minimize' : 'Minimize';
   String get settingsCanvasPanelsMaximize =>
-      isIndonesian ? 'Selalu maximize' : 'Always maximize';
+      isIndonesian ? 'Selalu maximize (Default)' : 'Always maximize (Default)';
   String get canvasSettingsAlwaysMaximizePanels =>
       isIndonesian ? 'Selalu maximize panel' : 'Always maximize panels';
   String get settingsLivePreviewDescription => isIndonesian

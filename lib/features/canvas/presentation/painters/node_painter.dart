@@ -22,6 +22,7 @@ import 'package:varian/features/charts/presentation/chart_canvas_painter.dart';
 import 'package:varian/features/canvas/domain/code_block_highlighter.dart';
 import 'package:varian/features/canvas/domain/text_on_path.dart';
 import 'package:varian/features/canvas/domain/canvas_node_hit_geometry.dart';
+import 'package:varian/features/canvas/domain/canvas_selection.dart';
 import 'package:varian/features/canvas/domain/frame_projection.dart';
 import 'package:varian/features/canvas/domain/moodboard_peek_state.dart';
 import 'package:varian/domain/models/connector_edge.dart';
@@ -51,10 +52,56 @@ class NodePainter {
         );
   }
 
+  /// Resolves the actual painted backdrop behind [node] by alpha-blending
+  /// enclosing visible frame/shape ancestors over [fallbackCanvasColor].
+  static Color resolveBackdropColor(
+    CanvasNode node,
+    Map<String, CanvasNode> nodesById, {
+    Map<String, String>? parentIds,
+    required Color fallbackCanvasColor,
+  }) {
+    final resolvedParents =
+        parentIds ?? CanvasSelectionMath.effectiveParentIds(nodesById.values);
+    final layers = <Color>[];
+    final visited = <String>{node.id};
+    var currentParentId = resolvedParents[node.id];
+    while (currentParentId != null && visited.add(currentParentId)) {
+      final ancestor = nodesById[currentParentId];
+      if (ancestor == null) break;
+      if (ancestor.visible) {
+        final payload = ancestor.payload;
+        if (ancestor.type == NodeType.frame && payload is FramePayload) {
+          final bg = payload.background;
+          if (bg.a > 0.0) {
+            layers.add(bg);
+            if (bg.a >= 0.99) break;
+          }
+        } else if (payload is ShapePayload) {
+          final effectiveAlpha = (payload.fill.a * payload.fillOpacity).clamp(
+            0.0,
+            1.0,
+          );
+          if (effectiveAlpha >= 0.45) {
+            layers.add(payload.fill.withValues(alpha: effectiveAlpha));
+            if (effectiveAlpha >= 0.99) break;
+          }
+        }
+      }
+      currentParentId = resolvedParents[ancestor.id];
+    }
+    var effective = fallbackCanvasColor;
+    for (var i = layers.length - 1; i >= 0; i--) {
+      final layer = layers[i];
+      effective = layer.a >= 0.99 ? layer : Color.alphaBlend(layer, effective);
+    }
+    return effective;
+  }
+
   static void paint(
     Canvas canvas,
     CanvasNode node, {
     CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
+    Color? backdropColor,
     CanvasNode? textPathNode,
     DesignTokenSet? designTokens,
     CanvasImageCache? imageCache,
@@ -64,6 +111,7 @@ class NodePainter {
     double textZoomScale = 1.0,
     MoodboardPeekState moodboardPeekState = const MoodboardPeekState.idle(),
     bool isSelected = false,
+    bool showEditorGuides = true,
   }) {
     final cache = imageCache ?? CanvasImageCache.instance;
     if (!node.visible) return;
@@ -186,9 +234,13 @@ class NodePainter {
       );
     }
 
-    final isSkeuomorphicCard = SkeuomorphicCardPainter.isSkeuomorphicCardType(
-      node.type,
-    );
+    // A moodboard paints separate shells for its cover and backing sheets.
+    // Filling the entire node here would hide the gaps between those shells.
+    final payload = node.payload;
+    final isMoodboard = payload is NestedBoardPayload && payload.isMoodboard;
+    final isSkeuomorphicCard =
+        !isMoodboard &&
+        SkeuomorphicCardPainter.isSkeuomorphicCardType(node.type);
     final nodeLocalRect = Rect.fromLTWH(0, 0, node.width, node.height);
     if (isSkeuomorphicCard) {
       SkeuomorphicCardPainter.paintCardBacking3D(
@@ -202,16 +254,36 @@ class NodePainter {
 
     switch (node.type) {
       case NodeType.rectangle:
-        _paintRectangle(canvas, node, renderTokens: renderTokens);
+        _paintRectangle(
+          canvas,
+          node,
+          renderTokens: renderTokens,
+          backdropColor: backdropColor,
+        );
         break;
       case NodeType.ellipse:
-        _paintEllipse(canvas, node, renderTokens: renderTokens);
+        _paintEllipse(
+          canvas,
+          node,
+          renderTokens: renderTokens,
+          backdropColor: backdropColor,
+        );
         break;
       case NodeType.line:
-        _paintLine(canvas, node, renderTokens: renderTokens);
+        _paintLine(
+          canvas,
+          node,
+          renderTokens: renderTokens,
+          backdropColor: backdropColor,
+        );
         break;
       case NodeType.arrow:
-        _paintArrow(canvas, node, renderTokens: renderTokens);
+        _paintArrow(
+          canvas,
+          node,
+          renderTokens: renderTokens,
+          backdropColor: backdropColor,
+        );
         break;
       case NodeType.stickyNote:
         _paintStickyNote(canvas, node);
@@ -234,16 +306,33 @@ class NodePainter {
           node,
           renderTokens: renderTokens,
           stackiStyle: stackiStyle,
+          isSelected: isSelected,
+          showEditorGuides: showEditorGuides,
         );
         break;
       case NodeType.diamond:
-        _paintDiamond(canvas, node, renderTokens: renderTokens);
+        _paintDiamond(
+          canvas,
+          node,
+          renderTokens: renderTokens,
+          backdropColor: backdropColor,
+        );
         break;
       case NodeType.cylinder:
-        _paintCylinder(canvas, node, renderTokens: renderTokens);
+        _paintCylinder(
+          canvas,
+          node,
+          renderTokens: renderTokens,
+          backdropColor: backdropColor,
+        );
         break;
       case NodeType.parallelogram:
-        _paintParallelogram(canvas, node, renderTokens: renderTokens);
+        _paintParallelogram(
+          canvas,
+          node,
+          renderTokens: renderTokens,
+          backdropColor: backdropColor,
+        );
         break;
       case NodeType.drawing:
         _paintDrawing(canvas, node);
@@ -382,6 +471,12 @@ class NodePainter {
         break;
       case NodeType.mathNode:
         // Interactive Math workflow nodes are rendered live by MathNodeOverlay.
+        break;
+      case NodeType.binder:
+        // Interactive 3D plush journal nodes are rendered live by BinderNode.
+        break;
+      case NodeType.sticker:
+        // Global Canvas Sticker / Element nodes are rendered live by StickerCanvasNode.
         break;
       case NodeType.mindMapNode:
         _paintMindMapNode(canvas, node, renderTokens);
@@ -1375,6 +1470,7 @@ class NodePainter {
     CanvasNode node,
     ShapePayload payload, {
     CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
+    Color? backdropColor,
   }) {
     final path = CanvasNodeHitGeometry.customDiagramShapePath(node, payload);
     if (path == null) {
@@ -1427,19 +1523,34 @@ class NodePainter {
       );
     }
 
-    _paintShapeLabel(canvas, node, payload, renderTokens: renderTokens);
+    _paintShapeLabel(
+      canvas,
+      node,
+      payload,
+      renderTokens: renderTokens,
+      backdropColor: backdropColor,
+    );
     return true;
   }
 
   static Color _shapeLabelInkFor(
     ShapePayload payload,
-    CanvasRenderTokens renderTokens,
-  ) {
+    CanvasRenderTokens renderTokens, {
+    Color? backdropColor,
+  }) {
+    final baseBackdrop = backdropColor ?? renderTokens.canvas;
     final fillAlpha = (payload.fill.a * payload.fillOpacity).clamp(0.0, 1.0);
-    final backdrop = fillAlpha >= 0.45 ? payload.fill : renderTokens.canvas;
+    final effectiveBackdrop = fillAlpha >= 0.99
+        ? payload.fill
+        : (fillAlpha > 0.0
+              ? Color.alphaBlend(
+                  payload.fill.withValues(alpha: fillAlpha),
+                  baseBackdrop,
+                )
+              : baseBackdrop);
     return ensureWcagTextContrast(
       payload.labelColor,
-      backdrop,
+      effectiveBackdrop,
       darkFallback: const Color(0xFF0F172A),
       lightFallback: const Color(0xFFF8FAFC),
     );
@@ -1450,6 +1561,7 @@ class NodePainter {
     CanvasNode node,
     ShapePayload payload, {
     CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
+    Color? backdropColor,
   }) {
     if (payload.label.isEmpty) return;
     final maxW = max(0.0, node.width - 16.0);
@@ -1461,7 +1573,11 @@ class NodePainter {
           fontSize: payload.labelFontSize,
           fontWeight: FontWeight.w500,
           fontStyle: FontStyle.normal,
-          color: _shapeLabelInkFor(payload, renderTokens),
+          color: _shapeLabelInkFor(
+            payload,
+            renderTokens,
+            backdropColor: backdropColor,
+          ),
         ),
       ),
       textAlign: payload.labelTextAlign,
@@ -1480,9 +1596,16 @@ class NodePainter {
     Canvas canvas,
     CanvasNode node, {
     CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
+    Color? backdropColor,
   }) {
     final payload = node.payload as ShapePayload;
-    if (_paintDiagramShape(canvas, node, payload, renderTokens: renderTokens)) {
+    if (_paintDiagramShape(
+      canvas,
+      node,
+      payload,
+      renderTokens: renderTokens,
+      backdropColor: backdropColor,
+    )) {
       return;
     }
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
@@ -1562,16 +1685,29 @@ class NodePainter {
     }
 
     // Embedded Text Label (if present)
-    _paintShapeLabel(canvas, node, payload, renderTokens: renderTokens);
+    _paintShapeLabel(
+      canvas,
+      node,
+      payload,
+      renderTokens: renderTokens,
+      backdropColor: backdropColor,
+    );
   }
 
   static void _paintEllipse(
     Canvas canvas,
     CanvasNode node, {
     CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
+    Color? backdropColor,
   }) {
     final payload = node.payload as ShapePayload;
-    if (_paintDiagramShape(canvas, node, payload, renderTokens: renderTokens)) {
+    if (_paintDiagramShape(
+      canvas,
+      node,
+      payload,
+      renderTokens: renderTokens,
+      backdropColor: backdropColor,
+    )) {
       return;
     }
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
@@ -1640,19 +1776,27 @@ class NodePainter {
       );
     }
 
-    _paintShapeLabel(canvas, node, payload, renderTokens: renderTokens);
+    _paintShapeLabel(
+      canvas,
+      node,
+      payload,
+      renderTokens: renderTokens,
+      backdropColor: backdropColor,
+    );
   }
 
   static void _paintLine(
     Canvas canvas,
     CanvasNode node, {
     CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
+    Color? backdropColor,
   }) {
     _renderLineOrArrow(
       canvas,
       node,
       isArrowDefault: false,
       renderTokens: renderTokens,
+      backdropColor: backdropColor,
     );
   }
 
@@ -1660,12 +1804,14 @@ class NodePainter {
     Canvas canvas,
     CanvasNode node, {
     CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
+    Color? backdropColor,
   }) {
     _renderLineOrArrow(
       canvas,
       node,
       isArrowDefault: true,
       renderTokens: renderTokens,
+      backdropColor: backdropColor,
     );
   }
 
@@ -1674,6 +1820,7 @@ class NodePainter {
     CanvasNode node, {
     required bool isArrowDefault,
     CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
+    Color? backdropColor,
   }) {
     final payload = node.payload is ShapePayload
         ? node.payload as ShapePayload
@@ -1733,6 +1880,17 @@ class NodePainter {
 
     if (payload.strokeWidth <= 0) {
       // The label remains visible when the line stroke is disabled.
+    } else if (payload.strokeStyle == StrokeStyle.solid &&
+        (isArrowDefault ||
+            endM == LineMarker.arrow ||
+            startM == LineMarker.arrow)) {
+      ArrowheadPainter.paintPencilStroke(
+        canvas,
+        shaftPath,
+        color: payload.stroke,
+        strokeWidth: strokePaint.strokeWidth,
+        seed: node.id.hashCode,
+      );
     } else {
       _paintStyledPath(
         canvas,
@@ -1797,7 +1955,13 @@ class NodePainter {
     drawMarker(pEnd, endAngle, endM);
 
     if (payload.label.isNotEmpty) {
-      _paintLineLabel(canvas, path, payload, renderTokens: renderTokens);
+      _paintLineLabel(
+        canvas,
+        path,
+        payload,
+        renderTokens: renderTokens,
+        backdropColor: backdropColor,
+      );
     }
   }
 
@@ -1806,6 +1970,7 @@ class NodePainter {
     Path path,
     ShapePayload payload, {
     CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
+    Color? backdropColor,
   }) {
     final anchor = TextOnPathLayout.horizontalAnchor(
       path: path,
@@ -1815,7 +1980,7 @@ class NodePainter {
     if (anchor == null) return;
     final effectiveColor = ensureWcagTextContrast(
       payload.labelColor,
-      renderTokens.canvas,
+      backdropColor ?? renderTokens.canvas,
       darkFallback: const Color(0xFF0F172A),
       lightFallback: const Color(0xFFF8FAFC),
     );
@@ -1871,6 +2036,14 @@ class NodePainter {
       );
     }
 
+    final textClipRect = Rect.fromLTWH(
+      0,
+      0,
+      node.width,
+      max(0.0, node.height - 2.0),
+    );
+    canvas.save();
+    canvas.clipRect(textClipRect);
     if (payload.blocks != null && payload.blocks!.isNotEmpty) {
       double y = 8.0;
       final maxWidth = max(10.0, node.width - 16.0);
@@ -1919,11 +2092,18 @@ class NodePainter {
           );
         }
 
+        final remainingH = max(0.0, node.height - 8.0 - y);
+        if (remainingH <= 0.0) break;
+        final estLineH = max(10.0, blockFontSize * 1.25);
+        final maxLinesForBlock = max(
+          1,
+          (remainingH / estLineH).floor(),
+        ).clamp(1, 15);
         final tp = TextPainter(
           text: TextSpan(children: inlineSpans),
           textAlign: block.alignment ?? payload.textAlign,
           textDirection: TextDirection.ltr,
-          maxLines: 15,
+          maxLines: maxLinesForBlock,
           ellipsis: '...',
         );
         tp.layout(minWidth: blockWidth, maxWidth: blockWidth);
@@ -1934,7 +2114,7 @@ class NodePainter {
         y +=
             tp.height +
             max(defaultSpacing, _richTextSpacing(block.spacingAfter));
-        if (y >= node.height - 12.0) break;
+        if (y >= node.height - 8.0) break;
       }
     } else {
       final textSpan = TextSpan(
@@ -1948,16 +2128,20 @@ class NodePainter {
         ),
       );
       final textW = max(10.0, node.width - 16.0);
+      final availH = max(0.0, node.height - 16.0);
+      final estLineH = max(10.0, payload.fontSize * 1.25);
+      final maxLines = max(1, (availH / estLineH).floor()).clamp(1, 15);
       final textPainter = TextPainter(
         text: textSpan,
         textAlign: payload.textAlign,
         textDirection: TextDirection.ltr,
-        maxLines: 15,
+        maxLines: maxLines,
         ellipsis: '...',
       );
       textPainter.layout(minWidth: textW, maxWidth: textW);
       textPainter.paint(canvas, const Offset(8, 8));
     }
+    canvas.restore();
 
     SkeuomorphicCardPainter.paintStickyPaperFinish3D(
       canvas,
@@ -3047,9 +3231,16 @@ class NodePainter {
     Canvas canvas,
     CanvasNode node, {
     CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
+    Color? backdropColor,
   }) {
     final payload = node.payload as ShapePayload;
-    if (_paintDiagramShape(canvas, node, payload, renderTokens: renderTokens)) {
+    if (_paintDiagramShape(
+      canvas,
+      node,
+      payload,
+      renderTokens: renderTokens,
+      backdropColor: backdropColor,
+    )) {
       return;
     }
     final w = node.width;
@@ -3123,7 +3314,7 @@ class NodePainter {
     }
 
     if (payload.label.isNotEmpty) {
-      final maxW = max(0.0, w - 16.0);
+      final safeW = max(16.0, min(w - 16.0, w * 0.68));
       final tp = TextPainter(
         text: TextSpan(
           text: payload.label,
@@ -3132,13 +3323,18 @@ class NodePainter {
             fontSize: payload.labelFontSize,
             fontWeight: FontWeight.w600,
             fontStyle: FontStyle.normal,
-            color: _shapeLabelInkFor(payload, renderTokens),
+            color: _shapeLabelInkFor(
+              payload,
+              renderTokens,
+              backdropColor: backdropColor,
+            ),
           ),
         ),
         textAlign: payload.labelTextAlign,
         textDirection: TextDirection.ltr,
-      )..layout(minWidth: maxW, maxWidth: maxW);
-      tp.paint(canvas, Offset(8.0, (h - tp.height) / 2));
+      )..layout(minWidth: safeW, maxWidth: safeW);
+      final dx = (w - tp.width) / 2;
+      tp.paint(canvas, Offset(dx, (h - tp.height) / 2));
     }
 
     void paintBranchBadge(String text, Offset pos) {
@@ -3186,9 +3382,16 @@ class NodePainter {
     Canvas canvas,
     CanvasNode node, {
     CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
+    Color? backdropColor,
   }) {
     final payload = node.payload as ShapePayload;
-    if (_paintDiagramShape(canvas, node, payload, renderTokens: renderTokens)) {
+    if (_paintDiagramShape(
+      canvas,
+      node,
+      payload,
+      renderTokens: renderTokens,
+      backdropColor: backdropColor,
+    )) {
       return;
     }
     final w = node.width;
@@ -3319,7 +3522,11 @@ class NodePainter {
             fontSize: payload.labelFontSize,
             fontWeight: FontWeight.bold,
             fontStyle: FontStyle.normal,
-            color: _shapeLabelInkFor(payload, renderTokens),
+            color: _shapeLabelInkFor(
+              payload,
+              renderTokens,
+              backdropColor: backdropColor,
+            ),
           ),
         ),
         textAlign: payload.labelTextAlign,
@@ -3367,9 +3574,16 @@ class NodePainter {
     Canvas canvas,
     CanvasNode node, {
     CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
+    Color? backdropColor,
   }) {
     final payload = node.payload as ShapePayload;
-    if (_paintDiagramShape(canvas, node, payload, renderTokens: renderTokens)) {
+    if (_paintDiagramShape(
+      canvas,
+      node,
+      payload,
+      renderTokens: renderTokens,
+      backdropColor: backdropColor,
+    )) {
       return;
     }
     final w = node.width;
@@ -3498,7 +3712,11 @@ class NodePainter {
 
     // Embedded Main Label & Subtext / Schema Tag
     if (payload.label.isNotEmpty || payload.subText.isNotEmpty) {
-      final labelInk = _shapeLabelInkFor(payload, renderTokens);
+      final labelInk = _shapeLabelInkFor(
+        payload,
+        renderTokens,
+        backdropColor: backdropColor,
+      );
       final textSpans = <InlineSpan>[];
       if (payload.label.isNotEmpty) {
         textSpans.add(
@@ -3578,6 +3796,8 @@ class NodePainter {
     CanvasNode node, {
     CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
     StackiStyle? stackiStyle,
+    bool isSelected = false,
+    bool showEditorGuides = true,
   }) {
     final payload = node.payload as FramePayload;
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
@@ -3799,7 +4019,10 @@ class NodePainter {
     }
 
     // Figma-style Auto-Layout Guides (Padding box & direction flow dividers in red/coral)
-    if (payload.layoutDirection != AutoLayoutDirection.none) {
+    // Only shown while selected in the editor, never after deselect or in Present mode.
+    if (isSelected &&
+        showEditorGuides &&
+        payload.layoutDirection != AutoLayoutDirection.none) {
       _paintAutoLayoutGuides(canvas, node, payload, rect);
     }
 
@@ -3812,17 +4035,22 @@ class NodePainter {
       stackiStyle ?? StackiStylePainter.styleOf(node),
     );
 
+    if (!showEditorGuides) return;
+
     // Top-left Frame Label Tag & Auto-layout Indicator (Figma style)
     String labelText = node.name ?? payload.name;
-    if (payload.layoutDirection == AutoLayoutDirection.horizontal) {
-      labelText =
-          '$labelText  [||| ROW · ${payload.layoutAlign.name.toUpperCase()}]';
-    } else if (payload.layoutDirection == AutoLayoutDirection.vertical) {
-      labelText =
-          '$labelText  [=== COL · ${payload.layoutAlign.name.toUpperCase()}]';
+    if (isSelected) {
+      if (payload.layoutDirection == AutoLayoutDirection.horizontal) {
+        labelText =
+            '$labelText  [||| ROW · ${payload.layoutAlign.name.toUpperCase()}]';
+      } else if (payload.layoutDirection == AutoLayoutDirection.vertical) {
+        labelText =
+            '$labelText  [=== COL · ${payload.layoutAlign.name.toUpperCase()}]';
+      }
     }
 
-    final frameTagColor = payload.layoutDirection != AutoLayoutDirection.none
+    final frameTagColor =
+        isSelected && payload.layoutDirection != AutoLayoutDirection.none
         ? renderTokens.danger
         : ensureWcagTextContrast(
             payload.borderColor,

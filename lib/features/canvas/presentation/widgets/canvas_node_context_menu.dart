@@ -268,6 +268,8 @@ class CanvasNodeToolMetadata {
     NodeType.spinnerWheel => CanvasToolArtwork.iconFor(CanvasTool.spinnerWheel),
     NodeType.aiFlowNode => CanvasToolArtwork.iconFor(CanvasTool.aiFlowNode),
     NodeType.mathNode => CanvasToolArtwork.iconFor(CanvasTool.mathNode),
+    NodeType.binder => CanvasToolArtwork.iconFor(CanvasTool.binder),
+    NodeType.sticker => CanvasToolArtwork.iconFor(CanvasTool.sticker),
   };
 
   static String labelForNode(CanvasNode node) {
@@ -333,6 +335,8 @@ class CanvasNodeToolMetadata {
       NodeType.spinnerWheel => 'Spinner Wheel',
       NodeType.aiFlowNode => 'AI Flow Node',
       NodeType.mathNode => 'Math Card',
+      NodeType.binder => 'Binder',
+      NodeType.sticker => 'Sticker',
     };
   }
 }
@@ -710,6 +714,8 @@ class _NodeContextMenuOverlayState extends State<_NodeContextMenuOverlay> {
         );
         break;
       case NodeType.mermaid:
+      case NodeType.binder:
+      case NodeType.sticker:
         break;
       case NodeType.chart:
         entries.add(
@@ -2081,6 +2087,7 @@ class _NodeContextMenuOverlayState extends State<_NodeContextMenuOverlay> {
                             ...p.segments,
                             'Option ${p.segments.length + 1}',
                           ],
+                          clearSelectedIndex: true,
                         ),
                       ),
               ),
@@ -2563,12 +2570,7 @@ class _NodeContextMenuOverlayState extends State<_NodeContextMenuOverlay> {
             _NodeMenuEntry(
               action: CanvasNodeContextResult(
                 CanvasNodeContextAction.patchNode,
-                patchedNode: node.copyWith(
-                  payload: p.copyWith(
-                    xAxisLabel: p.yAxisLabel,
-                    yAxisLabel: p.xAxisLabel,
-                  ),
-                ),
+                patchedNode: node.copyWith(payload: p.withSwappedAxes()),
               ),
               label: 'Swap X/Y Axes',
               icon: shadcn.LucideIcons.arrowLeftRight,

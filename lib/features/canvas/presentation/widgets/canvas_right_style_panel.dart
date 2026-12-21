@@ -21,6 +21,8 @@ import 'package:varian/domain/models/media_timeline.dart';
 import '../../../drawing_paper/domain/models/krita_brush_catalog.dart';
 import '../../../drawing_paper/presentation/widgets/krita_brush_picker.dart';
 import '../../../media/universal_media_classifier.dart';
+import '../../../model3d/presentation/model3d_external_controls_bar.dart';
+import '../../../model3d/presentation/model3d_inspector.dart';
 import '../../../notes/domain/notes_canvas_bridge.dart';
 import '../../domain/font_catalog.dart';
 import 'planner_card.dart';
@@ -63,6 +65,13 @@ class CanvasRightStylePanel extends ConsumerWidget {
   final VoidCallback? onDuplicateEdge;
   final VoidCallback? onDeleteEdge;
   final ValueChanged<CanvasNode>? onPrimaryEditNode;
+  final void Function(CanvasNode node, Model3DCameraAction action)?
+  onModel3dCameraAction;
+  final bool model3dPinned;
+  final ValueChanged<CanvasNode>? onToggleModel3dPinned;
+  final ValueChanged<CanvasNode>? onResetModel3d;
+  final ValueChanged<CanvasNode>? onRetryModel3d;
+  final Future<void> Function(CanvasNode node)? onReplaceModel3d;
   final ValueChanged<CanvasNode>? onAddComment;
   final ValueChanged<CanvasNode>? onToggleLock;
   final ValueChanged<CanvasNode>? onToggleVisibility;
@@ -85,6 +94,16 @@ class CanvasRightStylePanel extends ConsumerWidget {
   final VoidCallback? onOpenThemePicker;
   final VoidCallback? onOpenExportCenter;
   final VoidCallback? onToggleFocusMode;
+  final bool stickersOpen;
+  final VoidCallback? onToggleStickers;
+  final Widget Function(BuildContext context, double panelWidth)?
+  stickersPanelBuilder;
+  final bool browserOpen;
+  final bool browserExpanded;
+  final double? browserPanelWidth;
+  final VoidCallback? onToggleBrowser;
+  final Widget Function(BuildContext context, double panelWidth)?
+  browserPanelBuilder;
   final void Function(BuildContext anchorContext)? onOpenNavigationMenu;
   final void Function(BuildContext anchorContext)? onOpenCollaborationHub;
   final Widget Function(BuildContext context, VoidCallback close)?
@@ -111,6 +130,12 @@ class CanvasRightStylePanel extends ConsumerWidget {
     this.onDuplicateEdge,
     this.onDeleteEdge,
     this.onPrimaryEditNode,
+    this.onModel3dCameraAction,
+    this.model3dPinned = false,
+    this.onToggleModel3dPinned,
+    this.onResetModel3d,
+    this.onRetryModel3d,
+    this.onReplaceModel3d,
     this.onAddComment,
     this.onToggleLock,
     this.onToggleVisibility,
@@ -133,6 +158,14 @@ class CanvasRightStylePanel extends ConsumerWidget {
     this.onOpenThemePicker,
     this.onOpenExportCenter,
     this.onToggleFocusMode,
+    this.stickersOpen = false,
+    this.onToggleStickers,
+    this.stickersPanelBuilder,
+    this.browserOpen = false,
+    this.browserExpanded = false,
+    this.browserPanelWidth,
+    this.onToggleBrowser,
+    this.browserPanelBuilder,
     this.onOpenNavigationMenu,
     this.onOpenCollaborationHub,
     this.allPropertiesPopoverBuilder,
@@ -169,19 +202,29 @@ class CanvasRightStylePanel extends ConsumerWidget {
     if (!bezelMode && !hasSelection && !hasToolDefaults && collapsed) {
       return const SizedBox.shrink();
     }
-    if (collapsed) {
+    final showStickers = stickersOpen && stickersPanelBuilder != null;
+    final showBrowser =
+        !showStickers && browserOpen && browserPanelBuilder != null;
+    if (collapsed && !showStickers && !showBrowser) {
       return bezelMode
           ? _buildBezelHandle(context)
           : _buildCollapsedPill(context);
     }
-    if (!bezelMode && !hasSelection && !hasToolDefaults) {
+    if (!bezelMode &&
+        !showStickers &&
+        !showBrowser &&
+        !hasSelection &&
+        !hasToolDefaults) {
       return _buildCollapsedPill(context);
     }
 
     final tokens = context.appTokens;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final viewportWidth = MediaQuery.sizeOf(context).width;
-    final rawPanelWidth = viewportWidth < 720 ? 224.0 : 244.0;
+    final basePanelWidth = showBrowser
+        ? (browserPanelWidth ?? (browserExpanded ? 540.0 : 340.0))
+        : (viewportWidth < 720 ? 224.0 : 244.0);
+    final rawPanelWidth = basePanelWidth;
     final panelWidth = bezelMode
         ? math.min(
             rawPanelWidth,
@@ -208,50 +251,74 @@ class CanvasRightStylePanel extends ConsumerWidget {
         ? _buildEmptyStateBody(context, tokens)
         : _buildBody(context, ref, tokens);
 
-    final panel = Semantics(
-      container: true,
-      label: 'Tool and style settings panel',
-      child: Material(
-        color: Colors.transparent,
-        child: Container(
-          key: const ValueKey('canvas-right-style-panel'),
-          width: panelWidth,
-          decoration: BoxDecoration(
-            color: tokens.panelElevated.withValues(
-              alpha: bezelMode ? 0.98 : 0.96,
+    final Widget panel = showBrowser
+        ? Semantics(
+            container: true,
+            label: 'Built-in browser panel',
+            child: Material(
+              color: Colors.transparent,
+              child: ClipRRect(
+                borderRadius: panelRadius,
+                child: browserPanelBuilder!(context, panelWidth),
+              ),
             ),
-            borderRadius: panelRadius,
-            boxShadow: bezelMode
-                ? const []
-                : AppShadows.dock(tokens, dark: isDark),
-          ),
-          child: ClipRRect(
-            borderRadius: panelRadius,
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                // A pinned header can consume the entire short viewport.
-                final scrollHeader = constraints.maxHeight < 110;
-                final content = Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    header,
-                    divider,
-                    if (scrollHeader)
-                      body
-                    else
-                      Flexible(child: _RightStyleScrollBody(child: body)),
-                  ],
-                );
-                return scrollHeader
-                    ? _RightStyleScrollBody(child: content)
-                    : content;
-              },
+          )
+        : showStickers
+        ? Semantics(
+            container: true,
+            label: 'Global stickers and community elements panel',
+            child: Material(
+              color: Colors.transparent,
+              child: ClipRRect(
+                borderRadius: panelRadius,
+                child: stickersPanelBuilder!(context, panelWidth),
+              ),
             ),
-          ),
-        ),
-      ),
-    );
+          )
+        : Semantics(
+            container: true,
+            label: 'Tool and style settings panel',
+            child: Material(
+              color: Colors.transparent,
+              child: Container(
+                key: const ValueKey('canvas-right-style-panel'),
+                width: panelWidth,
+                decoration: BoxDecoration(
+                  color: tokens.panelElevated.withValues(
+                    alpha: bezelMode ? 0.98 : 0.96,
+                  ),
+                  borderRadius: panelRadius,
+                  boxShadow: bezelMode
+                      ? const []
+                      : AppShadows.dock(tokens, dark: isDark),
+                ),
+                child: ClipRRect(
+                  borderRadius: panelRadius,
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      // A pinned header can consume the entire short viewport.
+                      final scrollHeader = constraints.maxHeight < 110;
+                      final content = Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          header,
+                          divider,
+                          if (scrollHeader)
+                            body
+                          else
+                            Flexible(child: _RightStyleScrollBody(child: body)),
+                        ],
+                      );
+                      return scrollHeader
+                          ? _RightStyleScrollBody(child: content)
+                          : content;
+                    },
+                  ),
+                ),
+              ),
+            ),
+          );
     if (!bezelMode) return panel;
     return LayoutBuilder(
       builder: (context, constraints) {
@@ -299,13 +366,45 @@ class CanvasRightStylePanel extends ConsumerWidget {
       CanvasBezelPocketButton(
         key: const ValueKey('canvas-right-style-panel-toggle'),
         side: SidebarPanelSide.right,
-        tooltip: isExpanded ? 'Collapse Style panel' : 'Pull out Style panel',
-        semanticsLabel: isExpanded ? 'Hide Style panel' : 'Show Style panel',
-        selected: isExpanded,
+        tooltip: (isExpanded && !stickersOpen && !browserOpen)
+            ? 'Collapse Style panel'
+            : 'Pull out Style panel',
+        semanticsLabel: (isExpanded && !stickersOpen && !browserOpen)
+            ? 'Hide Style panel'
+            : 'Show Style panel',
+        selected: isExpanded && !stickersOpen && !browserOpen,
         icon: const Icon(LucideIcons.slidersHorizontal),
         visualHeight: itemHeight,
         onPressed: onToggleCollapsed,
       ),
+      if (onToggleStickers != null)
+        CanvasBezelPocketButton(
+          key: const ValueKey('canvas-bezel-stickers-button'),
+          side: SidebarPanelSide.right,
+          tooltip: stickersOpen
+              ? 'Close Stickers & Elements'
+              : 'Stickers & Elements',
+          semanticsLabel: stickersOpen
+              ? 'Close Stickers and Elements library'
+              : 'Open Stickers and Elements library',
+          selected: stickersOpen,
+          icon: const Icon(LucideIcons.sticker),
+          visualHeight: itemHeight,
+          onPressed: onToggleStickers,
+        ),
+      if (onToggleBrowser != null)
+        CanvasBezelPocketButton(
+          key: const ValueKey('canvas-bezel-browser-button'),
+          side: SidebarPanelSide.right,
+          tooltip: browserOpen ? 'Close Browser' : 'Built-in Browser',
+          semanticsLabel: browserOpen
+              ? 'Close built-in Browser'
+              : 'Open built-in Browser',
+          selected: browserOpen,
+          icon: const Icon(LucideIcons.globe),
+          visualHeight: itemHeight,
+          onPressed: onToggleBrowser,
+        ),
       if (canFitSecondary && onOpenNavigationMenu != null)
         Builder(
           builder: (navCtx) => CanvasBezelPocketButton(
@@ -372,6 +471,8 @@ class CanvasRightStylePanel extends ConsumerWidget {
         final canFitExtra = maxH >= 290;
         final count =
             1 +
+            (onToggleStickers != null ? 1 : 0) +
+            (onToggleBrowser != null ? 1 : 0) +
             (canFitSecondary && onOpenNavigationMenu != null ? 1 : 0) +
             (canFitExtra && onOpenCollaborationHub != null ? 1 : 0) +
             (canFitSecondary && onOpenThemePicker != null ? 1 : 0) +
@@ -546,6 +647,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
             ),
           ],
           if (singleNode != null &&
+              singleNode.payload is! Model3DPayload &&
               allPropertiesPopoverBuilder != null &&
               !singleNode.locked &&
               !readOnly) ...[
@@ -1367,6 +1469,19 @@ class CanvasRightStylePanel extends ConsumerWidget {
               ),
           ],
         ),
+        if (payload is Model3DPayload) ...[
+          _sectionDivider(tokens),
+          _Model3DInlineShowMoreSection(
+            key: ValueKey('right-style-model3d-advanced-${node.id}'),
+            node: node,
+            payload: payload,
+            canEdit: canEdit,
+            onUpdateNode: onUpdateNode,
+            onResetModel3d: onResetModel3d,
+            onRetryModel3d: onRetryModel3d,
+            onReplaceModel3d: onReplaceModel3d,
+          ),
+        ],
       ],
     );
   }
@@ -2982,6 +3097,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
                             ...p.segments,
                             'Option ${p.segments.length + 1}',
                           ],
+                          clearSelectedIndex: true,
                         ),
                       ),
                     )
@@ -3438,6 +3554,37 @@ class CanvasRightStylePanel extends ConsumerWidget {
                       )
                     : null,
               ),
+              _actionTile(
+                context,
+                tokens,
+                key: const ValueKey('right-style-model3d-show-toolbar'),
+                icon: LucideIcons.slidersHorizontal,
+                label: 'Show Toolbar',
+                tooltip: p.showToolbar
+                    ? 'Hide floating toolbar below model'
+                    : 'Show floating toolbar below model',
+                selected: p.showToolbar,
+                onTap: canEdit
+                    ? () => onUpdateNode(
+                        node.copyWith(
+                          payload: p.copyWith(showToolbar: !p.showToolbar),
+                        ),
+                      )
+                    : null,
+              ),
+              if (onToggleModel3dPinned != null)
+                _actionTile(
+                  context,
+                  tokens,
+                  key: const ValueKey('right-style-model3d-pin-orbit'),
+                  icon: LucideIcons.pin,
+                  label: model3dPinned ? 'Pinned (Orbit)' : 'Pin to Orbit',
+                  tooltip: model3dPinned
+                      ? 'Unpin model to move it on canvas'
+                      : 'Pin model in place to rotate it without moving the card',
+                  selected: model3dPinned,
+                  onTap: () => onToggleModel3dPinned!(node),
+                ),
             ],
             if (p is MapPayload)
               _actionTile(
@@ -3474,6 +3621,163 @@ class CanvasRightStylePanel extends ConsumerWidget {
           ],
         ),
       ]);
+      if (p is Model3DPayload) {
+        items.addAll([
+          const SizedBox(height: AppSpacing.md),
+          _sectionLabel(context, tokens, 'Camera & View'),
+          const SizedBox(height: AppSpacing.xxs),
+          Text(
+            '${p.displayName} • ${p.fileSizeText}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(
+              context,
+            ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
+          ),
+          const SizedBox(height: AppSpacing.xxs),
+          Text(
+            model3dPinned
+                ? 'Pinned: drag model to orbit. Double-click or press Esc to unpin.'
+                : 'Double-click model to pin in place for orbiting.',
+            style: Theme.of(
+              context,
+            ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
+          ),
+          if (onModel3dCameraAction != null) ...[
+            const SizedBox(height: AppSpacing.sm),
+            Wrap(
+              spacing: AppSpacing.xs,
+              runSpacing: AppSpacing.xs,
+              children: [
+                _actionTile(
+                  context,
+                  tokens,
+                  key: const ValueKey('right-style-model3d-orbit-left'),
+                  icon: LucideIcons.rotateCcw,
+                  tooltip: 'Orbit left',
+                  onTap: () => onModel3dCameraAction!(
+                    node,
+                    Model3DCameraAction.rotateLeft,
+                  ),
+                ),
+                _actionTile(
+                  context,
+                  tokens,
+                  key: const ValueKey('right-style-model3d-orbit-right'),
+                  icon: LucideIcons.rotateCw,
+                  tooltip: 'Orbit right',
+                  onTap: () => onModel3dCameraAction!(
+                    node,
+                    Model3DCameraAction.rotateRight,
+                  ),
+                ),
+                _actionTile(
+                  context,
+                  tokens,
+                  key: const ValueKey('right-style-model3d-orbit-up'),
+                  icon: LucideIcons.chevronUp,
+                  tooltip: 'Orbit up',
+                  onTap: () => onModel3dCameraAction!(
+                    node,
+                    Model3DCameraAction.rotateUp,
+                  ),
+                ),
+                _actionTile(
+                  context,
+                  tokens,
+                  key: const ValueKey('right-style-model3d-orbit-down'),
+                  icon: LucideIcons.chevronDown,
+                  tooltip: 'Orbit down',
+                  onTap: () => onModel3dCameraAction!(
+                    node,
+                    Model3DCameraAction.rotateDown,
+                  ),
+                ),
+                _actionTile(
+                  context,
+                  tokens,
+                  key: const ValueKey('right-style-model3d-pan-left'),
+                  icon: LucideIcons.chevronLeft,
+                  tooltip: 'Pan left',
+                  onTap: () =>
+                      onModel3dCameraAction!(node, Model3DCameraAction.panLeft),
+                ),
+                _actionTile(
+                  context,
+                  tokens,
+                  key: const ValueKey('right-style-model3d-pan-right'),
+                  icon: LucideIcons.chevronRight,
+                  tooltip: 'Pan right',
+                  onTap: () => onModel3dCameraAction!(
+                    node,
+                    Model3DCameraAction.panRight,
+                  ),
+                ),
+                _actionTile(
+                  context,
+                  tokens,
+                  key: const ValueKey('right-style-model3d-pan-up'),
+                  icon: LucideIcons.arrowUp,
+                  tooltip: 'Pan up',
+                  onTap: () =>
+                      onModel3dCameraAction!(node, Model3DCameraAction.panUp),
+                ),
+                _actionTile(
+                  context,
+                  tokens,
+                  key: const ValueKey('right-style-model3d-pan-down'),
+                  icon: LucideIcons.arrowDown,
+                  tooltip: 'Pan down',
+                  onTap: () =>
+                      onModel3dCameraAction!(node, Model3DCameraAction.panDown),
+                ),
+                _actionTile(
+                  context,
+                  tokens,
+                  key: const ValueKey('right-style-model3d-zoom-out'),
+                  icon: LucideIcons.zoomOut,
+                  tooltip: 'Zoom out',
+                  onTap: () =>
+                      onModel3dCameraAction!(node, Model3DCameraAction.zoomOut),
+                ),
+                _actionTile(
+                  context,
+                  tokens,
+                  key: const ValueKey('right-style-model3d-zoom-in'),
+                  icon: LucideIcons.zoomIn,
+                  tooltip: 'Zoom in',
+                  onTap: () =>
+                      onModel3dCameraAction!(node, Model3DCameraAction.zoomIn),
+                ),
+                if (canEdit) ...[
+                  _actionTile(
+                    context,
+                    tokens,
+                    key: const ValueKey('right-style-model3d-bookmark'),
+                    icon: LucideIcons.bookmark,
+                    label: 'Save View',
+                    onTap: () => onModel3dCameraAction!(
+                      node,
+                      Model3DCameraAction.captureBookmark,
+                    ),
+                  ),
+                  _actionTile(
+                    context,
+                    tokens,
+                    key: const ValueKey('right-style-model3d-snapshot'),
+                    icon: LucideIcons.camera,
+                    label: 'Snapshot',
+                    onTap: () => onModel3dCameraAction!(
+                      node,
+                      Model3DCameraAction.captureSnapshot,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ]);
+      }
       if (isUniversalMediaNode(node) || p is MapPayload) {
         final desc = p is MapPayload
             ? UniversalDescriptionSnapshot(
@@ -3619,12 +3923,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
               label: 'Swap Axes',
               onTap: canEdit
                   ? () => onUpdateNode(
-                      node.copyWith(
-                        payload: p.copyWith(
-                          xAxisLabel: p.yAxisLabel,
-                          yAxisLabel: p.xAxisLabel,
-                        ),
-                      ),
+                      node.copyWith(payload: p.withSwappedAxes()),
                     )
                   : null,
             ),
@@ -5255,6 +5554,282 @@ class _RightBrushWidthFieldState extends State<_RightBrushWidthField> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _Model3DInlineShowMoreSection extends StatefulWidget {
+  final CanvasNode node;
+  final Model3DPayload payload;
+  final bool canEdit;
+  final ValueChanged<CanvasNode> onUpdateNode;
+  final ValueChanged<CanvasNode>? onResetModel3d;
+  final ValueChanged<CanvasNode>? onRetryModel3d;
+  final Future<void> Function(CanvasNode node)? onReplaceModel3d;
+
+  const _Model3DInlineShowMoreSection({
+    super.key,
+    required this.node,
+    required this.payload,
+    required this.canEdit,
+    required this.onUpdateNode,
+    this.onResetModel3d,
+    this.onRetryModel3d,
+    this.onReplaceModel3d,
+  });
+
+  @override
+  State<_Model3DInlineShowMoreSection> createState() =>
+      _Model3DInlineShowMoreSectionState();
+}
+
+class _Model3DInlineShowMoreSectionState
+    extends State<_Model3DInlineShowMoreSection> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final node = widget.node;
+    final canEdit = widget.canEdit;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        AnimatedSize(
+          duration: AppMotion.durationFor(context, AppMotion.snappy),
+          curve: AppMotion.settleCurve,
+          alignment: Alignment.topCenter,
+          child: !_expanded
+              ? const SizedBox.shrink()
+              : Padding(
+                  padding: const EdgeInsets.only(bottom: AppSpacing.md),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const UiSectionHeader(title: 'TRANSFORM'),
+                      const SizedBox(height: AppSpacing.sm),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _CompactTransformField(
+                              key: const ValueKey('right-style-model3d-x'),
+                              prefix: 'X',
+                              value: node.x,
+                              enabled: canEdit,
+                              onCommit: (val) =>
+                                  widget.onUpdateNode(node.copyWith(x: val)),
+                            ),
+                          ),
+                          const SizedBox(width: AppSpacing.sm),
+                          Expanded(
+                            child: _CompactTransformField(
+                              key: const ValueKey('right-style-model3d-y'),
+                              prefix: 'Y',
+                              value: node.y,
+                              enabled: canEdit,
+                              onCommit: (val) =>
+                                  widget.onUpdateNode(node.copyWith(y: val)),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _CompactTransformField(
+                              key: const ValueKey('right-style-model3d-w'),
+                              prefix: 'W',
+                              value: node.width,
+                              enabled: canEdit,
+                              onCommit: (val) => widget.onUpdateNode(
+                                node.copyWith(
+                                  width: math.max(24.0, val).toDouble(),
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: AppSpacing.sm),
+                          Expanded(
+                            child: _CompactTransformField(
+                              key: const ValueKey('right-style-model3d-h'),
+                              prefix: 'H',
+                              value: node.height,
+                              enabled: canEdit,
+                              onCommit: (val) => widget.onUpdateNode(
+                                node.copyWith(
+                                  height: math.max(24.0, val).toDouble(),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: AppSpacing.sm),
+                      _CompactTransformField(
+                        key: const ValueKey('right-style-model3d-rotation'),
+                        prefix: 'R°',
+                        value: node.rotation * 180 / math.pi,
+                        enabled: canEdit,
+                        onCommit: (val) => widget.onUpdateNode(
+                          node.copyWith(rotation: val * math.pi / 180),
+                        ),
+                      ),
+                      const SizedBox(height: AppSpacing.md),
+                      Divider(height: 1, color: tokens.panelBorder),
+                      const SizedBox(height: AppSpacing.md),
+                      Model3DInspectorControls(
+                        node: node,
+                        payload: widget.payload,
+                        embedded: true,
+                        onReset: widget.onResetModel3d == null
+                            ? null
+                            : () => widget.onResetModel3d!(node),
+                        onRetry: widget.onRetryModel3d == null
+                            ? null
+                            : () => widget.onRetryModel3d!(node),
+                        onReplace: widget.onReplaceModel3d == null
+                            ? null
+                            : () => widget.onReplaceModel3d!(node),
+                      ),
+                    ],
+                  ),
+                ),
+        ),
+        SizedBox(
+          width: double.infinity,
+          child: UiButton(
+            key: const ValueKey('right-style-model3d-show-more'),
+            variant: UiButtonVariant.ghost,
+            size: UiButtonSize.sm,
+            mainAxisSize: MainAxisSize.max,
+            suffix: Icon(
+              _expanded ? LucideIcons.chevronUp : LucideIcons.chevronDown,
+              size: 14,
+              color: tokens.textMuted,
+            ),
+            onPressed: () => setState(() => _expanded = !_expanded),
+            child: Text(
+              _expanded ? 'Show less' : 'Show more',
+              style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: tokens.text,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _CompactTransformField extends StatefulWidget {
+  final String prefix;
+  final double value;
+  final bool enabled;
+  final ValueChanged<double> onCommit;
+
+  const _CompactTransformField({
+    super.key,
+    required this.prefix,
+    required this.value,
+    required this.enabled,
+    required this.onCommit,
+  });
+
+  @override
+  State<_CompactTransformField> createState() => _CompactTransformFieldState();
+}
+
+class _CompactTransformFieldState extends State<_CompactTransformField> {
+  late final TextEditingController _controller;
+  late final FocusNode _focusNode;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController(text: _format(widget.value));
+    _focusNode = FocusNode()..addListener(_handleFocusChange);
+  }
+
+  @override
+  void didUpdateWidget(covariant _CompactTransformField oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!_focusNode.hasFocus && oldWidget.value != widget.value) {
+      _controller.text = _format(widget.value);
+    }
+  }
+
+  @override
+  void dispose() {
+    _focusNode
+      ..removeListener(_handleFocusChange)
+      ..dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  String _format(double value) {
+    if (!value.isFinite) return '0';
+    final rounded = (value * 10).round() / 10;
+    return rounded == rounded.roundToDouble()
+        ? rounded.round().toString()
+        : rounded.toStringAsFixed(1);
+  }
+
+  void _handleFocusChange() {
+    if (!_focusNode.hasFocus) {
+      _commit();
+    }
+  }
+
+  void _commit() {
+    if (!widget.enabled) return;
+    final parsed = double.tryParse(_controller.text.trim());
+    if (parsed == null || !parsed.isFinite) {
+      _controller.text = _format(widget.value);
+      return;
+    }
+    if ((parsed - widget.value).abs() > 0.01) {
+      widget.onCommit(parsed);
+    }
+    _controller.text = _format(parsed);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return UiTextField(
+      controller: _controller,
+      focusNode: _focusNode,
+      enabled: widget.enabled,
+      keyboardType: const TextInputType.numberWithOptions(
+        signed: true,
+        decimal: true,
+      ),
+      textInputAction: TextInputAction.done,
+      textStyle: Theme.of(context).textTheme.labelMedium?.copyWith(
+        color: tokens.text,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
+      prefix: Padding(
+        padding: const EdgeInsets.only(right: AppSpacing.xs),
+        child: Text(
+          widget.prefix,
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+            color: tokens.textMuted,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+      ),
+      contentPadding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.sm,
+        vertical: AppSpacing.xs,
+      ),
+      onSubmitted: (_) => _commit(),
+      onEditingComplete: _commit,
     );
   }
 }

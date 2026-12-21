@@ -106,7 +106,8 @@ class _ComponentEditorModalState extends State<ComponentEditorModal>
     final incomingPayload = widget.node.payload;
     if (incomingPayload is! ComponentPayload) return;
     if (oldWidget.node.id != widget.node.id ||
-        !identical(incomingPayload, oldWidget.node.payload)) {
+        (!identical(incomingPayload, oldWidget.node.payload) &&
+            !identical(incomingPayload, _payload))) {
       _adoptNode(widget.node);
     }
   }
@@ -130,15 +131,11 @@ class _ComponentEditorModalState extends State<ComponentEditorModal>
     final isMaster = _payload.isMaster;
     final updatedPayload = _payload.copyWith(
       componentName: isMaster
-          ? (_nameController.text.trim().isEmpty
-                ? 'Component'
-                : _nameController.text.trim())
+          ? (_nameController.text.isEmpty ? 'Component' : _nameController.text)
           : _payload.componentName,
-      description: isMaster
-          ? _descController.text.trim()
-          : _payload.description,
+      description: isMaster ? _descController.text : _payload.description,
       documentationUrl: isMaster
-          ? _docUrlController.text.trim()
+          ? _docUrlController.text
           : _payload.documentationUrl,
       properties: isMaster ? _properties : _payload.properties,
       propertyValues: isMaster ? _propertyValues : _payload.propertyValues,
@@ -488,9 +485,15 @@ class _ComponentEditorModalState extends State<ComponentEditorModal>
     _properties = List<ComponentProperty>.from(payload.properties);
     _propertyValues = Map<String, dynamic>.from(payload.propertyValues);
     _templateChildren = List<CanvasNode>.from(payload.templateChildren);
-    _nameController.text = payload.componentName;
-    _descController.text = payload.description;
-    _docUrlController.text = payload.documentationUrl;
+    if (_nameController.text != payload.componentName) {
+      _nameController.text = payload.componentName;
+    }
+    if (_descController.text != payload.description) {
+      _descController.text = payload.description;
+    }
+    if (_docUrlController.text != payload.documentationUrl) {
+      _docUrlController.text = payload.documentationUrl;
+    }
   }
 
   bool get _hasAnyInstanceChanges {

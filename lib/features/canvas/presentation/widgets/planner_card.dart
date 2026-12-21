@@ -9,7 +9,11 @@ import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import '../../domain/planner_tasks.dart';
 import '../../state/document_nodes_provider.dart';
-import 'planner_task_dialog.dart';
+import 'planner_calendar_view.dart';
+import 'planner_kanban_board.dart';
+import 'planner_shared.dart';
+import 'planner_skeuo_controls.dart';
+import 'planner_task_dialog.dart' show plannerDate;
 import 'planner_timer.dart';
 
 part 'planner_views.dart';
@@ -28,6 +32,12 @@ extension _PlannerLabel on PlannerView {
     PlannerView.agenda => LucideIcons.listOrdered,
     PlannerView.checklist => LucideIcons.clipboardList,
     PlannerView.focus => LucideIcons.timer,
+  };
+  Size get companionSize => switch (this) {
+    PlannerView.kanban => const Size(920, 540),
+    PlannerView.calendar => const Size(420, 660),
+    PlannerView.focus => const Size(398, 520),
+    PlannerView.agenda || PlannerView.checklist => const Size(398, 460),
   };
 }
 
@@ -57,9 +67,27 @@ class _PlannerNodeState extends ConsumerState<PlannerNode> {
   DateTime get day => ref.read(_calendarDay(widget.node.id));
   bool forward = true;
   bool turnPage = false;
+  TaskStage? _creatingStage;
+  bool _creatingInline = false;
+  String? _editingTaskId;
+  bool _showKanbanFilters = false;
+  bool _editingBoardTitle = false;
+  TextEditingController? _boardTitleController;
+  FocusNode? _boardTitleFocus;
+  final _quickAddController = TextEditingController();
+
   TodoListPayload get data => widget.node.planner;
   AppTokens get tokens => context.appTokens;
   bool get editable => widget.editable && !widget.node.locked;
+
+  @override
+  void dispose() {
+    _boardTitleFocus?.dispose();
+    _boardTitleController?.dispose();
+    _quickAddController.dispose();
+    super.dispose();
+  }
+
   PlannerTasks? get latest {
     if (!mounted || !editable) return null;
     final nodes = ref.read(documentNodesProvider);
@@ -90,18 +118,121 @@ class _PlannerNodeState extends ConsumerState<PlannerNode> {
         .updateNodes(nodes, historyName: label);
   }
 
-  Future<void> _link(String id) async {
-    final ok = await showUiConfirmationDialog(
-      context: context,
-      title: 'Share tasks?',
-      message:
-          'Combine both lists. Changes to tasks will appear on all linked cards. Titles, views and filters stay separate.',
-      confirmLabel: 'Share tasks',
+  void _beginBoardTitleEdit() {
+    if (!editable) return;
+    _boardTitleController?.dispose();
+    _boardTitleFocus?.dispose();
+    _boardTitleController = TextEditingController(text: data.title);
+    _boardTitleFocus = FocusNode()
+      ..addListener(() {
+        if (!(_boardTitleFocus?.hasFocus ?? true) && mounted) {
+          _commitBoardTitleEdit();
+        }
+      });
+    setState(() => _editingBoardTitle = true);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _boardTitleFocus?.requestFocus();
+    });
+  }
+
+  void _commitBoardTitleEdit() {
+    if (!_editingBoardTitle) return;
+    final nextTitle = (_boardTitleController?.text ?? '').trim();
+    if (nextTitle != data.title) {
+      _settings(data.copyWith(title: nextTitle));
+    }
+    setState(() => _editingBoardTitle = false);
+  }
+
+  void _startInlineCreate({TaskStage stage = TaskStage.todo}) {
+    if (!editable) return;
+    setState(() {
+      _creatingStage = stage;
+      _creatingInline = true;
+      _editingTaskId = null;
+    });
+  }
+
+  void _startInlineEdit(String taskId) {
+    if (!editable) return;
+    setState(() {
+      _creatingStage = null;
+      _creatingInline = false;
+      _editingTaskId = taskId;
+    });
+  }
+
+  void _cancelInlineEdit() {
+    setState(() {
+      _creatingStage = null;
+      _creatingInline = false;
+      _editingTaskId = null;
+    });
+  }
+
+  void _duplicateTask(TodoItem task) {
+    _change(
+      task.copyWith(id: const Uuid().v4(), text: '${task.text} (copy)'),
+      create: true,
     );
+  }
+
+  Future<void> _link(String id, {bool confirm = true}) async {
+    if (confirm) {
+      final ok = await showUiConfirmationDialog(
+        context: context,
+        title: 'Share tasks?',
+        message:
+            'Combine both lists. Changes to tasks will appear on all linked cards. Titles, views and filters stay separate.',
+        confirmLabel: 'Share tasks',
+      );
+      if (ok != true) return;
+    }
     final tasks = latest;
-    if (ok != true || tasks == null) return;
+    if (tasks == null) return;
     final target = tasks.candidates.where((n) => n.id == id).firstOrNull;
     if (target != null) _commit(tasks.link(target), 'Link planners');
+  }
+
+  void _spawnLinkedCompanion(PlannerView view) {
+    final tasks = latest;
+    if (tasks == null) return;
+    final current = tasks.current;
+    final members = tasks.group(current);
+    final groupId = current.planner.plannerGroup.isNotEmpty
+        ? current.planner.plannerGroup
+        : const Uuid().v4();
+    final size = view.companionSize;
+    final companion = CanvasNode(
+      id: const Uuid().v4(),
+      pageId: current.pageId,
+      type: NodeType.todoList,
+      x: current.x + current.width + 28,
+      y: current.y,
+      width: size.width,
+      height: size.height,
+      payload: TodoListPayload(
+        title: '',
+        plannerView: view,
+        plannerGroup: groupId,
+        items: List<TodoItem>.from(current.planner.items),
+        backgroundColor: current.planner.backgroundColor,
+        accentColor: current.planner.accentColor,
+        borderColor: current.planner.borderColor,
+      ),
+    );
+    final notifier = ref.read(documentNodesProvider.notifier);
+    final updatedMembers = current.planner.plannerGroup.isEmpty
+        ? [
+            for (final m in members)
+              m.copyWith(payload: m.planner.copyWith(plannerGroup: groupId)),
+          ]
+        : const <CanvasNode>[];
+    if (updatedMembers.isNotEmpty) {
+      notifier.updateNodes(updatedMembers, historyName: 'Share planner tasks');
+    }
+    notifier.addNode(companion);
+    showUiToast(context, 'Added linked ${view.label}');
   }
 
   void _change(TodoItem task, {bool create = false, bool delete = false}) {
@@ -117,31 +248,11 @@ class _PlannerNodeState extends ConsumerState<PlannerNode> {
     );
   }
 
-  Future<void> _edit({TodoItem? item, TaskStage stage = TaskStage.todo}) async {
-    if (!editable) return;
-    final task =
-        item ??
-        TodoItem(
-          id: const Uuid().v4(),
-          text: '',
-          dueDate: data.plannerView == PlannerView.calendar
-              ? plannerDate(day)
-              : null,
-        ).copyWith(stage: stage);
-    final result = await showDialog<Object>(
-      context: context,
-      builder: (_) => PlannerTaskDialog(task: task, creating: item == null),
-    );
-    if (!mounted || result == null || !editable) return;
-    if (result == PlannerDeletion.confirmed) {
-      _change(task, delete: true);
-    } else if (result is TodoItem) {
-      _change(result, create: item == null);
-      if (result.dueDate != null && data.plannerView == PlannerView.calendar) {
-        final date = DateTime.tryParse(result.dueDate!);
-        if (date != null) _selectDay(date);
-      }
-    }
+  void _quickAddChecklist(String raw) {
+    final text = raw.trim();
+    if (text.isEmpty || !editable) return;
+    _quickAddController.clear();
+    _change(TodoItem(id: const Uuid().v4(), text: text), create: true);
   }
 
   void _selectDay(DateTime date) {
@@ -188,17 +299,29 @@ class _PlannerNodeState extends ConsumerState<PlannerNode> {
         ),
       ),
     );
+    final allNodes = ref.watch(documentNodesProvider);
+    final tasksHelper = PlannerTasks(allNodes, widget.node);
     if (widget.panel) {
-      final tasks = PlannerTasks(ref.watch(documentNodesProvider), widget.node);
       return Theme(
         data: theme,
-        child: Material(type: MaterialType.transparency, child: _panel(tasks)),
+        child: Material(
+          type: MaterialType.transparency,
+          child: _panel(tasksHelper),
+        ),
       );
     }
-    final paper = Color.alphaBlend(
-      p.backgroundColor.withValues(alpha: .07),
-      tokens.panelElevated.withValues(alpha: 1),
-    );
+
+    final palette = PlannerPalette.of(context, tokens, p.backgroundColor);
+    final peers = tasksHelper.group(widget.node).skip(1).toList();
+    final linkOptions = tasksHelper.candidates
+        .where(
+          (n) =>
+              n.planner.plannerGroup.isEmpty ||
+              n.planner.plannerGroup != p.plannerGroup,
+        )
+        .where((n) => !tasksHelper.group(n).any((m) => m.locked))
+        .toList();
+
     final radius = BorderRadius.circular(
       p.cornerRadius.clamp(0, AppRadius.dialog),
     );
@@ -206,18 +329,15 @@ class _PlannerNodeState extends ConsumerState<PlannerNode> {
       data: theme,
       child: DecoratedBox(
         decoration: BoxDecoration(
-          color: paper,
+          color: palette.boardSurface,
           borderRadius: radius,
-          boxShadow: p.hasShadow
+          border: Border.all(color: palette.trayBorder),
+          boxShadow: p.hasShadow && !palette.highContrast
               ? [
                   BoxShadow(
-                    color: Color.lerp(paper, tokens.text, .23)!,
-                    offset: const Offset(0, 2),
-                  ),
-                  BoxShadow(
-                    color: tokens.raisedShadow,
-                    offset: const Offset(0, 5),
-                    blurRadius: 7,
+                    color: palette.trayShadow,
+                    offset: const Offset(0, 4),
+                    blurRadius: 12,
                   ),
                 ]
               : null,
@@ -225,7 +345,7 @@ class _PlannerNodeState extends ConsumerState<PlannerNode> {
         child: ClipRRect(
           borderRadius: radius,
           child: Material(
-            color: paper,
+            color: palette.boardSurface,
             child: DefaultTextStyle(
               style: base.textTheme.bodyMedium!.copyWith(
                 color: tokens.text,
@@ -233,35 +353,23 @@ class _PlannerNodeState extends ConsumerState<PlannerNode> {
               ),
               child: Column(
                 children: [
-                  if (view == PlannerView.calendar && p.hasShadow) _binding(),
+                  if (view == PlannerView.calendar && p.hasShadow)
+                    _binding(palette),
+                  if (view == PlannerView.checklist && p.hasShadow)
+                    ClipboardClipHeader(isDark: palette.isDark),
                   DecoratedBox(
                     decoration: BoxDecoration(
-                      gradient: p.hasShadow
-                          ? LinearGradient(
-                              begin: Alignment.topCenter,
-                              end: Alignment.bottomCenter,
-                              colors: [
-                                Color.lerp(
-                                  paper,
-                                  view == PlannerView.calendar
-                                      ? tokens.info
-                                      : tokens.text,
-                                  view == PlannerView.calendar ? .22 : .09,
-                                )!,
-                                paper,
-                              ],
-                            )
-                          : null,
+                      color: palette.trayTop,
                       border: Border(
-                        bottom: BorderSide(
-                          color: p.borderColor.withValues(alpha: .28),
-                        ),
+                        bottom: BorderSide(color: palette.divider),
                       ),
                     ),
                     child: Padding(
                       padding: const EdgeInsets.only(
                         left: AppSpacing.lg,
                         right: AppSpacing.xs,
+                        top: 2,
+                        bottom: 2,
                       ),
                       child: Row(
                         children: [
@@ -270,49 +378,139 @@ class _PlannerNodeState extends ConsumerState<PlannerNode> {
                             size: AppIconSize.large,
                             color: tokens.text,
                           ),
-                          const SizedBox(width: AppSpacing.md),
+                          const SizedBox(width: AppSpacing.sm),
                           Expanded(
-                            child: Text(
-                              _title(p),
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: AppTypography.sectionHeadingSize,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
+                            child: _editingBoardTitle
+                                ? TextField(
+                                    controller: _boardTitleController,
+                                    focusNode: _boardTitleFocus,
+                                    onSubmitted: (_) => _commitBoardTitleEdit(),
+                                    onTapOutside: (_) =>
+                                        _commitBoardTitleEdit(),
+                                    style: const TextStyle(
+                                      fontSize:
+                                          AppTypography.sectionHeadingSize,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                    decoration: InputDecoration(
+                                      isDense: true,
+                                      filled: false,
+                                      fillColor: Colors.transparent,
+                                      hoverColor: Colors.transparent,
+                                      hintText: view.label,
+                                      border: InputBorder.none,
+                                      enabledBorder: InputBorder.none,
+                                      focusedBorder: InputBorder.none,
+                                      errorBorder: InputBorder.none,
+                                      focusedErrorBorder: InputBorder.none,
+                                      disabledBorder: InputBorder.none,
+                                      contentPadding: EdgeInsets.zero,
+                                    ),
+                                  )
+                                : GestureDetector(
+                                    onTap: editable
+                                        ? _beginBoardTitleEdit
+                                        : null,
+                                    child: Text(
+                                      _title(p),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize:
+                                            AppTypography.sectionHeadingSize,
+                                        fontWeight: FontWeight.w700,
+                                        letterSpacing: AppTypography
+                                            .sectionHeadingTracking,
+                                      ),
+                                    ),
+                                  ),
                           ),
-                          if (p.plannerGroup.isNotEmpty &&
-                              ref
-                                  .watch(documentNodesProvider)
-                                  .any(
-                                    (n) =>
-                                        n.id != widget.node.id &&
-                                        n.isPlanner &&
-                                        n.planner.plannerGroup ==
-                                            p.plannerGroup,
-                                  ))
+                          if (editable)
+                            _PlannerSyncMenuButton(
+                              currentView: view,
+                              peers: peers,
+                              linkOptions: linkOptions,
+                              tokens: tokens,
+                              palette: palette,
+                              onLinkExisting: (id) => _link(id, confirm: false),
+                              onUnlink: () => _commit(
+                                tasksHelper.unlink(),
+                                'Separate planner tasks',
+                              ),
+                              onSpawnCompanion: _spawnLinkedCompanion,
+                              onSwitchView: (next) =>
+                                  _settings(p.copyWith(plannerView: next)),
+                            )
+                          else if (peers.isNotEmpty)
                             const Padding(
                               padding: EdgeInsets.symmetric(
-                                horizontal: AppSpacing.md,
+                                horizontal: AppSpacing.xs,
                               ),
                               child: Icon(
-                                LucideIcons.link,
+                                LucideIcons.link2,
                                 size: AppIconSize.regular,
                                 semanticLabel: 'Shared tasks',
                               ),
                             ),
-                          if (p.showProgressBar)
-                            Text(
-                              '$done/${p.items.length}',
-                              semanticsLabel:
-                                  '$done of ${p.items.length} tasks complete',
+                          if (view == PlannerView.kanban) ...[
+                            const SizedBox(width: 4),
+                            TactileKeycapButton(
+                              label: 'Filter',
+                              tooltip: _showKanbanFilters
+                                  ? 'Hide filters'
+                                  : 'Search and filter',
+                              active: _showKanbanFilters,
+                              ledColor: tokens.accent,
+                              height: 26,
+                              horizontalPadding: 8,
+                              onPressed: () => setState(
+                                () => _showKanbanFilters = !_showKanbanFilters,
+                              ),
                             ),
-                          IconButton(
+                          ],
+                          if (p.showProgressBar)
+                            Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 6,
+                              ),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: palette.countBg,
+                                  borderRadius: BorderRadius.circular(
+                                    AppRadius.control,
+                                  ),
+                                ),
+                                child: Text(
+                                  '$done/${p.items.length}',
+                                  semanticsLabel:
+                                      '$done of ${p.items.length} tasks complete',
+                                  style: TextStyle(
+                                    fontSize: AppTypography.compactMetadataSize,
+                                    fontWeight: FontWeight.w600,
+                                    color: palette.countFg,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          TactileKeycapButton(
+                            label: 'New',
                             tooltip: 'Add task',
-                            onPressed: editable ? () => _edit() : null,
-                            icon: const Icon(LucideIcons.plus),
+                            accent: editable,
+                            height: 26,
+                            horizontalPadding: 10,
+                            onPressed: editable
+                                ? () =>
+                                      _startInlineCreate(stage: TaskStage.todo)
+                                : null,
                           ),
+                          const SizedBox(width: 4),
                         ],
                       ),
                     ),
@@ -320,49 +518,86 @@ class _PlannerNodeState extends ConsumerState<PlannerNode> {
                   if (p.showProgressBar)
                     LinearProgressIndicator(
                       value: p.items.isEmpty ? 0 : done / p.items.length,
-                      minHeight: 3,
+                      minHeight: 2.5,
                       color: tokens.accent,
-                      backgroundColor: tokens.panelBorder,
+                      backgroundColor: palette.divider,
                     ),
                   Expanded(
-                    child: LayoutBuilder(
-                      builder: (context, box) {
-                        if (view == PlannerView.kanban && box.maxWidth >= 534) {
-                          return _board(items);
-                        }
-                        return ListView(
+                    child: switch (view) {
+                      PlannerView.kanban => PlannerKanbanBoard(
+                        nodeId: widget.node.id,
+                        items: items,
+                        allItems: p.items,
+                        editable: editable,
+                        hasShadow: p.hasShadow,
+                        baseTint: p.backgroundColor,
+                        creatingStage: _creatingStage,
+                        editingTaskId: _editingTaskId,
+                        showFilters: _showKanbanFilters,
+                        onStartCreate: (s) => _startInlineCreate(stage: s),
+                        onStartEdit: _startInlineEdit,
+                        onCancelEdit: _cancelInlineEdit,
+                        onCreateTask: (task) => _change(task, create: true),
+                        onUpdateTask: _change,
+                        onDeleteTask: (task) => _change(task, delete: true),
+                        onDuplicateTask: _duplicateTask,
+                      ),
+                      PlannerView.calendar => PlannerCalendarView(
+                        nodeId: widget.node.id,
+                        items: items,
+                        allItems: p.items,
+                        selectedDay: day,
+                        mondayFirst: p.mondayFirst,
+                        editable: editable,
+                        hasShadow: p.hasShadow,
+                        turnPage: turnPage,
+                        forward: forward,
+                        baseTint: p.backgroundColor,
+                        creatingInline: _creatingInline,
+                        editingTaskId: _editingTaskId,
+                        onSelectDay: _selectDay,
+                        onStartCreate: () => _startInlineCreate(),
+                        onStartEdit: _startInlineEdit,
+                        onCancelEdit: _cancelInlineEdit,
+                        onCreateTask: (task) => _change(task, create: true),
+                        onUpdateTask: _change,
+                        onDeleteTask: (task) => _change(task, delete: true),
+                      ),
+                      PlannerView.agenda => ColoredBox(
+                        color: palette.boardSurface,
+                        child: ListView(
                           primary: false,
                           padding: const EdgeInsets.all(AppSpacing.md),
-                          children: switch (view) {
-                            PlannerView.calendar => _calendar(items),
-                            PlannerView.kanban => [
-                              for (final s in TaskStage.values)
-                                _lane(s, items, compact: true),
-                            ],
-                            PlannerView.agenda => _agenda(items),
-                            PlannerView.focus => [
-                              PlannerTimer(
-                                session: p.session,
-                                onChange: editable
-                                    ? (s) =>
-                                          _settings(data.copyWith(session: s))
-                                    : null,
-                              ),
-                              for (final task in items) _row(task),
-                            ],
-                            PlannerView.checklist => [
-                              if (items.isEmpty)
-                                _empty()
-                              else
-                                for (final task in items) ...[
-                                  _row(task),
-                                  const Divider(height: 1),
-                                ],
-                            ],
-                          },
-                        );
-                      },
-                    ),
+                          children: _agenda(items, palette),
+                        ),
+                      ),
+                      PlannerView.checklist => CustomPaint(
+                        painter: RuledPaperPainter(
+                          lineColor: tokens.text.withValues(
+                            alpha: palette.isDark ? 0.06 : 0.055,
+                          ),
+                          marginColor: tokens.danger.withValues(
+                            alpha: palette.isDark ? 0.16 : 0.2,
+                          ),
+                        ),
+                        child: ColoredBox(
+                          color: palette.boardSurface.withValues(alpha: 0.65),
+                          child: ListView(
+                            primary: false,
+                            padding: const EdgeInsets.all(AppSpacing.md),
+                            children: _checklist(items, palette),
+                          ),
+                        ),
+                      ),
+                      PlannerView.focus => ColoredBox(
+                        color: palette.boardSurface,
+                        child: ListView(
+                          primary: false,
+                          padding: const EdgeInsets.all(AppSpacing.md),
+                          children: _focus(items, p.session, palette),
+                        ),
+                      ),
+                    },
                   ),
                 ],
               ),
@@ -375,6 +610,7 @@ class _PlannerNodeState extends ConsumerState<PlannerNode> {
 
   Widget _panel(PlannerTasks tasks) {
     final p = data;
+    final palette = PlannerPalette.of(context, tokens, p.backgroundColor);
     final peers = tasks.group(widget.node).skip(1).toList();
     final options = tasks.candidates
         .where((n) => !tasks.group(n).any((m) => m.locked))
@@ -442,7 +678,14 @@ class _PlannerNodeState extends ConsumerState<PlannerNode> {
             onChanged: editable
                 ? (n) {
                     if (n != null && n != p.session.minutes) {
-                      _settings(p.copyWith(session: FocusSession(minutes: n)));
+                      _settings(
+                        p.copyWith(
+                          session: FocusSession(
+                            minutes: n,
+                            taskId: p.session.taskId,
+                          ),
+                        ),
+                      );
                     }
                   }
                 : null,
@@ -519,13 +762,238 @@ class _PlannerNodeState extends ConsumerState<PlannerNode> {
             'Add or unlock another planner on this page to share tasks.',
           ),
         const Divider(),
-        TextButton.icon(
-          onPressed: editable ? () => _edit() : null,
-          icon: const Icon(LucideIcons.plus),
-          label: const Text('Add task'),
-        ),
-        for (final item in p.items) _row(item),
+        // Inline add & edit inside the inspector panel for ALL planner views.
+        if (_creatingInline)
+          PlannerInlineTaskEditor(
+            key: const ValueKey('panel-create'),
+            initialTask: TodoItem(
+              id: const Uuid().v4(),
+              text: '',
+              dueDate: p.plannerView == PlannerView.calendar
+                  ? plannerDate(day)
+                  : null,
+            ),
+            creating: true,
+            showStageSelectorWhenCreating: true,
+            tokens: tokens,
+            palette: palette,
+            onCancel: _cancelInlineEdit,
+            onSave: (task) {
+              _change(task, create: true);
+              _cancelInlineEdit();
+            },
+          )
+        else
+          TextButton.icon(
+            onPressed: editable ? () => _startInlineCreate() : null,
+            icon: const Icon(LucideIcons.plus),
+            label: const Text('Add task'),
+          ),
+        for (final item in p.items)
+          _editingTaskId == item.id
+              ? Padding(
+                  padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+                  child: PlannerInlineTaskEditor(
+                    key: ValueKey('panel-edit-${item.id}'),
+                    initialTask: item,
+                    creating: false,
+                    tokens: tokens,
+                    palette: palette,
+                    onCancel: _cancelInlineEdit,
+                    onSave: (updated) {
+                      _change(updated);
+                      _cancelInlineEdit();
+                    },
+                    onDelete: () {
+                      _change(item, delete: true);
+                      _cancelInlineEdit();
+                    },
+                  ),
+                )
+              : _row(item),
       ],
+    );
+  }
+}
+
+class _PlannerSyncMenuButton extends StatelessWidget {
+  const _PlannerSyncMenuButton({
+    required this.currentView,
+    required this.peers,
+    required this.linkOptions,
+    required this.tokens,
+    required this.palette,
+    required this.onLinkExisting,
+    required this.onUnlink,
+    required this.onSpawnCompanion,
+    required this.onSwitchView,
+  });
+
+  final PlannerView currentView;
+  final List<CanvasNode> peers;
+  final List<CanvasNode> linkOptions;
+  final AppTokens tokens;
+  final PlannerPalette palette;
+  final ValueChanged<String> onLinkExisting;
+  final VoidCallback onUnlink;
+  final ValueChanged<PlannerView> onSpawnCompanion;
+  final ValueChanged<PlannerView> onSwitchView;
+
+  @override
+  Widget build(BuildContext context) {
+    final synced = peers.isNotEmpty;
+    return PopupMenuButton<String>(
+      tooltip: synced
+          ? 'Synced with ${peers.length} ${peers.length == 1 ? 'card' : 'cards'}'
+          : 'Sync and integrate tools',
+      constraints: const BoxConstraints(minWidth: 210),
+      padding: EdgeInsets.zero,
+      onSelected: (value) {
+        if (value == 'unlink') {
+          onUnlink();
+        } else if (value.startsWith('link:')) {
+          onLinkExisting(value.substring(5));
+        } else if (value.startsWith('spawn:')) {
+          final target = PlannerView.values
+              .where((v) => v.name == value.substring(6))
+              .firstOrNull;
+          if (target != null) onSpawnCompanion(target);
+        } else if (value.startsWith('switch:')) {
+          final target = PlannerView.values
+              .where((v) => v.name == value.substring(7))
+              .firstOrNull;
+          if (target != null) onSwitchView(target);
+        }
+      },
+      itemBuilder: (_) => [
+        if (synced) ...[
+          PopupMenuItem(
+            enabled: false,
+            height: 30,
+            child: Text(
+              'Synced with ${peers.map((n) => _title(n.planner)).join(', ')}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: AppTypography.compactMetadataSize,
+                fontWeight: FontWeight.w600,
+                color: tokens.success,
+              ),
+            ),
+          ),
+          const PopupMenuItem(
+            value: 'unlink',
+            height: 34,
+            child: Row(
+              children: [
+                Icon(LucideIcons.unlink, size: 14),
+                SizedBox(width: AppSpacing.sm),
+                Text('Keep separate copy'),
+              ],
+            ),
+          ),
+          const PopupMenuDivider(height: 8),
+        ],
+        if (linkOptions.isNotEmpty && !synced) ...[
+          PopupMenuItem(
+            enabled: false,
+            height: 26,
+            child: Text(
+              'LINK EXISTING',
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w700,
+                color: tokens.textMuted,
+                letterSpacing: AppTypography.inspectorSectionLabelTracking,
+              ),
+            ),
+          ),
+          for (final n in linkOptions)
+            PopupMenuItem(
+              value: 'link:${n.id}',
+              height: 34,
+              child: Row(
+                children: [
+                  Icon(n.planner.plannerView!.icon, size: 14),
+                  const SizedBox(width: AppSpacing.sm),
+                  Expanded(
+                    child: Text(
+                      '${_title(n.planner)} (${n.planner.items.length})',
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          const PopupMenuDivider(height: 8),
+        ],
+        PopupMenuItem(
+          enabled: false,
+          height: 26,
+          child: Text(
+            'ADD LINKED CARD',
+            style: TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w700,
+              color: tokens.textMuted,
+              letterSpacing: AppTypography.inspectorSectionLabelTracking,
+            ),
+          ),
+        ),
+        for (final v in PlannerView.values)
+          if (v != currentView)
+            PopupMenuItem(
+              value: 'spawn:${v.name}',
+              height: 34,
+              child: Row(
+                children: [
+                  Icon(v.icon, size: 14),
+                  const SizedBox(width: AppSpacing.sm),
+                  Text('New linked ${v.label}'),
+                ],
+              ),
+            ),
+        const PopupMenuDivider(height: 8),
+        PopupMenuItem(
+          enabled: false,
+          height: 26,
+          child: Text(
+            'SWITCH VIEW',
+            style: TextStyle(
+              fontSize: 10,
+              fontWeight: FontWeight.w700,
+              color: tokens.textMuted,
+              letterSpacing: AppTypography.inspectorSectionLabelTracking,
+            ),
+          ),
+        ),
+        for (final v in PlannerView.values)
+          if (v != currentView)
+            PopupMenuItem(
+              value: 'switch:${v.name}',
+              height: 34,
+              child: Row(
+                children: [
+                  Icon(v.icon, size: 14, color: tokens.textMuted),
+                  const SizedBox(width: AppSpacing.sm),
+                  Text(v.label),
+                ],
+              ),
+            ),
+      ],
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 3),
+        child: IgnorePointer(
+          child: TactileKeycapButton(
+            label: synced ? 'Sync ${peers.length}' : 'Sync',
+            active: synced,
+            ledColor: tokens.success,
+            height: 26,
+            horizontalPadding: 8,
+            onPressed: () {},
+          ),
+        ),
+      ),
     );
   }
 }

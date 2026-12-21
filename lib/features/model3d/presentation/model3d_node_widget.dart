@@ -18,7 +18,7 @@ import '../data/model3d_artifact_store.dart';
 import '../data/model3d_glb_compatibility.dart';
 import '../data/model3d_renderer_capability.dart';
 import '../data/model3d_texture_upload.dart';
-import 'model3d_control_button.dart';
+import 'model3d_external_controls_bar.dart';
 import 'model3d_preview.dart';
 import 'model3d_rendering.dart';
 import '../../export/export_service.dart';
@@ -99,6 +99,7 @@ class Model3DNodeWidget extends StatefulWidget {
   final bool canMove;
   final bool selected;
   final bool interactive;
+  final bool pinned;
   final double width;
   final double height;
   final Color canvasColor;
@@ -108,8 +109,10 @@ class Model3DNodeWidget extends StatefulWidget {
   final Color mutedColor;
   final int resetCommand;
   final int retryCommand;
+  final Model3DCameraCommand? cameraCommand;
   final ValueChanged<Offset>? onDragDelta;
   final VoidCallback? onSelect;
+  final VoidCallback? onDoubleTap;
   final ValueChanged<Offset>? onSecondaryTap;
   final ValueChanged<bool>? onAutoRotateChanged;
   final ValueChanged<Model3DCameraBookmark>? onCameraBookmarkCaptured;
@@ -125,6 +128,7 @@ class Model3DNodeWidget extends StatefulWidget {
     required this.canMove,
     required this.selected,
     this.interactive = true,
+    this.pinned = false,
     required this.width,
     required this.height,
     required this.canvasColor,
@@ -134,8 +138,10 @@ class Model3DNodeWidget extends StatefulWidget {
     required this.mutedColor,
     this.resetCommand = 0,
     this.retryCommand = 0,
+    this.cameraCommand,
     this.onDragDelta,
     this.onSelect,
+    this.onDoubleTap,
     this.onSecondaryTap,
     this.onAutoRotateChanged,
     this.onCameraBookmarkCaptured,
@@ -297,21 +303,35 @@ class _Model3DNodeWidgetState extends State<Model3DNodeWidget> {
     }
     if (interactionChanged) {
       final enabled = _viewerInteractionEnabled;
+      final shouldAnimate = enabled || _autoRotate;
       _setHardwareKeyHandling(enabled);
       _controls?.enabled = enabled;
-      _controls?.autoRotate = enabled && _autoRotate;
+      _controls?.autoRotate = shouldAnimate && _autoRotate;
+      _viewer?.settings.animate = shouldAnimate;
       final ticker = _viewer?.ticker;
       if (ticker != null &&
           model3DViewerShouldStartTicker(
-            enabled: enabled,
+            enabled: shouldAnimate,
             isActive: ticker.isActive,
           )) {
         ticker.start();
-      } else if (!enabled && ticker?.isActive == true) {
+      } else if (!shouldAnimate && ticker?.isActive == true) {
         ticker!.stop();
       }
     } else if (autoRotateChanged) {
-      _controls?.autoRotate = _viewerInteractionEnabled && _autoRotate;
+      final shouldAnimate = _viewerInteractionEnabled || _autoRotate;
+      _controls?.autoRotate = _autoRotate;
+      _viewer?.settings.animate = shouldAnimate;
+      final ticker = _viewer?.ticker;
+      if (ticker != null &&
+          model3DViewerShouldStartTicker(
+            enabled: shouldAnimate,
+            isActive: ticker.isActive,
+          )) {
+        ticker.start();
+      } else if (!shouldAnimate && ticker?.isActive == true) {
+        ticker!.stop();
+      }
     }
     final needsRestart = model3DViewerNeedsRestart(
       sourceChanged: sourceChanged,
@@ -324,6 +344,11 @@ class _Model3DNodeWidgetState extends State<Model3DNodeWidget> {
     }
     if (oldWidget.resetCommand != widget.resetCommand) {
       _resetView();
+    }
+    final nextCameraCommand = widget.cameraCommand;
+    if (nextCameraCommand != null &&
+        nextCameraCommand.sequence != oldWidget.cameraCommand?.sequence) {
+      _dispatchCameraAction(nextCameraCommand.action);
     }
     if (needsRestart) return;
     if (_model != null && (presentationChanged || canvasColorChanged)) {
@@ -362,11 +387,10 @@ class _Model3DNodeWidgetState extends State<Model3DNodeWidget> {
     final viewer = _viewer;
     if (viewer == null) return;
     final clearColor = model3DViewerClearColor(widget.canvasColor);
-    final alpha = widget.payload.transparentBackground ? 0.0 : 1.0;
     viewer.settings
       ..clearColor = clearColor
-      ..clearAlpha = alpha;
-    viewer.renderer?.setClearColor(three.Color.fromHex32(clearColor), alpha);
+      ..clearAlpha = 0.0;
+    viewer.renderer?.setClearColor(three.Color.fromHex32(clearColor), 0.0);
   }
 
   void _initializeViewer() {
@@ -410,7 +434,7 @@ class _Model3DNodeWidgetState extends State<Model3DNodeWidget> {
         size: Size(math.max(1, widget.width), math.max(1, widget.height)),
         settings: model3DViewerSettings(
           clearColor: model3DViewerClearColor(widget.canvasColor),
-          clearAlpha: widget.payload.transparentBackground ? 0.0 : 1.0,
+          clearAlpha: 0.0,
           animate: _viewerInteractionEnabled,
         ),
         onSetupComplete: () => _onSetupComplete(viewer),
@@ -667,6 +691,38 @@ class _Model3DNodeWidgetState extends State<Model3DNodeWidget> {
 
   void _resetView() {
     _controls?.reset();
+    unawaited(_renderViewer());
+  }
+
+  void _dispatchCameraAction(Model3DCameraAction action) {
+    switch (action) {
+      case Model3DCameraAction.resetView:
+        _resetView();
+      case Model3DCameraAction.zoomIn:
+        _zoomIn();
+      case Model3DCameraAction.zoomOut:
+        _zoomOut();
+      case Model3DCameraAction.rotateLeft:
+        _rotateLeft();
+      case Model3DCameraAction.rotateRight:
+        _rotateRight();
+      case Model3DCameraAction.rotateUp:
+        _rotateUp();
+      case Model3DCameraAction.rotateDown:
+        _rotateDown();
+      case Model3DCameraAction.panLeft:
+        _panLeft();
+      case Model3DCameraAction.panRight:
+        _panRight();
+      case Model3DCameraAction.panUp:
+        _panUp();
+      case Model3DCameraAction.panDown:
+        _panDown();
+      case Model3DCameraAction.captureBookmark:
+        _captureCameraBookmark();
+      case Model3DCameraAction.captureSnapshot:
+        unawaited(_captureSnapshot());
+    }
   }
 
   void _updateControls(void Function(three.OrbitControls) action) {
@@ -674,6 +730,7 @@ class _Model3DNodeWidgetState extends State<Model3DNodeWidget> {
     if (controls == null) return;
     action(controls);
     controls.update();
+    unawaited(_renderViewer());
   }
 
   void _zoomIn() =>
@@ -705,14 +762,6 @@ class _Model3DNodeWidgetState extends State<Model3DNodeWidget> {
 
   void _rotateDown() =>
       _updateControls((controls) => controls.rotateUp(math.pi / 18));
-
-  void _toggleAutoRotate() {
-    final next = !_autoRotate;
-    _controls?.autoRotate = next;
-    _controls?.update();
-    if (mounted) setState(() => _autoRotate = next);
-    widget.onAutoRotateChanged?.call(next);
-  }
 
   void _captureCameraBookmark() {
     final camera = _viewer?.camera;
@@ -812,144 +861,6 @@ class _Model3DNodeWidgetState extends State<Model3DNodeWidget> {
     return overlays;
   }
 
-  Widget _buildControlDock() {
-    final tokens = context.appTokens;
-    Widget row(List<Widget> children) => Wrap(
-      alignment: WrapAlignment.end,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      spacing: AppSpacing.xxs,
-      runSpacing: AppSpacing.xxs,
-      children: children,
-    );
-
-    return Positioned(
-      top: AppSpacing.xl + AppSpacing.sm + AppSpacing.xxs,
-      right: AppSpacing.xs + AppSpacing.xxs,
-      bottom: AppSpacing.xs + AppSpacing.xxs,
-      left: AppSpacing.xs + AppSpacing.xxs,
-      child: Align(
-        alignment: Alignment.topRight,
-        child: SingleChildScrollView(
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: widget.panelColor.withValues(alpha: 0.92),
-              borderRadius: BorderRadius.circular(tokens.controlRadius),
-              border: Border.all(
-                color: widget.borderColor.withValues(alpha: 0.55),
-              ),
-              boxShadow: [
-                BoxShadow(
-                  color: tokens.raisedShadow,
-                  offset: const Offset(
-                    AppElevation.controlOffset,
-                    AppElevation.controlOffset,
-                  ),
-                  blurRadius: AppElevation.controlBlur,
-                ),
-                BoxShadow(
-                  color: tokens.pressedShadow,
-                  offset: const Offset(
-                    -AppElevation.controlOffset,
-                    -AppElevation.controlOffset,
-                  ),
-                  blurRadius: AppElevation.controlBlur,
-                ),
-              ],
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(AppSpacing.xxs),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  row([
-                    _buildModel3DControlButton(
-                      icon: LucideIcons.rotateCcw,
-                      tooltip: 'Orbit left',
-                      onPressed: _rotateLeft,
-                    ),
-                    _buildModel3DControlButton(
-                      icon: LucideIcons.rotateCw,
-                      tooltip: 'Orbit right',
-                      onPressed: _rotateRight,
-                    ),
-                    _buildModel3DControlButton(
-                      icon: LucideIcons.chevronUp,
-                      tooltip: 'Orbit up',
-                      onPressed: _rotateUp,
-                    ),
-                    _buildModel3DControlButton(
-                      icon: LucideIcons.chevronDown,
-                      tooltip: 'Orbit down',
-                      onPressed: _rotateDown,
-                    ),
-                    _buildModel3DControlButton(
-                      icon: LucideIcons.crosshair,
-                      tooltip: 'Reset 3D view',
-                      onPressed: _resetView,
-                    ),
-                    _buildModel3DControlButton(
-                      icon: _autoRotate
-                          ? LucideIcons.refreshCw
-                          : LucideIcons.cloud,
-                      tooltip: _autoRotate
-                          ? 'Disable auto-rotate'
-                          : 'Enable auto-rotate',
-                      onPressed: _toggleAutoRotate,
-                    ),
-                    _buildModel3DControlButton(
-                      icon: LucideIcons.bookmark,
-                      tooltip: 'Capture camera bookmark',
-                      onPressed: _captureCameraBookmark,
-                    ),
-                    _buildModel3DControlButton(
-                      icon: LucideIcons.camera,
-                      tooltip: 'Capture 3D snapshot',
-                      onPressed: _captureSnapshot,
-                    ),
-                  ]),
-                  const SizedBox(height: AppSpacing.xxs),
-                  row([
-                    _buildModel3DControlButton(
-                      icon: LucideIcons.zoomOut,
-                      tooltip: 'Zoom out',
-                      onPressed: _zoomOut,
-                    ),
-                    _buildModel3DControlButton(
-                      icon: LucideIcons.zoomIn,
-                      tooltip: 'Zoom in',
-                      onPressed: _zoomIn,
-                    ),
-                    _buildModel3DControlButton(
-                      icon: LucideIcons.chevronLeft,
-                      tooltip: 'Pan left',
-                      onPressed: _panLeft,
-                    ),
-                    _buildModel3DControlButton(
-                      icon: LucideIcons.chevronRight,
-                      tooltip: 'Pan right',
-                      onPressed: _panRight,
-                    ),
-                    _buildModel3DControlButton(
-                      icon: LucideIcons.arrowUp,
-                      tooltip: 'Pan up',
-                      onPressed: _panUp,
-                    ),
-                    _buildModel3DControlButton(
-                      icon: LucideIcons.arrowDown,
-                      tooltip: 'Pan down',
-                      onPressed: _panDown,
-                    ),
-                  ]),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-
   void _disposeViewer() {
     _shiftPanPointers.clear();
     _restartTimer?.cancel();
@@ -990,14 +901,13 @@ class _Model3DNodeWidgetState extends State<Model3DNodeWidget> {
   @override
   Widget build(BuildContext context) {
     final viewer = _viewer;
-    final transparent = widget.payload.transparentBackground;
     final fallback = _error != null || viewer == null
         ? Model3DFallbackCard(
             payload: widget.payload,
             error: _error,
             selected: widget.selected,
             canvasColor: widget.canvasColor,
-            panelColor: transparent ? Colors.transparent : widget.panelColor,
+            panelColor: Colors.transparent,
             borderColor: widget.borderColor,
             textColor: widget.textColor,
             mutedColor: widget.mutedColor,
@@ -1059,97 +969,73 @@ class _Model3DNodeWidgetState extends State<Model3DNodeWidget> {
         child: livePreview,
       ),
     };
-    final statusLabel = widget.payload.viewportMode == Model3DViewportMode.twoD
-        ? 'UV PREVIEW'
-        : widget.interactive
-        ? 'LIVE 3D'
-        : 'GLB PREVIEW';
 
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: transparent ? Colors.transparent : widget.panelColor,
-        border: Border.all(color: widget.borderColor),
-        borderRadius: BorderRadius.circular(AppRadius.panel),
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(AppRadius.panel - AppBorder.thin),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            viewport,
-            if (!_isReady && _error == null)
-              Center(
-                child: const UiProgressIndicator(
-                  semanticsLabel: 'Loading 3D preview',
-                  size: 22,
-                ),
-              ),
-            if (_isReady && _error == null)
-              Positioned(
-                left: 8,
-                right: 8,
-                bottom: 7,
-                child: IgnorePointer(
-                  child: Row(
-                    children: [
-                      UiSurface(
-                        color: widget.panelColor.withValues(alpha: 0.92),
-                        borderColor: widget.borderColor.withValues(alpha: 0.55),
-                        borderRadius: BorderRadius.circular(
-                          context.appTokens.controlRadius,
-                        ),
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppSpacing.xs,
-                          vertical: AppSpacing.xxs,
-                        ),
-                        child: Text(
-                          statusLabel,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.labelSmall
-                              ?.copyWith(
-                                color: widget.textColor,
-                                fontWeight: FontWeight.w700,
-                                letterSpacing: AppTypography.overlineTracking,
-                              ),
-                        ),
-                      ),
-                      const SizedBox(width: AppSpacing.sm),
-                      Expanded(
-                        child: Text(
-                          'GLB • ${widget.payload.fileSizeText}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(color: widget.mutedColor),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            Positioned(
-              left: 0,
-              top: 0,
-              right: 0,
-              height: AppControlSize.minimumHitTarget,
-              child: _Model3DDragHeader(
-                payload: widget.payload,
-                canMove: widget.canMove,
-                selected: widget.selected,
-                backgroundColor: widget.panelColor,
-                textColor: widget.textColor,
-                onSelect: widget.onSelect,
-                onDragDelta: widget.onDragDelta,
-                onSecondaryTap: widget.onSecondaryTap,
-              ),
+    // Frameless 3D surface: no card border, opaque panel fill, top banner,
+    // bottom status pill, or overlaid control dock obscuring the model.
+    final content = Stack(
+      key: const ValueKey('model3d-frameless-surface'),
+      fit: StackFit.expand,
+      children: [
+        viewport,
+        if (!_isReady && _error == null)
+          const Center(
+            child: UiProgressIndicator(
+              semanticsLabel: 'Loading 3D preview',
+              size: 22,
             ),
-            if (_viewerInteractionEnabled &&
-                _isReady &&
-                _controls != null &&
-                _error == null)
-              _buildControlDock(),
-          ],
+          ),
+      ],
+    );
+
+    if (_viewerInteractionEnabled) {
+      return Semantics(
+        container: true,
+        label: widget.pinned
+            ? 'Pinned 3D model ${widget.payload.displayName}'
+            : '3D model ${widget.payload.displayName}',
+        hint: widget.onDoubleTap != null
+            ? 'Drag to orbit. Double-click to unpin.'
+            : null,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.grab,
+          child: GestureDetector(
+            key: const ValueKey('model3d-pinned-orbit-target'),
+            behavior: HitTestBehavior.translucent,
+            onDoubleTap: widget.onDoubleTap,
+            child: content,
+          ),
+        ),
+      );
+    }
+
+    return Semantics(
+      container: true,
+      button: true,
+      enabled: widget.onSelect != null,
+      label: '3D model ${widget.payload.displayName}',
+      hint: widget.canMove && widget.onDragDelta != null
+          ? 'Tap to select, drag to move, or double-click to pin and orbit.'
+          : 'Tap to select or double-click to pin and orbit.',
+      onTap: widget.onSelect,
+      child: ExcludeSemantics(
+        child: GestureDetector(
+          key: const ValueKey('model3d-surface-target'),
+          behavior: HitTestBehavior.translucent,
+          onTap: widget.onSelect,
+          onDoubleTap: widget.onDoubleTap,
+          onSecondaryTapUp: widget.onSecondaryTap == null
+              ? null
+              : (details) => widget.onSecondaryTap!(details.globalPosition),
+          child: Listener(
+            behavior: HitTestBehavior.translucent,
+            onPointerMove: widget.canMove && widget.onDragDelta != null
+                ? (event) {
+                    if (event.buttons == 0) return;
+                    widget.onDragDelta!(event.delta);
+                  }
+                : null,
+            child: content,
+          ),
         ),
       ),
     );
@@ -1159,119 +1045,6 @@ class _Model3DNodeWidgetState extends State<Model3DNodeWidget> {
     fit: BoxFit.contain,
     child: SizedBox(width: widget.width, height: widget.height, child: child),
   );
-
-  Widget _buildModel3DControlButton({
-    required IconData icon,
-    required String tooltip,
-    required VoidCallback onPressed,
-  }) =>
-      Model3DControlButton(icon: icon, tooltip: tooltip, onPressed: onPressed);
-}
-
-class _Model3DDragHeader extends StatelessWidget {
-  final Model3DPayload payload;
-  final bool canMove;
-  final bool selected;
-  final Color backgroundColor;
-  final Color textColor;
-  final VoidCallback? onSelect;
-  final ValueChanged<Offset>? onDragDelta;
-  final ValueChanged<Offset>? onSecondaryTap;
-
-  const _Model3DDragHeader({
-    required this.payload,
-    required this.canMove,
-    required this.selected,
-    required this.backgroundColor,
-    required this.textColor,
-    required this.onSelect,
-    required this.onDragDelta,
-    required this.onSecondaryTap,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final content = Container(
-      key: const ValueKey('model3d-drag-header-surface'),
-      color: backgroundColor.withValues(alpha: selected ? 0.92 : 0.76),
-      padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
-      child: Row(
-        children: [
-          Icon(LucideIcons.package, size: 14, color: textColor),
-          const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
-          Expanded(
-            child: Tooltip(
-              message: payload.displayName,
-              child: Text(
-                payload.displayName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.labelMedium!.copyWith(
-                  color: textColor,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-    return Focus(
-      key: const ValueKey('model3d-drag-header-focus'),
-      onKeyEvent: (_, event) {
-        if (event is KeyDownEvent &&
-            (event.logicalKey == LogicalKeyboardKey.enter ||
-                event.logicalKey == LogicalKeyboardKey.space) &&
-            onSelect != null) {
-          onSelect!();
-          return KeyEventResult.handled;
-        }
-        return KeyEventResult.ignored;
-      },
-      child: Semantics(
-        container: true,
-        focusable: true,
-        button: true,
-        enabled: onSelect != null,
-        label: '3D model ${payload.displayName}',
-        hint: canMove && onDragDelta != null
-            ? 'Drag to move this model.'
-            : null,
-        onTap: onSelect,
-        child: ExcludeSemantics(
-          child: GestureDetector(
-            key: const ValueKey('model3d-drag-header-target'),
-            behavior: HitTestBehavior.opaque,
-            onTap: onSelect,
-            onSecondaryTapUp: onSecondaryTap == null
-                ? null
-                : (details) => onSecondaryTap!(details.globalPosition),
-            child: Stack(
-              fit: StackFit.expand,
-              children: [
-                content,
-                if (canMove && onDragDelta != null)
-                  Positioned(
-                    left: AppSpacing.sm,
-                    right: AppSpacing.sm,
-                    top: AppSpacing.sm,
-                    bottom: 0,
-                    child: Listener(
-                      behavior: HitTestBehavior.opaque,
-                      onPointerMove: (event) {
-                        if (event.buttons == 0) return;
-                        onDragDelta!(event.delta);
-                      },
-                      child: const SizedBox.expand(),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      ),
-    );
-  }
 }
 
 class Model3DFallbackCard extends StatelessWidget {

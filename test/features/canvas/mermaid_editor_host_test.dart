@@ -3,7 +3,6 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
-import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_services.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_panel_controller.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_surface.dart';
@@ -70,17 +69,22 @@ void main() {
     await tester.tapAt(nodeCenter);
     await tester.pumpAndSettle();
 
-    final sourceField = find.byKey(const ValueKey('mermaid-source-field'));
+    final editor = find.byKey(
+      const ValueKey('mermaid-inline-editor-host-mermaid'),
+    );
+    expect(editor, findsOneWidget);
+    final sourceField = find.descendant(
+      of: editor,
+      matching: find.byType(TextField),
+    );
     expect(sourceField, findsOneWidget);
     expect(
-      tester.widget<UiTextField>(sourceField).controller!.text,
+      tester.widget<TextField>(sourceField).controller!.text,
       originalSource,
     );
 
     final viewport = const Rect.fromLTWH(0, 0, 390, 844);
-    final dock = tester.getRect(
-      find.byKey(const ValueKey('canvas-toolbar-editor-dock')),
-    );
+    final dock = tester.getRect(editor);
     expect(dock.left, greaterThanOrEqualTo(viewport.left));
     expect(dock.top, greaterThanOrEqualTo(viewport.top));
     expect(dock.right, lessThanOrEqualTo(viewport.right));
@@ -88,7 +92,7 @@ void main() {
 
     const updatedSource = 'flowchart LR\n  A[Start] --> C[Review]';
     await tester.enterText(sourceField, updatedSource);
-    await tester.tap(find.byKey(const ValueKey('mermaid-save-source')));
+    await tester.tap(find.descendant(of: editor, matching: find.text('Save')));
     await tester.pumpAndSettle();
 
     final updatedPayload =

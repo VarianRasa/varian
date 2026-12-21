@@ -28,6 +28,7 @@ import '../../canvas/state/design_token_provider.dart';
 import '../../canvas/state/document_assets_provider.dart';
 import '../../canvas/state/document_edges_provider.dart';
 import '../../canvas/state/document_nodes_provider.dart';
+import '../../canvas/state/motion_timeline_provider.dart';
 import '../../canvas/state/open_document_tabs_provider.dart';
 import '../../canvas/state/viewport_provider.dart';
 import '../../collaboration/state/collaboration_session_provider.dart';
@@ -464,11 +465,13 @@ class _ProjectRouteScreenState extends ConsumerState<ProjectRouteScreen> {
     final assets = ref.read(documentAssetsProvider.notifier);
     final tokens = ref.read(designTokenSetProvider.notifier);
     final viewport = ref.read(viewportProvider.notifier);
+    final motion = ref.read(motionTimelineProvider.notifier);
     if (document == null) {
       nodes.setNodes(const []);
       edges.setEdges(const []);
       assets.clear();
       tokens.setSet(const DesignTokenSet());
+      motion.resetAll();
       viewport.reset();
       return;
     }
@@ -476,6 +479,7 @@ class _ProjectRouteScreenState extends ConsumerState<ProjectRouteScreen> {
     edges.setEdges(document.edges);
     assets.setManifest(document.assets);
     tokens.setSet(document.tokens);
+    motion.loadFromJson(document.metadata['motionTimeline']);
     viewport.setPosition(document.viewport.x, document.viewport.y);
     viewport.setZoom(document.viewport.zoom);
   }

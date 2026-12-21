@@ -424,7 +424,10 @@ class _ChartNodeWidgetState extends State<ChartNodeWidget> {
       maxX: count - 1,
       minY: payload.minY ?? bounds.$1,
       maxY: payload.maxY ?? bounds.$2,
-      titlesData: _titlesData(),
+      titlesData: _titlesData(
+        integerInterval: _integerCategoryInterval(count.toInt()),
+        categoryCount: count.toInt(),
+      ),
       gridData: _gridData(),
       borderData: _borderData(),
       lineTouchData: payload.showTooltips || widget.onCategoryTap != null
@@ -726,7 +729,13 @@ class _ChartNodeWidgetState extends State<ChartNodeWidget> {
     );
   }
 
-  FlTitlesData _titlesData() {
+  double _integerCategoryInterval(int count) {
+    if (count <= 1) return 1;
+    if (count <= 8) return 1;
+    return (count / 6).ceil().toDouble();
+  }
+
+  FlTitlesData _titlesData({double? integerInterval, int? categoryCount}) {
     if (!payload.showAxes) return const FlTitlesData(show: false);
     return FlTitlesData(
       topTitles: const AxisTitles(sideTitles: SideTitles(showTitles: false)),
@@ -738,17 +747,30 @@ class _ChartNodeWidgetState extends State<ChartNodeWidget> {
         sideTitles: SideTitles(
           showTitles: true,
           reservedSize: 22,
-          getTitlesWidget: (value, meta) => SideTitleWidget(
-            meta: meta,
-            child: Tooltip(
-              message: _categoryAt(value.round()),
-              child: Text(
-                _categoryAt(value.round()),
-                style: _metadataStyle(),
-                overflow: TextOverflow.ellipsis,
+          interval: integerInterval,
+          getTitlesWidget: (value, meta) {
+            final rounded = value.round();
+            if (integerInterval != null) {
+              if ((value - rounded).abs() > 0.001) {
+                return const SizedBox.shrink();
+              }
+              if (categoryCount != null &&
+                  (rounded < 0 || rounded >= categoryCount)) {
+                return const SizedBox.shrink();
+              }
+            }
+            return SideTitleWidget(
+              meta: meta,
+              child: Tooltip(
+                message: _categoryAt(rounded),
+                child: Text(
+                  _categoryAt(rounded),
+                  style: _metadataStyle(),
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
-            ),
-          ),
+            );
+          },
         ),
       ),
     );
