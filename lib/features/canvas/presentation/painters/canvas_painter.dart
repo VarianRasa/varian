@@ -294,6 +294,9 @@ class CanvasPainter extends CustomPainter {
         if (!effectiveBounds.overlaps(worldViewportRect)) continue;
         // Do not paint canvas node text if it is currently being edited in the inline TextField.
         if (node.id == editingNodeId && node.type == NodeType.text) continue;
+        // Interactive Browser cards render at fixed 100% scale via InlineEmbedCardWidget;
+        // skipping the zoom-scaled placeholder avoids ghost edges peeking behind when zoomed.
+        if (node.type == NodeType.embed) continue;
         final CanvasNode nodeToPaint;
         if (node.id == editingNodeId && node.payload is ShapePayload) {
           nodeToPaint = node.copyWith(

@@ -10831,6 +10831,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     },
               child: InlineEmbedCardWidget(
                 payload: payload,
+                selected: selected,
                 readOnly: _collaborationReadOnly,
                 pinned: node.locked,
                 onTogglePinned: _collaborationReadOnly
@@ -10841,6 +10842,29 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                 onHeaderDragDelta: (_collaborationReadOnly || node.locked)
                     ? null
                     : (delta) => _moveNodeByDelta(node, delta, viewport.zoom),
+                onResizeDelta: (_collaborationReadOnly || node.locked)
+                    ? null
+                    : (delta) {
+                        final current =
+                            ref
+                                .read(documentNodesProvider)
+                                .where((n) => n.id == node.id)
+                                .firstOrNull ??
+                            node;
+                        final nextW = (current.width + delta.dx).clamp(
+                          260.0,
+                          1920.0,
+                        );
+                        final nextH = (current.height + delta.dy).clamp(
+                          200.0,
+                          1280.0,
+                        );
+                        ref
+                            .read(documentNodesProvider.notifier)
+                            .updateNode(
+                              current.copyWith(width: nextW, height: nextH),
+                            );
+                      },
                 chromeEngineUrl: ref.watch(browserEngineProvider).connected
                     ? ref.watch(browserEngineProvider).httpUrl
                     : null,
@@ -11248,10 +11272,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                 ),
             ],
           );
+    final isFixedScaleEmbed = node.type == NodeType.embed;
     final clippedChild = _applyFrameClips(
       child: child,
       originWorld: Offset(node.x, node.y),
-      clipFrames: clipFrames,
+      clipFrames: isFixedScaleEmbed ? const [] : clipFrames,
       zoom: viewport.zoom,
     );
 
@@ -11259,8 +11284,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       key: ValueKey('canvas-node-layer-${node.id}'),
       left: screenPos.dx + stackiOffset.dx * viewport.zoom,
       top: screenPos.dy + stackiOffset.dy * viewport.zoom,
-      width: node.width * viewport.zoom,
-      height: node.height * viewport.zoom,
+      width: isFixedScaleEmbed ? node.width : node.width * viewport.zoom,
+      height: isFixedScaleEmbed ? node.height : node.height * viewport.zoom,
       child: clippedChild,
     );
   }

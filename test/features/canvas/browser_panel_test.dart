@@ -782,5 +782,52 @@ void main() {
         await tester.pump(const Duration(seconds: 7));
       },
     );
+
+    testWidgets(
+      'InlineEmbedCardWidget bottom-right resize handle updates size at 1:1 pixels and hides when pinned',
+      (tester) async {
+        Offset totalResize = Offset.zero;
+        bool pinned = false;
+
+        await tester.pumpWidget(
+          StatefulBuilder(
+            builder: (context, setState) => MaterialApp(
+              theme: AppTheme.blueprintChromeTheme(Brightness.light),
+              home: Scaffold(
+                body: SizedBox(
+                  width: 480,
+                  height: 320,
+                  child: InlineEmbedCardWidget(
+                    payload: EmbedPayload(
+                      url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+                      provider: 'YouTube',
+                    ),
+                    selected: true,
+                    pinned: pinned,
+                    onTogglePinned: () => setState(() => pinned = !pinned),
+                    onResizeDelta: (d) => totalResize += d,
+                    onSelect: () {},
+                    onSubmitUrl: (_) {},
+                    onOpenViewer: () {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+
+        final handle = find.byKey(const ValueKey('inline-embed-resize-handle'));
+        expect(handle, findsOneWidget);
+        await tester.drag(handle, const Offset(48, 32));
+        await tester.pump();
+        expect(totalResize.dx, greaterThanOrEqualTo(30));
+        expect(totalResize.dy, greaterThanOrEqualTo(16));
+
+        await tester.tap(find.byKey(const ValueKey('inline-embed-pin-btn')));
+        await tester.pump();
+        expect(handle, findsNothing);
+      },
+    );
   });
 }
