@@ -9,20 +9,27 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/features/browser/data/browser_state_service.dart';
+import 'package:varian/features/browser/presentation/widgets/browser_live_view_controller.dart';
+import 'package:varian/features/browser/presentation/widgets/chromium_stream_view.dart';
 import 'package:varian/features/link_card/domain/link_url_policy.dart';
 import 'package:varian/features/media/embed_url_service.dart';
 import 'package:varian/features/media/inline_embed_frame.dart';
 import 'package:varian/features/media/inline_youtube_desktop_player.dart';
 
-/// Interactive canvas card for [EmbedPayload] supporting YouTube playback,
-/// live website iframes/WebViews, thumbnail previews, and inline URL editing
-/// directly on the card without modal popups.
+/// Interactive canvas Browser card (`NodeType.embed` / [EmbedPayload]).
+/// Supports inline search/URL entry directly on the card, YouTube playback,
+/// live Chromium streaming when connected to the Chrome Engine Bridge,
+/// native Windows Chromium Edge WebView2, and two-way sync with the right-rail
+/// Built-in Browser panel.
 class InlineEmbedCardWidget extends StatefulWidget {
   final EmbedPayload payload;
   final bool readOnly;
   final VoidCallback onSelect;
   final ValueChanged<String> onSubmitUrl;
   final VoidCallback onOpenViewer;
+  final String? chromeEngineUrl;
+  final ValueChanged<String>? onOpenInSideBrowser;
 
   const InlineEmbedCardWidget({
     super.key,
@@ -31,6 +38,8 @@ class InlineEmbedCardWidget extends StatefulWidget {
     required this.onSelect,
     required this.onSubmitUrl,
     required this.onOpenViewer,
+    this.chromeEngineUrl,
+    this.onOpenInSideBrowser,
   });
 
   @override
@@ -39,6 +48,7 @@ class InlineEmbedCardWidget extends StatefulWidget {
 
 class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
   final TextEditingController _urlController = TextEditingController();
+  final BrowserLiveController _chromeCtrl = BrowserLiveController();
   bool _liveActive = false;
   bool _editingUrl = false;
   String? _urlError;
@@ -47,13 +57,19 @@ class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
   void initState() {
     super.initState();
     _urlController.text = widget.payload.url;
+    if (widget.chromeEngineUrl != null &&
+        widget.payload.url.trim().isNotEmpty) {
+      _liveActive = true;
+    }
   }
 
   @override
   void didUpdateWidget(covariant InlineEmbedCardWidget oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.payload.url != widget.payload.url) {
-      _liveActive = false;
+      _liveActive =
+          widget.chromeEngineUrl != null &&
+          widget.payload.url.trim().isNotEmpty;
       if (!_editingUrl) {
         _urlController.text = widget.payload.url;
       }
@@ -78,19 +94,19 @@ class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
   void _submitInlineUrl() {
     final raw = _urlController.text.trim();
     if (raw.isEmpty) {
-      setState(() => _urlError = 'Enter a YouTube or website URL');
+      setState(() => _urlError = 'Search Google or enter a URL');
       return;
     }
-    try {
-      parseEmbedUrl(raw);
-      setState(() {
-        _editingUrl = false;
-        _urlError = null;
-      });
-      widget.onSubmitUrl(raw);
-    } catch (_) {
-      setState(() => _urlError = 'Enter a valid http(s) URL');
+    final resolved = resolveBrowserInput(raw, BrowserSearchEngine.google);
+    if (resolved == null || resolved == kBrowserNewTabUrl) {
+      setState(() => _urlError = 'Enter a valid http(s) URL or search query');
+      return;
     }
+    setState(() {
+      _editingUrl = false;
+      _urlError = null;
+    });
+    widget.onSubmitUrl(resolved);
   }
 
   Widget _buildInlineUrlEditor(AppTokens tokens) {
@@ -107,7 +123,7 @@ class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
                 child: UiTextField(
                   key: const ValueKey('inline-embed-url-field'),
                   controller: _urlController,
-                  hint: 'https://youtube.com/watch?v=... or website',
+                  hint: 'Search Google, pinterest.com, or paste URL',
                   autofocus: true,
                   onSubmitted: (_) => _submitInlineUrl(),
                 ),
@@ -177,6 +193,10 @@ class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
                       ),
                     );
                   }
+                  final showQuickSites =
+                      !widget.readOnly &&
+                      constraints.maxHeight >= 200 &&
+                      constraints.maxWidth >= 240;
                   return Center(
                     child: SingleChildScrollView(
                       padding: const EdgeInsets.all(AppSpacing.md),
@@ -190,7 +210,7 @@ class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
                           ),
                           const SizedBox(height: AppSpacing.xs),
                           Text(
-                            'YouTube / Website Embed',
+                            'Browser',
                             style: Theme.of(context).textTheme.labelMedium
                                 ?.copyWith(
                                   color: tokens.text,
@@ -199,7 +219,7 @@ class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
                           ),
                           const SizedBox(height: AppSpacing.xxs),
                           Text(
-                            'Paste a YouTube or website link directly on card',
+                            'Search Google, open Pinterest/Figma, or paste any URL',
                             textAlign: TextAlign.center,
                             style: Theme.of(context).textTheme.bodySmall
                                 ?.copyWith(color: tokens.textMuted),
@@ -213,6 +233,43 @@ class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
                               child: const Text('Paste URL'),
                             ),
                           ],
+                          if (showQuickSites) ...[
+                            const SizedBox(height: AppSpacing.sm),
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              alignment: WrapAlignment.center,
+                              children: [
+                                for (final link in kBrowserQuickLinks.take(4))
+                                  InkWell(
+                                    onTap: () => widget.onSubmitUrl(link.url),
+                                    borderRadius: BorderRadius.circular(
+                                      AppRadius.pill,
+                                    ),
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                        vertical: 3,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: tokens.panelElevated,
+                                        borderRadius: BorderRadius.circular(
+                                          AppRadius.pill,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        link.title,
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: tokens.text,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -222,23 +279,26 @@ class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
       );
     }
 
+    final isChromeUrl = isChromeInternalUrl(rawUrl);
     EmbedUrlInfo? info;
-    try {
-      info = parseEmbedUrl(rawUrl);
-    } catch (_) {
-      info = null;
+    if (!isChromeUrl) {
+      try {
+        info = parseEmbedUrl(rawUrl);
+      } catch (_) {
+        info = null;
+      }
     }
-    final providerLabel = info?.providerLabel ?? widget.payload.provider;
-    // Stored thumbnails are collaborator-controlled: only normalized
-    // public http(s) values may auto-load. The provider-derived
-    // thumbnail (YouTube) is already normalized by parseEmbedUrl.
+    final providerLabel = isChromeUrl
+        ? 'Chrome'
+        : (info?.providerLabel ?? widget.payload.provider);
     final storedThumbnail = tryNormalizeLinkUrl(widget.payload.thumbnailUrl);
     final thumbnail =
         (storedThumbnail ?? tryNormalizeLinkUrl(info?.thumbnailUrl))
             ?.toString();
-    // No raw fallback: an unparsable stored URL yields no launch target.
-    final launchUrl =
-        info?.launchUrl.toString() ?? tryNormalizeLinkUrl(rawUrl)?.toString();
+    final launchUrlStr = isChromeUrl
+        ? rawUrl
+        : (info?.launchUrl.toString() ??
+              tryNormalizeLinkUrl(rawUrl)?.toString());
     final isYouTube = info?.provider == EmbedProvider.youtube;
     final youtubeId = isYouTube && info != null
         ? extractYouTubeVideoId(info.url)
@@ -247,6 +307,11 @@ class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
         !kIsWeb &&
         youtubeId != null &&
         defaultTargetPlatform == TargetPlatform.linux;
+    final useChromeStream = widget.chromeEngineUrl != null;
+    final blockedInWebIframe =
+        kIsWeb &&
+        !useChromeStream &&
+        (isChromeUrl || isLikelyFrameBlockedUrl(rawUrl));
 
     void triggerInlinePreview() {
       widget.onSelect();
@@ -273,19 +338,45 @@ class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
               child: LayoutBuilder(
                 builder: (context, constraints) {
                   final showSecondary = constraints.maxWidth >= 200;
+                  final showChromeNav =
+                      useChromeStream &&
+                      _liveActive &&
+                      constraints.maxWidth >= 260;
                   return Row(
                     children: [
-                      Icon(
-                        isYouTube ? LucideIcons.circlePlay : LucideIcons.globe,
-                        size: 14,
-                        color: tokens.accent,
-                      ),
+                      if (showChromeNav) ...[
+                        UiIconButton(
+                          icon: LucideIcons.chevronLeft,
+                          tooltip: 'Back',
+                          size: UiButtonSize.sm,
+                          onPressed: () => unawaited(_chromeCtrl.goBack()),
+                        ),
+                        UiIconButton(
+                          icon: LucideIcons.chevronRight,
+                          tooltip: 'Forward',
+                          size: UiButtonSize.sm,
+                          onPressed: () => unawaited(_chromeCtrl.goForward()),
+                        ),
+                        UiIconButton(
+                          icon: LucideIcons.refreshCw,
+                          tooltip: 'Reload',
+                          size: UiButtonSize.sm,
+                          onPressed: () => unawaited(_chromeCtrl.reload()),
+                        ),
+                      ] else
+                        Icon(
+                          isYouTube
+                              ? LucideIcons.circlePlay
+                              : LucideIcons.globe,
+                          size: 14,
+                          color: tokens.accent,
+                        ),
                       const SizedBox(width: AppSpacing.xs),
                       Expanded(
                         child: Text(
                           widget.payload.title?.trim().isNotEmpty == true
                               ? widget.payload.title!
-                              : '$providerLabel · $rawUrl',
+                              : '$providerLabel · ${browserHostLabel(rawUrl)}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: Theme.of(context).textTheme.labelSmall
@@ -298,10 +389,18 @@ class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
                       if (!widget.readOnly && showSecondary)
                         UiIconButton(
                           key: const ValueKey('inline-embed-edit-btn'),
-                          icon: LucideIcons.pencil,
-                          tooltip: 'Edit URL',
+                          icon: LucideIcons.search,
+                          tooltip: 'Search or change URL',
                           size: UiButtonSize.sm,
                           onPressed: _startEditing,
+                        ),
+                      if (showSecondary && widget.onOpenInSideBrowser != null)
+                        UiIconButton(
+                          key: const ValueKey('inline-embed-side-browser-btn'),
+                          icon: LucideIcons.panelRightOpen,
+                          tooltip: 'Open in Side Browser',
+                          size: UiButtonSize.sm,
+                          onPressed: () => widget.onOpenInSideBrowser!(rawUrl),
                         ),
                       if (showSecondary)
                         UiIconButton(
@@ -320,17 +419,17 @@ class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
                           icon: _liveActive
                               ? LucideIcons.image
                               : LucideIcons.play,
-                          tooltip: _liveActive ? 'Show card' : 'Live preview',
+                          tooltip: _liveActive ? 'Show card' : 'Live browser',
                           size: UiButtonSize.sm,
                           onPressed: triggerInlinePreview,
                         ),
-                      if (showSecondary && launchUrl != null)
+                      if (showSecondary && launchUrlStr != null && !isChromeUrl)
                         UiIconButton(
                           icon: LucideIcons.externalLink,
-                          tooltip: 'Open in browser',
+                          tooltip: 'Open in Chrome',
                           size: UiButtonSize.sm,
                           onPressed: () {
-                            final uri = tryNormalizeLinkUrl(launchUrl);
+                            final uri = tryNormalizeLinkUrl(launchUrlStr);
                             if (uri != null) unawaited(launchUrlExternal(uri));
                           },
                         ),
@@ -342,14 +441,93 @@ class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
             if (_editingUrl) _buildInlineUrlEditor(tokens),
             Expanded(
               child: _liveActive
-                  ? (launchUrl == null
-                        ? const Center(child: Text('Invalid embed URL'))
+                  ? (launchUrlStr == null
+                        ? const Center(child: Text('Invalid browser URL'))
+                        : useChromeStream
+                        ? ChromiumStreamView(
+                            engineHttpUrl: widget.chromeEngineUrl!,
+                            url: launchUrlStr,
+                            controller: _chromeCtrl,
+                            onMetaChanged: ({url, title}) {
+                              if (url != null &&
+                                  url.isNotEmpty &&
+                                  url != rawUrl) {
+                                widget.onSubmitUrl(url);
+                              }
+                            },
+                          )
+                        : blockedInWebIframe
+                        ? Center(
+                            child: SingleChildScrollView(
+                              padding: const EdgeInsets.all(14),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    LucideIcons.globe,
+                                    size: 24,
+                                    color: tokens.textMuted,
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Text(
+                                    '${browserHostLabel(rawUrl)} blocks web iframes',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: tokens.text,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    'Connect Chrome Engine in the right Browser panel for full live Chrome here, or open in Chrome.',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      color: tokens.textMuted,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 6,
+                                    alignment: WrapAlignment.center,
+                                    children: [
+                                      if (widget.onOpenInSideBrowser != null)
+                                        UiButton(
+                                          size: UiButtonSize.sm,
+                                          variant: UiButtonVariant.primary,
+                                          onPressed: () =>
+                                              widget.onOpenInSideBrowser!(
+                                                rawUrl,
+                                              ),
+                                          child: const Text('Side Browser'),
+                                        ),
+                                      if (!isChromeUrl)
+                                        UiButton(
+                                          size: UiButtonSize.sm,
+                                          onPressed: () {
+                                            final uri = tryNormalizeLinkUrl(
+                                              launchUrlStr,
+                                            );
+                                            if (uri != null) {
+                                              unawaited(launchUrlExternal(uri));
+                                            }
+                                          },
+                                          child: const Text('Open in Chrome'),
+                                        ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                          )
                         : usesYouTubeDesktopPlayer
                         ? InlineYouTubeDesktopPlayer(
                             videoId: youtubeId,
                             originalUrl: rawUrl,
                           )
-                        : InlineEmbedFrame(url: launchUrl))
+                        : InlineEmbedFrame(url: launchUrlStr))
                   : Stack(
                       fit: StackFit.expand,
                       children: [
@@ -390,9 +568,7 @@ class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
                                 ),
                                 const SizedBox(width: AppSpacing.xs),
                                 Text(
-                                  isYouTube
-                                      ? 'Play YouTube'
-                                      : 'Preview Website',
+                                  isYouTube ? 'Play YouTube' : 'Open Browser',
                                 ),
                               ],
                             ),

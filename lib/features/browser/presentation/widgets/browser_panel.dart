@@ -2,11 +2,13 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:url_launcher/url_launcher.dart';
 import 'package:varian/app/theme.dart';
+import 'package:varian/features/browser/data/browser_engine_provider.dart';
 import 'package:varian/features/browser/data/browser_state_service.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_wind_drag_preview.dart';
 import 'package:varian/features/stickers/data/community_stickers_service.dart';
@@ -14,13 +16,20 @@ import 'package:varian/features/stickers/data/third_party_plugins_service.dart';
 import 'package:varian/features/stickers/presentation/stickers_panel.dart'
     show SelectedStickerInsert;
 import 'browser_live_view.dart';
+import 'chromium_stream_view.dart';
 
-/// Built-in Browser panel docked in the right bezel rail.
-/// On Windows desktop, renders real Chromium Edge WebView2 with persistent
-/// cookies/profile (supports Google login, Pinterest, right-click Copy Image,
-/// and JS image extraction). On Flutter Web, provides keyless image/web/SVG
-/// discovery (drag-and-drop straight to canvas), embeddable live preview,
-/// Chrome bookmark import, and one-click Chrome popout for X-Frame-Options hosts.
+/// Built-in Chrome-based Browser panel docked in the right bezel rail.
+///
+/// Rendering modes (in priority order):
+/// 1. **Live Chrome Engine Bridge** (`tool/run_chrome_bridge.ps1` or remote URL):
+///    runs real Google Chrome / Edge via CDP on BOTH Web and Desktop with
+///    persistent profile (Google login, saved passwords, bookmarks, downloads,
+///    `chrome://settings`, Pinterest, Figma, YouTube, Grab Images, Snapshots).
+/// 2. **Native Windows Chromium WebView2**: built-in Chromium with persistent
+///    profile out of the box when running the Windows desktop app.
+/// 3. **Web Fallback (when no Chrome Engine is connected)**: keyless Search
+///    (Images, Articles, Logos/SVG with drag-to-canvas), Live View for
+///    embeddable URLs, Chrome Bookmark import, and Chrome Engine setup card.
 class BrowserPanel extends ConsumerStatefulWidget {
   final double width;
   final bool expanded;
@@ -51,10 +60,12 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
   final BrowserLiveController _liveController = BrowserLiveController();
   final TextEditingController _omniboxCtrl = TextEditingController();
   final TextEditingController _homeSearchCtrl = TextEditingController();
+  final TextEditingController _engineUrlCtrl = TextEditingController();
   final FocusNode _omniboxFocus = FocusNode();
 
   bool _isLoading = false;
   bool _webPreviewMode = false;
+  bool _showEngineSetup = false;
   BrowserDiscoveryTab _discoveryTab = BrowserDiscoveryTab.images;
   bool _searching = false;
   List<BrowserWebResult> _searchResults = const [];
@@ -66,9 +77,16 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
   String? _lastSyncedUrl;
 
   @override
+  void initState() {
+    super.initState();
+    _engineUrlCtrl.text = ref.read(browserEngineProvider).httpUrl;
+  }
+
+  @override
   void dispose() {
     _omniboxCtrl.dispose();
     _homeSearchCtrl.dispose();
+    _engineUrlCtrl.dispose();
     _omniboxFocus.dispose();
     super.dispose();
   }
@@ -82,22 +100,30 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
     }
   }
 
+  bool _hasFullChromium(BrowserEngineState engine) =>
+      engine.connected || BrowserLiveView.isNativeChromium;
+
   Future<void> _submitInput(String raw) async {
     final state = ref.read(browserStateProvider);
+    final engine = ref.read(browserEngineProvider);
     final resolved = resolveBrowserInput(raw, state.searchEngine);
     if (resolved == null) {
       setState(
-        () => _statusNotice = 'Only http:// and https:// URLs are allowed.',
+        () => _statusNotice =
+            'Only http://, https://, and Chrome settings URLs are allowed.',
       );
       return;
     }
     setState(() {
       _statusNotice = null;
       _showGrabDrawer = false;
+      _showEngineSetup = false;
     });
     _omniboxFocus.unfocus();
     final isSearchQuery =
-        !raw.trim().contains('.') && !raw.trim().startsWith('http');
+        !raw.trim().contains('.') &&
+        !raw.trim().startsWith('http') &&
+        !isChromeInternalUrl(raw);
     final displayTitle = isSearchQuery && raw.trim().isNotEmpty
         ? raw.trim()
         : null;
@@ -105,8 +131,16 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
         .read(browserStateProvider.notifier)
         .navigateActive(resolved, title: displayTitle);
 
-    if (!BrowserLiveView.isNativeChromium && resolved != kBrowserNewTabUrl) {
-      final blocked = isLikelyFrameBlockedUrl(resolved);
+    if (_hasFullChromium(engine)) {
+      if (resolved != kBrowserNewTabUrl) {
+        await _liveController.loadUrl(resolved);
+      }
+      return;
+    }
+
+    if (resolved != kBrowserNewTabUrl) {
+      final blocked =
+          isLikelyFrameBlockedUrl(resolved) || isChromeInternalUrl(resolved);
       setState(() => _webPreviewMode = !blocked && !isSearchQuery);
       if (isSearchQuery || blocked) {
         final query = isSearchQuery
@@ -116,9 +150,6 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
           await _runDiscoverySearch(query);
         }
       }
-    } else if (BrowserLiveView.isNativeChromium &&
-        resolved != kBrowserNewTabUrl) {
-      await _liveController.loadUrl(resolved);
     }
   }
 
@@ -185,6 +216,25 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
     }
   }
 
+  Future<void> _syncChromeProfileBookmarks() async {
+    final list = await ref
+        .read(browserEngineProvider.notifier)
+        .fetchProfileBookmarks();
+    if (!mounted) return;
+    if (list.isEmpty) {
+      setState(
+        () => _statusNotice =
+            'No bookmarks saved in the Chrome profile yet. Add bookmarks in Chrome or import bookmarks.html.',
+      );
+      return;
+    }
+    final added = ref.read(browserStateProvider.notifier).importBookmarks(list);
+    setState(
+      () => _statusNotice =
+          'Synced $added bookmark${added == 1 ? '' : 's'} from Chrome profile.',
+    );
+  }
+
   Future<void> _grabPageImages() async {
     final imgs = await _liveController.extractPageImages();
     if (!mounted) return;
@@ -197,19 +247,50 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
     });
   }
 
+  Future<void> _capturePageSnapshot(BrowserTab tab) async {
+    final bytes = await _liveController.captureScreenshot();
+    if (!mounted) return;
+    if (bytes == null || bytes.isEmpty) {
+      setState(
+        () => _statusNotice = 'Snapshot requires the live Chrome Engine.',
+      );
+      return;
+    }
+    final dataUrl = 'data:image/png;base64,${base64Encode(bytes)}';
+    final snap = CommunitySticker(
+      id: 'snap-${DateTime.now().millisecondsSinceEpoch}',
+      ownerUserId: 'local',
+      title: tab.title.isNotEmpty ? tab.title : 'Web Snapshot',
+      category: ElementCategory.photos,
+      elementKind: ElementKind.image,
+      mimeType: 'image/png',
+      sizeBytes: bytes.length,
+      publicUrl: '',
+      localDataUrl: dataUrl,
+      createdAt: DateTime.now(),
+    );
+    widget.onInsertImageToCanvas(SelectedStickerInsert.community(snap));
+    setState(() => _statusNotice = 'Page snapshot placed on canvas.');
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
     final state = ref.watch(browserStateProvider);
+    final engine = ref.watch(browserEngineProvider);
     final notifier = ref.read(browserStateProvider.notifier);
     final tab = state.activeTab;
     _syncOmnibox(tab);
 
-    final isBookmarked = !tab.isNewTab && state.isBookmarked(tab.url);
-    final canBack = BrowserLiveView.isNativeChromium && !tab.isNewTab
+    final fullChromium = _hasFullChromium(engine);
+    final isBookmarked =
+        !tab.isNewTab &&
+        !isChromeInternalUrl(tab.url) &&
+        state.isBookmarked(tab.url);
+    final canBack = fullChromium && !tab.isNewTab
         ? (_liveController.canGoBack || tab.canGoBack)
         : tab.canGoBack;
-    final canForward = BrowserLiveView.isNativeChromium && !tab.isNewTab
+    final canForward = fullChromium && !tab.isNewTab
         ? (_liveController.canGoForward || tab.canGoForward)
         : tab.canGoForward;
 
@@ -231,26 +312,139 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
                 Icon(LucideIcons.globe, size: 15, color: tokens.text),
                 const SizedBox(width: 6),
                 Expanded(
-                  child: Text(
-                    BrowserLiveView.isNativeChromium
-                        ? 'Browser · Chromium'
-                        : 'Browser',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: tokens.text,
-                    ),
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          'Browser',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                            color: tokens.text,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      InkWell(
+                        key: const ValueKey('browser-engine-status-pill'),
+                        onTap: () => setState(
+                          () => _showEngineSetup = !_showEngineSetup,
+                        ),
+                        borderRadius: BorderRadius.circular(AppRadius.pill),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 6,
+                            vertical: 2,
+                          ),
+                          decoration: BoxDecoration(
+                            color: fullChromium
+                                ? const Color(
+                                    0xFF10B981,
+                                  ).withValues(alpha: 0.14)
+                                : tokens.panel,
+                            borderRadius: BorderRadius.circular(AppRadius.pill),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Container(
+                                width: 6,
+                                height: 6,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: fullChromium
+                                      ? const Color(0xFF10B981)
+                                      : tokens.textMuted,
+                                ),
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                engine.connected
+                                    ? 'Chrome Live'
+                                    : (BrowserLiveView.isNativeChromium
+                                          ? 'Chromium'
+                                          : 'Connect Chrome'),
+                                style: TextStyle(
+                                  fontSize: 9.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: fullChromium
+                                      ? const Color(0xFF059669)
+                                      : tokens.textMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                IconButton(
-                  key: const ValueKey('browser-import-bookmarks-button'),
-                  tooltip: 'Import Chrome bookmarks (.html)',
-                  visualDensity: VisualDensity.compact,
-                  iconSize: 14.5,
-                  onPressed: _importChromeBookmarks,
-                  icon: Icon(LucideIcons.download, color: tokens.textMuted),
+                PopupMenuButton<String>(
+                  key: const ValueKey('browser-chrome-menu'),
+                  tooltip:
+                      'Chrome menu (Settings, Passwords, Downloads, Bookmarks)',
+                  iconSize: 15,
+                  padding: EdgeInsets.zero,
+                  icon: Icon(
+                    LucideIcons.ellipsisVertical,
+                    color: tokens.textMuted,
+                  ),
+                  onSelected: (value) async {
+                    switch (value) {
+                      case 'settings':
+                        await _submitInput('chrome://settings');
+                      case 'passwords':
+                        await _submitInput(
+                          'chrome://password-manager/passwords',
+                        );
+                      case 'bookmarks':
+                        await _submitInput('chrome://bookmarks');
+                      case 'downloads':
+                        await _submitInput('chrome://downloads');
+                      case 'history':
+                        await _submitInput('chrome://history');
+                      case 'sync_bookmarks':
+                        await _syncChromeProfileBookmarks();
+                      case 'import_bookmarks':
+                        await _importChromeBookmarks();
+                      case 'engine':
+                        setState(() => _showEngineSetup = !_showEngineSetup);
+                    }
+                  },
+                  itemBuilder: (context) => const [
+                    PopupMenuItem(
+                      value: 'settings',
+                      child: Text('Chrome Settings'),
+                    ),
+                    PopupMenuItem(
+                      value: 'passwords',
+                      child: Text('Saved Passwords'),
+                    ),
+                    PopupMenuItem(
+                      value: 'bookmarks',
+                      child: Text('Chrome Bookmarks'),
+                    ),
+                    PopupMenuItem(value: 'downloads', child: Text('Downloads')),
+                    PopupMenuItem(
+                      value: 'history',
+                      child: Text('Chrome History'),
+                    ),
+                    PopupMenuDivider(),
+                    PopupMenuItem(
+                      value: 'sync_bookmarks',
+                      child: Text('Sync Chrome Profile Bookmarks'),
+                    ),
+                    PopupMenuItem(
+                      value: 'import_bookmarks',
+                      child: Text('Import Chrome Bookmarks (.html)'),
+                    ),
+                    PopupMenuItem(
+                      value: 'engine',
+                      child: Text('Chrome Engine Settings'),
+                    ),
+                  ],
                 ),
                 IconButton(
                   key: const ValueKey('browser-expand-button'),
@@ -276,6 +470,9 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
               ],
             ),
           ),
+
+          // Chrome Engine Setup Drawer
+          if (_showEngineSetup) _buildEngineSetupDrawer(tokens, engine),
 
           // Multi-tab strip
           SizedBox(
@@ -329,8 +526,7 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
                   tooltip: 'Back',
                   onTap: canBack
                       ? () {
-                          if (BrowserLiveView.isNativeChromium &&
-                              _liveController.canGoBack) {
+                          if (fullChromium && _liveController.canGoBack) {
                             unawaited(_liveController.goBack());
                           } else {
                             notifier.goBack();
@@ -344,8 +540,7 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
                   tooltip: 'Forward',
                   onTap: canForward
                       ? () {
-                          if (BrowserLiveView.isNativeChromium &&
-                              _liveController.canGoForward) {
+                          if (fullChromium && _liveController.canGoForward) {
                             unawaited(_liveController.goForward());
                           } else {
                             notifier.goForward();
@@ -360,7 +555,7 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
                   onTap: tab.isNewTab
                       ? null
                       : () {
-                          if (BrowserLiveView.isNativeChromium) {
+                          if (fullChromium) {
                             unawaited(
                               _isLoading
                                   ? _liveController.stop()
@@ -411,7 +606,7 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
                   icon: LucideIcons.star,
                   tooltip: isBookmarked ? 'Remove bookmark' : 'Bookmark page',
                   color: isBookmarked ? const Color(0xFFF59E0B) : null,
-                  onTap: tab.isNewTab
+                  onTap: tab.isNewTab || isChromeInternalUrl(tab.url)
                       ? null
                       : () =>
                             notifier.toggleBookmark(tab.url, title: tab.title),
@@ -429,7 +624,7 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: 10),
                 children: [
-                  for (final bm in state.bookmarks.take(20)) ...[
+                  for (final bm in state.bookmarks.take(24)) ...[
                     InkWell(
                       onTap: () => _submitInput(bm.url),
                       borderRadius: BorderRadius.circular(5),
@@ -485,13 +680,20 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
           const SizedBox(height: 6),
           Divider(height: 1, thickness: 1, color: tokens.panelBorder),
 
-          // Body: Home / Native Chromium WebView2 / Web Discovery + Live View
+          // Body: Home / Live Chrome Engine / Native WebView2 / Web Discovery
           Expanded(
             child: tab.isNewTab
-                ? _buildNewTabHome(tokens, state, notifier)
-                : (BrowserLiveView.isNativeChromium
-                      ? _buildNativeBody(tokens, tab, notifier)
-                      : _buildWebBody(tokens, tab)),
+                ? _buildNewTabHome(tokens, state, engine, notifier)
+                : (engine.connected
+                      ? _buildLiveChromiumStreamBody(
+                          tokens,
+                          tab,
+                          engine,
+                          notifier,
+                        )
+                      : (BrowserLiveView.isNativeChromium
+                            ? _buildNativeBody(tokens, tab, notifier)
+                            : _buildWebBody(tokens, tab, engine))),
           ),
 
           // Bottom Canvas Integration Strip
@@ -511,21 +713,21 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
                   if (!tab.isNewTab) ...[
                     const SizedBox(width: 6),
                     _ActionChip(
+                      key: const ValueKey('browser-send-embed-chip'),
+                      icon: LucideIcons.appWindow,
+                      label: 'Browser Card',
+                      onTap: () =>
+                          widget.onSendEmbedToCanvas(tab.url, tab.title),
+                    ),
+                    const SizedBox(width: 6),
+                    _ActionChip(
                       key: const ValueKey('browser-send-link-chip'),
                       icon: LucideIcons.link2,
                       label: 'Link Card',
                       onTap: () =>
                           widget.onSendLinkToCanvas(tab.url, tab.title),
                     ),
-                    const SizedBox(width: 6),
-                    _ActionChip(
-                      key: const ValueKey('browser-send-embed-chip'),
-                      icon: LucideIcons.frame,
-                      label: 'Embed',
-                      onTap: () =>
-                          widget.onSendEmbedToCanvas(tab.url, tab.title),
-                    ),
-                    if (BrowserLiveView.isNativeChromium) ...[
+                    if (fullChromium) ...[
                       const SizedBox(width: 6),
                       _ActionChip(
                         key: const ValueKey('browser-grab-images-chip'),
@@ -534,13 +736,24 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
                         onTap: _grabPageImages,
                       ),
                     ],
-                    const SizedBox(width: 6),
-                    _ActionChip(
-                      key: const ValueKey('browser-open-chrome-chip'),
-                      icon: LucideIcons.externalLink,
-                      label: 'Chrome',
-                      onTap: () => _openInExternalBrowser(tab.url),
-                    ),
+                    if (engine.connected) ...[
+                      const SizedBox(width: 6),
+                      _ActionChip(
+                        key: const ValueKey('browser-snap-canvas-chip'),
+                        icon: LucideIcons.camera,
+                        label: 'Snap',
+                        onTap: () => _capturePageSnapshot(tab),
+                      ),
+                    ],
+                    if (!isChromeInternalUrl(tab.url)) ...[
+                      const SizedBox(width: 6),
+                      _ActionChip(
+                        key: const ValueKey('browser-open-chrome-chip'),
+                        icon: LucideIcons.externalLink,
+                        label: 'Chrome',
+                        onTap: () => _openInExternalBrowser(tab.url),
+                      ),
+                    ],
                   ],
                 ],
               ),
@@ -551,11 +764,162 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
     );
   }
 
+  Widget _buildEngineSetupDrawer(AppTokens tokens, BrowserEngineState engine) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(10, 2, 10, 6),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: tokens.panel,
+        borderRadius: BorderRadius.circular(AppRadius.control),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  engine.connected
+                      ? 'Connected: ${engine.engineLabel}'
+                      : 'Connect Real Chrome Engine',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: tokens.text,
+                  ),
+                ),
+              ),
+              InkWell(
+                onTap: () => setState(() => _showEngineSetup = false),
+                child: Icon(LucideIcons.x, size: 13, color: tokens.textMuted),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            engine.connected
+                ? 'Persistent profile active (${engine.profileDir}). Full Google login, Pinterest, saved passwords, bookmarks, downloads, and chrome://settings are live.'
+                : 'Run the local Chrome Bridge on your machine so Pinterest, Google Login, saved passwords, downloads, and chrome://settings work live inside this web app:',
+            style: TextStyle(
+              fontSize: 10,
+              height: 1.35,
+              color: tokens.textMuted,
+            ),
+          ),
+          if (!engine.connected) ...[
+            const SizedBox(height: 6),
+            InkWell(
+              onTap: () {
+                Clipboard.setData(
+                  const ClipboardData(text: r'.\tool\run_chrome_bridge.ps1'),
+                );
+                setState(() => _statusNotice = 'Copied Chrome Bridge command.');
+              },
+              borderRadius: BorderRadius.circular(6),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                decoration: BoxDecoration(
+                  color: tokens.panelElevated,
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        r'.\tool\run_chrome_bridge.ps1',
+                        style: TextStyle(
+                          fontFamily: 'Fira Code',
+                          fontSize: 10,
+                          color: tokens.text,
+                        ),
+                      ),
+                    ),
+                    Icon(LucideIcons.copy, size: 12, color: tokens.accent),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          const SizedBox(height: 6),
+          Row(
+            children: [
+              Expanded(
+                child: SizedBox(
+                  height: 28,
+                  child: TextField(
+                    key: const ValueKey('browser-engine-url-input'),
+                    controller: _engineUrlCtrl,
+                    style: TextStyle(fontSize: 10.5, color: tokens.text),
+                    decoration: InputDecoration(
+                      hintText: 'http://127.0.0.1:9333',
+                      isDense: true,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 6,
+                      ),
+                      filled: true,
+                      fillColor: tokens.panelElevated,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(6),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              InkWell(
+                key: const ValueKey('browser-engine-connect-button'),
+                onTap: engine.checking
+                    ? null
+                    : () async {
+                        final ok = await ref
+                            .read(browserEngineProvider.notifier)
+                            .setEngineUrl(_engineUrlCtrl.text)
+                            .then(
+                              (_) => ref.read(browserEngineProvider).connected,
+                            );
+                        if (!mounted) return;
+                        setState(() {
+                          _statusNotice = ok
+                              ? 'Connected to live Chrome Engine.'
+                              : 'Chrome Engine not reachable yet.';
+                        });
+                      },
+                borderRadius: BorderRadius.circular(6),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.text,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(
+                    engine.checking ? '...' : 'Connect',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: tokens.panelElevated,
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildNewTabHome(
     AppTokens tokens,
     BrowserState state,
+    BrowserEngineState engine,
     BrowserStateNotifier notifier,
   ) {
+    final fullChromium = _hasFullChromium(engine);
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
@@ -592,9 +956,9 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
           scrollDirection: Axis.horizontal,
           child: Row(
             children: [
-              for (final engine in BrowserSearchEngine.values) ...[
+              for (final e in BrowserSearchEngine.values) ...[
                 InkWell(
-                  onTap: () => notifier.setSearchEngine(engine),
+                  onTap: () => notifier.setSearchEngine(e),
                   borderRadius: BorderRadius.circular(AppRadius.pill),
                   child: Container(
                     padding: const EdgeInsets.symmetric(
@@ -602,17 +966,17 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
                       vertical: 4,
                     ),
                     decoration: BoxDecoration(
-                      color: state.searchEngine == engine
+                      color: state.searchEngine == e
                           ? tokens.text
                           : tokens.panel,
                       borderRadius: BorderRadius.circular(AppRadius.pill),
                     ),
                     child: Text(
-                      engine.label,
+                      e.label,
                       style: TextStyle(
                         fontSize: 10.5,
                         fontWeight: FontWeight.w600,
-                        color: state.searchEngine == engine
+                        color: state.searchEngine == e
                             ? tokens.panelElevated
                             : tokens.textMuted,
                       ),
@@ -627,7 +991,6 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
 
         const SizedBox(height: 12),
 
-        // Speed Dial Grid
         Text(
           'Quick Access',
           style: TextStyle(
@@ -640,7 +1003,7 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
         GridView.count(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
-          crossAxisCount: widget.expanded ? 4 : 4,
+          crossAxisCount: 4,
           mainAxisSpacing: 8,
           crossAxisSpacing: 8,
           childAspectRatio: 0.92,
@@ -684,22 +1047,77 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
 
         const SizedBox(height: 10),
 
-        // Platform capability note
+        // Chrome utility shortcuts
+        SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Row(
+            children: [
+              _MiniChromeShortcut(
+                icon: LucideIcons.settings,
+                label: 'Settings',
+                onTap: () => _submitInput('chrome://settings'),
+              ),
+              const SizedBox(width: 5),
+              _MiniChromeShortcut(
+                icon: LucideIcons.keyRound,
+                label: 'Passwords',
+                onTap: () =>
+                    _submitInput('chrome://password-manager/passwords'),
+              ),
+              const SizedBox(width: 5),
+              _MiniChromeShortcut(
+                icon: LucideIcons.bookmark,
+                label: 'Bookmarks',
+                onTap: () => _submitInput('chrome://bookmarks'),
+              ),
+              const SizedBox(width: 5),
+              _MiniChromeShortcut(
+                icon: LucideIcons.download,
+                label: 'Downloads',
+                onTap: () => _submitInput('chrome://downloads'),
+              ),
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 10),
+
         Container(
           padding: const EdgeInsets.all(9),
           decoration: BoxDecoration(
             color: tokens.panel,
             borderRadius: BorderRadius.circular(AppRadius.control),
           ),
-          child: Text(
-            BrowserLiveView.isNativeChromium
-                ? 'Running Chromium WebView2 with persistent profile. Sign in to Google or Pinterest, right-click any image to copy, then press Ctrl+V on canvas (or click Grab Images).'
-                : 'Web mode searches Images, Wikipedia, and Logos directly with drag-to-canvas. Google sign-in and Pinterest block browser iframes: use Chrome button to open in a tab, then Ctrl+V images onto canvas (or run the Windows app for embedded Chromium WebView2).',
-            style: TextStyle(
-              fontSize: 10,
-              height: 1.35,
-              color: tokens.textMuted,
-            ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                fullChromium
+                    ? (engine.connected
+                          ? 'Chrome Engine connected (${engine.engineLabel}). Google login, Pinterest, saved passwords, downloads, and chrome://settings work live inside this panel and every canvas Browser card.'
+                          : 'Running embedded Chromium WebView2 with persistent profile. Sign in to Google or Pinterest, copy images, or use Grab Images.')
+                    : 'Start local Chrome Bridge (.\\tool\\run_chrome_bridge.ps1) to unlock full live Chrome (Pinterest, Google Login, saved passwords, chrome://settings) inside Web, or run the Windows desktop app.',
+                style: TextStyle(
+                  fontSize: 10,
+                  height: 1.35,
+                  color: tokens.textMuted,
+                ),
+              ),
+              if (!fullChromium) ...[
+                const SizedBox(height: 6),
+                InkWell(
+                  onTap: () => setState(() => _showEngineSetup = true),
+                  child: Text(
+                    'Configure Chrome Engine ->',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w700,
+                      color: tokens.accent,
+                    ),
+                  ),
+                ),
+              ],
+            ],
           ),
         ),
 
@@ -754,6 +1172,33 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
     );
   }
 
+  Widget _buildLiveChromiumStreamBody(
+    AppTokens tokens,
+    BrowserTab tab,
+    BrowserEngineState engine,
+    BrowserStateNotifier notifier,
+  ) {
+    return Stack(
+      children: [
+        ChromiumStreamView(
+          key: ValueKey('chrome-stream-${tab.id}'),
+          engineHttpUrl: engine.httpUrl,
+          url: tab.url,
+          controller: _liveController,
+          onMetaChanged: ({url, title}) =>
+              notifier.updateActiveMeta(url: url, title: title),
+          onLoadingChanged: (loading) {
+            if (mounted) setState(() => _isLoading = loading);
+          },
+          onHistoryChanged: () {
+            if (mounted) setState(() {});
+          },
+        ),
+        if (_showGrabDrawer) _buildGrabDrawer(tokens, tab),
+      ],
+    );
+  }
+
   Widget _buildNativeBody(
     AppTokens tokens,
     BrowserTab tab,
@@ -773,122 +1218,122 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
             if (mounted) setState(() {});
           },
         ),
-        if (_showGrabDrawer)
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            height: 180,
-            child: Container(
-              color: tokens.panelElevated,
-              child: Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 5,
-                    ),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'Page Images (${_grabbedImages.length})',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w700,
-                              color: tokens.text,
-                            ),
-                          ),
-                        ),
-                        InkWell(
-                          onTap: () => setState(() => _showGrabDrawer = false),
-                          child: Icon(
-                            LucideIcons.x,
-                            size: 14,
-                            color: tokens.textMuted,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  Expanded(
-                    child: _grabbedImages.isEmpty
-                        ? Center(
-                            child: Text(
-                              'No large images detected on this page.',
-                              style: TextStyle(
-                                fontSize: 11,
-                                color: tokens.textMuted,
-                              ),
-                            ),
-                          )
-                        : GridView.builder(
-                            padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-                            scrollDirection: Axis.horizontal,
-                            gridDelegate:
-                                const SliverGridDelegateWithFixedCrossAxisCount(
-                                  crossAxisCount: 1,
-                                  mainAxisSpacing: 8,
-                                ),
-                            itemCount: _grabbedImages.length,
-                            itemBuilder: (_, idx) {
-                              final imgUrl = _grabbedImages[idx];
-                              final insert = SelectedStickerInsert.pluginAsset(
-                                PluginAssetItem(
-                                  id: 'grab:$imgUrl',
-                                  pluginId: 'browser_grab',
-                                  title: 'Web Image',
-                                  subtitle: browserHostLabel(tab.url),
-                                  kind: ElementKind.image,
-                                  previewUrl: imgUrl,
-                                  assetUrl: imgUrl,
-                                ),
-                              );
-                              final thumb = ClipRRect(
-                                borderRadius: BorderRadius.circular(6),
-                                child: Image.network(
-                                  imgUrl,
-                                  fit: BoxFit.cover,
-                                  errorBuilder: (_, _, _) => Icon(
-                                    LucideIcons.imageOff,
-                                    color: tokens.textMuted,
-                                  ),
-                                ),
-                              );
-                              return Draggable<SelectedStickerInsert>(
-                                data: insert,
-                                dragAnchorStrategy: pointerDragAnchorStrategy,
-                                feedback: CanvasWindDragPreview(
-                                  offset: const Offset(-48, -48),
-                                  child: SizedBox(
-                                    width: 96,
-                                    height: 96,
-                                    child: thumb,
-                                  ),
-                                ),
-                                child: InkWell(
-                                  onTap: () =>
-                                      widget.onInsertImageToCanvas(insert),
-                                  child: thumb,
-                                ),
-                              );
-                            },
-                          ),
-                  ),
-                ],
-              ),
-            ),
-          ),
+        if (_showGrabDrawer) _buildGrabDrawer(tokens, tab),
       ],
     );
   }
 
-  Widget _buildWebBody(AppTokens tokens, BrowserTab tab) {
-    final blocked = isLikelyFrameBlockedUrl(tab.url);
+  Widget _buildGrabDrawer(AppTokens tokens, BrowserTab tab) {
+    return Positioned(
+      left: 0,
+      right: 0,
+      bottom: 0,
+      height: 180,
+      child: Container(
+        color: tokens.panelElevated,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Page Images (${_grabbedImages.length})',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: tokens.text,
+                      ),
+                    ),
+                  ),
+                  InkWell(
+                    onTap: () => setState(() => _showGrabDrawer = false),
+                    child: Icon(
+                      LucideIcons.x,
+                      size: 14,
+                      color: tokens.textMuted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: _grabbedImages.isEmpty
+                  ? Center(
+                      child: Text(
+                        'No large images detected on this page.',
+                        style: TextStyle(fontSize: 11, color: tokens.textMuted),
+                      ),
+                    )
+                  : GridView.builder(
+                      padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                      scrollDirection: Axis.horizontal,
+                      gridDelegate:
+                          const SliverGridDelegateWithFixedCrossAxisCount(
+                            crossAxisCount: 1,
+                            mainAxisSpacing: 8,
+                          ),
+                      itemCount: _grabbedImages.length,
+                      itemBuilder: (_, idx) {
+                        final imgUrl = _grabbedImages[idx];
+                        final insert = SelectedStickerInsert.pluginAsset(
+                          PluginAssetItem(
+                            id: 'grab:$imgUrl',
+                            pluginId: 'browser_grab',
+                            title: 'Web Image',
+                            subtitle: browserHostLabel(tab.url),
+                            kind: ElementKind.image,
+                            previewUrl: imgUrl,
+                            assetUrl: imgUrl,
+                          ),
+                        );
+                        final thumb = ClipRRect(
+                          borderRadius: BorderRadius.circular(6),
+                          child: Image.network(
+                            imgUrl,
+                            fit: BoxFit.cover,
+                            errorBuilder: (_, _, _) => Icon(
+                              LucideIcons.imageOff,
+                              color: tokens.textMuted,
+                            ),
+                          ),
+                        );
+                        return Draggable<SelectedStickerInsert>(
+                          data: insert,
+                          dragAnchorStrategy: pointerDragAnchorStrategy,
+                          feedback: CanvasWindDragPreview(
+                            offset: const Offset(-48, -48),
+                            child: SizedBox(
+                              width: 96,
+                              height: 96,
+                              child: thumb,
+                            ),
+                          ),
+                          child: InkWell(
+                            onTap: () => widget.onInsertImageToCanvas(insert),
+                            child: thumb,
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildWebBody(
+    AppTokens tokens,
+    BrowserTab tab,
+    BrowserEngineState engine,
+  ) {
+    final blocked =
+        isLikelyFrameBlockedUrl(tab.url) || isChromeInternalUrl(tab.url);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // Mode switcher: Search / Live Preview
         Padding(
           padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
           child: Row(
@@ -907,7 +1352,7 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
               ),
               const SizedBox(width: 6),
               _ModeToggleChip(
-                label: blocked ? 'Live View (blocked)' : 'Live View',
+                label: blocked ? 'Live Chrome' : 'Live View',
                 selected: _webPreviewMode,
                 onTap: () => setState(() => _webPreviewMode = true),
               ),
@@ -918,43 +1363,59 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
           Expanded(
             child: blocked
                 ? Center(
-                    child: Padding(
+                    child: SingleChildScrollView(
                       padding: const EdgeInsets.all(16),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           Icon(
-                            LucideIcons.shieldAlert,
+                            LucideIcons.chrome,
                             size: 26,
-                            color: tokens.textMuted,
+                            color: tokens.text,
                           ),
                           const SizedBox(height: 8),
                           Text(
-                            '${browserHostLabel(tab.url)} blocks embedding inside web iframes.',
+                            '${browserHostLabel(tab.url)} requires the live Chrome Engine',
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               fontSize: 12,
-                              fontWeight: FontWeight.w600,
+                              fontWeight: FontWeight.w700,
                               color: tokens.text,
                             ),
                           ),
                           const SizedBox(height: 4),
                           Text(
-                            'Open it in Chrome, copy any image, and paste (Ctrl+V) directly onto your canvas. Or run the Windows desktop app for embedded Chromium WebView2.',
+                            'Web browsers block embedding Google, Pinterest, Figma, and chrome:// pages inside iframes. Connect the local Chrome Bridge (.\\tool\\run_chrome_bridge.ps1) to browse, log in, and save passwords live here.',
                             textAlign: TextAlign.center,
                             style: TextStyle(
-                              fontSize: 11,
+                              fontSize: 10.5,
+                              height: 1.35,
                               color: tokens.textMuted,
                             ),
                           ),
                           const SizedBox(height: 10),
-                          FilledButton.icon(
-                            onPressed: () => _openInExternalBrowser(tab.url),
-                            icon: const Icon(
-                              LucideIcons.externalLink,
-                              size: 14,
-                            ),
-                            label: const Text('Open in Chrome'),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            alignment: WrapAlignment.center,
+                            children: [
+                              FilledButton.icon(
+                                onPressed: () =>
+                                    setState(() => _showEngineSetup = true),
+                                icon: const Icon(LucideIcons.plug, size: 13),
+                                label: const Text('Connect Chrome'),
+                              ),
+                              if (!isChromeInternalUrl(tab.url))
+                                OutlinedButton.icon(
+                                  onPressed: () =>
+                                      _openInExternalBrowser(tab.url),
+                                  icon: const Icon(
+                                    LucideIcons.externalLink,
+                                    size: 13,
+                                  ),
+                                  label: const Text('Open Tab'),
+                                ),
+                            ],
                           ),
                         ],
                       ),
@@ -1026,7 +1487,7 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
                 : _searchResults.isEmpty
                 ? Center(
                     child: Text(
-                      'No results yet. Try searching above or open in Chrome.',
+                      'No results yet. Try searching above or connect Chrome Engine.',
                       textAlign: TextAlign.center,
                       style: TextStyle(fontSize: 11, color: tokens.textMuted),
                     ),
@@ -1170,6 +1631,49 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
           ),
         ],
       ],
+    );
+  }
+}
+
+class _MiniChromeShortcut extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+
+  const _MiniChromeShortcut({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(AppRadius.control),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        decoration: BoxDecoration(
+          color: tokens.panel,
+          borderRadius: BorderRadius.circular(AppRadius.control),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 11.5, color: tokens.textMuted),
+            const SizedBox(width: 4),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 10,
+                fontWeight: FontWeight.w500,
+                color: tokens.text,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

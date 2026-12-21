@@ -6,10 +6,13 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:varian/app/theme.dart';
+import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/features/browser/data/browser_engine_provider.dart';
 import 'package:varian/features/browser/data/browser_state_service.dart';
 import 'package:varian/features/browser/presentation/widgets/browser_panel.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_right_style_panel.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
+import 'package:varian/features/media/inline_embed_card_widget.dart';
 
 void main() {
   setUp(() {
@@ -38,6 +41,17 @@ void main() {
         expect(
           resolveBrowserInput('minimal poster', BrowserSearchEngine.pinterest),
           contains('pinterest.com/search/pins/?q=minimal+poster'),
+        );
+        expect(
+          resolveBrowserInput('chrome://settings', BrowserSearchEngine.google),
+          'chrome://settings',
+        );
+        expect(
+          resolveBrowserInput(
+            'chrome://password-manager/passwords',
+            BrowserSearchEngine.google,
+          ),
+          'chrome://password-manager/passwords',
         );
         expect(
           resolveBrowserInput(
@@ -293,5 +307,118 @@ void main() {
       await tester.tap(btn);
       expect(opened, isTrue);
     });
+
+    test(
+      'BrowserEngineNotifier probes health and fetches Chrome bookmarks',
+      () async {
+        final client = MockClient((req) async {
+          if (req.url.path == '/health') {
+            return http.Response(
+              jsonEncode({
+                'ok': true,
+                'engine': 'Chrome/159.0',
+                'profileDir': 'C:/Varian/ChromeProfile',
+              }),
+              200,
+            );
+          }
+          if (req.url.path == '/bookmarks') {
+            return http.Response(
+              jsonEncode({
+                'bookmarks': [
+                  {
+                    'title': 'Pinterest',
+                    'url': 'https://www.pinterest.com/',
+                    'folder': 'Bookmarks Bar',
+                  },
+                ],
+              }),
+              200,
+            );
+          }
+          return http.Response('not found', 404);
+        });
+
+        final engine = BrowserEngineNotifier(client: client, autoProbe: false);
+        final ok = await engine.probe();
+        expect(ok, isTrue);
+        expect(engine.state.connected, isTrue);
+        expect(engine.state.engineLabel, 'Chrome/159.0');
+
+        final bms = await engine.fetchProfileBookmarks();
+        expect(bms.single.title, 'Pinterest');
+
+        final wsUrl = buildChromeSessionWsUrl(
+          'https://chrome.example.com/',
+          url: 'https://id.pinterest.com/',
+          width: 800,
+          height: 600,
+        );
+        expect(wsUrl, startsWith('wss://chrome.example.com/session?'));
+      },
+    );
+
+    testWidgets(
+      'InlineEmbedCardWidget resolves search queries and opens Side Browser',
+      (tester) async {
+        String? submitted;
+        String? sideUrl;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.blueprintChromeTheme(Brightness.light),
+            home: Scaffold(
+              body: SizedBox(
+                width: 360,
+                height: 240,
+                child: InlineEmbedCardWidget(
+                  payload: EmbedPayload(),
+                  onSelect: () {},
+                  onSubmitUrl: (u) => submitted = u,
+                  onOpenViewer: () {},
+                  onOpenInSideBrowser: (u) => sideUrl = u,
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Paste URL'));
+        await tester.pump();
+        await tester.enterText(
+          find.byKey(const ValueKey('inline-embed-url-field')),
+          'pinterest poster',
+        );
+        await tester.tap(find.byKey(const ValueKey('inline-embed-url-save')));
+        await tester.pump();
+        expect(submitted, 'https://www.google.com/search?q=pinterest+poster');
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.blueprintChromeTheme(Brightness.light),
+            home: Scaffold(
+              body: SizedBox(
+                width: 360,
+                height: 240,
+                child: InlineEmbedCardWidget(
+                  payload: EmbedPayload(
+                    url: 'https://id.pinterest.com/',
+                    provider: 'Pinterest',
+                  ),
+                  onSelect: () {},
+                  onSubmitUrl: (_) {},
+                  onOpenViewer: () {},
+                  onOpenInSideBrowser: (u) => sideUrl = u,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.tap(
+          find.byKey(const ValueKey('inline-embed-side-browser-btn')),
+        );
+        expect(sideUrl, 'https://id.pinterest.com/');
+      },
+    );
   });
 }

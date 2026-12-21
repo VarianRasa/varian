@@ -138,19 +138,48 @@ bool isLikelyFrameBlockedUrl(String url) {
   return false;
 }
 
-/// Resolves user omnibox text into either [kBrowserNewTabUrl] or a safe
-/// normalized `http`/`https` URL. Free-form text becomes a search query using
-/// [engine]. Unsafe schemes (`javascript:`, `file:`, `data:`) return `null`.
+const Set<String> kAllowedChromeInternalUrls = {
+  'chrome://settings',
+  'chrome://settings/',
+  'chrome://bookmarks',
+  'chrome://bookmarks/',
+  'chrome://downloads',
+  'chrome://downloads/',
+  'chrome://history',
+  'chrome://history/',
+  'chrome://password-manager',
+  'chrome://password-manager/',
+  'chrome://password-manager/passwords',
+  'chrome://extensions',
+  'chrome://extensions/',
+  'chrome://version',
+  'chrome://version/',
+};
+
+bool isChromeInternalUrl(String url) {
+  final lower = url.trim().toLowerCase();
+  return kAllowedChromeInternalUrls.contains(lower) ||
+      lower.startsWith('chrome://settings/');
+}
+
+/// Resolves user omnibox text into [kBrowserNewTabUrl], an allowed `chrome://`
+/// settings/bookmarks/downloads page, or a safe normalized `http`/`https` URL.
+/// Free-form text becomes a search query using [engine]. Unsafe schemes
+/// (`javascript:`, `file:`, `data:`) return `null`.
 String? resolveBrowserInput(String rawInput, BrowserSearchEngine engine) {
   final trimmed = rawInput.trim();
   if (trimmed.isEmpty || trimmed == kBrowserNewTabUrl) {
     return kBrowserNewTabUrl;
   }
   final lower = trimmed.toLowerCase();
+  if (isChromeInternalUrl(trimmed)) {
+    return trimmed;
+  }
   if (lower.startsWith('javascript:') ||
       lower.startsWith('data:') ||
       lower.startsWith('file:') ||
-      lower.startsWith('vbscript:')) {
+      lower.startsWith('vbscript:') ||
+      lower.startsWith('chrome:')) {
     return null;
   }
   final hasScheme = lower.startsWith('http://') || lower.startsWith('https://');
@@ -169,6 +198,15 @@ String? resolveBrowserInput(String rawInput, BrowserSearchEngine engine) {
 
 String browserHostLabel(String url) {
   if (url == kBrowserNewTabUrl) return 'New Tab';
+  if (isChromeInternalUrl(url)) {
+    final lower = url.toLowerCase();
+    if (lower.contains('password')) return 'Passwords';
+    if (lower.contains('bookmark')) return 'Bookmarks';
+    if (lower.contains('download')) return 'Downloads';
+    if (lower.contains('history')) return 'History';
+    if (lower.contains('extension')) return 'Extensions';
+    return 'Chrome Settings';
+  }
   final uri = Uri.tryParse(url);
   if (uri == null || uri.host.isEmpty) return url;
   return uri.host.replaceFirst(RegExp(r'^www\.'), '');

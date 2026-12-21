@@ -745,10 +745,21 @@ abstract final class CanvasToolRegistry {
       tool: CanvasTool.embed,
       categoryId: 'canvas',
       categoryTitle: 'Canvas Tools',
-      icon: LucideIcons.appWindow,
-      label: 'Embed / Iframe',
-      description: 'Embed interactive web content, Figma, or videos.',
-      keywords: ['iframe', 'youtube', 'figma', 'web', 'embed'],
+      icon: LucideIcons.globe,
+      label: 'Browser',
+      description:
+          'Chrome-based browser card for search, sites, Pinterest, Figma, and videos.',
+      keywords: [
+        'browser',
+        'chrome',
+        'search',
+        'iframe',
+        'youtube',
+        'figma',
+        'pinterest',
+        'web',
+        'embed',
+      ],
     ),
 
     // Feedback & Interactive Activities

@@ -72,6 +72,8 @@ import 'package:varian/features/canvas/presentation/widgets/binder/binder_card.d
 import 'package:varian/features/canvas/presentation/widgets/binder/binder_scrap_catalog.dart';
 import 'package:varian/features/stickers/presentation/sticker_canvas_widget.dart';
 import 'package:varian/features/stickers/presentation/stickers_panel.dart';
+import 'package:varian/features/browser/data/browser_engine_provider.dart';
+import 'package:varian/features/browser/data/browser_state_service.dart';
 import 'package:varian/features/browser/presentation/widgets/browser_panel.dart';
 import 'package:varian/features/stickers/data/community_stickers_service.dart';
 import 'package:varian/features/stickers/data/third_party_plugins_service.dart';
@@ -10822,6 +10824,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                 child: InlineEmbedCardWidget(
                   payload: payload,
                   readOnly: _collaborationReadOnly || node.locked,
+                  chromeEngineUrl: ref.watch(browserEngineProvider).connected
+                      ? ref.watch(browserEngineProvider).httpUrl
+                      : null,
+                  onOpenInSideBrowser: _openUrlInSideBrowser,
                   onSelect: () =>
                       ref.read(selectionProvider.notifier).select(node.id),
                   onSubmitUrl: (url) => _applyEmbedUrl(node, url),
@@ -18304,6 +18310,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         ),
       ),
     );
+  }
+
+  void _openUrlInSideBrowser(String url) {
+    setState(() {
+      _showBrowserPanel = true;
+      _showStickersPanel = false;
+    });
+    ref.read(browserStateProvider.notifier).navigateActive(url);
   }
 
   void _addBrowserLinkCard(String url, String title) {
@@ -28647,6 +28661,25 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   void _applyEmbedUrl(CanvasNode node, String submitted) {
     // Round 10: combined predicate on entry (body re-reads stored).
     if (!_canMutateCanvas || node.locked) return;
+    if (isChromeInternalUrl(submitted)) {
+      final latest = ref
+          .read(documentNodesProvider)
+          .firstWhere((n) => n.id == node.id, orElse: () => node);
+      if (latest.locked || latest.payload is! EmbedPayload) return;
+      final current = latest.payload as EmbedPayload;
+      ref
+          .read(documentNodesProvider.notifier)
+          .updateNode(
+            latest.copyWith(
+              payload: current.copyWith(
+                url: submitted.trim(),
+                provider: 'Chrome',
+                title: browserHostLabel(submitted),
+              ),
+            ),
+          );
+      return;
+    }
     try {
       final info = parseEmbedUrl(submitted);
       final latest = ref
@@ -31814,10 +31847,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         newNode = CanvasNode(
           id: id,
           type: NodeType.embed,
-          x: pos.dx - 140,
-          y: pos.dy - 90,
-          width: 280,
-          height: 180,
+          x: pos.dx - 240,
+          y: pos.dy - 160,
+          width: 480,
+          height: 320,
           payload: EmbedPayload(),
         );
         break;
