@@ -543,5 +543,84 @@ void main() {
       expect(result.mimeType, 'image/gif');
       recorder.dispose();
     });
+
+    test('buildChromeAudioUrl appends token query parameter safely', () {
+      expect(
+        buildChromeAudioUrl('http://127.0.0.1:9333/'),
+        'http://127.0.0.1:9333/audio',
+      );
+      expect(
+        buildChromeAudioUrl(
+          'https://chrome.example.com/',
+          authToken: 'tok-abc',
+        ),
+        'https://chrome.example.com/audio?token=tok-abc',
+      );
+    });
+
+    testWidgets(
+      'BrowserPanel shows Audio toggle when Chrome Engine is connected',
+      (tester) async {
+        final fakeClient = MockClient((req) async {
+          if (req.url.path == '/health') {
+            return http.Response(
+              jsonEncode({
+                'ok': true,
+                'engine': 'Chrome/159.0',
+                'profileDir': '/data/chrome-profile',
+              }),
+              200,
+            );
+          }
+          return http.Response('', 404);
+        });
+        final engineNotifier = BrowserEngineNotifier(
+          client: fakeClient,
+          autoProbe: false,
+        );
+        await engineNotifier.probe();
+
+        final browserNotifier = BrowserStateNotifier();
+        browserNotifier.navigateActive('https://www.youtube.com');
+
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              browserEngineProvider.overrideWith((_) => engineNotifier),
+              browserStateProvider.overrideWith((_) => browserNotifier),
+            ],
+            child: MaterialApp(
+              theme: AppTheme.blueprintChromeTheme(Brightness.light),
+              home: Scaffold(
+                body: Align(
+                  alignment: Alignment.topRight,
+                  child: SizedBox(
+                    height: 600,
+                    child: BrowserPanel(
+                      width: 360,
+                      expanded: false,
+                      onToggleExpanded: () {},
+                      onClose: () {},
+                      onSendLinkToCanvas: (_, _) {},
+                      onSendEmbedToCanvas: (_, _) {},
+                      onInsertImageToCanvas: (_) {},
+                      onPasteFromClipboard: () {},
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(
+          find.byKey(const ValueKey('browser-audio-toggle')),
+          findsOneWidget,
+        );
+        expect(find.text('Audio'), findsOneWidget);
+        // Drain the 6s WebSocket connect timeout timer created by ChromiumStreamView.
+        await tester.pump(const Duration(seconds: 7));
+      },
+    );
   });
 }

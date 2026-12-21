@@ -24,6 +24,7 @@ class ChromiumStreamView extends StatefulWidget {
   final ValueChanged<bool>? onLoadingChanged;
   final VoidCallback? onHistoryChanged;
   final ValueChanged<String>? onError;
+  final ValueChanged<String>? onClipboardNotice;
 
   const ChromiumStreamView({
     super.key,
@@ -35,6 +36,7 @@ class ChromiumStreamView extends StatefulWidget {
     this.onLoadingChanged,
     this.onHistoryChanged,
     this.onError,
+    this.onClipboardNotice,
   });
 
   @override
@@ -59,7 +61,9 @@ class _ChromiumStreamViewState extends State<ChromiumStreamView> {
   void initState() {
     super.initState();
     _lastSentUrl = widget.url;
-    unawaited(_connect());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_connect());
+    });
   }
 
   @override
@@ -197,6 +201,15 @@ class _ChromiumStreamViewState extends State<ChromiumStreamView> {
                     ),
             );
           }
+        case 'clipboard':
+          final text = (msg['text'] ?? '').toString();
+          final isCut = msg['cut'] == true;
+          if (text.isNotEmpty) {
+            unawaited(Clipboard.setData(ClipboardData(text: text)));
+            widget.onClipboardNotice?.call(
+              isCut ? 'Cut to PC clipboard.' : 'Copied to PC clipboard.',
+            );
+          }
         case 'error':
           final err = (msg['message'] ?? 'Chrome error').toString();
           if (mounted) setState(() => _error = err);
@@ -317,6 +330,22 @@ class _ChromiumStreamViewState extends State<ChromiumStreamView> {
     }
     if (ctrl || meta) {
       final label = logical.keyLabel.toLowerCase();
+      if (!alt && label == 'c') {
+        _send({'type': 'copySelection'});
+        return;
+      }
+      if (!alt && label == 'x') {
+        _send({'type': 'copySelection', 'cut': true});
+        return;
+      }
+      if (!alt && label == 'v') {
+        unawaited(_pasteFromSystemClipboard());
+        return;
+      }
+      if (!alt && label == 'a') {
+        _send({'type': 'selectAll'});
+        return;
+      }
       if (label.length == 1) {
         _send({
           'type': 'key',
@@ -327,6 +356,16 @@ class _ChromiumStreamViewState extends State<ChromiumStreamView> {
         });
       }
     }
+  }
+
+  Future<void> _pasteFromSystemClipboard() async {
+    try {
+      final data = await Clipboard.getData(Clipboard.kTextPlain);
+      final text = data?.text;
+      if (text != null && text.isNotEmpty) {
+        _send({'type': 'paste', 'text': text});
+      }
+    } catch (_) {}
   }
 
   (String, int)? _specialKeyFor(LogicalKeyboardKey key) {

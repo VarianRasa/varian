@@ -8,6 +8,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:url_launcher/url_launcher.dart';
 import 'package:varian/app/theme.dart';
+import 'package:varian/features/browser/data/browser_audio_player.dart';
 import 'package:varian/features/browser/data/browser_engine_provider.dart';
 import 'package:varian/features/browser/data/browser_state_service.dart';
 import 'package:varian/features/browser/data/browser_video_recorder.dart';
@@ -86,6 +87,8 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
   Offset? _snapDragStart;
   Offset? _snapDragEnd;
   bool _isRecording = false;
+  bool _audioEnabled = false;
+  final BrowserAudioPlayer _audioPlayer = createBrowserAudioPlayer();
   int _recordSeconds = 0;
   Timer? _recordTicker;
   Timer? _recordPollTimer;
@@ -115,6 +118,7 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
     _recordTicker?.cancel();
     _recordPollTimer?.cancel();
     _recordFrameSub?.cancel();
+    _audioPlayer.dispose();
     _recorder.dispose();
     _omniboxCtrl.dispose();
     _homeSearchCtrl.dispose();
@@ -441,6 +445,29 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
       _recordSeconds = 0;
       _selectingSnapArea = false;
       _statusNotice = 'Recording browser... tap Stop to place video on canvas.';
+    });
+  }
+
+  Future<void> _toggleAudio(BrowserEngineState engine) async {
+    if (_audioEnabled) {
+      _audioPlayer.stop();
+      setState(() {
+        _audioEnabled = false;
+        _statusNotice = 'Browser audio muted.';
+      });
+      return;
+    }
+    final url = buildChromeAudioUrl(
+      engine.httpUrl,
+      authToken: engine.authToken,
+    );
+    final ok = await _audioPlayer.start(url);
+    if (!mounted) return;
+    setState(() {
+      _audioEnabled = ok;
+      _statusNotice = ok
+          ? 'Browser audio streaming live to your speakers.'
+          : 'Audio stream unavailable. Update/restart Docker Chrome Engine.';
     });
   }
 
@@ -1036,6 +1063,53 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
                                   fontWeight: FontWeight.w600,
                                   color: _isRecording
                                       ? Colors.white
+                                      : tokens.text,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                    if (engine.connected) ...[
+                      const SizedBox(width: 6),
+                      InkWell(
+                        key: const ValueKey('browser-audio-toggle'),
+                        onTap: () => unawaited(_toggleAudio(engine)),
+                        borderRadius: BorderRadius.circular(AppRadius.control),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: _audioEnabled
+                                ? tokens.accentSoft
+                                : tokens.panel,
+                            borderRadius: BorderRadius.circular(
+                              AppRadius.control,
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                _audioEnabled
+                                    ? LucideIcons.volume2
+                                    : LucideIcons.volumeX,
+                                size: 12,
+                                color: _audioEnabled
+                                    ? tokens.accent
+                                    : tokens.text,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                _audioEnabled ? 'Audio On' : 'Audio',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                  color: _audioEnabled
+                                      ? tokens.accent
                                       : tokens.text,
                                 ),
                               ),
@@ -1750,6 +1824,9 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
           },
           onHistoryChanged: () {
             if (mounted) setState(() {});
+          },
+          onClipboardNotice: (msg) {
+            if (mounted) setState(() => _statusNotice = msg);
           },
         ),
         if (_showGrabDrawer) _buildGrabDrawer(tokens, tab),

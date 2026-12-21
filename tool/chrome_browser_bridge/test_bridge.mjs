@@ -67,13 +67,39 @@ async function run() {
       ws.addEventListener('error', reject);
     });
     assert.equal(firstMsg.type, 'ready');
+    const copyMsg = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('copy WS timeout')), 4000);
+      ws.addEventListener('message', (e) => {
+        const msg = JSON.parse(String(e.data));
+        if (msg.type === 'clipboard') {
+          clearTimeout(timer);
+          resolve(msg);
+        }
+      });
+      ws.send(JSON.stringify({ type: 'copySelection' }));
+    });
+    assert.equal(copyMsg.text, 'Mock copied text');
+    assert.equal(copyMsg.cut, false);
+
+    const pasteMsg = await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('paste WS timeout')), 4000);
+      ws.addEventListener('message', (e) => {
+        const msg = JSON.parse(String(e.data));
+        if (msg.type === 'pasted') {
+          clearTimeout(timer);
+          resolve(msg);
+        }
+      });
+      ws.send(JSON.stringify({ type: 'paste', text: 'hello from PC' }));
+    });
+    assert.equal(pasteMsg.text, 'hello from PC');
     ws.close();
   } finally {
     await handle.close();
     fs.rmSync(tmpProfile, { recursive: true, force: true });
   }
 
-  // 4. Token auth test (for public/Docker remote deployments)
+  // 4. Token auth test (for public/Docker remote deployments, including /audio)
   const authedHandle = await startChromeBridgeServer({
     port: 19340,
     profileDir: tmpProfile,
@@ -83,10 +109,15 @@ async function run() {
   try {
     const unauth = await fetch('http://127.0.0.1:19340/health');
     assert.equal(unauth.status, 401);
+    const unauthAudio = await fetch('http://127.0.0.1:19340/audio');
+    assert.equal(unauthAudio.status, 401);
     const okAuth = await fetch('http://127.0.0.1:19340/health', {
       headers: { Authorization: 'Bearer secret-token-123' },
     });
     assert.equal(okAuth.status, 200);
+    const okAudio = await fetch('http://127.0.0.1:19340/audio?token=secret-token-123');
+    assert.equal(okAudio.status, 200);
+    assert.equal(okAudio.headers.get('content-type'), 'audio/mpeg');
   } finally {
     await authedHandle.close();
   }

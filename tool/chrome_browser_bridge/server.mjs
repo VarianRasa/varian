@@ -467,7 +467,8 @@ class CdpTabSession {
     if (
       msg.method === 'Page.frameNavigated' ||
       msg.method === 'Page.navigatedWithinDocument' ||
-      msg.method === 'Page.loadEventFired'
+      msg.method === 'Page.loadEventFired' ||
+      msg.method === 'Page.frameStoppedLoading'
     ) {
       this._syncMeta();
       this._scheduleFallbackFrame(300);
@@ -566,6 +567,65 @@ class CdpTabSession {
           });
         }
         this._scheduleFallbackFrame(220);
+        break;
+      }
+      case 'copySelection': {
+        const shouldCut = Boolean(cmd.cut);
+        const res = await this.sendCdp('Runtime.evaluate', {
+          returnByValue: true,
+          expression: `(function(){
+            var el = document.activeElement;
+            var text = '';
+            if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') && typeof el.selectionStart === 'number') {
+              var s = el.selectionStart, e = el.selectionEnd;
+              if (e > s) {
+                text = String(el.value || '').slice(s, e);
+                if (${shouldCut ? 'true' : 'false'}) {
+                  if (typeof el.setRangeText === 'function') {
+                    el.setRangeText('', s, e, 'start');
+                  } else {
+                    el.value = el.value.slice(0, s) + el.value.slice(e);
+                  }
+                  el.dispatchEvent(new Event('input', { bubbles: true }));
+                }
+              }
+              return text;
+            }
+            var sel = window.getSelection ? window.getSelection() : null;
+            if (sel) {
+              text = sel.toString();
+              if (${shouldCut ? 'true' : 'false'} && text && el && el.isContentEditable) {
+                document.execCommand('delete');
+              }
+            }
+            return text || '';
+          })()`,
+        });
+        const text = typeof res?.result?.value === 'string' ? res.result.value : '';
+        this.client.sendJson({ type: 'clipboard', text, cut: shouldCut });
+        if (shouldCut) this._scheduleFallbackFrame(180);
+        break;
+      }
+      case 'paste': {
+        const text = typeof cmd.text === 'string' ? cmd.text : '';
+        if (text) {
+          await this.sendCdp('Input.insertText', { text });
+          this._scheduleFallbackFrame(180);
+        }
+        break;
+      }
+      case 'selectAll': {
+        await this.sendCdp('Runtime.evaluate', {
+          returnByValue: true,
+          expression: `(function(){
+            var el = document.activeElement;
+            if (el && (el.tagName === 'INPUT' || el.tagName === 'TEXTAREA') && typeof el.select === 'function') {
+              el.select();
+              return true;
+            }
+            try { document.execCommand('selectAll'); return true; } catch (_) { return false; }
+          })()`,
+        });
         break;
       }
       case 'grabImages': {
@@ -724,6 +784,7 @@ export async function startChromeBridgeServer(options = {}) {
       `--user-data-dir=${profileDir}`,
       '--no-first-run',
       '--no-default-browser-check',
+      '--autoplay-policy=no-user-gesture-required',
       '--window-size=1280,840',
       ...(isContainerLinux
         ? ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu']
@@ -734,6 +795,7 @@ export async function startChromeBridgeServer(options = {}) {
     chromeProc = spawn(bin, args, {
       stdio: 'ignore',
       detached: false,
+      env: process.env,
     });
     for (let i = 0; i < 40; i++) {
       await new Promise((r) => setTimeout(r, 250));
@@ -822,9 +884,84 @@ export async function startChromeBridgeServer(options = {}) {
             profileDir,
             cdpPort,
             wsBase: `ws://${host}:${port}`,
+            audioAvailable: process.platform === 'linux',
           },
           req,
         );
+      }
+
+      if (parsed.pathname === '/audio' && req.method === 'GET') {
+        if (skipChromeLaunch) {
+          res.writeHead(200, {
+            'Content-Type': 'audio/mpeg',
+            'Cache-Control': 'no-store, no-transform',
+          });
+          res.end();
+          return;
+        }
+        if (process.platform !== 'linux') {
+          return sendJson(
+            res,
+            501,
+            { error: 'Container audio streaming is only needed on Linux Docker engines.' },
+            req,
+          );
+        }
+        const sinkName = process.env.PULSE_SINK || 'varian_sink';
+        const ff = spawn(
+          'ffmpeg',
+          [
+            '-loglevel', 'error',
+            '-fflags', 'nobuffer',
+            '-flags', 'low_delay',
+            '-analyzeduration', '0',
+            '-probesize', '32',
+            '-f', 'pulse',
+            '-fragment_size', '1024',
+            '-i', `${sinkName}.monitor`,
+            '-ac', '2',
+            '-ar', '44100',
+            '-codec:a', 'libmp3lame',
+            '-b:a', '128k',
+            '-flush_packets', '1',
+            '-f', 'mp3',
+            'pipe:1',
+          ],
+          { stdio: ['ignore', 'pipe', 'pipe'], env: process.env },
+        );
+        let headersSent = false;
+        const stopFf = () => {
+          if (!ff.killed) {
+            try {
+              ff.kill('SIGTERM');
+            } catch {
+              // ignore
+            }
+          }
+        };
+        ff.stderr.on('data', (chunk) => {
+          const line = String(chunk).trim();
+          if (line) console.error('[Varian Audio]', line);
+        });
+        ff.on('error', (err) => {
+          if (!headersSent && !res.headersSent) {
+            sendJson(res, 500, { error: `Audio encoder failed: ${err.message}` }, req);
+          } else {
+            try { res.end(); } catch {}
+          }
+        });
+        headersSent = true;
+        res.writeHead(200, {
+          'Content-Type': 'audio/mpeg',
+          'Cache-Control': 'no-store, no-transform',
+          'Connection': 'keep-alive',
+          'X-Content-Type-Options': 'nosniff',
+        });
+        res.flushHeaders();
+        ff.stdout.pipe(res);
+        req.on('close', stopFf);
+        res.on('close', stopFf);
+        return;
       }
 
       if (parsed.pathname === '/tabs' && req.method === 'GET') {
@@ -939,6 +1076,17 @@ export async function startChromeBridgeServer(options = {}) {
           if (cmd.type === 'navigate') {
             const safe = sanitizeNavigationUrl(cmd.url);
             wsClient.sendJson({ type: 'meta', url: safe || '', title: 'Mock' });
+          } else if (cmd.type === 'copySelection') {
+            wsClient.sendJson({
+              type: 'clipboard',
+              text: 'Mock copied text',
+              cut: Boolean(cmd.cut),
+            });
+          } else if (cmd.type === 'paste') {
+            wsClient.sendJson({
+              type: 'pasted',
+              text: String(cmd.text || ''),
+            });
           }
         } catch {
           // ignore

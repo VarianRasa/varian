@@ -52,6 +52,18 @@ class BrowserEngineState {
 
 const Object _engineSentinel = Object();
 
+/// Builds the authenticated live MP3 audio stream URL for a Docker Chrome Engine.
+String buildChromeAudioUrl(String httpBase, {String? authToken}) {
+  final base = Uri.parse(httpBase.trim().replaceAll(RegExp(r'/+$'), ''));
+  final qp = <String, String>{
+    if (authToken != null && authToken.trim().isNotEmpty)
+      'token': authToken.trim(),
+  };
+  return base
+      .replace(path: '/audio', queryParameters: qp.isEmpty ? null : qp)
+      .toString();
+}
+
 /// Converts an HTTP(S) Chrome Bridge base URL into a WebSocket `/session` URL,
 /// attaching [authToken] when connecting to a secured remote Docker engine.
 String buildChromeSessionWsUrl(

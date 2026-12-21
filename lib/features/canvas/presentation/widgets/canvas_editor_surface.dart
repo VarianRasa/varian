@@ -75,6 +75,7 @@ import 'package:varian/features/stickers/presentation/stickers_panel.dart';
 import 'package:varian/features/browser/data/browser_engine_provider.dart';
 import 'package:varian/features/browser/data/browser_state_service.dart';
 import 'package:varian/features/browser/data/browser_video_recorder.dart';
+import 'package:varian/features/canvas/data/web_clipboard_paste.dart';
 import 'package:varian/features/browser/presentation/widgets/browser_panel.dart';
 import 'package:varian/features/stickers/data/community_stickers_service.dart';
 import 'package:varian/features/stickers/data/third_party_plugins_service.dart';
@@ -583,6 +584,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   NodePayload? _inlineDraftPayload;
   final TextEditingController _editController = TextEditingController();
   final FocusNode _editFocusNode = FocusNode();
+  final WebClipboardPasteListener _webClipboardPaste =
+      createWebClipboardPasteListener();
   final ScrollController _inlineTextScrollController = ScrollController();
   Timer? _chartTapTimer;
   String? _chartPointerNodeId;
@@ -1278,6 +1281,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   @override
   void initState() {
     super.initState();
+    _webClipboardPaste.listen(
+      shouldIgnore: _shouldIgnoreWebCanvasPaste,
+      onImagePasted: (dataUrl, mimeType) =>
+          unawaited(_insertPastedImageDataUrl(dataUrl, mimeType: mimeType)),
+      onTextPasted: _handleExternalTextPaste,
+    );
     if (widget.focusItemId != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
@@ -9093,6 +9102,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   @override
   void dispose() {
+    _webClipboardPaste.dispose();
     _cursorScreenNotifier.dispose();
     _boardHold?.cancel();
     _previewBoard.dispose();
@@ -18324,6 +18334,119 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       _showStickersPanel = false;
     });
     ref.read(browserStateProvider.notifier).navigateActive(url);
+  }
+
+  bool _shouldIgnoreWebCanvasPaste() {
+    if (!mounted || !_canMutateCanvas) return true;
+    if (_editingNodeId != null ||
+        _documentTitleFocusNode.hasFocus ||
+        _aiPromptFocusNode.hasFocus ||
+        _editFocusNode.hasFocus) {
+      return true;
+    }
+    final focus = FocusManager.instance.primaryFocus;
+    if (focus != null &&
+        focus != _canvasKeyboardFocusNode &&
+        focus.context?.findAncestorWidgetOfExactType<EditableText>() != null) {
+      return true;
+    }
+    if (_showBrowserPanel &&
+        focus != null &&
+        focus != _canvasKeyboardFocusNode) {
+      return true;
+    }
+    return false;
+  }
+
+  Future<void> _insertPastedImageDataUrl(
+    String dataUrl, {
+    required String mimeType,
+  }) async {
+    if (!mounted || !_canMutateCanvas) return;
+    double w = 320;
+    double h = 240;
+    try {
+      final comma = dataUrl.indexOf(',');
+      if (comma > 0) {
+        final bytes = base64Decode(dataUrl.substring(comma + 1));
+        final codec = await ui.instantiateImageCodec(bytes);
+        final frame = await codec.getNextFrame();
+        final iw = frame.image.width.toDouble();
+        final ih = frame.image.height.toDouble();
+        frame.image.dispose();
+        codec.dispose();
+        if (iw > 0 && ih > 0) {
+          const maxSide = 420.0;
+          final scale = math.min(1.0, maxSide / math.max(iw, ih));
+          w = (iw * scale).clamp(64.0, maxSide);
+          h = (ih * scale).clamp(64.0, maxSide);
+        }
+      }
+    } catch (_) {}
+    if (!mounted || !_canMutateCanvas) return;
+    final size = MediaQuery.sizeOf(context);
+    final center = ref
+        .read(viewportProvider.notifier)
+        .toWorld(Offset(size.width * 0.45, size.height * 0.48));
+    final node = CanvasNode(
+      id: const Uuid().v4(),
+      type: NodeType.sticker,
+      x: center.dx - w / 2,
+      y: center.dy - h / 2,
+      width: w,
+      height: h,
+      name: 'Pasted image',
+      payload: StickerPayload(
+        title: 'Pasted image',
+        category: BinderScrapCategory.photos,
+        source: StickerSource.upload,
+        imageDataUrl: dataUrl,
+      ),
+    );
+    ref.read(documentNodesProvider.notifier).addNode(node);
+    ref.read(selectionProvider.notifier).select(node.id);
+    _focusCreatedAiNode(node);
+  }
+
+  void _handleExternalTextPaste(String text) {
+    if (!mounted || !_canMutateCanvas) return;
+    if (_clipboardNodes.isNotEmpty) return;
+    final isImageUrl = RegExp(
+      r'^https?://.+\.(png|jpe?g|webp|gif)(\?.*)?$',
+      caseSensitive: false,
+    ).hasMatch(text);
+    if (isImageUrl) {
+      final size = MediaQuery.sizeOf(context);
+      final center = ref
+          .read(viewportProvider.notifier)
+          .toWorld(Offset(size.width * 0.45, size.height * 0.48));
+      final node = CanvasNode(
+        id: const Uuid().v4(),
+        type: NodeType.sticker,
+        x: center.dx - 160,
+        y: center.dy - 120,
+        width: 320,
+        height: 240,
+        name: 'Pasted image',
+        payload: StickerPayload(
+          title: 'Pasted image',
+          category: BinderScrapCategory.photos,
+          source: StickerSource.upload,
+          imageDataUrl: text,
+        ),
+      );
+      ref.read(documentNodesProvider.notifier).addNode(node);
+      ref.read(selectionProvider.notifier).select(node.id);
+      _focusCreatedAiNode(node);
+      return;
+    }
+    final isWebUrl = RegExp(
+      r'^https?://[^\s]+$',
+      caseSensitive: false,
+    ).hasMatch(text);
+    if (isWebUrl) {
+      _addBrowserLinkCard(text, browserHostLabel(text));
+    }
   }
 
   void _addBrowserLinkCard(String url, String title) {
