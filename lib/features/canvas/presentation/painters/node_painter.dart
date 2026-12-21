@@ -234,9 +234,13 @@ class NodePainter {
       );
     }
 
-    final isSkeuomorphicCard = SkeuomorphicCardPainter.isSkeuomorphicCardType(
-      node.type,
-    );
+    // A moodboard paints separate shells for its cover and backing sheets.
+    // Filling the entire node here would hide the gaps between those shells.
+    final payload = node.payload;
+    final isMoodboard = payload is NestedBoardPayload && payload.isMoodboard;
+    final isSkeuomorphicCard =
+        !isMoodboard &&
+        SkeuomorphicCardPainter.isSkeuomorphicCardType(node.type);
     final nodeLocalRect = Rect.fromLTWH(0, 0, node.width, node.height);
     if (isSkeuomorphicCard) {
       SkeuomorphicCardPainter.paintCardBacking3D(

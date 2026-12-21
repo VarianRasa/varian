@@ -576,7 +576,7 @@ class PlannerAvatarStack extends StatelessWidget {
                       color: Colors.white,
                       fontSize: 9,
                       fontWeight: FontWeight.w700,
-                      letterSpacing: -0.2,
+                      letterSpacing: AppTypography.sectionHeadingTracking,
                     ),
                   ),
                 ),

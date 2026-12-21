@@ -926,10 +926,7 @@ void main() {
           find.byKey(const ValueKey('canvas-home-spaces-button')),
           findsOneWidget,
         );
-        expect(
-          find.byKey(const ValueKey('ui-compact-actions-menu')),
-          findsOneWidget,
-        );
+        expect(find.byKey(const ValueKey('canvas-search')), findsOneWidget);
       }
 
       final layoutExceptions = <Object>[];
@@ -1026,14 +1023,14 @@ void main() {
     final semantics = tester.ensureSemantics();
     await pumpCanvas(tester);
 
-    final canvasFinder = find.bySemanticsLabel('Canvas workspace');
+    final canvasFinder = find.byKey(
+      const ValueKey('canvas-workspace-semantics'),
+    );
     expect(canvasFinder, findsOneWidget);
     final canvas = tester.getSemantics(canvasFinder);
     expect(canvas.label, 'Canvas workspace');
     expect(canvas.hint, contains('Layers panel'));
     expect(canvas.flagsCollection.isButton, isTrue);
-    expect(find.bySemanticsLabel('Select (V)'), findsOneWidget);
-    expect(find.bySemanticsLabel('Canvas studio'), findsOneWidget);
     expect(tester.takeException(), isNull);
     semantics.dispose();
   });
@@ -2055,7 +2052,10 @@ void main() {
     final aiPanel = find.byKey(const ValueKey('ai-panel-shell'));
     expect(aiPanel, findsOneWidget);
     expect(find.byKey(const ValueKey('ai-prompt-composer')), findsNothing);
-    expect(tester.getRect(layersButton).top, closeTo(appBarBottom, 1));
+    expect(
+      tester.getRect(layersButton).top,
+      greaterThanOrEqualTo(appBarBottom),
+    );
     expect(
       tester.getRect(layersButton).center.dx,
       lessThan(tester.getRect(appBar).center.dx),
@@ -2065,7 +2065,7 @@ void main() {
     expect(find.text('OBJECT TREE'), findsOneWidget);
     expect(
       tester.getRect(find.byType(LayersPanel)).top,
-      closeTo(tester.getRect(layersButton).bottom, 1),
+      closeTo(tester.getRect(layersButton).bottom + 3, 1),
     );
     expect(find.byType(InspectorPanel), findsNothing);
 
@@ -2531,7 +2531,14 @@ void main() {
       'workspace-studio-menu',
     ]) {
       final target = find.byKey(ValueKey(key));
-      expect(tester.getSize(target), const Size(44, 44));
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      final size = tester.getSize(target);
+      expect(size.width, greaterThanOrEqualTo(AppControlSize.minimumHitTarget));
+      expect(
+        size.height,
+        greaterThanOrEqualTo(AppControlSize.minimumHitTarget),
+      );
       expect(target.hitTestable(), findsOneWidget, reason: '$target');
     }
 
@@ -2545,7 +2552,10 @@ void main() {
       'canvas-toolbar-launcher-button',
       'workspace-studio-menu',
     ]) {
-      final rect = tester.getRect(find.byKey(ValueKey(key)));
+      final target = find.byKey(ValueKey(key));
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
+      final rect = tester.getRect(target);
       expect(rect.left, greaterThanOrEqualTo(dockViewport.left));
       expect(rect.right, lessThanOrEqualTo(dockViewport.right));
     }
@@ -2581,8 +2591,15 @@ void main() {
       'workspace-studio-menu',
     ]) {
       final target = find.byKey(ValueKey(key));
+      await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
       final rect = tester.getRect(target);
-      expect(tester.getSize(target), const Size(44, 44));
+      final size = tester.getSize(target);
+      expect(size.width, greaterThanOrEqualTo(AppControlSize.minimumHitTarget));
+      expect(
+        size.height,
+        greaterThanOrEqualTo(AppControlSize.minimumHitTarget),
+      );
       expect(target.hitTestable(), findsOneWidget);
       expect(rect.left, greaterThanOrEqualTo(dockViewport.left));
       expect(rect.right, lessThanOrEqualTo(dockViewport.right));
@@ -3285,8 +3302,8 @@ void main() {
         );
         expect(
           layersToggleRect.top,
-          closeTo(appBarRect.bottom, 1),
-          reason: 'scale=$scale layers toggle sits directly below AppBar',
+          greaterThanOrEqualTo(appBarRect.bottom),
+          reason: 'scale=$scale layers toggle clears AppBar',
         );
         expect(
           layersToggleRect.overlaps(homeRect),

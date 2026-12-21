@@ -93,6 +93,7 @@ import 'package:varian/features/canvas/domain/tldraw_editor_api.dart';
 import 'package:varian/features/canvas/presentation/widgets/math_card_widget.dart';
 import 'package:varian/features/canvas/presentation/widgets/sprint34_node_editors.dart';
 import 'package:varian/features/canvas/presentation/widgets/spinner_wheel_inline_editor.dart';
+import 'package:varian/features/canvas/presentation/widgets/sketch_card_editor_dialog.dart';
 import 'package:varian/features/canvas/utils/color_swatch_utils.dart';
 import 'package:varian/features/ai/data/image_artifact_store.dart';
 import 'package:varian/domain/models/durable_asset_reference.dart';
@@ -6016,13 +6017,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   Future<void> _showWorkspaceTemplatePicker(BuildContext context) async {
-    await showUiDialog<void>(
-      context: context,
-      builder: (_) => TemplatePickerDialog(
-        onSelected: (template) =>
-            unawaited(_createWorkspaceTemplateProject(context, template.id)),
-        onOpenWizard: () => unawaited(_showWorkspaceTemplateWizard(context)),
-      ),
+    await TemplatePickerDialog.show(
+      context,
+      onSelected: (template) =>
+          unawaited(_createWorkspaceTemplateProject(context, template.id)),
+      onOpenWizard: () => unawaited(_showWorkspaceTemplateWizard(context)),
     );
   }
 
@@ -7946,7 +7945,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             : null,
         child: ConstrainedBox(
           constraints: BoxConstraints(
-            minHeight: bezelTitleLip ?? AppControlSize.minimumHitTarget,
+            minHeight: AppControlSize.minimumHitTarget,
             maxWidth: 260,
           ),
           child: Align(
@@ -9890,6 +9889,20 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (!_canMutateCanvas ||
         node.locked ||
         node.payload is! SketchCardPayload) {
+      return;
+    }
+    final zoom = ref.read(viewportProvider).zoom;
+    if (AppResponsive.isNarrow(context) ||
+        node.width * zoom < 240 ||
+        node.height * zoom < 160) {
+      await showUiDialog<void>(
+        context: context,
+        useDock: false,
+        builder: (_) => SketchCardEditorDialog(
+          node: node,
+          onSave: (payload) => _finishCardInlineEdit(node, payload),
+        ),
+      );
       return;
     }
     _startCardInlineEdit(node, () => _editingSketchCard = true);
@@ -14372,6 +14385,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                           onPointerSignal:
                                                               _handleCanvasPointerSignal,
                                                           child: Semantics(
+                                                            key: const ValueKey(
+                                                              'canvas-workspace-semantics',
+                                                            ),
                                                             container: true,
                                                             explicitChildNodes:
                                                                 true,
@@ -20184,18 +20200,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           localLeft: 0.0,
           localTop: 0.0,
           width: math.max(280.0, overlayWidth),
+          height: math.max(240.0, overlayHeight),
           child: UiSurface(
             padding: const EdgeInsets.all(AppSpacing.sm),
             color: tokens.panelElevated,
-            child: SingleChildScrollView(
-              child: SpinnerWheelInlineEditor(
-                key: ValueKey('spinner-inline-editor-${node.id}'),
-                payload: draft,
-                onChanged: (next) => setState(() => _inlineDraftPayload = next),
-                onCancel: _finishCardEditOverlay,
-                onSave: () =>
-                    _finishCardInlineEdit(node, _inlineDraftPayload ?? draft),
-              ),
+            child: SpinnerWheelInlineEditor(
+              key: ValueKey('spinner-inline-editor-${node.id}'),
+              payload: draft,
+              onChanged: (next) => setState(() => _inlineDraftPayload = next),
+              onCancel: _finishCardEditOverlay,
+              onSave: () =>
+                  _finishCardInlineEdit(node, _inlineDraftPayload ?? draft),
             ),
           ),
         ),

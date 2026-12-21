@@ -122,7 +122,7 @@ class _PlannerTimerState extends State<PlannerTimer> {
               ? AppTypography.displaySize
               : AppTypography.headingSize,
           fontWeight: FontWeight.w700,
-          letterSpacing: 0.6,
+          letterSpacing: AppTypography.spacedCtaTracking,
           fontFeatures: const [FontFeature.tabularFigures()],
         ),
       ),
@@ -244,7 +244,8 @@ class _PlannerTimerState extends State<PlannerTimer> {
                                 style: TextStyle(
                                   fontSize: 8.5,
                                   fontWeight: FontWeight.w700,
-                                  letterSpacing: 1.1,
+                                  letterSpacing:
+                                      AppTypography.brandDescriptorTracking,
                                   color: running
                                       ? t.danger
                                       : t.textMuted.withValues(alpha: 0.8),

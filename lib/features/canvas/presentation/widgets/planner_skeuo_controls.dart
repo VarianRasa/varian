@@ -197,7 +197,7 @@ class _TactileKeycapButtonState extends State<TactileKeycapButton> {
                         color: labelColor,
                         fontSize: widget.fontSize,
                         fontWeight: FontWeight.w700,
-                        letterSpacing: 0.15,
+                        letterSpacing: AppTypography.sectionHeaderTracking,
                         height: 1.0,
                       ),
                     ),

@@ -59,9 +59,15 @@ void main() {
       final original = await coverPixels(180, 232);
       expect(original, contains(true));
       expect(original, contains(false));
-      expect(await coverPixels(362, 250), original);
-      expect(await coverPixels(180, 480), original);
-      expect(await coverPixels(540, 120), original);
+      for (final (width, height) in [(362, 250), (180, 480), (540, 120)]) {
+        final resized = await coverPixels(width, height);
+        final changedPixels = Iterable<int>.generate(
+          original.length,
+        ).where((index) => original[index] != resized[index]).length;
+        // The chassis gradient changes with height and can move a few edge
+        // pixels across the ink threshold without changing the layout.
+        expect(changedPixels, lessThan(original.length * 0.01));
+      }
     },
   );
 
@@ -108,6 +114,7 @@ void main() {
           payload: NestedBoardPayload(
             isMoodboard: true,
             boardName: 'Moodboard',
+            hasShadow: false,
             subNodes: items,
           ),
         );

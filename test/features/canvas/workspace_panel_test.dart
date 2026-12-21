@@ -424,9 +424,11 @@ void main() {
   testWidgets('lists saved Canvas and opens the compact Workspace panel', (
     tester,
   ) async {
-    await pumpWorkspace(tester);
+    await pumpWorkspace(tester, initialShowWorkspace: false);
+    await tester.tap(find.bySemanticsLabel('Open Workspace panel'));
+    await tester.pumpAndSettle();
 
-    expect(find.text('Workspace'), findsOneWidget);
+    expect(find.text('WORKSPACE'), findsOneWidget);
     expect(
       find.byKey(const ValueKey('workspace-canvas-workspace-panel-project')),
       findsOneWidget,

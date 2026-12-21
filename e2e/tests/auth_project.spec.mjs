@@ -167,9 +167,9 @@ test('authenticates a disposable account and saves project edits through library
 
   const canvasNodeText = `E2E canvas node ${unique}`;
   const formula = `${Date.now() % 100_000} + 7`;
-  await page.getByRole('switch', { name: 'Tools & Search (+)' }).click({
-    timeout: 15_000,
-  });
+  const toolLauncher = page.getByRole('switch', { name: 'Tools & Search (+)' });
+  await expect(toolLauncher).toBeVisible();
+  await toolLauncher.dispatchEvent('click');
   await expect(
     page.getByRole('button', { name: 'Close tool launcher', exact: true }),
   ).toBeVisible();

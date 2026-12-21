@@ -1052,7 +1052,7 @@ class _BezelSilhouetteCue extends StatelessWidget {
           color: labelColor,
           fontSize: 8.5,
           height: 1.0,
-          letterSpacing: 0.85,
+          letterSpacing: AppTypography.sidebarBrandTracking,
           fontWeight: FontWeight.w700,
         ),
       );
@@ -1186,7 +1186,7 @@ class _BezelSilhouetteCue extends StatelessWidget {
                     color: labelColor,
                     fontSize: 7.5,
                     height: 1.0,
-                    letterSpacing: 1.0,
+                    letterSpacing: AppTypography.sidebarBrandTracking,
                     fontWeight: FontWeight.w700,
                   ),
                 ),
@@ -1435,7 +1435,8 @@ class CanvasBezelMergedSidePanel extends StatelessWidget {
         accentForeground: palette.activeForeground,
         surfaceTint: palette.bezelFill,
         borderColor: palette.innerBorder,
-        child: Padding(
+        child: SingleChildScrollView(
+          primary: false,
           padding: const EdgeInsets.symmetric(vertical: 1.5),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1756,7 +1757,8 @@ class CanvasBezelConcaveSidePocket extends StatelessWidget {
               ),
             ),
           ),
-          Padding(
+          SingleChildScrollView(
+            primary: false,
             padding: const EdgeInsets.only(bottom: 1.5),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -1995,7 +1997,7 @@ class _CanvasBezelPocketButtonState extends State<CanvasBezelPocketButton> {
       child: Semantics(
         button: true,
         enabled: enabled,
-        toggled: widget.selected,
+        selected: widget.selected ? true : null,
         label: widget.semanticsLabel,
         onTap: widget.onPressed,
         excludeSemantics: true,

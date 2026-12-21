@@ -1476,11 +1476,10 @@ class _ColumnCardEditorModalState extends State<ColumnCardEditorModal> {
                 const SizedBox(height: AppSpacing.md),
                 addCardInput,
                 const SizedBox(height: AppSpacing.md),
-                if (detailsSection != null) ...[
-                  detailsSection,
-                  const SizedBox(height: AppSpacing.sm),
-                ],
-                Flexible(fit: FlexFit.tight, child: cardListContent),
+                if (detailsSection != null)
+                  Flexible(child: detailsSection)
+                else
+                  Expanded(child: cardListContent),
               ],
             ],
           ),

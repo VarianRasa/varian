@@ -2771,7 +2771,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
 
-    for (final width in [280.0, 320.0]) {
+    for (final width in [260.0, 320.0]) {
       final nodes = [
         CanvasNode(
           id: 'alignment-left',
@@ -2822,7 +2822,7 @@ void main() {
       final wideActions = find.byKey(
         const ValueKey('inspector-alignment-actions-wide'),
       );
-      final alignmentActions = width == 280 ? compactActions : wideActions;
+      final alignmentActions = width == 260 ? compactActions : wideActions;
       expect(alignmentActions, findsOneWidget);
       final viewport = tester.getRect(
         find

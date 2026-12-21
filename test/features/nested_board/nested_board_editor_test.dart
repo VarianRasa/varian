@@ -1338,13 +1338,12 @@ void main() {
       find.byKey(const ValueKey('canvas-render-stack')),
     );
     await _doubleTap(tester, canvas.topLeft + const Offset(120, 110));
-    final frameField = find.byWidgetPredicate(
-      (widget) =>
-          widget is UiTextField &&
-          widget.controller?.text == 'Frame to edit' &&
-          widget.focusNode?.hasFocus == true,
-    );
+    final frameField = find.byKey(const ValueKey('inline-text-field-frame-1'));
     expect(frameField, findsOneWidget);
+    expect(
+      tester.widget<TextField>(frameField).controller!.text,
+      'Frame to edit',
+    );
     await tester.enterText(frameField, 'Renamed frame');
     await tester.tapAt(canvas.topLeft + const Offset(500, 500));
     await tester.pump(const Duration(milliseconds: 350));

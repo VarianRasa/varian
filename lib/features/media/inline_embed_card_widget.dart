@@ -1071,14 +1071,14 @@ class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
                             child: LayoutBuilder(
                               builder: (context, constraints) {
                                 final showSecondary =
-                                    constraints.maxWidth >= 200;
+                                    constraints.maxWidth >= 260;
                                 final showOmnibox =
                                     !widget.readOnly &&
                                     constraints.maxWidth >= 260;
                                 final showChromeNav =
                                     useChromeStream &&
                                     _liveActive &&
-                                    constraints.maxWidth >= 260;
+                                    constraints.maxWidth >= 400;
                                 return Row(
                                   children: [
                                     if (showChromeNav) ...[

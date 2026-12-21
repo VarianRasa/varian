@@ -83,14 +83,13 @@ void main() {
     final frame = tester.widget<DecoratedBox>(
       find.byKey(const ValueKey('canvas-minimap-frame')),
     );
-    final frameBorder = (frame.decoration as BoxDecoration).border! as Border;
-    expect(frameBorder.top.width, AppBorder.thin);
-    // Live theme panelBorder from the host's AppThemeScope light theme
-    // (shadcn-derived), not the legacy AppTokens.light constant.
     final frameContext = tester.element(
       find.byKey(const ValueKey('canvas-minimap-frame')),
     );
-    expect(frameBorder.top.color, frameContext.appTokens.panelBorder);
+    expect(
+      (frame.decoration as BoxDecoration).color,
+      frameContext.appTokens.panelElevated.withValues(alpha: 0.97),
+    );
 
     final mouse = await hoverMinimap(tester);
     expect(tester.widget<AnimatedOpacity>(controls).opacity, 1.0);
@@ -137,10 +136,12 @@ void main() {
       find.byKey(const ValueKey('canvas-minimap-collapsed-frame')),
     );
     expect(
-      ((collapsedFrame.decoration as BoxDecoration).border! as Border)
-          .top
-          .width,
-      AppBorder.thin,
+      (collapsedFrame.decoration as BoxDecoration).color,
+      tester
+          .element(find.byKey(const ValueKey('canvas-minimap-collapsed-frame')))
+          .appTokens
+          .panelElevated
+          .withValues(alpha: 0.97),
     );
 
     await tester.tap(find.byTooltip('Expand minimap'));

@@ -153,7 +153,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('double tap spinner wheel changes selected segment', (
+  testWidgets('double tap opens and saves the spinner wheel editor', (
     tester,
   ) async {
     final node = nodeAt('spin1', NodeType.spinnerWheel, SpinnerWheelPayload());
@@ -162,8 +162,13 @@ void main() {
       tester,
       await canvasPoint(tester, const Offset(410, 380)),
     );
+    final title = find.byKey(const ValueKey('spinner-inline-title'));
+    expect(title, findsOneWidget);
+    await tester.enterText(title, 'Updated wheel');
+    await tester.tap(find.byTooltip('Save spinner wheel'));
+    await tester.pumpAndSettle();
     final payload = current(container, 'spin1').payload as SpinnerWheelPayload;
-    expect(payload.selectedIndex, isNotNull);
+    expect(payload.title, 'Updated wheel');
     expect(tester.takeException(), isNull);
   });
 

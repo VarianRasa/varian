@@ -502,7 +502,7 @@ class _CodeBlockInlineEditorState extends State<CodeBlockInlineEditor> {
                             color: textMain,
                             fontSize: 12.5,
                             fontWeight: FontWeight.w600,
-                            letterSpacing: -0.1,
+                            letterSpacing: AppTypography.controlLabelTracking,
                           ),
                           decoration: _transparentBareDecoration(
                             hint: 'Code Block',
@@ -564,7 +564,7 @@ class _CodeBlockInlineEditorState extends State<CodeBlockInlineEditor> {
                               color: Color(0xFF93C5FD),
                               fontSize: 10,
                               fontWeight: FontWeight.w700,
-                              letterSpacing: 0.5,
+                              letterSpacing: AppTypography.menuSectionTracking,
                             ),
                           ),
                         ),
@@ -1302,7 +1302,7 @@ class _MermaidInlineEditorState extends State<MermaidInlineEditor> {
                   style: TextStyle(
                     fontSize: 10,
                     fontWeight: FontWeight.w700,
-                    letterSpacing: 0.6,
+                    letterSpacing: AppTypography.spacedCtaTracking,
                     color: tokens.textMuted,
                   ),
                 ),

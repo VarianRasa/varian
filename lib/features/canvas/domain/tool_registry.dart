@@ -745,7 +745,7 @@ abstract final class CanvasToolRegistry {
       tool: CanvasTool.embed,
       categoryId: 'canvas',
       categoryTitle: 'Canvas Tools',
-      icon: LucideIcons.globe,
+      icon: LucideIcons.appWindow,
       label: 'Browser',
       description:
           'Chrome-based browser card for search, sites, Pinterest, Figma, and videos.',

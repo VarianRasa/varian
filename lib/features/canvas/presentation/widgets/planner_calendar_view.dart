@@ -132,7 +132,7 @@ class PlannerCalendarView extends StatelessWidget {
                           color: tokens.text,
                           fontWeight: FontWeight.w700,
                           fontSize: AppTypography.sectionSize,
-                          letterSpacing: -0.2,
+                          letterSpacing: AppTypography.sectionHeadingTracking,
                         ),
                       ),
                     ),

@@ -13,6 +13,7 @@ import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 
 import '../../test_app.dart';
+import 'select_workspace_studio.dart';
 
 void main() {
   setUp(() {
@@ -282,10 +283,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
-        await tester.tap(
-          find.byKey(const ValueKey('workspace-studio-tab-dev')),
-        );
-        await tester.pumpAndSettle();
+        await selectWorkspaceStudio(tester, WorkspaceStudioMode.dev);
 
         await tester.tap(find.byKey(const ValueKey('dev-inspector-tab-build')));
         await tester.pumpAndSettle();

@@ -445,7 +445,7 @@ class _CanvasObjectMiniaturePainter extends CustomPainter {
           fontWeight: fontWeight,
           color: color,
           height: 1.0,
-          letterSpacing: -0.1,
+          letterSpacing: AppTypography.controlLabelTracking,
         ),
       ),
       textDirection: TextDirection.ltr,

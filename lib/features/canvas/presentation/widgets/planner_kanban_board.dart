@@ -642,7 +642,7 @@ class _ColumnHeader extends StatelessWidget {
                 color: tokens.text,
                 fontSize: AppTypography.controlLabelSize,
                 fontWeight: FontWeight.w600,
-                letterSpacing: -0.1,
+                letterSpacing: AppTypography.controlLabelTracking,
               ),
             ),
           ),
@@ -908,7 +908,7 @@ class _KanbanTaskCard extends StatelessWidget {
                     fontSize: AppTypography.bodySize,
                     fontWeight: FontWeight.w600,
                     height: 1.3,
-                    letterSpacing: -0.15,
+                    letterSpacing: AppTypography.titleTracking,
                   ),
                 ),
                 if (task.description.trim().isNotEmpty) ...[

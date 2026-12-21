@@ -120,9 +120,16 @@ void main() {
           findsOneWidget,
         );
         expect(
-          find.byKey(const ValueKey('workspace-studio-tab-drawing')),
+          find.byKey(const ValueKey('workspace-studio-drum-menu')),
           findsOneWidget,
         );
+        await tester.tap(
+          find.byKey(const ValueKey('workspace-studio-drum-menu')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Drawing Studio'), findsOneWidget);
+        await tester.tapAt(const Offset(20, 40));
+        await tester.pumpAndSettle();
 
         // Tool lock toggle button updates isToolLockedProvider globally
         expect(container.read(isToolLockedProvider), isFalse);
