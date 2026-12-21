@@ -24,8 +24,22 @@ const _kThumbTrack = Color(0xFFC5C6C3);
 const _kSerifFamily = 'Georgia';
 const _kSerifFallback = ['Times New Roman', 'Noto Serif', 'serif'];
 
+/// Routes panel actions to mounted books in this editor, including books
+/// behind IgnorePointer. Only the book knows its transformed paper bounds.
+class BinderStickerTargets {
+  final _books = <String, _BinderNodeState>{};
+
+  bool insert(
+    String nodeId,
+    BinderScrapTemplate template, {
+    Offset? globalPosition,
+  }) => _books[nodeId]?._dropScrapAt(template, globalPosition) ?? false;
+}
+
 /// A canvas journal. Fractional positions represent a single physical leaf.
 class BinderNode extends ConsumerStatefulWidget {
+  final BinderStickerTargets? stickerTargets;
+  final VoidCallback? onShowStickers;
   final CanvasNode node;
   final bool editable;
   final bool active;
@@ -35,6 +49,8 @@ class BinderNode extends ConsumerStatefulWidget {
     required this.node,
     required this.editable,
     required this.active,
+    this.stickerTargets,
+    this.onShowStickers,
   });
 
   @override
@@ -61,7 +77,14 @@ class _BinderNodeState extends ConsumerState<BinderNode>
   late final AnimationController _charmAnim;
 
   BinderScrapCategory _trayCategory = BinderScrapCategory.ticketsReceipts;
-  String? _selectedScrapId;
+  String? _selection;
+  bool _replacing = false;
+  String? get _selectedScrapId => _selection;
+  set _selectedScrapId(String? value) {
+    _selection = value;
+    _replacing = false;
+  }
+
   String? _editingScrapId;
   bool _editingTitle = false;
 
@@ -107,6 +130,7 @@ class _BinderNodeState extends ConsumerState<BinderNode>
   @override
   void initState() {
     super.initState();
+    widget.stickerTargets?._books[widget.node.id] = this;
     _position = AnimationController.unbounded(
       vsync: this,
       value: currentSpread.toDouble(),
@@ -124,8 +148,13 @@ class _BinderNodeState extends ConsumerState<BinderNode>
   @override
   void didUpdateWidget(covariant BinderNode oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.stickerTargets != widget.stickerTargets ||
+        oldWidget.node.id != widget.node.id) {
+      _detach(oldWidget);
+      widget.stickerTargets?._books[widget.node.id] = this;
+    }
     final oldP = oldWidget.node.payload as BinderPayload;
-    if (!widget.active) {
+    if (!widget.active || !widget.editable) {
       _tools = false;
       _selectedScrapId = null;
       _moving = null;
@@ -136,12 +165,19 @@ class _BinderNodeState extends ConsumerState<BinderNode>
         oldWidget.node.id != widget.node.id ||
         (oldWidget.active && !widget.active)) {
       _dragBase = _destination = _localSpread = null;
+      _replacing = false;
       _position.value = currentSpread.toDouble();
     }
   }
 
+  void _detach(BinderNode book) {
+    final books = book.stickerTargets?._books;
+    if (books?[book.node.id] == this) books?.remove(book.node.id);
+  }
+
   @override
   void dispose() {
+    _detach(widget);
     _position.dispose();
     _focus.dispose();
     _cameraAnim.dispose();
@@ -435,11 +471,39 @@ class _BinderNodeState extends ConsumerState<BinderNode>
     _commitPayload(payload.copyWith(spreads: nextSpreads));
   }
 
-  void _dropScrapAt(BinderScrapTemplate template, Offset globalPos) {
-    if (isClosed) return;
+  bool _dropScrapAt(BinderScrapTemplate template, Offset? globalPos) {
+    if (isClosed ||
+        !widget.editable ||
+        widget.node.locked ||
+        !widget.node.visible ||
+        _position.isAnimating ||
+        _dragBase != null) {
+      return false;
+    }
     final box = _spreadKey.currentContext?.findRenderObject() as RenderBox?;
-    if (box == null) return;
-    final local = box.globalToLocal(globalPos);
+    if (box == null || !box.hasSize) return false;
+    final local = globalPos == null
+        ? Offset(box.size.width * .75, box.size.height * .5)
+        : box.globalToLocal(globalPos);
+    if (!(Offset.zero & box.size).contains(local)) return false;
+    final target = _replacing && mode == BinderMode.stick
+        ? _findSelectedScrap()
+        : null;
+    if (target != null) {
+      _updateScrap(
+        template.instantiate(
+          id: target.id,
+          side: target.side,
+          x: target.x,
+          y: target.y,
+          zIndex: target.zIndex,
+          rotation: target.rotation,
+          scale: target.scale,
+        ),
+      );
+      setState(() => _replacing = false);
+      return true;
+    }
     final spreadW = box.size.width;
     final spreadH = box.size.height;
     final halfW = spreadW * 0.5;
@@ -456,8 +520,8 @@ class _BinderNodeState extends ConsumerState<BinderNode>
     final newScrap = template.instantiate(
       id: 'sc-${_uuid.v4().substring(0, 8)}',
       side: side,
-      x: pageX.clamp(-0.28, 1.28),
-      y: pageY.clamp(-0.25, 1.25),
+      x: pageX,
+      y: pageY,
       zIndex: maxZ,
     );
     final nextSpreads = [...spreads];
@@ -468,6 +532,7 @@ class _BinderNodeState extends ConsumerState<BinderNode>
       _selectedScrapId = newScrap.id;
     });
     _commitPayload(payload.copyWith(spreads: nextSpreads));
+    return true;
   }
 
   void _startInlineTitleEdit() {
@@ -582,6 +647,8 @@ class _BinderNodeState extends ConsumerState<BinderNode>
         if (_editingTitle || _editingScrapId != null) {
           if (key != LogicalKeyboardKey.escape) return KeyEventResult.ignored;
           _commitInlineEdit();
+        } else if (key == LogicalKeyboardKey.escape && _replacing) {
+          setState(() => _replacing = false);
         } else if (key == LogicalKeyboardKey.escape && showTools) {
           _toggleTools();
         } else if (key == LogicalKeyboardKey.keyE && widget.editable) {
@@ -909,11 +976,27 @@ class _BinderNodeState extends ConsumerState<BinderNode>
 
   Widget _buildScrapActionToolbar(BinderScrap scrap) {
     Widget btn(String label, VoidCallback action) => _button(label, action);
+    if (_replacing) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Text(
+            'Choose a replacement sticker',
+            style: TextStyle(color: _kInkTitle, fontSize: 13),
+          ),
+          btn('cancel', () => setState(() => _replacing = false)),
+        ],
+      );
+    }
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
+          btn('replace', () {
+            setState(() => _replacing = true);
+            widget.onShowStickers?.call();
+          }),
           btn('↺ rotate', () {
             _updateScrap(scrap.copyWith(rotation: scrap.rotation - 0.14));
           }),
@@ -1442,7 +1525,15 @@ class _BinderNodeState extends ConsumerState<BinderNode>
       height: sh,
       child: Transform.rotate(
         angle: reverse ? -s.rotation : s.rotation,
-        child: reverse
+        child: reverse && binderIsCutout(s)
+            ? Opacity(
+                opacity: .5,
+                child: Transform.flip(
+                  flipX: true,
+                  child: _scrapArt(s, sw, sh, false),
+                ),
+              )
+            : reverse
             ? CustomPaint(
                 painter: BinderScrapPainter(scrap: s, isReverseSide: true),
               )
@@ -1453,18 +1544,16 @@ class _BinderNodeState extends ConsumerState<BinderNode>
 
   Widget _scrapArt(BinderScrap scrap, double sw, double sh, bool isSelected) {
     Widget visual;
-    if (scrap.imageDataUrl != null &&
-        scrap.imageDataUrl!.startsWith('https://')) {
-      visual = Image.network(
-        scrap.imageDataUrl!,
+    final provider = binderImage(scrap);
+    if (binderIsCutout(scrap)) {
+      if (provider == null) return const Icon(Icons.broken_image_outlined);
+      visual = Image(
+        image: provider,
         fit: BoxFit.contain,
-        errorBuilder: (_, _, _) => CustomPaint(
-          painter: BinderScrapPainter(scrap: scrap, selected: isSelected),
-        ),
+        errorBuilder: (_, _, _) => const Icon(Icons.broken_image_outlined),
       );
     } else if (scrap.imageDataUrl != null &&
         scrap.imageDataUrl!.startsWith('data:image/')) {
-      final bytes = binderPhotoBytes(scrap);
       visual = Stack(
         fit: StackFit.expand,
         children: [
@@ -1476,12 +1565,11 @@ class _BinderNodeState extends ConsumerState<BinderNode>
             top: sh * 0.065,
             width: sw * 0.84,
             height: sh * 0.68,
-            child: bytes == null
+            child: provider == null
                 ? const Icon(Icons.broken_image_outlined)
-                : Image.memory(
-                    bytes,
+                : Image(
+                    image: provider,
                     fit: BoxFit.cover,
-                    cacheWidth: 640,
                     errorBuilder: (_, _, _) =>
                         const Icon(Icons.broken_image_outlined),
                   ),
@@ -1598,7 +1686,9 @@ class _BinderNodeState extends ConsumerState<BinderNode>
                   ),
                 )
               : Semantics(
-                  label: BinderScrapCatalog.byKind(scrap.kind)?.label ?? 'Note',
+                  label:
+                      BinderScrapCatalog.byKind(scrap.kind)?.label ??
+                      (scrap.text.isEmpty ? 'Sticker' : scrap.text),
                   button: true,
                   selected: _selectedScrapId == scrap.id,
                   child: InkWell(

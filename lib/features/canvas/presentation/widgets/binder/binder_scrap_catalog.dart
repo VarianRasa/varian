@@ -12,6 +12,7 @@ class BinderScrapTemplate {
   final String defaultText;
   final String defaultSubtext;
   final int? accentColor;
+  final String? imageDataUrl;
 
   const BinderScrapTemplate({
     required this.kind,
@@ -22,6 +23,7 @@ class BinderScrapTemplate {
     this.defaultText = '',
     this.defaultSubtext = '',
     this.accentColor,
+    this.imageDataUrl,
   });
 
   BinderScrap instantiate({
@@ -48,6 +50,7 @@ class BinderScrapTemplate {
       text: defaultText,
       subtext: defaultSubtext,
       accentColor: accentColor,
+      imageDataUrl: imageDataUrl,
     );
   }
 }
@@ -726,6 +729,19 @@ abstract final class BinderScrapCatalog {
 }
 
 const binderFlyleafId = 'binder-flyleaf';
+
+List<BinderPage> buildEmptyBinderSpreads() => [
+  const BinderPage(id: binderFlyleafId),
+  for (final id in const [
+    'spread-0',
+    'spread-1',
+    'spread-2',
+    'spread-press',
+    'spread-3',
+    'spread-4',
+  ])
+    BinderPage(id: id),
+];
 
 List<BinderPage> buildDefaultBinderSpreads() {
   BinderScrap cutout(

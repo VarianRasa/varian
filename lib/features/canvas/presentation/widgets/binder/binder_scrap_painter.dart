@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:varian/domain/models/binder_payload.dart';
+import 'package:varian/features/stickers/data/elements_builtin_catalog.dart';
 import 'binder_scrap_catalog.dart';
 
 /// Paints every tactile physical ephemera scrap (tickets, thermal receipts,
@@ -64,6 +65,80 @@ class BinderScrapPainter extends CustomPainter {
           0xFFE97BA9,
     );
 
+    final kind = scrap.kind;
+    if (kind.startsWith('icon_')) {
+      final icon = ElementsBuiltInCatalog.iconForKey(kind);
+      if (icon != null) {
+        _drawText(
+          canvas,
+          String.fromCharCode(icon.codePoint),
+          rect,
+          TextStyle(
+            fontFamily: icon.fontFamily,
+            package: icon.fontPackage,
+            fontSize: size.shortestSide * .84,
+            height: 1,
+            color: accent,
+          ),
+          align: TextAlign.center,
+        );
+        return;
+      }
+    }
+    if (kind.startsWith('shape_') || kind.startsWith('logo_')) {
+      final logo = kind.startsWith('logo_');
+      final pill = kind.endsWith('_pill');
+      final paint = Paint()..color = accent;
+      if (logo && !pill) {
+        paint
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = w * .02;
+      }
+      if (kind == 'shape_circle' || kind == 'logo_seal') {
+        canvas.drawOval(rect.deflate(1), paint);
+      } else if (kind == 'shape_diamond') {
+        canvas.save();
+        canvas.translate(w / 2, h / 2);
+        canvas.rotate(math.pi / 4);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromCenter(center: Offset.zero, width: w * .7, height: h * .7),
+            Radius.circular(w * .1),
+          ),
+          paint,
+        );
+        canvas.restore();
+      } else {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(rect, Radius.circular(pill ? h / 2 : w * .1)),
+          paint,
+        );
+      }
+      if (logo) {
+        final secondary = scrap.subtext.isNotEmpty && !pill;
+        _drawText(
+          canvas,
+          scrap.text,
+          Rect.fromLTWH(w * .05, 0, w * .9, secondary ? h * .8 : h),
+          TextStyle(
+            fontSize: w * (kind == 'logo_wordmark' ? .11 : .16),
+            fontWeight: FontWeight.w800,
+            color: pill ? Colors.white : accent,
+          ),
+          align: TextAlign.center,
+        );
+        if (secondary) {
+          _drawText(
+            canvas,
+            scrap.subtext,
+            Rect.fromLTWH(w * .08, h * .6, w * .84, h * .22),
+            TextStyle(fontSize: w * .065, color: accent),
+            align: TextAlign.center,
+          );
+        }
+      }
+      return;
+    }
     switch (scrap.kind) {
       case 'polaroid_sunset':
       case 'polaroid_flowers':

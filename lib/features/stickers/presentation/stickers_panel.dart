@@ -32,6 +32,55 @@ class SelectedStickerInsert {
   final CommunitySticker? communitySticker;
   final PluginAssetItem? pluginAsset;
 
+  BinderScrapTemplate? get binderTemplate {
+    if (builtInTemplate != null) return builtInTemplate;
+    if (const {
+      ElementKind.video,
+      ElementKind.audio,
+      ElementKind.file,
+      ElementKind.model3d,
+      ElementKind.font,
+    }.contains(elementKind)) {
+      return null;
+    }
+    final item = builtInElement;
+    final plugin = pluginAsset;
+    final upload = communitySticker;
+    final source = plugin != null
+        ? (plugin.assetUrl.isEmpty ? plugin.previewUrl : plugin.assetUrl)
+        : upload == null
+        ? null
+        : upload.isLocalOnly
+        ? upload.localDataUrl
+        : upload.publicUrl;
+    if (item == null && (source == null || source.isEmpty)) return null;
+    final note = item?.category == ElementCategory.templates;
+    final kind = item == null
+        ? 'image_sticker'
+        : note
+        ? 'custom_note'
+        : item.templateKind;
+    return BinderScrapTemplate(
+      kind: kind,
+      label: title,
+      category: category,
+      width: note ? 112 : 96,
+      height: note
+          ? 74
+          : switch (kind) {
+              'logo_pill' || 'logo_wordmark' => 40,
+              'shape_pill' => 52,
+              _ => 96,
+            },
+      defaultText: item?.sampleText.isNotEmpty == true
+          ? item!.sampleText
+          : title,
+      defaultSubtext: item?.subtext ?? '',
+      accentColor: item?.color.toARGB32(),
+      imageDataUrl: source,
+    );
+  }
+
   SelectedStickerInsert.builtIn(BinderScrapTemplate template)
     : title = template.label,
       category = template.category,
@@ -119,6 +168,7 @@ class StickersPanel extends ConsumerStatefulWidget {
 class _StickersPanelState extends ConsumerState<StickersPanel> {
   StickerScope _scope = StickerScope.all;
   ElementCategory _category = ElementCategory.all;
+  bool _binderOnly = false;
   final TextEditingController _searchCtrl = TextEditingController();
   Timer? _searchDebounce;
 
@@ -428,21 +478,24 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
     final effectiveWidth = widget.width ?? (widget.embedded ? 244.0 : 332.0);
     final isEmbedded = widget.embedded;
 
-    final fonts = _scope == StickerScope.all
+    final binderOnly = _scope == StickerScope.all && _binderOnly;
+    final fonts = _scope == StickerScope.all && !binderOnly
         ? _filteredFonts()
         : const <BuiltInFontItem>[];
-    final extras = _scope == StickerScope.all
+    final extras = _scope == StickerScope.all && !binderOnly
         ? _filteredExtras()
         : const <BuiltInElementItem>[];
     final builtIns = _scope == StickerScope.all
         ? _filteredBuiltIns()
         : const <BinderScrapTemplate>[];
     final community =
-        (_scope == StickerScope.all || _scope == StickerScope.community)
+        (!binderOnly && _scope == StickerScope.all ||
+            _scope == StickerScope.community)
         ? _filteredList(_communityItems)
         : const <CommunitySticker>[];
     final uploads =
-        (_scope == StickerScope.all || _scope == StickerScope.myUploads)
+        (!binderOnly && _scope == StickerScope.all ||
+            _scope == StickerScope.myUploads)
         ? _filteredList(_myUploads)
         : const <CommunitySticker>[];
 
@@ -658,36 +711,58 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
                 children: [
-                  for (final cat in ElementCategory.values) ...[
-                    InkWell(
-                      onTap: () {
-                        setState(() => _category = cat);
-                        _loadCommunity();
-                      },
-                      borderRadius: BorderRadius.circular(AppRadius.pill),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 10,
-                          vertical: 4,
-                        ),
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: _category == cat ? tokens.text : tokens.panel,
-                          borderRadius: BorderRadius.circular(AppRadius.pill),
-                        ),
-                        child: Text(
-                          cat.label,
-                          style: TextStyle(
-                            fontSize: 11,
-                            fontWeight: _category == cat
-                                ? FontWeight.w600
-                                : FontWeight.w500,
-                            color: _category == cat
-                                ? tokens.panelElevated
-                                : tokens.textMuted,
+                  for (final cat in <ElementCategory?>[
+                    ElementCategory.all,
+                    if (_scope == StickerScope.all) null,
+                    ...ElementCategory.values.where(
+                      (c) => c != ElementCategory.all,
+                    ),
+                  ]) ...[
+                    Builder(
+                      builder: (context) {
+                        final selected = binderOnly
+                            ? cat == null
+                            : _category == cat;
+                        return Semantics(
+                          selected: selected,
+                          button: true,
+                          child: InkWell(
+                            onTap: () {
+                              setState(() {
+                                _binderOnly = cat == null;
+                                _category = cat ?? ElementCategory.all;
+                              });
+                              if (cat != null) _loadCommunity();
+                            },
+                            borderRadius: BorderRadius.circular(AppRadius.pill),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: selected ? tokens.text : tokens.panel,
+                                borderRadius: BorderRadius.circular(
+                                  AppRadius.pill,
+                                ),
+                              ),
+                              child: Text(
+                                cat?.label ?? 'Binder',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: selected
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
+                                  color: selected
+                                      ? tokens.panelElevated
+                                      : tokens.textMuted,
+                                ),
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
+                        );
+                      },
                     ),
                     const SizedBox(width: 6),
                   ],
@@ -960,8 +1035,15 @@ class _StickersPanelState extends ConsumerState<StickersPanel> {
         childAspectRatio: columns == 2 ? 0.92 : 0.84,
       ),
       itemCount: total,
+      key: ValueKey((_scope, _category, _binderOnly, widget.hasActiveBinder)),
       itemBuilder: (context, index) {
         int i = index;
+        if (widget.hasActiveBinder) {
+          if (i < builtIns.length) {
+            return _buildBuiltInCard(tokens, builtIns[i]);
+          }
+          i -= builtIns.length;
+        }
         if (i < uploads.length) {
           return _buildRemoteCard(
             tokens,

@@ -18,9 +18,25 @@ import 'package:varian/features/canvas/presentation/widgets/binder/binder_scrap_
 import 'package:varian/features/canvas/presentation/widgets/binder/binder_scrap_painter.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
+import 'package:varian/app/theme.dart';
+import 'package:varian/features/stickers/data/community_stickers_service.dart';
+import 'package:varian/features/stickers/presentation/stickers_panel.dart';
 
 void main() {
   group('BinderPayload & catalog', () {
+    test('new books are blank and all legacy pieces have panel templates', () {
+      final blank = buildEmptyBinderSpreads();
+      final old = buildDefaultBinderSpreads();
+      expect(blank.map((p) => p.id), old.map((p) => p.id));
+      expect(blank.expand((p) => p.scraps), isEmpty);
+      for (final scrap in old.expand((p) => p.scraps)) {
+        expect(
+          BinderScrapCatalog.byKind(scrap.kind),
+          isNotNull,
+          reason: scrap.kind,
+        );
+      }
+    });
     test('round-trips JSON through NodePayload.fromJson', () {
       final spreads = buildDefaultBinderSpreads();
       final original = BinderPayload(
@@ -100,6 +116,7 @@ void main() {
       bool reduced = false,
       bool dark = false,
       bool editable = true,
+      BinderStickerTargets? targets,
       double width = 620,
       double height = 450,
     }) {
@@ -126,6 +143,7 @@ void main() {
                       ).copyWith(disableAnimations: reduced),
                       child: BinderNode(
                         node: live,
+                        stickerTargets: targets,
                         editable: editable,
                         active: true,
                       ),
@@ -138,6 +156,210 @@ void main() {
         ),
       );
     }
+
+    testWidgets(
+      'panel drags land on paper and replace without moving the scrap',
+      (tester) async {
+        final container = ProviderContainer(
+          overrides: [
+            communityStickersServiceProvider.overrideWithValue(
+              CommunityStickersService(null),
+            ),
+          ],
+        );
+        addTearDown(container.dispose);
+        final targets = BinderStickerTargets();
+        final node = makeNode().copyWith(
+          payload: BinderPayload(
+            currentSpread: 1,
+            spreads: buildEmptyBinderSpreads(),
+            mode: BinderMode.stick,
+          ),
+        );
+        container.read(documentNodesProvider.notifier).addNode(node);
+        BinderPayload saved() =>
+            container.read(documentNodesProvider).single.payload
+                as BinderPayload;
+        BinderScrap current() => saved().spreads[1].scraps.single;
+        var opened = false;
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: MaterialApp(
+              theme: AppTheme.blueprintChromeTheme(Brightness.light),
+              home: Scaffold(
+                body: Row(
+                  children: [
+                    Expanded(
+                      child: DragTarget<SelectedStickerInsert>(
+                        onAcceptWithDetails: (d) => targets.insert(
+                          node.id,
+                          d.data.binderTemplate!,
+                          globalPosition: d.offset,
+                        ),
+                        builder: (_, _, _) => Consumer(
+                          builder: (_, ref, _) => Transform.rotate(
+                            angle: .06,
+                            child: BinderNode(
+                              node: ref.watch(documentNodesProvider).single,
+                              editable: true,
+                              active: true,
+                              stickerTargets: targets,
+                              onShowStickers: () => opened = true,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    StickersPanel(
+                      width: 260,
+                      embedded: true,
+                      hasActiveBinder: true,
+                      onClose: () {},
+                      onInsert: (item) =>
+                          targets.insert(node.id, item.binderTemplate!),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Binder'));
+        await tester.pumpAndSettle();
+        final paper = find
+            .byWidgetPredicate(
+              (w) => w is CustomPaint && w.painter is BinderPaperGrainPainter,
+            )
+            .first;
+        final drop = tester
+            .renderObject<RenderBox>(paper)
+            .localToGlobal(const Offset(56, 151));
+        final card = find.byType(Draggable<SelectedStickerInsert>).first;
+        await tester.drag(card, drop - tester.getCenter(card));
+        await tester.pumpAndSettle();
+        final original = current();
+        expect(original.side, BinderPageSide.left);
+        expect(original.x, closeTo(.25, .01));
+        expect(original.y, closeTo(.5, .01));
+        expect(
+          targets.insert(
+            node.id,
+            BinderScrapCatalog.items.first,
+            globalPosition: Offset.zero,
+          ),
+          isFalse,
+        );
+        await tester.longPress(find.byType(BinderNode));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(ValueKey(original.id)));
+        await tester.pump(kDoubleTapTimeout);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('larger'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('↺ rotate'));
+        await tester.pumpAndSettle();
+        final before = current();
+        await tester.tap(find.text('replace'));
+        await tester.pumpAndSettle();
+        expect(opened, isTrue);
+        await tester.tap(find.byType(Draggable<SelectedStickerInsert>).at(1));
+        await tester.pumpAndSettle();
+        final after = current();
+        expect(after.kind, isNot(before.kind));
+        expect(
+          [
+            after.id,
+            after.x,
+            after.y,
+            after.side,
+            after.scale,
+            after.rotation,
+            after.zIndex,
+          ],
+          [
+            before.id,
+            before.x,
+            before.y,
+            before.side,
+            before.scale,
+            before.rotation,
+            before.zIndex,
+          ],
+        );
+        expect(
+          BinderPayload.fromJson(
+            saved().toJson(),
+          ).spreads[1].scraps.single.kind,
+          after.kind,
+        );
+        await tester.pumpWidget(const SizedBox());
+        expect(
+          targets.insert(node.id, BinderScrapCatalog.items.first),
+          isFalse,
+        );
+      },
+    );
+
+    testWidgets(
+      'uploaded SVG resolves as transparent artwork through a page turn',
+      (tester) async {
+        final targets = BinderStickerTargets();
+        final node = makeNode(currentSpread: 1);
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+        container.read(documentNodesProvider.notifier).addNode(node);
+        await tester.pumpWidget(wrap(node, container, targets: targets));
+        final uri = Uri.dataFromString(
+          '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="16"><circle cx="8" cy="8" r="8" fill="red"/></svg>',
+          mimeType: 'image/svg+xml',
+          base64: true,
+        ).toString();
+        final insert = SelectedStickerInsert.community(
+          CommunitySticker(
+            id: 'local',
+            ownerUserId: 'test',
+            title: 'Dot',
+            category: ElementCategory.stickers,
+            localDataUrl: uri,
+            mimeType: 'image/svg+xml',
+            sizeBytes: uri.length,
+            createdAt: DateTime.utc(2026),
+          ),
+        );
+        expect(targets.insert(node.id, insert.binderTemplate!), isTrue);
+        final saved =
+            container.read(documentNodesProvider).single.payload
+                as BinderPayload;
+        final scrap = BinderPayload.fromJson(
+          saved.toJson(),
+        ).spreads[1].scraps.last;
+        expect(scrap.imageDataUrl, uri);
+        expect(binderIsCutout(scrap), isTrue);
+        await tester.runAsync(() async {
+          final provider = binderImage(scrap)!;
+          await precacheImage(
+            provider,
+            tester.element(find.byType(BinderNode)),
+          );
+        });
+        await tester.pumpAndSettle();
+        final image = tester
+            .widget<RawImage>(find.byType(RawImage).first)
+            .image!;
+        expect(image.width, image.height * 2);
+        final drag = await tester.startGesture(
+          tester.getCenter(find.byType(BinderNode)) + const Offset(120, 0),
+        );
+        await drag.moveBy(const Offset(-110, 0));
+        await tester.pump();
+        expect(find.byType(BinderTurningLeaf), findsOneWidget);
+        await drag.up();
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      },
+    );
 
     test('selection paints no rectangle, handles or dimensions', () async {
       final node = makeNode();
@@ -400,13 +622,17 @@ void main() {
       final container = ProviderContainer();
       addTearDown(container.dispose);
       container.read(documentNodesProvider.notifier).addNode(node);
-      await tester.pumpWidget(wrap(node, container, editable: false));
+      final targets = BinderStickerTargets();
+      await tester.pumpWidget(
+        wrap(node, container, editable: false, targets: targets),
+      );
       final book = find.byType(BinderNode);
       await tester.drag(book, const Offset(-160, 0));
       await tester.pumpAndSettle();
       await tester.longPress(book);
       await tester.pumpAndSettle();
       expect(find.text('stick'), findsNothing);
+      expect(targets.insert(node.id, BinderScrapCatalog.items.first), isFalse);
       expect(find.bySemanticsLabel('my journal book'), findsOneWidget);
       expect(
         (container.read(documentNodesProvider).first.payload as BinderPayload)

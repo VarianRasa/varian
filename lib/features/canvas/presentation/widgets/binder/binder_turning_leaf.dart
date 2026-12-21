@@ -1,8 +1,9 @@
-import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, SynchronousFuture;
+import 'package:flutter_svg/flutter_svg.dart';
+import 'package:varian/domain/models/sticker_payload.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:varian/domain/models/binder_payload.dart';
@@ -16,10 +17,86 @@ Uint8List? binderPhotoBytes(BinderScrap scrap) {
   final data = scrap.imageDataUrl;
   if (data == null || !data.startsWith('data:image/')) return null;
   try {
-    return _decodedPhotos[scrap] ??= base64Decode(data.split(',').last);
+    return _decodedPhotos[scrap] ??= UriData.parse(data).contentAsBytes();
   } on FormatException {
     return null;
   }
+}
+
+bool binderIsCutout(BinderScrap scrap) =>
+    scrap.kind == 'image_sticker' ||
+    scrap.imageDataUrl?.startsWith('https://') == true;
+
+/// Both faces resolve through Flutter's image cache so a turn can reuse
+/// the exact frame already visible on the flat page.
+ImageProvider? binderImage(BinderScrap scrap) {
+  final source = scrap.imageDataUrl;
+  if (source == null) return null;
+  final bytes = binderPhotoBytes(scrap);
+  if (bytes == null && !source.startsWith('https://')) return null;
+  if (StickerPayload.looksLikeSvgUrl(source)) {
+    return _BinderSvg(source, bytes);
+  }
+  final ImageProvider raster = bytes == null
+      ? NetworkImage(source)
+      : MemoryImage(bytes);
+  return ResizeImage(
+    raster,
+    width: 640,
+    height: 640,
+    policy: ResizeImagePolicy.fit,
+  );
+}
+
+class _BinderSvg extends ImageProvider<_BinderSvg> {
+  final String source;
+  final Uint8List? bytes;
+  const _BinderSvg(this.source, this.bytes);
+
+  @override
+  Future<_BinderSvg> obtainKey(ImageConfiguration configuration) =>
+      SynchronousFuture(this);
+
+  @override
+  ImageStreamCompleter loadImage(_BinderSvg key, ImageDecoderCallback decode) =>
+      OneFrameImageStreamCompleter(key._render());
+
+  Future<ImageInfo> _render() async {
+    final loader = bytes == null
+        ? SvgNetworkLoader(source)
+        : SvgBytesLoader(bytes!);
+    final info = await vg.loadPicture(loader, null);
+    try {
+      final size = info.size;
+      if (size.isEmpty || !size.isFinite) {
+        throw const FormatException('Invalid SVG dimensions');
+      }
+      final scale = 512 / size.longestSide;
+      final recorder = ui.PictureRecorder();
+      Canvas(recorder)
+        ..scale(scale)
+        ..drawPicture(info.picture);
+      final picture = recorder.endRecording();
+      try {
+        return ImageInfo(
+          image: await picture.toImage(
+            (size.width * scale).ceil(),
+            (size.height * scale).ceil(),
+          ),
+        );
+      } finally {
+        picture.dispose();
+      }
+    } finally {
+      info.picture.dispose();
+    }
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is _BinderSvg && other.source == source;
+  @override
+  int get hashCode => source.hashCode;
 }
 
 bool binderOverhangs(BinderScrap s, Size size, BinderPageSide side) {
@@ -76,12 +153,9 @@ class _BinderTurningLeafState extends State<BinderTurningLeaf> {
       ...widget.front.scrapsOn(BinderPageSide.right),
       ...widget.back.scrapsOn(BinderPageSide.left),
     ]) {
-      final bytes = binderPhotoBytes(scrap);
-      if (bytes == null) continue;
-      final stream = ResizeImage(
-        MemoryImage(bytes),
-        width: 640,
-      ).resolve(ImageConfiguration.empty);
+      final provider = binderImage(scrap);
+      if (provider == null) continue;
+      final stream = provider.resolve(ImageConfiguration.empty);
       final listener = ImageStreamListener(
         (image, sync) {
           _photos[scrap.id]?.dispose();
@@ -138,17 +212,27 @@ class _BinderTurningLeafState extends State<BinderTurningLeaf> {
       );
       canvas.rotate(reverse ? -s.rotation : s.rotation);
       canvas.translate(-w / 2, -h / 2);
-      BinderScrapPainter(
-        scrap: s,
-        isReverseSide: reverse,
-      ).paint(canvas, Size(w, h));
+      final cutout = binderIsCutout(s);
+      if (!cutout) {
+        BinderScrapPainter(
+          scrap: s,
+          isReverseSide: reverse,
+        ).paint(canvas, Size(w, h));
+      }
       final photo = _photos[s.id];
-      if (photo != null && !reverse) {
+      if (photo != null && (!reverse || cutout)) {
+        if (reverse) {
+          canvas.translate(w, 0);
+          canvas.scale(-1, 1);
+        }
         paintImage(
           canvas: canvas,
-          rect: Rect.fromLTWH(w * .08, h * .065, w * .84, h * .68),
+          rect: cutout
+              ? Rect.fromLTWH(0, 0, w, h)
+              : Rect.fromLTWH(w * .08, h * .065, w * .84, h * .68),
           image: photo.image,
-          fit: BoxFit.cover,
+          opacity: reverse ? .5 : 1,
+          fit: cutout ? BoxFit.contain : BoxFit.cover,
         );
       }
       canvas.restore();

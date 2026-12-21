@@ -395,6 +395,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       AppControlSize.minimumHitTarget / 2 - 2;
 
   final GlobalKey _canvasKey = GlobalKey();
+  final _binderTargets = BinderStickerTargets();
   final Map<String, AnimationController> _spinnerControllers = {};
   Map<String, double> _spinnerAnimatedAngles = const {};
   // CSS `transition` replay (Step 4): per-node baseline style captured
@@ -10526,6 +10527,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   ignoring: !active,
                   child: BinderNode(
                     key: ValueKey('binder-${node.id}'),
+                    stickerTargets: _binderTargets,
+                    onShowStickers: () => setState(() {
+                      _showStickersPanel = true;
+                      _showBrowserPanel = false;
+                    }),
                     node: node,
                     editable: writable,
                     active: active,
@@ -17054,7 +17060,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         unawaited(_spawnNodeAt(data, worldPosition));
       }
     } else if (data is SelectedStickerInsert) {
-      _insertGlobalSticker(data, worldPosition: worldPosition);
+      _insertGlobalSticker(
+        data,
+        worldPosition: worldPosition,
+        globalPosition: details.offset,
+      );
     } else if (data is AtelierDragPayload) {
       if (data.actionName != null) {
         // Security review (batch 8 follow-up): resolve against the
@@ -18589,121 +18599,32 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   void _insertGlobalSticker(
     SelectedStickerInsert insert, {
     Offset? worldPosition,
+    Offset? globalPosition,
   }) {
-    if (!_canMutateCanvas) return;
-    final nodes = ref.read(documentNodesProvider);
-    final selectedIds = ref.read(selectionProvider);
-    // When dropped via drag-and-drop over an open Binder, place inside that spread.
-    CanvasNode? activeBinder;
-    if (worldPosition != null) {
-      for (final n in nodes.reversed) {
-        if (n.visible &&
-            n.type == NodeType.binder &&
-            n.payload is BinderPayload &&
-            !(n.payload as BinderPayload).isClosed &&
-            n.bounds.contains(worldPosition)) {
-          activeBinder = n;
-          break;
+    if (!_canMutateCanvas ||
+        _stackiInspectBlocksMutation ||
+        _collaborationReadOnly) {
+      return;
+    }
+    final template = insert.binderTemplate;
+    if (template != null) {
+      final selected = ref.read(selectionProvider);
+      for (final node in ref.read(documentNodesProvider).reversed) {
+        if (node.type != NodeType.binder || node.locked || !node.visible) {
+          continue;
+        }
+        if (globalPosition == null &&
+            (selected.length != 1 || !selected.contains(node.id))) {
+          continue;
+        }
+        if (_binderTargets.insert(
+          node.id,
+          template,
+          globalPosition: globalPosition,
+        )) {
+          return;
         }
       }
-    } else if (selectedIds.length == 1) {
-      activeBinder = nodes
-          .where(
-            (n) =>
-                n.id == selectedIds.first &&
-                n.type == NodeType.binder &&
-                n.payload is BinderPayload &&
-                !(n.payload as BinderPayload).isClosed,
-          )
-          .firstOrNull;
-    }
-
-    if (activeBinder != null) {
-      final bp = activeBinder.payload as BinderPayload;
-      final spreadIdx = bp.currentSpread.clamp(0, bp.spreads.length - 1);
-      final page = bp.spreads[spreadIdx];
-      final maxZ = page.scraps.isEmpty
-          ? 0
-          : page.scraps.map((s) => s.zIndex).reduce(math.max) + 1;
-      BinderPageSide side = BinderPageSide.right;
-      double pageX = 0.5;
-      double pageY = 0.5;
-      if (worldPosition != null) {
-        final relX = (worldPosition.dx - activeBinder.x) / activeBinder.width;
-        final relY = (worldPosition.dy - activeBinder.y) / activeBinder.height;
-        side = relX < 0.5 ? BinderPageSide.left : BinderPageSide.right;
-        pageX = (side == BinderPageSide.left ? relX * 2.0 : (relX - 0.5) * 2.0)
-            .clamp(-0.2, 1.2);
-        pageY = relY.clamp(-0.2, 1.2);
-      }
-      final BinderScrap scrap;
-      if (insert.builtInTemplate != null) {
-        scrap = insert.builtInTemplate!.instantiate(
-          id: 'sc-${const Uuid().v4().substring(0, 8)}',
-          side: side,
-          x: pageX,
-          y: pageY,
-          zIndex: maxZ,
-        );
-      } else if (insert.communitySticker != null) {
-        final cs = insert.communitySticker!;
-        scrap = BinderScrap(
-          id: 'cs-${const Uuid().v4().substring(0, 8)}',
-          kind: 'polaroid_portrait',
-          category: cs.scrapCategory,
-          side: side,
-          x: pageX,
-          y: pageY,
-          baseWidth: 112,
-          baseHeight: 112,
-          zIndex: maxZ,
-          text: cs.title,
-          imageDataUrl: cs.isLocalOnly ? cs.localDataUrl : cs.publicUrl,
-        );
-      } else if (insert.pluginAsset != null) {
-        final asset = insert.pluginAsset!;
-        scrap = BinderScrap(
-          id: 'pa-${const Uuid().v4().substring(0, 8)}',
-          kind: asset.kind == ElementKind.font
-              ? 'custom_note'
-              : 'polaroid_portrait',
-          category: insert.category,
-          side: side,
-          x: pageX,
-          y: pageY,
-          baseWidth: 112,
-          baseHeight: asset.kind == ElementKind.font ? 72 : 112,
-          zIndex: maxZ,
-          text: asset.title,
-          imageDataUrl: asset.assetUrl.isNotEmpty ? asset.assetUrl : null,
-        );
-      } else {
-        final label = insert.builtInElement?.sampleText.isNotEmpty == true
-            ? insert.builtInElement!.sampleText
-            : insert.title;
-        scrap = BinderScrap(
-          id: 'el-${const Uuid().v4().substring(0, 8)}',
-          kind: 'custom_note',
-          category: insert.category,
-          side: side,
-          x: pageX,
-          y: pageY,
-          baseWidth: 112,
-          baseHeight: 74,
-          zIndex: maxZ,
-          text: label,
-          subtext: insert.builtInElement?.subtext ?? '',
-          accentColor: insert.builtInElement?.color.toARGB32(),
-        );
-      }
-      final nextSpreads = [...bp.spreads];
-      nextSpreads[spreadIdx] = page.copyWith(scraps: [...page.scraps, scrap]);
-      ref
-          .read(documentNodesProvider.notifier)
-          .updateNode(
-            activeBinder.copyWith(payload: bp.copyWith(spreads: nextSpreads)),
-          );
-      return;
     }
 
     final size = MediaQuery.sizeOf(context);
@@ -19099,6 +19020,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         nodes.any(
           (n) =>
               n.id == selectedIds.first &&
+              n.visible &&
+              !n.locked &&
               n.type == NodeType.binder &&
               n.payload is BinderPayload &&
               !(n.payload as BinderPayload).isClosed,
@@ -32702,7 +32625,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     height: rect.height.clamp(340.0, 920.0),
     payload: BinderPayload(
       title: 'my journal book',
-      spreads: buildDefaultBinderSpreads(),
+      spreads: buildEmptyBinderSpreads(),
     ),
   );
 
