@@ -99,6 +99,7 @@ class Model3DNodeWidget extends StatefulWidget {
   final bool canMove;
   final bool selected;
   final bool interactive;
+  final bool pinned;
   final double width;
   final double height;
   final Color canvasColor;
@@ -111,6 +112,7 @@ class Model3DNodeWidget extends StatefulWidget {
   final Model3DCameraCommand? cameraCommand;
   final ValueChanged<Offset>? onDragDelta;
   final VoidCallback? onSelect;
+  final VoidCallback? onDoubleTap;
   final ValueChanged<Offset>? onSecondaryTap;
   final ValueChanged<bool>? onAutoRotateChanged;
   final ValueChanged<Model3DCameraBookmark>? onCameraBookmarkCaptured;
@@ -126,6 +128,7 @@ class Model3DNodeWidget extends StatefulWidget {
     required this.canMove,
     required this.selected,
     this.interactive = true,
+    this.pinned = false,
     required this.width,
     required this.height,
     required this.canvasColor,
@@ -138,6 +141,7 @@ class Model3DNodeWidget extends StatefulWidget {
     this.cameraCommand,
     this.onDragDelta,
     this.onSelect,
+    this.onDoubleTap,
     this.onSecondaryTap,
     this.onAutoRotateChanged,
     this.onCameraBookmarkCaptured,
@@ -970,8 +974,21 @@ class _Model3DNodeWidgetState extends State<Model3DNodeWidget> {
     if (_viewerInteractionEnabled) {
       return Semantics(
         container: true,
-        label: '3D model ${widget.payload.displayName}',
-        child: content,
+        label: widget.pinned
+            ? 'Pinned 3D model ${widget.payload.displayName}'
+            : '3D model ${widget.payload.displayName}',
+        hint: widget.onDoubleTap != null
+            ? 'Drag to orbit. Double-click to unpin.'
+            : null,
+        child: MouseRegion(
+          cursor: SystemMouseCursors.grab,
+          child: GestureDetector(
+            key: const ValueKey('model3d-pinned-orbit-target'),
+            behavior: HitTestBehavior.translucent,
+            onDoubleTap: widget.onDoubleTap,
+            child: content,
+          ),
+        ),
       );
     }
 
@@ -981,14 +998,15 @@ class _Model3DNodeWidgetState extends State<Model3DNodeWidget> {
       enabled: widget.onSelect != null,
       label: '3D model ${widget.payload.displayName}',
       hint: widget.canMove && widget.onDragDelta != null
-          ? 'Tap to select or drag to move this model.'
-          : 'Tap to select this 3D model.',
+          ? 'Tap to select, drag to move, or double-click to pin and orbit.'
+          : 'Tap to select or double-click to pin and orbit.',
       onTap: widget.onSelect,
       child: ExcludeSemantics(
         child: GestureDetector(
           key: const ValueKey('model3d-surface-target'),
           behavior: HitTestBehavior.translucent,
           onTap: widget.onSelect,
+          onDoubleTap: widget.onDoubleTap,
           onSecondaryTapUp: widget.onSecondaryTap == null
               ? null
               : (details) => widget.onSecondaryTap!(details.globalPosition),

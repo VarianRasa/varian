@@ -66,6 +66,8 @@ class CanvasRightStylePanel extends ConsumerWidget {
   final ValueChanged<CanvasNode>? onPrimaryEditNode;
   final void Function(CanvasNode node, Model3DCameraAction action)?
   onModel3dCameraAction;
+  final bool model3dPinned;
+  final ValueChanged<CanvasNode>? onToggleModel3dPinned;
   final ValueChanged<CanvasNode>? onAddComment;
   final ValueChanged<CanvasNode>? onToggleLock;
   final ValueChanged<CanvasNode>? onToggleVisibility;
@@ -125,6 +127,8 @@ class CanvasRightStylePanel extends ConsumerWidget {
     this.onDeleteEdge,
     this.onPrimaryEditNode,
     this.onModel3dCameraAction,
+    this.model3dPinned = false,
+    this.onToggleModel3dPinned,
     this.onAddComment,
     this.onToggleLock,
     this.onToggleVisibility,
@@ -3528,6 +3532,37 @@ class CanvasRightStylePanel extends ConsumerWidget {
                       )
                     : null,
               ),
+              _actionTile(
+                context,
+                tokens,
+                key: const ValueKey('right-style-model3d-show-toolbar'),
+                icon: LucideIcons.slidersHorizontal,
+                label: 'Show Toolbar',
+                tooltip: p.showToolbar
+                    ? 'Hide floating toolbar below model'
+                    : 'Show floating toolbar below model',
+                selected: p.showToolbar,
+                onTap: canEdit
+                    ? () => onUpdateNode(
+                        node.copyWith(
+                          payload: p.copyWith(showToolbar: !p.showToolbar),
+                        ),
+                      )
+                    : null,
+              ),
+              if (onToggleModel3dPinned != null)
+                _actionTile(
+                  context,
+                  tokens,
+                  key: const ValueKey('right-style-model3d-pin-orbit'),
+                  icon: LucideIcons.pin,
+                  label: model3dPinned ? 'Pinned (Orbit)' : 'Pin to Orbit',
+                  tooltip: model3dPinned
+                      ? 'Unpin model to move it on canvas'
+                      : 'Pin model in place to rotate it without moving the card',
+                  selected: model3dPinned,
+                  onTap: () => onToggleModel3dPinned!(node),
+                ),
             ],
             if (p is MapPayload)
               _actionTile(
@@ -3573,6 +3608,15 @@ class CanvasRightStylePanel extends ConsumerWidget {
             '${p.displayName} • ${p.fileSizeText}',
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
+            style: Theme.of(
+              context,
+            ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
+          ),
+          const SizedBox(height: AppSpacing.xxs),
+          Text(
+            model3dPinned
+                ? 'Pinned: drag model to orbit. Double-click or press Esc to unpin.'
+                : 'Double-click model to pin in place for orbiting.',
             style: Theme.of(
               context,
             ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),

@@ -68,6 +68,7 @@ class Model3DPayload extends NodePayload {
   final bool showDescription;
   final String descriptionPlacement;
   final bool autoRotate;
+  final bool showToolbar;
   final bool isTemporary;
   final Model3DViewportMode viewportMode;
   final Model3DRenderMode renderMode;
@@ -97,6 +98,7 @@ class Model3DPayload extends NodePayload {
     this.showDescription = false,
     this.descriptionPlacement = 'outside',
     this.autoRotate = false,
+    this.showToolbar = false,
     this.isTemporary = false,
     this.viewportMode = Model3DViewportMode.threeD,
     this.renderMode = Model3DRenderMode.finalRender,
@@ -142,6 +144,7 @@ class Model3DPayload extends NodePayload {
         ? 'inside'
         : 'outside',
     autoRotate: json['autoRotate'] as bool? ?? false,
+    showToolbar: json['showToolbar'] as bool? ?? false,
     isTemporary: false,
     viewportMode: _enumValue(
       Model3DViewportMode.values,
@@ -223,6 +226,7 @@ class Model3DPayload extends NodePayload {
     if (descriptionPlacement != 'outside')
       'descriptionPlacement': descriptionPlacement,
     'autoRotate': autoRotate,
+    if (showToolbar) 'showToolbar': true,
     'viewportMode': viewportMode.name,
     'renderMode': renderMode.name,
     'materialChannel': materialChannel.name,
@@ -263,6 +267,7 @@ class Model3DPayload extends NodePayload {
     showDescription: showDescription,
     descriptionPlacement: descriptionPlacement,
     autoRotate: autoRotate,
+    showToolbar: showToolbar,
     isTemporary: isTemporary,
     viewportMode: viewportMode,
     renderMode: renderMode,
@@ -299,6 +304,7 @@ class Model3DPayload extends NodePayload {
     bool? showDescription,
     String? descriptionPlacement,
     bool? autoRotate,
+    bool? showToolbar,
     bool? isTemporary,
     Model3DViewportMode? viewportMode,
     Model3DRenderMode? renderMode,
@@ -352,6 +358,7 @@ class Model3DPayload extends NodePayload {
       showDescription: showDescription ?? this.showDescription,
       descriptionPlacement: descriptionPlacement ?? this.descriptionPlacement,
       autoRotate: autoRotate ?? this.autoRotate,
+      showToolbar: showToolbar ?? this.showToolbar,
       isTemporary: isTemporary ?? this.isTemporary,
       viewportMode: viewportMode ?? this.viewportMode,
       renderMode: nextRenderMode,

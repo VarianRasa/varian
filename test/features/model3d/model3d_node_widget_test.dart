@@ -464,7 +464,7 @@ void main() {
         isEnabled: true,
         hasTapAction: true,
         label: '3D model chair.glb',
-        hint: 'Tap to select or drag to move this model.',
+        hint: 'Tap to select, drag to move, or double-click to pin and orbit.',
       ),
     );
     semantics.dispose();
@@ -717,6 +717,68 @@ void main() {
     expect(clampedRect.left, greaterThanOrEqualTo(12.0));
     expect(clampedRect.bottom, lessThanOrEqualTo(600.0 - 12.0));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('double-click toggles pin callback and pinned mode stays still', (
+    tester,
+  ) async {
+    var doubleTapCount = 0;
+    final dragDeltas = <Offset>[];
+
+    Widget buildModel({required bool pinned}) => MaterialApp(
+      theme: AppTheme.darkTheme,
+      home: SizedBox(
+        width: 320,
+        height: 240,
+        child: Model3DNodeWidget(
+          payload: Model3DPayload(fileName: 'porsche.glb'),
+          readOnly: false,
+          canMove: !pinned,
+          selected: true,
+          interactive: pinned,
+          pinned: pinned,
+          width: 320,
+          height: 240,
+          canvasColor: Colors.black,
+          panelColor: const Color(0xFF151B2B),
+          borderColor: Colors.lightBlue,
+          textColor: Colors.white,
+          mutedColor: Colors.blueGrey,
+          onDoubleTap: () => doubleTapCount++,
+          onDragDelta: pinned ? null : dragDeltas.add,
+        ),
+      ),
+    );
+
+    // Unpinned: double-click invokes pin toggle.
+    await tester.pumpWidget(buildModel(pinned: false));
+    final unpinnedTarget = find.byKey(const ValueKey('model3d-surface-target'));
+    await tester.tap(unpinnedTarget);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(unpinnedTarget);
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(doubleTapCount, 1);
+
+    // Pinned: grab cursor shown, drag does not move the card, double-click unpins.
+    await tester.pumpWidget(buildModel(pinned: true));
+    final pinnedTarget = find.byKey(
+      const ValueKey('model3d-pinned-orbit-target'),
+    );
+    expect(pinnedTarget, findsOneWidget);
+    final mouseRegion = tester.widget<MouseRegion>(
+      find.ancestor(of: pinnedTarget, matching: find.byType(MouseRegion)).first,
+    );
+    expect(mouseRegion.cursor, SystemMouseCursors.grab);
+
+    await tester.drag(pinnedTarget, const Offset(30, 15));
+    await tester.pump();
+    expect(dragDeltas, isEmpty);
+
+    await tester.tap(pinnedTarget);
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(pinnedTarget);
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(doubleTapCount, 2);
   });
 
   testWidgets('renders UV and texture channel preview data', (tester) async {

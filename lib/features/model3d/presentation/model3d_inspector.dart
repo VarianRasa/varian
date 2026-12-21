@@ -123,6 +123,14 @@ class Model3DInspectorControls extends ConsumerWidget {
                 onChanged: (value) =>
                     _update(ref, payload.copyWith(autoRotate: value)),
               ),
+              const SizedBox(height: AppSpacing.xs),
+              _switchRow(
+                context,
+                label: 'Show floating toolbar',
+                value: payload.showToolbar,
+                onChanged: (value) =>
+                    _update(ref, payload.copyWith(showToolbar: value)),
+              ),
               const SizedBox(height: AppSpacing.md),
               Row(
                 children: [

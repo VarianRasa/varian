@@ -621,6 +621,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   final Map<String, int> _model3DResetCommands = {};
   final Map<String, Model3DCameraCommand> _model3DCameraCommands = {};
   int _model3DCameraCommandSequence = 0;
+  String? _pinnedModel3DNodeId;
   int _artifactOperationGeneration = 0;
   int _canvasMutationGeneration = 0;
   int? _assetLibraryMaterializerGeneration;
@@ -6435,6 +6436,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       }
       if (_connectorEditEdgeId != null) {
         _cancelConnectorEdit();
+      } else if (_pinnedModel3DNodeId != null) {
+        setState(() => _pinnedModel3DNodeId = null);
       } else if (_arrowDraftPoints.isNotEmpty) {
         _finalizeArrowDraft();
       } else if (_activePenPoints.isNotEmpty) {
@@ -10298,11 +10301,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         layers.add(outsideCaptionLayer);
       }
     }
+    if (_pinnedModel3DNodeId != null &&
+        !selectedIds.contains(_pinnedModel3DNodeId)) {
+      _pinnedModel3DNodeId = null;
+    }
     if (selectedIds.length == 1) {
       final selectedNode = nodeMap[selectedIds.single];
+      final selectedPayload = selectedNode?.payload;
       if (selectedNode != null &&
           selectedNode.type == NodeType.model3d &&
-          selectedNode.payload is Model3DPayload &&
+          selectedPayload is Model3DPayload &&
+          selectedPayload.showToolbar &&
           selectedNode.visible &&
           CanvasSelectionMath.isVisibleInTree(
             selectedNode,
@@ -10311,7 +10320,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           )) {
         final controlsLayer = _buildModel3DExternalControlsLayer(
           node: selectedNode,
-          payload: selectedNode.payload as Model3DPayload,
+          payload: selectedPayload,
           viewport: viewport,
           viewportSize: viewportSize,
           nodeMap: nodeMap,
@@ -10725,6 +10734,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         ),
       );
     } else if (node.type == NodeType.model3d && payload is Model3DPayload) {
+      final isPinned = _pinnedModel3DNodeId == node.id;
       child = Transform.rotate(
         angle: node.rotation,
         child: FittedBox(
@@ -10739,9 +10749,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                 artifactStore: _model3DArtifactStore,
                 payload: payload,
                 readOnly: _collaborationReadOnly,
-                canMove: !_collaborationReadOnly && selected,
+                canMove: !_collaborationReadOnly && selected && !isPinned,
                 selected: selected,
-                interactive: selected,
+                interactive: selected && isPinned,
+                pinned: isPinned,
                 width: node.width,
                 height: node.height,
                 resetCommand: _model3DResetCommands[node.id] ?? 0,
@@ -10756,6 +10767,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                 mutedColor: renderTokens.textMuted,
                 onSelect: () =>
                     ref.read(selectionProvider.notifier).select(node.id),
+                onDoubleTap: () => _toggleModel3DPinned(node),
                 onAutoRotateChanged: _collaborationReadOnly
                     ? null
                     : (value) => _setModel3DAutoRotate(node, value),
@@ -10766,9 +10778,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     ? null
                     : (bytes, width, height) =>
                           _captureModel3DSnapshot(node, bytes, width, height),
-                // The header receives deltas in the logical node space after
-                // the viewport transform, so it is already in world units.
-                onDragDelta: (delta) => _moveNodeByDelta(node, delta, 1.0),
+                // When not pinned, dragging the surface moves the node in
+                // logical world space; when pinned, dragging orbits the camera.
+                onDragDelta: isPinned
+                    ? null
+                    : (delta) => _moveNodeByDelta(node, delta, 1.0),
                 onSecondaryTap: (globalPosition) =>
                     _showModel3DContextMenu(globalPosition, node),
               ),
@@ -16779,6 +16793,20 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     });
   }
 
+  void _toggleModel3DPinned(CanvasNode node) {
+    if (node.type != NodeType.model3d) return;
+    ref.read(selectionProvider.notifier).select(node.id);
+    setState(() {
+      if (_pinnedModel3DNodeId == node.id) {
+        _pinnedModel3DNodeId = null;
+      } else {
+        _pinnedModel3DNodeId = node.id;
+        _isDraggingNodes = false;
+        _dragStart = null;
+      }
+    });
+  }
+
   void _dispatchModel3DCameraAction(
     CanvasNode node,
     Model3DCameraAction action,
@@ -17099,7 +17127,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         .any(
           (node) =>
               node.visible &&
-              (node.type == NodeType.model3d ||
+              ((node.type == NodeType.model3d &&
+                      node.id == _pinnedModel3DNodeId) ||
                   (node.type == NodeType.binder &&
                       selectedIds.length == 1 &&
                       ref.read(activeToolProvider) == CanvasTool.select)) &&
@@ -19360,6 +19389,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   : null,
               onPrimaryEditNode: _triggerPrimaryEditForNode,
               onModel3dCameraAction: _dispatchModel3DCameraAction,
+              model3dPinned:
+                  singleNode != null && _pinnedModel3DNodeId == singleNode.id,
+              onToggleModel3dPinned: _toggleModel3DPinned,
               onToggleMediaViewMode: _toggleMediaLinkEmbedView,
               onUploadUniversalFile: _pickFileForExistingNode,
               onEnableMediaPreview: (node) =>
@@ -24548,6 +24580,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     );
     if (hit == null) return;
     ref.read(selectionProvider.notifier).select(hit.id);
+
+    if (hit.type == NodeType.model3d) {
+      return;
+    }
 
     if (hit.type == NodeType.fileCard && hit.payload is FilePayload) {
       _openFilePayload(hit, hit.payload as FilePayload);
@@ -33854,7 +33890,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         if (!selectedIds.contains(hit.id)) {
           ref.read(selectionProvider.notifier).select(hit.id);
         }
-        if (_isProtectedBodyRoot(hit)) {
+        if (_isProtectedBodyRoot(hit) ||
+            (hit.type == NodeType.model3d && hit.id == _pinnedModel3DNodeId)) {
           _isDraggingNodes = false;
           _dragStart = null;
           return;
