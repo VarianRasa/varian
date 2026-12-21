@@ -35,6 +35,9 @@ class BrowserPanel extends ConsumerStatefulWidget {
   final bool expanded;
   final VoidCallback onToggleExpanded;
   final VoidCallback onClose;
+  final ValueChanged<double>? onResizeWidthDelta;
+  final VoidCallback? onResetWidth;
+  final ValueChanged<double>? onResizeHeightDelta;
   final void Function(String url, String title) onSendLinkToCanvas;
   final void Function(String url, String title) onSendEmbedToCanvas;
   final void Function(SelectedStickerInsert insert) onInsertImageToCanvas;
@@ -46,6 +49,9 @@ class BrowserPanel extends ConsumerStatefulWidget {
     required this.expanded,
     required this.onToggleExpanded,
     required this.onClose,
+    this.onResizeWidthDelta,
+    this.onResetWidth,
+    this.onResizeHeightDelta,
     required this.onSendLinkToCanvas,
     required this.onSendEmbedToCanvas,
     required this.onInsertImageToCanvas,
@@ -69,6 +75,9 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
   bool _webPreviewMode = false;
   bool _showEngineSetup = false;
   bool _showEngineGuide = false;
+  bool _hoveringWidthHandle = false;
+  bool _hoveringHeightHandle = false;
+  bool _draggingResize = false;
   BrowserDiscoveryTab _discoveryTab = BrowserDiscoveryTab.images;
   bool _searching = false;
   List<BrowserWebResult> _searchResults = const [];
@@ -333,7 +342,7 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
         ? (_liveController.canGoForward || tab.canGoForward)
         : tab.canGoForward;
 
-    return Container(
+    final content = Container(
       key: const ValueKey('canvas-browser-panel'),
       width: widget.width,
       decoration: BoxDecoration(
@@ -800,6 +809,95 @@ class _BrowserPanelState extends ConsumerState<BrowserPanel> {
           ),
         ],
       ),
+    );
+
+    final hasWidthResize = widget.onResizeWidthDelta != null;
+    final hasHeightResize = widget.onResizeHeightDelta != null;
+    if (!hasWidthResize && !hasHeightResize) {
+      return content;
+    }
+
+    return Stack(
+      children: [
+        content,
+        if (hasWidthResize)
+          Positioned(
+            left: 0,
+            top: 8,
+            bottom: hasHeightResize ? 12 : 8,
+            width: 10,
+            child: MouseRegion(
+              cursor: SystemMouseCursors.resizeLeftRight,
+              onEnter: (_) => setState(() => _hoveringWidthHandle = true),
+              onExit: (_) => setState(() => _hoveringWidthHandle = false),
+              child: GestureDetector(
+                key: const ValueKey('browser-resize-width-handle'),
+                behavior: HitTestBehavior.translucent,
+                onDoubleTap: widget.onResetWidth,
+                onHorizontalDragStart: (_) =>
+                    setState(() => _draggingResize = true),
+                onHorizontalDragEnd: (_) =>
+                    setState(() => _draggingResize = false),
+                onHorizontalDragCancel: () =>
+                    setState(() => _draggingResize = false),
+                onHorizontalDragUpdate: (details) =>
+                    widget.onResizeWidthDelta?.call(-details.delta.dx),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 120),
+                    width: (_hoveringWidthHandle || _draggingResize) ? 4 : 3,
+                    height: (_hoveringWidthHandle || _draggingResize) ? 56 : 36,
+                    margin: const EdgeInsets.only(left: 1),
+                    decoration: BoxDecoration(
+                      color: (_hoveringWidthHandle || _draggingResize)
+                          ? tokens.accent
+                          : tokens.panelBorder,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        if (hasHeightResize)
+          Positioned(
+            left: hasWidthResize ? 14 : 8,
+            right: 8,
+            bottom: 0,
+            height: 8,
+            child: MouseRegion(
+              cursor: SystemMouseCursors.resizeUpDown,
+              onEnter: (_) => setState(() => _hoveringHeightHandle = true),
+              onExit: (_) => setState(() => _hoveringHeightHandle = false),
+              child: GestureDetector(
+                key: const ValueKey('browser-resize-height-handle'),
+                behavior: HitTestBehavior.translucent,
+                onVerticalDragStart: (_) =>
+                    setState(() => _draggingResize = true),
+                onVerticalDragEnd: (_) =>
+                    setState(() => _draggingResize = false),
+                onVerticalDragCancel: () =>
+                    setState(() => _draggingResize = false),
+                onVerticalDragUpdate: (details) =>
+                    widget.onResizeHeightDelta?.call(details.delta.dy),
+                child: Center(
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 120),
+                    width: (_hoveringHeightHandle || _draggingResize) ? 56 : 36,
+                    height: (_hoveringHeightHandle || _draggingResize) ? 4 : 3,
+                    decoration: BoxDecoration(
+                      color: (_hoveringHeightHandle || _draggingResize)
+                          ? tokens.accent
+                          : tokens.panelBorder,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
     );
   }
 

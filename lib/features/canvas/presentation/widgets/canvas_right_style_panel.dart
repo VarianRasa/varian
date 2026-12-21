@@ -91,6 +91,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
   stickersPanelBuilder;
   final bool browserOpen;
   final bool browserExpanded;
+  final double? browserPanelWidth;
   final VoidCallback? onToggleBrowser;
   final Widget Function(BuildContext context, double panelWidth)?
   browserPanelBuilder;
@@ -147,6 +148,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
     this.stickersPanelBuilder,
     this.browserOpen = false,
     this.browserExpanded = false,
+    this.browserPanelWidth,
     this.onToggleBrowser,
     this.browserPanelBuilder,
     this.onOpenNavigationMenu,
@@ -205,7 +207,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final viewportWidth = MediaQuery.sizeOf(context).width;
     final basePanelWidth = showBrowser
-        ? (browserExpanded ? 540.0 : 340.0)
+        ? (browserPanelWidth ?? (browserExpanded ? 540.0 : 340.0))
         : (viewportWidth < 720 ? 224.0 : 244.0);
     final rawPanelWidth = basePanelWidth;
     final panelWidth = bezelMode

@@ -420,5 +420,68 @@ void main() {
         expect(sideUrl, 'https://id.pinterest.com/');
       },
     );
+
+    testWidgets('BrowserPanel drag handles resize width and height smoothly', (
+      tester,
+    ) async {
+      double widthDelta = 0;
+      double heightDelta = 0;
+      bool resetCalled = false;
+
+      await tester.pumpWidget(
+        ProviderScope(
+          child: MaterialApp(
+            theme: AppTheme.blueprintChromeTheme(Brightness.light),
+            home: Scaffold(
+              body: Align(
+                alignment: Alignment.topRight,
+                child: SizedBox(
+                  height: 600,
+                  child: BrowserPanel(
+                    width: 360,
+                    expanded: false,
+                    onToggleExpanded: () {},
+                    onClose: () {},
+                    onResizeWidthDelta: (dx) => widthDelta += dx,
+                    onResetWidth: () => resetCalled = true,
+                    onResizeHeightDelta: (dy) => heightDelta += dy,
+                    onSendLinkToCanvas: (_, _) {},
+                    onSendEmbedToCanvas: (_, _) {},
+                    onInsertImageToCanvas: (_) {},
+                    onPasteFromClipboard: () {},
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // Drag left edge 60px to the left -> widens by ~60px.
+      await tester.drag(
+        find.byKey(const ValueKey('browser-resize-width-handle')),
+        const Offset(-60, 0),
+      );
+      // Drag bottom edge 40px downward -> increases height by ~40px.
+      await tester.drag(
+        find.byKey(const ValueKey('browser-resize-height-handle')),
+        const Offset(0, 40),
+      );
+      await tester.pumpAndSettle();
+
+      expect(widthDelta, greaterThanOrEqualTo(40));
+      expect(heightDelta, greaterThanOrEqualTo(20));
+
+      // Double-tap resets width.
+      await tester.tap(
+        find.byKey(const ValueKey('browser-resize-width-handle')),
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(
+        find.byKey(const ValueKey('browser-resize-width-handle')),
+      );
+      await tester.pumpAndSettle();
+      expect(resetCalled, isTrue);
+    });
   });
 }

@@ -487,6 +487,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   bool _showStickersPanel = false;
   bool _showBrowserPanel = false;
   bool _browserPanelExpanded = false;
+  double _browserPanelWidth = 360.0;
+  double? _browserPanelHeight;
   Map<String, CanvasNode>? _motionRecordDragOrigins;
   AutoLayoutDropZone? _activeDropZone;
   String? _resizingNodeId;
@@ -18960,25 +18962,61 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               ),
               browserOpen: _showBrowserPanel,
               browserExpanded: _browserPanelExpanded,
+              browserPanelWidth: _browserPanelWidth,
               onToggleBrowser: () => setState(() {
                 _showBrowserPanel = !_showBrowserPanel;
                 if (_showBrowserPanel) _showStickersPanel = false;
               }),
-              browserPanelBuilder: (context, panelWidth) => SizedBox(
-                height: availableHeight,
-                child: BrowserPanel(
-                  width: panelWidth,
-                  expanded: _browserPanelExpanded,
-                  onToggleExpanded: () => setState(
-                    () => _browserPanelExpanded = !_browserPanelExpanded,
+              browserPanelBuilder: (context, panelWidth) {
+                final maxBrowserHeight = availableHeight;
+                final maxBrowserWidth = math.max(
+                  300.0,
+                  canvasSize.width - 76.0,
+                );
+                final effectiveBrowserHeight =
+                    (_browserPanelHeight ?? maxBrowserHeight)
+                        .clamp(
+                          math.min(280.0, maxBrowserHeight),
+                          maxBrowserHeight,
+                        )
+                        .toDouble();
+                return SizedBox(
+                  height: effectiveBrowserHeight,
+                  child: BrowserPanel(
+                    width: panelWidth,
+                    expanded: _browserPanelWidth >= 500.0,
+                    onToggleExpanded: () => setState(() {
+                      _browserPanelExpanded = _browserPanelWidth < 500.0;
+                      _browserPanelWidth = _browserPanelExpanded
+                          ? math.min(580.0, maxBrowserWidth)
+                          : 360.0;
+                    }),
+                    onResizeWidthDelta: (dx) => setState(() {
+                      _browserPanelWidth = (_browserPanelWidth + dx).clamp(
+                        260.0,
+                        maxBrowserWidth,
+                      );
+                      _browserPanelExpanded = _browserPanelWidth >= 500.0;
+                    }),
+                    onResetWidth: () => setState(() {
+                      _browserPanelWidth = 360.0;
+                      _browserPanelExpanded = false;
+                    }),
+                    onResizeHeightDelta: (dy) => setState(() {
+                      final base = _browserPanelHeight ?? maxBrowserHeight;
+                      _browserPanelHeight = (base + dy).clamp(
+                        math.min(280.0, maxBrowserHeight),
+                        maxBrowserHeight,
+                      );
+                    }),
+                    onClose: () => setState(() => _showBrowserPanel = false),
+                    onSendLinkToCanvas: _addBrowserLinkCard,
+                    onSendEmbedToCanvas: _addBrowserEmbedCard,
+                    onInsertImageToCanvas: _insertGlobalSticker,
+                    onPasteFromClipboard: _pasteClipboard,
                   ),
-                  onClose: () => setState(() => _showBrowserPanel = false),
-                  onSendLinkToCanvas: _addBrowserLinkCard,
-                  onSendEmbedToCanvas: _addBrowserEmbedCard,
-                  onInsertImageToCanvas: _insertGlobalSticker,
-                  onPasteFromClipboard: _pasteClipboard,
-                ),
-              ),
+                );
+              },
               onToggleCollapsed: () => setState(() {
                 if (_showStickersPanel || _showBrowserPanel) {
                   _showStickersPanel = false;
