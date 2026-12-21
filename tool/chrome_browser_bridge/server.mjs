@@ -973,9 +973,12 @@ if (isMain) {
     const i = args.indexOf(flag);
     return i >= 0 && args[i + 1] ? args[i + 1] : fallback;
   };
-  const port = Number(getArg('--port', '9333'));
-  const cdpPort = Number(getArg('--cdp-port', '9222'));
-  const profileDir = getArg('--profile-dir', defaultProfileDir());
+  const port = Number(getArg('--port', process.env.PORT || '9333'));
+  const cdpPort = Number(getArg('--cdp-port', process.env.CDP_PORT || '9222'));
+  const profileDir = getArg(
+    '--profile-dir',
+    process.env.PROFILE_DIR || defaultProfileDir(),
+  );
   const chromePath = getArg('--chrome-path', '');
   const visible = args.includes('--visible');
 

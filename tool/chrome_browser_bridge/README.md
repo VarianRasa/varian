@@ -4,15 +4,15 @@ Runs a real Chromium browser with a persistent user profile and streams live int
 
 > **Important security note:** This engine uses one persistent Chrome profile (`PROFILE_DIR`). Protect it with `BRIDGE_TOKEN` for personal/team use. Do **not** let untrusted public users log into personal Google accounts inside a shared container; for public users, keep the Hybrid mode (`Search` + `Live View` + `Paste`) and offer the Desktop `.exe` / Android `.apk` downloads.
 
-## Option 1: Local Docker + Cloudflare Tunnel (Free, no credit card)
+## Option 1: Local Docker + Cloudflare Quick Tunnel (Free, no credit card, zero subscription)
+One-command launcher (builds the Docker image, starts Chromium with a persistent volume, prints a strong random `BRIDGE_TOKEN`, and opens a free `https://*.trycloudflare.com` tunnel if `cloudflared` is installed):
 ```powershell
-docker build -t varian-chrome-engine tool/chrome_browser_bridge
-docker run --rm -p 9333:9333 `
-  -e BRIDGE_TOKEN="change-me-secret-token" `
-  -v varian_chrome_profile:/data/chrome-profile `
-  varian-chrome-engine
+.\tool\run_free_chrome_cloud.ps1
 ```
-Expose securely via `cloudflared tunnel --url http://127.0.0.1:9333`, then enter the printed `https://*.trycloudflare.com` URL and `BRIDGE_TOKEN` in Varian's **Browser > Remote Chrome Engine** settings.
+Install `cloudflared` once (free, no account needed): `winget install --id Cloudflare.cloudflared -e`.
+
+## Option 1b: Render Blueprint (Free tier, no credit card, 512 MB RAM)
+Connect your GitHub repository to Render using the root [`render.yaml`](../../render.yaml) blueprint. Render auto-generates `BRIDGE_TOKEN` and serves HTTPS/WSS automatically (note: free tier sleeps after 15 min idle and has 512 MB RAM, which is tight for heavy websites).
 
 ## Option 2: Oracle Cloud Always Free (12 GB ARM VM, 24/7 Docker + HTTPS)
 1. Provision an Ubuntu ARM VM (Always Free) and install Docker + Docker Compose.

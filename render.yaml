@@ -1,0 +1,23 @@
+# Render Blueprint for Varian Chrome Engine (Free tier, no credit card required).
+# Note: Render Free web services provide 512 MB RAM and sleep after 15 min idle.
+# For full RAM with zero sleep at Rp0, use tool/run_free_chrome_cloud.ps1
+# (local Docker + Cloudflare Quick Tunnel) or Oracle Cloud Always Free (12 GB).
+services:
+  - type: web
+    name: varian-chrome-engine
+    runtime: docker
+    plan: free
+    rootDir: tool/chrome_browser_bridge
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /healthz
+    envVars:
+      - key: HOST
+        value: 0.0.0.0
+      - key: PORT
+        value: 9333
+      - key: CDP_PORT
+        value: 9222
+      - key: PROFILE_DIR
+        value: /data/chrome-profile
+      - key: BRIDGE_TOKEN
+        generateValue: true
