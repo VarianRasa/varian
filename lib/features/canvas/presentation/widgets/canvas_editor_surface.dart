@@ -72,6 +72,7 @@ import 'package:varian/features/canvas/presentation/widgets/binder/binder_card.d
 import 'package:varian/features/canvas/presentation/widgets/binder/binder_scrap_catalog.dart';
 import 'package:varian/features/stickers/presentation/sticker_canvas_widget.dart';
 import 'package:varian/features/stickers/presentation/stickers_panel.dart';
+import 'package:varian/features/browser/presentation/widgets/browser_panel.dart';
 import 'package:varian/features/stickers/data/community_stickers_service.dart';
 import 'package:varian/features/stickers/data/third_party_plugins_service.dart';
 import 'package:varian/features/canvas/domain/draw_shape_recognizer.dart';
@@ -482,6 +483,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   bool _rightStylePanelCollapsed = false;
   bool _rightStyleEmptyOpen = false;
   bool _showStickersPanel = false;
+  bool _showBrowserPanel = false;
+  bool _browserPanelExpanded = false;
   Map<String, CanvasNode>? _motionRecordDragOrigins;
   AutoLayoutDropZone? _activeDropZone;
   String? _resizingNodeId;
@@ -18303,6 +18306,52 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     );
   }
 
+  void _addBrowserLinkCard(String url, String title) {
+    if (!_canMutateCanvas) return;
+    final size = MediaQuery.sizeOf(context);
+    final center = ref
+        .read(viewportProvider.notifier)
+        .toWorld(Offset(size.width * 0.42, size.height * 0.46));
+    final node = CanvasNode(
+      id: const Uuid().v4(),
+      type: NodeType.linkCard,
+      x: center.dx - 150,
+      y: center.dy - 64,
+      width: 300,
+      height: 128,
+      name: title,
+      payload: LinkPayload(title: title, url: url),
+    );
+    ref.read(documentNodesProvider.notifier).addNode(node);
+    ref.read(selectionProvider.notifier).select(node.id);
+    _focusCreatedAiNode(node);
+  }
+
+  void _addBrowserEmbedCard(String url, String title) {
+    if (!_canMutateCanvas) return;
+    final size = MediaQuery.sizeOf(context);
+    final center = ref
+        .read(viewportProvider.notifier)
+        .toWorld(Offset(size.width * 0.42, size.height * 0.46));
+    final uri = Uri.tryParse(url);
+    final provider = uri == null || uri.host.isEmpty
+        ? 'Web'
+        : uri.host.replaceFirst(RegExp(r'^www\.'), '');
+    final node = CanvasNode(
+      id: const Uuid().v4(),
+      type: NodeType.embed,
+      x: center.dx - 240,
+      y: center.dy - 160,
+      width: 480,
+      height: 320,
+      name: title,
+      payload: EmbedPayload(provider: provider, url: url, title: title),
+    );
+    ref.read(documentNodesProvider.notifier).addNode(node);
+    ref.read(selectionProvider.notifier).select(node.id);
+    _focusCreatedAiNode(node);
+  }
+
   void _insertGlobalSticker(
     SelectedStickerInsert insert, {
     Offset? worldPosition,
@@ -18883,6 +18932,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               stickersOpen: _showStickersPanel,
               onToggleStickers: () => setState(() {
                 _showStickersPanel = !_showStickersPanel;
+                if (_showStickersPanel) _showBrowserPanel = false;
               }),
               stickersPanelBuilder: (context, panelWidth) => StickersPanel(
                 embedded: true,
@@ -18891,9 +18941,31 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                 onInsert: _insertGlobalSticker,
                 onClose: () => setState(() => _showStickersPanel = false),
               ),
+              browserOpen: _showBrowserPanel,
+              browserExpanded: _browserPanelExpanded,
+              onToggleBrowser: () => setState(() {
+                _showBrowserPanel = !_showBrowserPanel;
+                if (_showBrowserPanel) _showStickersPanel = false;
+              }),
+              browserPanelBuilder: (context, panelWidth) => SizedBox(
+                height: availableHeight,
+                child: BrowserPanel(
+                  width: panelWidth,
+                  expanded: _browserPanelExpanded,
+                  onToggleExpanded: () => setState(
+                    () => _browserPanelExpanded = !_browserPanelExpanded,
+                  ),
+                  onClose: () => setState(() => _showBrowserPanel = false),
+                  onSendLinkToCanvas: _addBrowserLinkCard,
+                  onSendEmbedToCanvas: _addBrowserEmbedCard,
+                  onInsertImageToCanvas: _insertGlobalSticker,
+                  onPasteFromClipboard: _pasteClipboard,
+                ),
+              ),
               onToggleCollapsed: () => setState(() {
-                if (_showStickersPanel) {
+                if (_showStickersPanel || _showBrowserPanel) {
                   _showStickersPanel = false;
+                  _showBrowserPanel = false;
                   _rightStylePanelCollapsed = false;
                   if (bezelMode && !hasActiveTarget) {
                     _rightStyleEmptyOpen = true;

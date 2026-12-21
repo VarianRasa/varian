@@ -89,6 +89,11 @@ class CanvasRightStylePanel extends ConsumerWidget {
   final VoidCallback? onToggleStickers;
   final Widget Function(BuildContext context, double panelWidth)?
   stickersPanelBuilder;
+  final bool browserOpen;
+  final bool browserExpanded;
+  final VoidCallback? onToggleBrowser;
+  final Widget Function(BuildContext context, double panelWidth)?
+  browserPanelBuilder;
   final void Function(BuildContext anchorContext)? onOpenNavigationMenu;
   final void Function(BuildContext anchorContext)? onOpenCollaborationHub;
   final Widget Function(BuildContext context, VoidCallback close)?
@@ -140,6 +145,10 @@ class CanvasRightStylePanel extends ConsumerWidget {
     this.stickersOpen = false,
     this.onToggleStickers,
     this.stickersPanelBuilder,
+    this.browserOpen = false,
+    this.browserExpanded = false,
+    this.onToggleBrowser,
+    this.browserPanelBuilder,
     this.onOpenNavigationMenu,
     this.onOpenCollaborationHub,
     this.allPropertiesPopoverBuilder,
@@ -177,19 +186,28 @@ class CanvasRightStylePanel extends ConsumerWidget {
       return const SizedBox.shrink();
     }
     final showStickers = stickersOpen && stickersPanelBuilder != null;
-    if (collapsed && !showStickers) {
+    final showBrowser =
+        !showStickers && browserOpen && browserPanelBuilder != null;
+    if (collapsed && !showStickers && !showBrowser) {
       return bezelMode
           ? _buildBezelHandle(context)
           : _buildCollapsedPill(context);
     }
-    if (!bezelMode && !showStickers && !hasSelection && !hasToolDefaults) {
+    if (!bezelMode &&
+        !showStickers &&
+        !showBrowser &&
+        !hasSelection &&
+        !hasToolDefaults) {
       return _buildCollapsedPill(context);
     }
 
     final tokens = context.appTokens;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final viewportWidth = MediaQuery.sizeOf(context).width;
-    final rawPanelWidth = viewportWidth < 720 ? 224.0 : 244.0;
+    final basePanelWidth = showBrowser
+        ? (browserExpanded ? 540.0 : 340.0)
+        : (viewportWidth < 720 ? 224.0 : 244.0);
+    final rawPanelWidth = basePanelWidth;
     final panelWidth = bezelMode
         ? math.min(
             rawPanelWidth,
@@ -216,7 +234,19 @@ class CanvasRightStylePanel extends ConsumerWidget {
         ? _buildEmptyStateBody(context, tokens)
         : _buildBody(context, ref, tokens);
 
-    final Widget panel = showStickers
+    final Widget panel = showBrowser
+        ? Semantics(
+            container: true,
+            label: 'Built-in browser panel',
+            child: Material(
+              color: Colors.transparent,
+              child: ClipRRect(
+                borderRadius: panelRadius,
+                child: browserPanelBuilder!(context, panelWidth),
+              ),
+            ),
+          )
+        : showStickers
         ? Semantics(
             container: true,
             label: 'Global stickers and community elements panel',
@@ -319,13 +349,13 @@ class CanvasRightStylePanel extends ConsumerWidget {
       CanvasBezelPocketButton(
         key: const ValueKey('canvas-right-style-panel-toggle'),
         side: SidebarPanelSide.right,
-        tooltip: (isExpanded && !stickersOpen)
+        tooltip: (isExpanded && !stickersOpen && !browserOpen)
             ? 'Collapse Style panel'
             : 'Pull out Style panel',
-        semanticsLabel: (isExpanded && !stickersOpen)
+        semanticsLabel: (isExpanded && !stickersOpen && !browserOpen)
             ? 'Hide Style panel'
             : 'Show Style panel',
-        selected: isExpanded && !stickersOpen,
+        selected: isExpanded && !stickersOpen && !browserOpen,
         icon: const Icon(LucideIcons.slidersHorizontal),
         visualHeight: itemHeight,
         onPressed: onToggleCollapsed,
@@ -344,6 +374,19 @@ class CanvasRightStylePanel extends ConsumerWidget {
           icon: const Icon(LucideIcons.sticker),
           visualHeight: itemHeight,
           onPressed: onToggleStickers,
+        ),
+      if (onToggleBrowser != null)
+        CanvasBezelPocketButton(
+          key: const ValueKey('canvas-bezel-browser-button'),
+          side: SidebarPanelSide.right,
+          tooltip: browserOpen ? 'Close Browser' : 'Built-in Browser',
+          semanticsLabel: browserOpen
+              ? 'Close built-in Browser'
+              : 'Open built-in Browser',
+          selected: browserOpen,
+          icon: const Icon(LucideIcons.globe),
+          visualHeight: itemHeight,
+          onPressed: onToggleBrowser,
         ),
       if (canFitSecondary && onOpenNavigationMenu != null)
         Builder(
@@ -412,6 +455,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
         final count =
             1 +
             (onToggleStickers != null ? 1 : 0) +
+            (onToggleBrowser != null ? 1 : 0) +
             (canFitSecondary && onOpenNavigationMenu != null ? 1 : 0) +
             (canFitExtra && onOpenCollaborationHub != null ? 1 : 0) +
             (canFitSecondary && onOpenThemePicker != null ? 1 : 0) +
