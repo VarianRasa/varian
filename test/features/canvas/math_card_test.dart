@@ -187,6 +187,22 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('math-syntax-latex')));
       await tester.pumpAndSettle();
 
+      final noteToggle = find.byKey(const ValueKey('math-editor-note-toggle'));
+      await tester.ensureVisible(noteToggle);
+      await tester.pumpAndSettle();
+      await tester.tap(noteToggle);
+      await tester.pumpAndSettle();
+      final note = find.byKey(const ValueKey('math-note-input'));
+      final editableNote = find.descendant(
+        of: note,
+        matching: find.byType(EditableText),
+      );
+      expect(
+        tester.widget<EditableText>(editableNote).focusNode.hasFocus,
+        isTrue,
+      );
+      await tester.enterText(note, 'Multiplication');
+
       // Commit via Done button
       await tester.tap(find.byKey(const ValueKey('math-editor-done')));
       await tester.pumpAndSettle();
@@ -194,6 +210,7 @@ void main() {
       expect(committed, isNotNull);
       expect(committed!.expression, '3 * 7');
       expect(committed!.syntax, MathSyntaxFormat.latex);
+      expect(committed!.note, 'Multiplication');
     });
   });
 

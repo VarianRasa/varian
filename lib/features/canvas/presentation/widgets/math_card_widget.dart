@@ -200,7 +200,8 @@ class MathInlineEditor extends StatefulWidget {
 class _MathInlineEditorState extends State<MathInlineEditor> {
   late final TextEditingController _expressionController;
   late final TextEditingController _noteController;
-  late final FocusNode _expressionFocusNode;
+  final FocusNode _expressionFocusNode = FocusNode();
+  final FocusNode _noteFocusNode = FocusNode();
   late MathNodePayload _draft;
   bool _showNoteField = false;
 
@@ -210,7 +211,6 @@ class _MathInlineEditorState extends State<MathInlineEditor> {
     _draft = widget.payload;
     _expressionController = TextEditingController(text: _draft.expression);
     _noteController = TextEditingController(text: _draft.note);
-    _expressionFocusNode = FocusNode();
     _showNoteField = _draft.note.trim().isNotEmpty;
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -228,7 +228,13 @@ class _MathInlineEditorState extends State<MathInlineEditor> {
     _expressionController.dispose();
     _noteController.dispose();
     _expressionFocusNode.dispose();
+    _noteFocusNode.dispose();
     super.dispose();
+  }
+
+  void _toggleNoteField() {
+    setState(() => _showNoteField = !_showNoteField);
+    (_showNoteField ? _noteFocusNode : _expressionFocusNode).requestFocus();
   }
 
   void _updateDraft(MathNodePayload next) {
@@ -397,8 +403,7 @@ class _MathInlineEditorState extends State<MathInlineEditor> {
                           active: _showNoteField,
                           tokens: tokens,
                           accent: accent,
-                          onTap: () =>
-                              setState(() => _showNoteField = !_showNoteField),
+                          onTap: _toggleNoteField,
                         ),
                         const SizedBox(width: AppSpacing.xs),
                         _templatesMenu(tokens),
@@ -475,6 +480,7 @@ class _MathInlineEditorState extends State<MathInlineEditor> {
                     TextField(
                       key: const ValueKey('math-note-input'),
                       controller: _noteController,
+                      focusNode: _noteFocusNode,
                       onChanged: (_) => setState(() {}),
                       style: Theme.of(
                         context,

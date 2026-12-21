@@ -198,8 +198,6 @@ test('authenticates a disposable account and saves project edits through library
   const noteEditor = page.getByRole('textbox', {
     name: 'Optional title or step note...',
   });
-  await expect(noteEditor).toBeVisible();
-  await noteEditor.click();
   await expect(noteEditor).toBeFocused();
   await page.keyboard.insertText(canvasNodeText);
   await expect(noteEditor).toHaveValue(canvasNodeText);
