@@ -70,6 +70,7 @@ class InlineEmbedCardWidget extends StatefulWidget {
 
 class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
   final TextEditingController _urlController = TextEditingController();
+  final FocusNode _omniboxFocus = FocusNode();
   final BrowserLiveController _chromeCtrl = BrowserLiveController();
   final BrowserAudioPlayer _audioPlayer = createBrowserAudioPlayer();
   final BrowserVideoRecorder _recorder = createBrowserVideoRecorder();
@@ -95,6 +96,18 @@ class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
     super.initState();
     _urlController.text = widget.payload.url;
     _lastNavUrl = widget.payload.url;
+    _omniboxFocus.addListener(() {
+      if (_omniboxFocus.hasFocus) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && _omniboxFocus.hasFocus) {
+            _urlController.selection = TextSelection(
+              baseOffset: 0,
+              extentOffset: _urlController.text.length,
+            );
+          }
+        });
+      }
+    });
     if (widget.chromeEngineUrl != null &&
         widget.payload.url.trim().isNotEmpty) {
       _liveActive = true;
@@ -120,7 +133,7 @@ class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
       } else if (urlChanged) {
         _liveActive = false;
       }
-      if (!_editingUrl && urlChanged) {
+      if (!_editingUrl && !_omniboxFocus.hasFocus && urlChanged) {
         _urlController.text = widget.payload.url;
       }
     }
@@ -136,6 +149,7 @@ class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
     _recordFrameSub?.cancel();
     _audioPlayer.dispose();
     _recorder.dispose();
+    _omniboxFocus.dispose();
     _urlController.dispose();
     super.dispose();
   }
@@ -164,9 +178,14 @@ class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
       _editingUrl = false;
       _urlError = null;
       _lastNavUrl = resolved;
+      _urlController.text = resolved;
       if (widget.chromeEngineUrl != null) _liveActive = true;
     });
+    _omniboxFocus.unfocus();
     widget.onSubmitUrl(resolved);
+    if (widget.chromeEngineUrl != null && _liveActive) {
+      unawaited(_chromeCtrl.loadUrl(resolved));
+    }
   }
 
   Future<void> _toggleAudio() async {
@@ -980,7 +999,7 @@ class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
                         ? (details) => widget.onHeaderDragDelta!(details.delta)
                         : null,
                     child: Container(
-                      height: 32,
+                      height: 38,
                       padding: const EdgeInsets.symmetric(
                         horizontal: AppSpacing.sm,
                       ),
@@ -993,6 +1012,8 @@ class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
                       child: LayoutBuilder(
                         builder: (context, constraints) {
                           final showSecondary = constraints.maxWidth >= 200;
+                          final showOmnibox =
+                              !widget.readOnly && constraints.maxWidth >= 260;
                           final showChromeNav =
                               useChromeStream &&
                               _liveActive &&
@@ -1031,24 +1052,70 @@ class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
                                 ),
                               const SizedBox(width: AppSpacing.xs),
                               Expanded(
-                                child: Text(
-                                  _liveTitle?.isNotEmpty == true
-                                      ? _liveTitle!
-                                      : (widget.payload.title
-                                                    ?.trim()
-                                                    .isNotEmpty ==
-                                                true
-                                            ? widget.payload.title!
-                                            : '$providerLabel · ${browserHostLabel(rawUrl)}'),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.labelSmall
-                                      ?.copyWith(
-                                        color: tokens.text,
-                                        fontWeight: FontWeight.w600,
+                                child: showOmnibox
+                                    ? SizedBox(
+                                        height: 26,
+                                        child: TextField(
+                                          key: const ValueKey(
+                                            'inline-embed-header-omnibox',
+                                          ),
+                                          controller: _urlController,
+                                          focusNode: _omniboxFocus,
+                                          textInputAction: TextInputAction.go,
+                                          onTap: widget.onSelect,
+                                          onSubmitted: (_) =>
+                                              _submitInlineUrl(),
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w500,
+                                            color: tokens.text,
+                                          ),
+                                          decoration: InputDecoration(
+                                            hintText:
+                                                'Search Google or enter URL...',
+                                            hintStyle: TextStyle(
+                                              fontSize: 11,
+                                              color: tokens.textMuted,
+                                            ),
+                                            isDense: true,
+                                            contentPadding:
+                                                const EdgeInsets.symmetric(
+                                                  horizontal: 10,
+                                                  vertical: 6,
+                                                ),
+                                            filled: true,
+                                            fillColor: tokens.panel,
+                                            border: OutlineInputBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(
+                                                    AppRadius.pill,
+                                                  ),
+                                              borderSide: BorderSide.none,
+                                            ),
+                                          ),
+                                        ),
+                                      )
+                                    : Text(
+                                        _liveTitle?.isNotEmpty == true
+                                            ? _liveTitle!
+                                            : (widget.payload.title
+                                                          ?.trim()
+                                                          .isNotEmpty ==
+                                                      true
+                                                  ? widget.payload.title!
+                                                  : '$providerLabel · ${browserHostLabel(rawUrl)}'),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .labelSmall
+                                            ?.copyWith(
+                                              color: tokens.text,
+                                              fontWeight: FontWeight.w600,
+                                            ),
                                       ),
-                                ),
                               ),
+                              const SizedBox(width: 4),
                               if (useChromeStream &&
                                   constraints.maxWidth >= 320)
                                 Container(
@@ -1092,7 +1159,9 @@ class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
                                     ),
                                   ),
                                 ),
-                              if (!widget.readOnly && showSecondary)
+                              if (!widget.readOnly &&
+                                  showSecondary &&
+                                  !showOmnibox)
                                 UiIconButton(
                                   key: const ValueKey('inline-embed-edit-btn'),
                                   icon: LucideIcons.search,
@@ -1183,6 +1252,10 @@ class _InlineEmbedCardWidgetState extends State<InlineEmbedCardWidget> {
                                           url != _lastNavUrl &&
                                           url != rawUrl) {
                                         _lastNavUrl = url;
+                                        if (!_omniboxFocus.hasFocus &&
+                                            !_editingUrl) {
+                                          _urlController.text = url;
+                                        }
                                         widget.onSubmitUrl(url);
                                       }
                                     },

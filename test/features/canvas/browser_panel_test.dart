@@ -703,6 +703,7 @@ void main() {
         bool pinned = false;
         Offset headerDragTotal = Offset.zero;
         int ancestorKeyCount = 0;
+        String? submittedUrl;
 
         await tester.pumpWidget(
           StatefulBuilder(
@@ -730,7 +731,7 @@ void main() {
                         chromeEngineUrl: 'http://127.0.0.1:9333',
                         chromeEngineToken: 'tok-test',
                         onSelect: () {},
-                        onSubmitUrl: (_) {},
+                        onSubmitUrl: (u) => submittedUrl = u,
                         onOpenViewer: () {},
                       ),
                     ),
@@ -752,8 +753,8 @@ void main() {
         await tester.pump();
         expect(ancestorKeyCount, 0);
 
-        // Dragging the header moves the card when unpinned.
-        await tester.dragFrom(const Offset(210, 16), const Offset(50, 20));
+        // Dragging the header edge moves the card when unpinned.
+        await tester.dragFrom(const Offset(6, 18), const Offset(50, 20));
         await tester.pump();
         expect(headerDragTotal.dx, greaterThan(0));
 
@@ -761,9 +762,21 @@ void main() {
         final beforePin = headerDragTotal;
         await tester.tap(find.byKey(const ValueKey('inline-embed-pin-btn')));
         await tester.pump();
-        await tester.dragFrom(const Offset(210, 16), const Offset(60, 30));
+        await tester.dragFrom(const Offset(6, 18), const Offset(60, 30));
         await tester.pump();
         expect(headerDragTotal, beforePin);
+
+        // Verify header URL omnibox is directly clickable and editable.
+        final omnibox = find.byKey(
+          const ValueKey('inline-embed-header-omnibox'),
+        );
+        expect(omnibox, findsOneWidget);
+        await tester.tap(omnibox);
+        await tester.pump();
+        await tester.enterText(omnibox, 'pinterest.com');
+        await tester.testTextInput.receiveAction(TextInputAction.go);
+        await tester.pump();
+        expect(submittedUrl, 'https://pinterest.com');
 
         // Drain the 6s WebSocket connect timeout timer.
         await tester.pump(const Duration(seconds: 7));
