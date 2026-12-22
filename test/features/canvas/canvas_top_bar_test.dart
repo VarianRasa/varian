@@ -3180,6 +3180,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(container.read(activeBrushConfigProvider).engineConfig, isNull);
 
+      container.read(activeToolProvider.notifier).setTool(CanvasTool.pen);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('canvas-brush-engine-select')),
+        findsNothing,
+      );
+      expect(find.text('Krita brush presets'), findsOneWidget);
+
       container.read(activeToolProvider.notifier).setTool(CanvasTool.eraser);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Segment'));
