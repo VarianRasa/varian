@@ -12,9 +12,11 @@ import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/domain/models/drawing_payload.dart';
 import 'package:varian/domain/models/model3d_payload.dart';
 import 'package:varian/features/drawing_paper/domain/models/krita_brush_catalog.dart';
+import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_persistence.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
 import 'package:varian/features/drawing_paper/domain/services/krita_brush_engine.dart';
+import 'package:varian/features/drawing_paper/domain/services/brush_engines/unified_brush_engine.dart';
 import 'package:varian/domain/models/rich_text.dart';
 import 'package:varian/domain/models/table_formula.dart';
 import 'package:varian/domain/models/vector_path_payload.dart';
@@ -335,7 +337,11 @@ class NodePainter {
         );
         break;
       case NodeType.drawing:
-        _paintDrawing(canvas, node);
+        _paintDrawing(
+          canvas,
+          node,
+          paperColor: backdropColor ?? renderTokens.canvas,
+        );
         break;
       case NodeType.vectorPath:
         _paintVectorPath(canvas, node);
@@ -1347,14 +1353,59 @@ class NodePainter {
   static void paintBrushStroke(
     Canvas canvas, {
     required List<Offset> points,
+    List<CanvasBrushPoint> inputPoints = const [],
+    BrushStudioConfig? engineConfig,
     required BrushType brushType,
     required Color strokeColor,
     required double strokeWidth,
     required double opacity,
     required bool isSmoothed,
     required double safeScale,
+    Color paperColor = Colors.white,
   }) {
     if (points.isEmpty || brushType == BrushType.eraser) return;
+
+    if (engineConfig != null) {
+      final samples = inputPoints.isEmpty
+          ? [
+              for (final point in points)
+                DrawingStrokePoint(
+                  x: point.dx * safeScale,
+                  y: point.dy * safeScale,
+                ),
+            ]
+          : [
+              for (final sample in inputPoints)
+                DrawingStrokePoint(
+                  x: sample.position.dx * safeScale,
+                  y: sample.position.dy * safeScale,
+                  pressure: sample.pressure,
+                  tilt: sample.tilt,
+                  azimuth: sample.azimuth,
+                  speed: sample.speed,
+                  tiltX: sample.tiltX,
+                  tiltY: sample.tiltY,
+                  timestamp: sample.timestamp,
+                ),
+            ];
+      UnifiedBrushEngine.paintStroke(
+        canvas,
+        DrawingStroke(
+          id: 'canvas_brush_${points.length}_${points.first.dx}_${points.first.dy}',
+          brush: StudioBrushCategory.gPen,
+          color: strokeColor,
+          size: max(1.0, strokeWidth * safeScale),
+          opacity: opacity,
+          points: samples,
+        ),
+        engineConfig,
+        paperColor: paperColor,
+        layerOpacity: 1.0,
+        zoom: safeScale,
+      );
+      return;
+    }
+
     final studioBrush = KritaBrushCatalog.toStudioBrush(brushType);
     final effectiveColor = strokeColor.withValues(
       alpha: opacity.clamp(0.0, 1.0),
@@ -1393,7 +1444,11 @@ class NodePainter {
     );
   }
 
-  static void _paintDrawing(Canvas canvas, CanvasNode node) {
+  static void _paintDrawing(
+    Canvas canvas,
+    CanvasNode node, {
+    required Color paperColor,
+  }) {
     final payload = node.payload as DrawingPayload;
     if (payload.points.isEmpty) return;
     if (payload.brushType == BrushType.eraser) return;
@@ -1408,12 +1463,17 @@ class NodePainter {
       paintBrushStroke(
         canvas,
         points: payload.points,
+        inputPoints: payload.inputPoints,
+        engineConfig: BrushStudioConfig.fromStoredStroke(
+          payload.engineConfigJson,
+        ),
         brushType: payload.brushType,
         strokeColor: payload.strokeColor,
         strokeWidth: payload.strokeWidth,
         opacity: payload.opacity,
         isSmoothed: payload.isSmoothed,
         safeScale: safeScale,
+        paperColor: paperColor,
       );
     }
 

@@ -200,6 +200,8 @@ import 'package:varian/features/meeting/domain/meeting_models.dart';
 import 'package:varian/features/meeting/state/meeting_controller.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_persistence.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
+import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
+import 'package:varian/features/drawing_paper/domain/services/stylus_input_engine.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/drawing_studio_screen.dart';
 import 'package:varian/features/drawing_paper/presentation/dialogs/paper_template_dialog.dart';
 import 'package:varian/features/canvas/presentation/widgets/alignment_scale_inline_editor.dart';
@@ -443,6 +445,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   List<SnapGuide> _activeSnapGuides = [];
   Offset? _lastEraserWorldPos;
   List<Offset> _activeBrushStroke = [];
+  List<CanvasBrushPoint> _activeBrushSamples = [];
+  final StylusInputEngine _canvasBrushInput = StylusInputEngine();
+  int? _canvasBrushPointerId;
+  CanvasBrushPoint? _brushPointerDownSample;
+  CanvasBrushPoint? _lastBrushPointerSample;
+  final List<CanvasBrushPoint> _brushPendingSamples = [];
   final _LaserTrailController _laserController = _LaserTrailController();
   final CanvasLiveInteractionState _liveInteraction =
       CanvasLiveInteractionState();
@@ -3038,6 +3046,39 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     return math.exp(-scrollDeltaY * 0.002).clamp(0.65, 1.55).toDouble();
   }
 
+  CanvasBrushPoint _captureCanvasBrushSample(PointerEvent event) {
+    final viewport = ref.read(viewportProvider);
+    final worldPosition = ref
+        .read(viewportProvider.notifier)
+        .toWorld(event.localPosition);
+    final stylusSample = _canvasBrushInput.capture(
+      event,
+      settings: const StudioStylusSettings(),
+    );
+    final strokePoint = stylusSample.toStrokePoint(
+      worldPosition,
+      zoom: math.max(0.01, viewport.zoom),
+    );
+    return CanvasBrushPoint(
+      position: worldPosition,
+      pressure: strokePoint.pressure,
+      tilt: strokePoint.tilt,
+      azimuth: strokePoint.azimuth,
+      speed: strokePoint.speed,
+      tiltX: strokePoint.tiltX,
+      tiltY: strokePoint.tiltY,
+      timestamp: strokePoint.timestamp,
+    );
+  }
+
+  void _resetCanvasBrushInput() {
+    _canvasBrushPointerId = null;
+    _brushPointerDownSample = null;
+    _lastBrushPointerSample = null;
+    _brushPendingSamples.clear();
+    _canvasBrushInput.resetStroke();
+  }
+
   void _handleCanvasPointerDown(PointerDownEvent event) {
     _previewBoard.value = null;
     _heldBoard = false;
@@ -3141,6 +3182,18 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         }
       }
     }
+    final toolAfterInputSwitch = ref.read(activeToolProvider);
+    if (isPrimaryButton &&
+        !_collaborationReadOnly &&
+        (toolAfterInputSwitch == CanvasTool.brush ||
+            toolAfterInputSwitch == CanvasTool.highlight)) {
+      _canvasBrushPointerId = event.pointer;
+      _canvasBrushInput.resetStroke();
+      _brushPendingSamples.clear();
+      final sample = _captureCanvasBrushSample(event);
+      _brushPointerDownSample = sample;
+      _lastBrushPointerSample = sample;
+    }
     final previousFocus = FocusManager.instance.primaryFocus;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _hasEditableFocus()) return;
@@ -3169,6 +3222,13 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _handleCanvasPointerMove(PointerMoveEvent event) {
+    if (event.pointer == _canvasBrushPointerId) {
+      final sample = _captureCanvasBrushSample(event);
+      _lastBrushPointerSample = sample;
+      if (_activeBrushStroke.isEmpty) {
+        _brushPendingSamples.add(sample);
+      }
+    }
     if (_boardHold?.isActive == true &&
         (event.localPosition - (_pointerDownLocalPosition ?? Offset.zero))
                 .distance >
@@ -3210,6 +3270,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _handleCanvasPointerUp(PointerUpEvent event) {
+    if (event.pointer == _canvasBrushPointerId) {
+      _lastBrushPointerSample = _captureCanvasBrushSample(event);
+    }
     _boardHold?.cancel();
     _setLastPointerLocalPosition(event.localPosition);
     if (ref.read(atelierPressedNodeIdProvider) != null) {
@@ -13793,12 +13856,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                         _activeMeasurements,
                                                     activeBrushStroke:
                                                         _activeBrushStroke,
+                                                    activeBrushSamples:
+                                                        _activeBrushSamples,
                                                     activeBrushType:
                                                         activeTool ==
                                                             CanvasTool.eraser
                                                         ? BrushType.eraser
                                                         : effectiveBrushConfig
                                                               .brushType,
+                                                    activeBrushEngineConfig:
+                                                        effectiveBrushConfig
+                                                            .engineConfig,
                                                     activeBrushColor:
                                                         effectiveBrushConfig
                                                             .color,
@@ -14351,6 +14419,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                           onPointerUp:
                                                               _handleCanvasPointerUp,
                                                           onPointerCancel: (_) {
+                                                            _resetCanvasBrushInput();
                                                             _boardHold
                                                                 ?.cancel();
                                                             if (ref.read(
@@ -14481,6 +14550,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                     null;
                                                               },
                                                               onPanCancel: () {
+                                                                _resetCanvasBrushInput();
                                                                 _pointerDownLocalPosition =
                                                                     null;
                                                                 _lastCanvasPointerLocalPosition =
@@ -14492,6 +14562,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                 _dragHasAutoLayout =
                                                                     false;
                                                                 _activeBrushStroke =
+                                                                    [];
+                                                                _activeBrushSamples =
                                                                     [];
                                                                 _eraserTrail
                                                                     .clear();
@@ -14507,6 +14579,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                     null;
                                                                 _liveInteraction
                                                                   ..activeBrushStroke =
+                                                                      const []
+                                                                  ..activeBrushSamples =
                                                                       const []
                                                                   ..eraserTrail =
                                                                       const []
@@ -34245,9 +34319,25 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         _applyEraserSegment(worldPos, worldPos, brushConfig);
       }
       _activeBrushStroke = [worldPos];
+      _activeBrushSamples = [
+        (_brushPointerDownSample ?? CanvasBrushPoint(position: worldPos))
+            .copyWith(position: worldPos),
+      ];
+      final minSampleDistance =
+          1.5 / math.max(0.01, ref.read(viewportProvider).zoom);
+      for (final sample in _brushPendingSamples) {
+        if ((_activeBrushStroke.last - sample.position).distance <
+            minSampleDistance) {
+          continue;
+        }
+        _activeBrushStroke.add(sample.position);
+        _activeBrushSamples.add(sample);
+      }
+      _brushPendingSamples.clear();
       _mouseWorldPos = worldPos;
       _liveInteraction
         ..activeBrushStroke = _activeBrushStroke
+        ..activeBrushSamples = _activeBrushSamples
         ..brushCursorPosition = worldPos
         ..notify();
       return;
@@ -34800,17 +34890,29 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               delta.distance * math.sin(snappedAngle),
             );
         _activeBrushStroke = [start, snappedEnd];
+        final startSample = _activeBrushSamples.isNotEmpty
+            ? _activeBrushSamples.first
+            : CanvasBrushPoint(position: start);
+        final endSample =
+            (_lastBrushPointerSample ?? CanvasBrushPoint(position: worldPos))
+                .copyWith(position: snappedEnd);
+        _activeBrushSamples = [startSample, endSample];
       } else {
         final shouldAppend =
             _activeBrushStroke.isEmpty ||
             (_activeBrushStroke.last - worldPos).distance >= minSampleDistance;
         if (shouldAppend) {
           _activeBrushStroke.add(worldPos);
+          _activeBrushSamples.add(
+            (_lastBrushPointerSample ?? CanvasBrushPoint(position: worldPos))
+                .copyWith(position: worldPos),
+          );
         }
       }
       _mouseWorldPos = worldPos;
       _liveInteraction
         ..activeBrushStroke = _activeBrushStroke
+        ..activeBrushSamples = _activeBrushSamples
         ..brushCursorPosition = worldPos
         ..notify();
       return;
@@ -35698,6 +35800,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       _drawingOnSketchCardId = null;
       _shapeDragStart = null;
       _activeBrushStroke = [];
+      _activeBrushSamples = [];
+      _resetCanvasBrushInput();
       _eraserMarkedNodeIds.clear();
       _eraserTrail.clear();
       _creationPreviewRect = null;
@@ -35716,6 +35820,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       _dragHasAutoLayout = false;
       _liveInteraction
         ..activeBrushStroke = const []
+        ..activeBrushSamples = const []
         ..eraserTrail = const []
         ..eraserMarkedRects = const []
         ..zoomMarquee = null
@@ -35750,9 +35855,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         ref.read(documentNodesProvider.notifier).commitTransaction();
         _lastEraserWorldPos = null;
         _activeBrushStroke = [];
+        _activeBrushSamples = [];
         _liveInteraction
           ..activeBrushStroke = const []
+          ..activeBrushSamples = const []
           ..notify();
+        _resetCanvasBrushInput();
         return;
       }
 
@@ -35787,6 +35895,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   ),
                 )
               : rawLocalPoints;
+          final strokeOrigin = Offset(minX, minY);
+          final localInputPoints = _activeBrushSamples.isEmpty
+              ? [
+                  for (final point in rawLocalPoints)
+                    CanvasBrushPoint(position: point),
+                ]
+              : [
+                  for (final sample in _activeBrushSamples)
+                    sample.copyWith(position: sample.position - strokeOrigin),
+                ];
 
           final strokeNode = CanvasNode(
             id: const Uuid().v4(),
@@ -35797,7 +35915,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             height: (maxY - minY).clamp(4.0, double.infinity),
             payload: DrawingPayload(
               points: localPoints,
+              inputPoints: localInputPoints,
               brushType: brushConfig.brushType,
+              engineConfigJson: brushConfig.engineConfig?.toJson(),
               strokeColor: brushConfig.color,
               strokeWidth: brushConfig.strokeWidth,
               opacity: brushConfig.opacity,
@@ -35809,9 +35929,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         }
       }
       _activeBrushStroke = [];
+      _activeBrushSamples = [];
       _liveInteraction
         ..activeBrushStroke = const []
+        ..activeBrushSamples = const []
         ..notify();
+      _resetCanvasBrushInput();
       return;
     }
 

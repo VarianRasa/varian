@@ -188,9 +188,11 @@ class EraserCutout {
 
 class DrawingPayload extends NodePayload {
   final List<Offset> points;
+  final List<CanvasBrushPoint> inputPoints;
   final Color strokeColor;
   final double strokeWidth;
   final BrushType brushType;
+  final Map<String, dynamic>? engineConfigJson;
   final double opacity;
   final bool isSmoothed;
   final List<EraserCutout> cutouts;
@@ -198,9 +200,11 @@ class DrawingPayload extends NodePayload {
 
   DrawingPayload({
     this.points = const [],
+    this.inputPoints = const [],
     this.strokeColor = const Color(0xFFF97316), // Retro Signal Orange
     this.strokeWidth = 3.0,
     this.brushType = BrushType.ink,
+    this.engineConfigJson,
     this.opacity = 1.0,
     this.isSmoothed = true,
     this.cutouts = const [],
@@ -210,6 +214,7 @@ class DrawingPayload extends NodePayload {
 
   factory DrawingPayload.fromJson(Map<String, dynamic> json) {
     final rawPoints = json['points'] as List<dynamic>? ?? [];
+    final rawInputPoints = json['inputPoints'] as List<dynamic>? ?? [];
     final rawCutouts = json['cutouts'] as List<dynamic>? ?? [];
     final rawIndices = json['controlPointIndices'] as List<dynamic>? ?? [];
     final brushName = json['brushType'] as String? ?? 'ink';
@@ -220,12 +225,22 @@ class DrawingPayload extends NodePayload {
                 Offset((p['x'] as num).toDouble(), (p['y'] as num).toDouble()),
           )
           .toList(),
+      inputPoints: rawInputPoints
+          .whereType<Map>()
+          .map(
+            (point) =>
+                CanvasBrushPoint.fromJson(Map<String, dynamic>.from(point)),
+          )
+          .toList(),
       strokeColor: Color((json['strokeColor'] as num?)?.toInt() ?? 0xFF6366F1),
       strokeWidth: (json['strokeWidth'] as num?)?.toDouble() ?? 3.0,
       brushType: BrushType.values.firstWhere(
         (b) => b.name == brushName,
         orElse: () => BrushType.ink,
       ),
+      engineConfigJson: json['engineConfig'] is Map
+          ? Map<String, dynamic>.from(json['engineConfig'] as Map)
+          : null,
       opacity: (json['opacity'] as num?)?.toDouble() ?? 1.0,
       isSmoothed: json['isSmoothed'] as bool? ?? true,
       cutouts: rawCutouts
@@ -239,9 +254,12 @@ class DrawingPayload extends NodePayload {
   @override
   Map<String, dynamic> toJson() => {
     'points': points.map((p) => {'x': p.dx, 'y': p.dy}).toList(),
+    if (inputPoints.isNotEmpty)
+      'inputPoints': inputPoints.map((p) => p.toJson()).toList(),
     'strokeColor': strokeColor.toARGB32(),
     'strokeWidth': strokeWidth,
     'brushType': brushType.name,
+    if (engineConfigJson != null) 'engineConfig': engineConfigJson,
     'opacity': opacity,
     'isSmoothed': isSmoothed,
     'cutouts': cutouts.map((c) => c.toJson()).toList(),
@@ -252,9 +270,13 @@ class DrawingPayload extends NodePayload {
   @override
   DrawingPayload clone() => DrawingPayload(
     points: List.of(points),
+    inputPoints: List.of(inputPoints),
     strokeColor: strokeColor,
     strokeWidth: strokeWidth,
     brushType: brushType,
+    engineConfigJson: engineConfigJson == null
+        ? null
+        : Map<String, dynamic>.from(engineConfigJson!),
     opacity: opacity,
     isSmoothed: isSmoothed,
     cutouts: List.of(cutouts),
@@ -268,9 +290,12 @@ class DrawingPayload extends NodePayload {
 
   DrawingPayload copyWith({
     List<Offset>? points,
+    List<CanvasBrushPoint>? inputPoints,
     Color? strokeColor,
     double? strokeWidth,
     BrushType? brushType,
+    Map<String, dynamic>? engineConfigJson,
+    bool clearEngineConfig = false,
     double? opacity,
     bool? isSmoothed,
     List<EraserCutout>? cutouts,
@@ -279,9 +304,13 @@ class DrawingPayload extends NodePayload {
   }) {
     return DrawingPayload(
       points: points ?? this.points,
+      inputPoints: inputPoints ?? this.inputPoints,
       strokeColor: strokeColor ?? this.strokeColor,
       strokeWidth: strokeWidth ?? this.strokeWidth,
       brushType: brushType ?? this.brushType,
+      engineConfigJson: clearEngineConfig
+          ? null
+          : engineConfigJson ?? this.engineConfigJson,
       opacity: opacity ?? this.opacity,
       isSmoothed: isSmoothed ?? this.isSmoothed,
       cutouts: cutouts ?? this.cutouts,
@@ -289,4 +318,77 @@ class DrawingPayload extends NodePayload {
       stackiStyle: stackiStyle ?? this.stackiStyle,
     );
   }
+}
+
+/// A pressure and tilt sample captured for a Canvas freehand stroke.
+///
+/// `points` remains the simplified geometry used by selection and legacy
+/// rendering. These samples preserve input dynamics for the unified engines.
+class CanvasBrushPoint {
+  final Offset position;
+  final double pressure;
+  final double tilt;
+  final double azimuth;
+  final double speed;
+  final double tiltX;
+  final double tiltY;
+  final int timestamp;
+
+  const CanvasBrushPoint({
+    required this.position,
+    this.pressure = 1.0,
+    this.tilt = 0.0,
+    this.azimuth = 0.0,
+    this.speed = 0.0,
+    this.tiltX = 0.0,
+    this.tiltY = 0.0,
+    this.timestamp = 0,
+  });
+
+  CanvasBrushPoint copyWith({
+    Offset? position,
+    double? pressure,
+    double? tilt,
+    double? azimuth,
+    double? speed,
+    double? tiltX,
+    double? tiltY,
+    int? timestamp,
+  }) => CanvasBrushPoint(
+    position: position ?? this.position,
+    pressure: pressure ?? this.pressure,
+    tilt: tilt ?? this.tilt,
+    azimuth: azimuth ?? this.azimuth,
+    speed: speed ?? this.speed,
+    tiltX: tiltX ?? this.tiltX,
+    tiltY: tiltY ?? this.tiltY,
+    timestamp: timestamp ?? this.timestamp,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'x': position.dx,
+    'y': position.dy,
+    'p': pressure,
+    't': tilt,
+    'az': azimuth,
+    'sp': speed,
+    'tx': tiltX,
+    'ty': tiltY,
+    'ts': timestamp,
+  };
+
+  factory CanvasBrushPoint.fromJson(Map<String, dynamic> json) =>
+      CanvasBrushPoint(
+        position: Offset(
+          (json['x'] as num).toDouble(),
+          (json['y'] as num).toDouble(),
+        ),
+        pressure: (json['p'] as num?)?.toDouble() ?? 1.0,
+        tilt: (json['t'] as num?)?.toDouble() ?? 0.0,
+        azimuth: (json['az'] as num?)?.toDouble() ?? 0.0,
+        speed: (json['sp'] as num?)?.toDouble() ?? 0.0,
+        tiltX: (json['tx'] as num?)?.toDouble() ?? 0.0,
+        tiltY: (json['ty'] as num?)?.toDouble() ?? 0.0,
+        timestamp: (json['ts'] as num?)?.toInt() ?? 0,
+      );
 }

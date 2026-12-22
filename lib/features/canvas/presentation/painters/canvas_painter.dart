@@ -11,6 +11,7 @@ import 'grid_painter.dart';
 import 'package:varian/domain/models/connector_edge.dart';
 import 'package:varian/domain/models/drawing_payload.dart';
 import 'package:varian/features/drawing_paper/domain/models/krita_brush_catalog.dart';
+import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/domain/models/stacki_style.dart';
@@ -44,6 +45,7 @@ import 'stacki_style_painter.dart';
 class CanvasLiveInteractionState extends ChangeNotifier {
   Rect? selectionMarquee;
   List<Offset> activeBrushStroke = [];
+  List<CanvasBrushPoint> activeBrushSamples = [];
   Rect? creationPreviewRect;
   (Offset, Offset)? creationPreviewLine;
   Offset? brushCursorPosition;
@@ -69,7 +71,9 @@ class CanvasPainter extends CustomPainter {
 
   // Real-time ephemeral creation & editing previews
   final List<Offset> activeBrushStroke;
+  final List<CanvasBrushPoint> activeBrushSamples;
   final BrushType activeBrushType;
+  final BrushStudioConfig? activeBrushEngineConfig;
   final Color activeBrushColor;
   final double activeBrushWidth;
   final double activeBrushOpacity;
@@ -157,7 +161,9 @@ class CanvasPainter extends CustomPainter {
     this.snapGuides = const [],
     this.measurements = const [],
     this.activeBrushStroke = const [],
+    this.activeBrushSamples = const [],
     this.activeBrushType = BrushType.ink,
+    this.activeBrushEngineConfig,
     this.activeBrushColor = const Color(0xFFF97316),
     this.activeBrushWidth = 3.0,
     this.activeBrushOpacity = 1.0,
@@ -214,6 +220,8 @@ class CanvasPainter extends CustomPainter {
       liveInteraction?.selectionMarquee ?? selectionMarquee;
   List<Offset> get _liveBrushStroke =>
       liveInteraction?.activeBrushStroke ?? activeBrushStroke;
+  List<CanvasBrushPoint> get _liveBrushSamples =>
+      liveInteraction?.activeBrushSamples ?? activeBrushSamples;
   Rect? get _liveCreationPreviewRect =>
       liveInteraction?.creationPreviewRect ?? creationPreviewRect;
   (Offset, Offset)? get _liveCreationPreviewLine =>
@@ -1015,12 +1023,15 @@ class CanvasPainter extends CustomPainter {
     NodePainter.paintBrushStroke(
       canvas,
       points: points,
+      inputPoints: _liveBrushSamples,
+      engineConfig: activeBrushEngineConfig,
       brushType: activeBrushType,
       strokeColor: activeBrushColor,
       strokeWidth: activeBrushWidth,
       opacity: activeBrushOpacity,
       isSmoothed: activeBrushSmooth,
       safeScale: safeScale,
+      paperColor: (renderTokens ?? CanvasRenderTokens.dark).canvas,
     );
     canvas.restore();
   }
