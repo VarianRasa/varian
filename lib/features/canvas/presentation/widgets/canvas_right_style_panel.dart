@@ -1825,6 +1825,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
               label: 'Open Paper Studio',
               onTap: onOpenDrawingStudio!,
             ),
+            const SizedBox(height: 120),
           ],
         ],
       );
