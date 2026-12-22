@@ -32,6 +32,7 @@ import 'package:varian/features/canvas/state/viewport_provider.dart';
 import 'package:varian/features/model3d/presentation/model3d_node_widget.dart';
 import 'package:varian/features/canvas/utils/canvas_image_cache.dart';
 import 'package:varian/features/drawing_paper/domain/models/raster_edit_operation.dart';
+import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_persistence.dart';
 import '../../test_app.dart';
 import 'select_workspace_studio.dart';
@@ -126,6 +127,97 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('Canvas stores stylus pressure with the selected brush engine', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    container.read(activeToolProvider.notifier).setTool(CanvasTool.brush);
+    final preset = BrushStudioConfig.presetsForEngine(
+      BrushEngineKind.hokusai,
+    ).first;
+    container
+        .read(activeBrushConfigProvider.notifier)
+        .setBrushEngineConfig(preset);
+
+    await tester.pumpWidget(
+      UncontrolledProviderScope(
+        container: container,
+        child: testApp(
+          const CanvasEditorSurface(
+            projectId: 'canvas-unified-brush-stylus-test',
+            services: CanvasEditorServices.embedded,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final canvas = tester.getRect(
+      find.byKey(const ValueKey('canvas-pointer-surface')),
+    );
+    final start = canvas.center - const Offset(48, 16);
+    final end = canvas.center + const Offset(48, 16);
+    const pointer = 31;
+    await tester.sendEventToBinding(
+      PointerDownEvent(
+        pointer: pointer,
+        kind: PointerDeviceKind.stylus,
+        position: start,
+        buttons: kPrimaryButton,
+        pressure: 0.2,
+        pressureMin: 0,
+        pressureMax: 1,
+        tilt: 0.35,
+        orientation: 0.6,
+      ),
+    );
+    await tester.pump();
+    await tester.sendEventToBinding(
+      PointerMoveEvent(
+        pointer: pointer,
+        kind: PointerDeviceKind.stylus,
+        position: end,
+        delta: end - start,
+        buttons: kPrimaryButton,
+        pressure: 0.88,
+        pressureMin: 0,
+        pressureMax: 1,
+        tilt: 0.62,
+        orientation: 1.1,
+        timeStamp: const Duration(milliseconds: 24),
+      ),
+    );
+    await tester.pump();
+    await tester.sendEventToBinding(
+      PointerUpEvent(
+        pointer: pointer,
+        kind: PointerDeviceKind.stylus,
+        position: end,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final drawing = container
+        .read(documentNodesProvider)
+        .where((node) => node.payload is DrawingPayload)
+        .single;
+    final stroke = drawing.payload as DrawingPayload;
+    expect(stroke.engineConfigJson?['id'], preset.id);
+    expect(stroke.inputPoints.length, greaterThanOrEqualTo(2));
+    expect(
+      stroke.inputPoints.first.pressure,
+      lessThan(stroke.inputPoints.last.pressure),
+    );
+    expect(stroke.inputPoints.last.tilt, greaterThan(0));
+    expect(stroke.inputPoints.last.azimuth, isNot(0));
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'Canvas prepares a missing Drawing Paper preview from raster edits',

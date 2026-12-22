@@ -7,6 +7,7 @@ import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/presentation/painters/node_painter.dart';
 import 'package:varian/features/canvas/utils/brush_eraser_engine.dart';
 import 'package:varian/features/canvas/utils/brush_path_smoother.dart';
+import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
 
 void main() {
   group('BrushPathSmoother tests', () {
@@ -75,6 +76,51 @@ void main() {
       }
     });
 
+    test('DrawingPayload preserves unified engine and stylus samples', () {
+      final preset = BrushStudioConfig.presetsForEngine(
+        BrushEngineKind.capycanvas,
+      ).first;
+      final original = DrawingPayload(
+        points: const [Offset(0, 0), Offset(24, 18)],
+        inputPoints: const [
+          CanvasBrushPoint(
+            position: Offset(0, 0),
+            pressure: 0.22,
+            tilt: 0.31,
+            azimuth: 1.2,
+            speed: 0.08,
+            tiltX: 12,
+            tiltY: -8,
+            timestamp: 17,
+          ),
+          CanvasBrushPoint(
+            position: Offset(24, 18),
+            pressure: 0.91,
+            tilt: 0.52,
+            azimuth: 1.7,
+            speed: 0.14,
+            tiltX: 18,
+            tiltY: -13,
+            timestamp: 33,
+          ),
+        ],
+        engineConfigJson: preset.toJson(),
+      );
+
+      final restored = DrawingPayload.fromJson(original.toJson());
+
+      expect(restored.engineConfigJson?['id'], preset.id);
+      expect(restored.inputPoints, hasLength(2));
+      expect(restored.inputPoints.first.position, const Offset(0, 0));
+      expect(restored.inputPoints.first.pressure, 0.22);
+      expect(restored.inputPoints.first.tilt, 0.31);
+      expect(restored.inputPoints.first.azimuth, 1.2);
+      expect(restored.inputPoints.last.pressure, 0.91);
+      expect(restored.inputPoints.last.tiltX, 18);
+      expect(restored.inputPoints.last.tiltY, -13);
+      expect(restored.inputPoints.last.timestamp, 33);
+    });
+
     test('all brush presets paint cleanly across normal and extreme zoom', () {
       for (final brushType in BrushType.values) {
         final node = CanvasNode(
@@ -109,6 +155,63 @@ void main() {
           final picture = recorder.endRecording();
           picture.dispose();
         }
+      }
+    });
+
+    test('all unified Canvas brush engines render stored pressure strokes', () {
+      const engines = [
+        BrushEngineKind.libmypaint,
+        BrushEngineKind.hokusai,
+        BrushEngineKind.saier,
+        BrushEngineKind.capycanvas,
+        BrushEngineKind.p5brush,
+      ];
+      for (final engine in engines) {
+        final preset = BrushStudioConfig.presetsForEngine(engine).first;
+        final node = CanvasNode(
+          id: 'canvas-engine-${engine.name}',
+          type: NodeType.drawing,
+          x: 0,
+          y: 0,
+          width: 100,
+          height: 60,
+          payload: DrawingPayload(
+            points: const [Offset(4, 32), Offset(50, 8), Offset(96, 34)],
+            inputPoints: const [
+              CanvasBrushPoint(
+                position: Offset(4, 32),
+                pressure: 0.25,
+                tilt: 0.2,
+                azimuth: 0.3,
+              ),
+              CanvasBrushPoint(
+                position: Offset(50, 8),
+                pressure: 0.72,
+                tilt: 0.42,
+                azimuth: 0.9,
+                speed: 0.12,
+              ),
+              CanvasBrushPoint(
+                position: Offset(96, 34),
+                pressure: 0.95,
+                tilt: 0.61,
+                azimuth: 1.4,
+                speed: 0.08,
+              ),
+            ],
+            engineConfigJson: preset.toJson(),
+            strokeColor: Colors.deepOrange,
+            strokeWidth: 8,
+          ),
+        );
+        final recorder = PictureRecorder();
+        final canvas = Canvas(recorder)
+          ..clipRect(const Rect.fromLTWH(0, 0, 120, 80));
+
+        NodePainter.paint(canvas, node);
+
+        final picture = recorder.endRecording();
+        picture.dispose();
       }
     });
   });

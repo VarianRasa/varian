@@ -41,6 +41,7 @@ import 'package:varian/features/canvas/state/autosave_controller.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
 import 'package:varian/features/canvas/state/viewport_provider.dart';
+import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
 import '../../test_app.dart';
 
 void main() {
@@ -3123,6 +3124,69 @@ void main() {
         container.read(activeBrushConfigProvider).brushType,
         BrushType.marker,
       );
+
+      const canvasEngines = [
+        BrushEngineKind.libmypaint,
+        BrushEngineKind.hokusai,
+        BrushEngineKind.saier,
+        BrushEngineKind.capycanvas,
+        BrushEngineKind.p5brush,
+      ];
+      final engineSelect = find.byKey(
+        const ValueKey('canvas-brush-engine-select'),
+      );
+      await tester.ensureVisible(engineSelect);
+      for (final engine in canvasEngines) {
+        await tester.tap(engineSelect);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(engine.label).last);
+        await tester.pumpAndSettle();
+
+        final selectedBrush = container.read(activeBrushConfigProvider);
+        expect(selectedBrush.engineConfig?.engine, engine);
+        expect(
+          find.byKey(const ValueKey('canvas-brush-engine-preset-select')),
+          findsOneWidget,
+        );
+        expect(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is CustomPaint &&
+                widget.painter is UnifiedCanvasBrushPreviewPainter,
+          ),
+          findsOneWidget,
+        );
+
+        final enginePresets = BrushStudioConfig.presetsForEngine(engine);
+        if (enginePresets.length > 1) {
+          await tester.tap(
+            find.byKey(const ValueKey('canvas-brush-engine-preset-select')),
+          );
+          await tester.pumpAndSettle();
+          final alternatePreset = enginePresets.last;
+          await tester.tap(
+            find.text('${alternatePreset.name} · ${alternatePreset.category}'),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            container.read(activeBrushConfigProvider).engineConfig?.id,
+            alternatePreset.id,
+          );
+        }
+      }
+      await tester.tap(engineSelect);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Krita').last);
+      await tester.pumpAndSettle();
+      expect(container.read(activeBrushConfigProvider).engineConfig, isNull);
+
+      container.read(activeToolProvider.notifier).setTool(CanvasTool.pen);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('canvas-brush-engine-select')),
+        findsNothing,
+      );
+      expect(find.text('Krita brush presets'), findsOneWidget);
 
       container.read(activeToolProvider.notifier).setTool(CanvasTool.eraser);
       await tester.pumpAndSettle();

@@ -9,6 +9,7 @@ import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/domain/models/drawing_payload.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/diagrams/domain/diagram_shape_catalog.dart';
+import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
 import '../domain/command_palette.dart';
 import 'selection_provider.dart';
 
@@ -92,6 +93,7 @@ const double maxBrushWidth = 100.0;
 
 class BrushConfig {
   final BrushType brushType;
+  final BrushStudioConfig? engineConfig;
   final EraserMode eraserMode;
   final Color color;
   final double strokeWidth;
@@ -100,6 +102,7 @@ class BrushConfig {
 
   const BrushConfig({
     this.brushType = BrushType.ink,
+    this.engineConfig,
     this.eraserMode = EraserMode.stroke,
     this.color = CanvasBlueprintDefaults.ink,
     this.strokeWidth = 3.0,
@@ -109,6 +112,8 @@ class BrushConfig {
 
   BrushConfig copyWith({
     BrushType? brushType,
+    BrushStudioConfig? engineConfig,
+    bool clearEngineConfig = false,
     EraserMode? eraserMode,
     Color? color,
     double? strokeWidth,
@@ -117,6 +122,9 @@ class BrushConfig {
   }) {
     return BrushConfig(
       brushType: brushType ?? this.brushType,
+      engineConfig: clearEngineConfig
+          ? null
+          : engineConfig ?? this.engineConfig,
       eraserMode: eraserMode ?? this.eraserMode,
       color: color ?? this.color,
       strokeWidth: strokeWidth ?? this.strokeWidth,
@@ -143,7 +151,25 @@ class ActiveBrushConfigNotifier extends StateNotifier<BrushConfig> {
     ready = _loadColor();
   }
 
-  void setBrushType(BrushType type) => state = state.copyWith(brushType: type);
+  void setBrushType(BrushType type) =>
+      state = state.copyWith(brushType: type, clearEngineConfig: true);
+
+  void setBrushEngine(BrushEngineKind engine) {
+    if (engine == BrushEngineKind.krita) {
+      state = state.copyWith(clearEngineConfig: true);
+      return;
+    }
+
+    final preset = BrushStudioConfig.presetsForEngine(engine).firstOrNull;
+    if (preset != null) {
+      state = state.copyWith(engineConfig: preset);
+    }
+  }
+
+  void setBrushEngineConfig(BrushStudioConfig config) {
+    state = state.copyWith(engineConfig: config);
+  }
+
   void setEraserMode(EraserMode mode) =>
       state = state.copyWith(eraserMode: mode);
   Future<void> setColor(Color color) {

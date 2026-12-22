@@ -217,6 +217,14 @@ void main() {
           await tester.ensureVisible(
             find.byKey(const ValueKey('draw-open-paper-studio')),
           );
+          final panelScrollView = find
+              .descendant(
+                of: find.byKey(const ValueKey('canvas-right-style-panel')),
+                matching: find.byType(SingleChildScrollView),
+              )
+              .first;
+          await tester.drag(panelScrollView, const Offset(0, -120));
+          await tester.pumpAndSettle();
           await tester.tap(
             find.byKey(const ValueKey('draw-open-paper-studio')),
           );

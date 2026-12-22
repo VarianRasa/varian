@@ -19,6 +19,8 @@ import '../../../../domain/models/vector_path_payload.dart';
 import '../../../media/media_size_presets.dart';
 import 'package:varian/domain/models/media_timeline.dart';
 import '../../../drawing_paper/domain/models/krita_brush_catalog.dart';
+import '../../../drawing_paper/domain/models/brush_engine_config.dart';
+import '../../../drawing_paper/domain/services/brush_engines/unified_brush_engine.dart';
 import '../../../drawing_paper/presentation/widgets/krita_brush_picker.dart';
 import '../../../media/universal_media_classifier.dart';
 import '../../../model3d/presentation/model3d_external_controls_bar.dart';
@@ -1508,6 +1510,14 @@ class CanvasRightStylePanel extends ConsumerWidget {
       final brushNotifier = ref.read(activeBrushConfigProvider.notifier);
       final autoSnap = ref.watch(drawAutoSnapShapeProvider);
       final opacityPct = (brush.opacity * 100).round();
+      final selectedEngine =
+          brush.engineConfig?.engine ?? BrushEngineKind.krita;
+      final enginePresets = BrushStudioConfig.presetsForEngine(selectedEngine);
+      final selectedEnginePreset =
+          brush.engineConfig != null &&
+              brush.engineConfig!.engine == selectedEngine
+          ? brush.engineConfig!
+          : (enginePresets.isEmpty ? null : enginePresets.first);
       const opacityLevels = <double>[1.0, 0.75, 0.45, 0.25];
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1599,49 +1609,153 @@ class CanvasRightStylePanel extends ConsumerWidget {
               ],
             ),
             _sectionDivider(tokens),
-            _sectionLabel(
-              context,
-              tokens,
-              'Krita brush presets',
-              trailing: brush.brushType.displayLabel,
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            SizedBox(
-              key: const ValueKey('brush-stroke-preview'),
-              height: 22,
-              child: CustomPaint(
-                painter: KritaBrushStrokePreviewPainter(
-                  brush: KritaBrushCatalog.toStudioBrush(brush.brushType),
-                  color: brush.brushType == BrushType.eraser
-                      ? tokens.danger
-                      : brush.color.withValues(
-                          alpha: brush.opacity.clamp(0.3, 1.0),
-                        ),
-                  strokeWidth: brush.strokeWidth.clamp(1.8, 7.5),
+            if (activeTool == CanvasTool.brush ||
+                activeTool == CanvasTool.highlight) ...[
+              _sectionLabel(context, tokens, 'Brush engine'),
+              const SizedBox(height: AppSpacing.xs),
+              UiSelect<BrushEngineKind>(
+                key: const ValueKey('canvas-brush-engine-select'),
+                items: const {
+                  'Krita': BrushEngineKind.krita,
+                  'libmypaint': BrushEngineKind.libmypaint,
+                  'Hokusai': BrushEngineKind.hokusai,
+                  'Saier': BrushEngineKind.saier,
+                  'CapyCanvas': BrushEngineKind.capycanvas,
+                  'p5.brush': BrushEngineKind.p5brush,
+                },
+                value: selectedEngine,
+                label: 'Brush engine',
+                onChanged: (engine) {
+                  if (engine != null) brushNotifier.setBrushEngine(engine);
+                },
+              ),
+              if (selectedEngine == BrushEngineKind.krita) ...[
+                const SizedBox(height: AppSpacing.xs),
+                _sectionLabel(
+                  context,
+                  tokens,
+                  'Krita brush presets',
+                  trailing: brush.brushType.displayLabel,
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                SizedBox(
+                  key: const ValueKey('brush-stroke-preview'),
+                  height: 22,
+                  child: CustomPaint(
+                    painter: KritaBrushStrokePreviewPainter(
+                      brush: KritaBrushCatalog.toStudioBrush(brush.brushType),
+                      color: brush.color.withValues(
+                        alpha: brush.opacity.clamp(0.3, 1.0),
+                      ),
+                      strokeWidth: brush.strokeWidth.clamp(1.8, 7.5),
+                    ),
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                KritaBrushPicker(
+                  presets: [
+                    for (final preset in KritaBrushCatalog.presets)
+                      if (preset.canvasBrush != null) preset,
+                  ],
+                  families: KritaBrushCatalog.canvasFamilies,
+                  activeBrush: KritaBrushCatalog.toStudioBrush(brush.brushType),
+                  inkColor: brush.color,
+                  surfaceColor: tokens.panel,
+                  maxListHeight: 240,
+                  columns: 2,
+                  strokeWidth: brush.strokeWidth.clamp(2.2, 6.2).toDouble(),
+                  itemKeyName: (b) => 'canvas-brush-option-${b.name}',
+                  onSelected: (preset) {
+                    final canvasBrush = preset.canvasBrush;
+                    if (canvasBrush != null) {
+                      brushNotifier.setBrushType(canvasBrush);
+                    }
+                  },
+                ),
+              ] else ...[
+                const SizedBox(height: AppSpacing.xs),
+                _sectionLabel(
+                  context,
+                  tokens,
+                  'Brush preset',
+                  trailing: selectedEnginePreset?.name ?? 'No presets',
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                UiSelect<BrushStudioConfig>(
+                  key: const ValueKey('canvas-brush-engine-preset-select'),
+                  items: {
+                    for (final preset in enginePresets)
+                      '${preset.name} · ${preset.category}': preset,
+                  },
+                  value: selectedEnginePreset,
+                  label: '${selectedEngine.label} brush preset',
+                  hint: 'No presets available',
+                  enabled: enginePresets.isNotEmpty,
+                  onChanged: (preset) {
+                    if (preset != null) {
+                      brushNotifier.setBrushEngineConfig(preset);
+                    }
+                  },
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                SizedBox(
+                  key: const ValueKey('brush-stroke-preview'),
+                  height: 34,
+                  child: CustomPaint(
+                    painter: UnifiedCanvasBrushPreviewPainter(
+                      config: selectedEnginePreset,
+                      color: brush.color.withValues(
+                        alpha: brush.opacity.clamp(0.3, 1.0),
+                      ),
+                      paperColor: tokens.panel,
+                      strokeWidth: brush.strokeWidth.clamp(2.0, 7.5),
+                    ),
+                  ),
+                ),
+              ],
+            ] else ...[
+              _sectionLabel(
+                context,
+                tokens,
+                'Krita brush presets',
+                trailing: brush.brushType.displayLabel,
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              SizedBox(
+                key: const ValueKey('brush-stroke-preview'),
+                height: 22,
+                child: CustomPaint(
+                  painter: KritaBrushStrokePreviewPainter(
+                    brush: KritaBrushCatalog.toStudioBrush(brush.brushType),
+                    color: brush.color.withValues(
+                      alpha: brush.opacity.clamp(0.3, 1.0),
+                    ),
+                    strokeWidth: brush.strokeWidth.clamp(1.8, 7.5),
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(height: AppSpacing.xs),
-            KritaBrushPicker(
-              presets: [
-                for (final preset in KritaBrushCatalog.presets)
-                  if (preset.canvasBrush != null) preset,
-              ],
-              families: KritaBrushCatalog.canvasFamilies,
-              activeBrush: KritaBrushCatalog.toStudioBrush(brush.brushType),
-              inkColor: brush.color,
-              surfaceColor: tokens.panel,
-              maxListHeight: 240,
-              columns: 2,
-              strokeWidth: brush.strokeWidth.clamp(2.2, 6.2).toDouble(),
-              itemKeyName: (b) => 'canvas-brush-option-${b.name}',
-              onSelected: (preset) {
-                final canvasBrush = preset.canvasBrush;
-                if (canvasBrush != null) {
-                  brushNotifier.setBrushType(canvasBrush);
-                }
-              },
-            ),
+              const SizedBox(height: AppSpacing.xs),
+              KritaBrushPicker(
+                presets: [
+                  for (final preset in KritaBrushCatalog.presets)
+                    if (preset.canvasBrush != null) preset,
+                ],
+                families: KritaBrushCatalog.canvasFamilies,
+                activeBrush: KritaBrushCatalog.toStudioBrush(brush.brushType),
+                inkColor: brush.color,
+                surfaceColor: tokens.panel,
+                maxListHeight: 240,
+                columns: 2,
+                strokeWidth: brush.strokeWidth.clamp(2.2, 6.2).toDouble(),
+                itemKeyName: (b) => 'canvas-brush-option-${b.name}',
+                onSelected: (preset) {
+                  final canvasBrush = preset.canvasBrush;
+                  if (canvasBrush != null) {
+                    brushNotifier.setBrushType(canvasBrush);
+                  }
+                },
+              ),
+            ],
             _sectionDivider(tokens),
             _sectionLabel(context, tokens, 'Opacity', trailing: '$opacityPct%'),
             Row(
@@ -1711,6 +1825,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
               label: 'Open Paper Studio',
               onTap: onOpenDrawingStudio!,
             ),
+            const SizedBox(height: 120),
           ],
         ],
       );
@@ -4220,6 +4335,8 @@ class CanvasRightStylePanel extends ConsumerWidget {
         Expanded(
           child: Text(
             title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: Theme.of(context).textTheme.labelSmall?.copyWith(
               fontSize: 11.5,
               fontWeight: FontWeight.w600,
@@ -4229,14 +4346,19 @@ class CanvasRightStylePanel extends ConsumerWidget {
           ),
         ),
         if (trailing != null)
-          Text(
-            trailing,
-            style: AppTypography.mono(
-              context,
-              color: tokens.textMuted,
-              fontSize: 11,
-              fontWeight: FontWeight.w600,
-            ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+          Flexible(
+            child: Text(
+              trailing,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: TextAlign.end,
+              style: AppTypography.mono(
+                context,
+                color: tokens.textMuted,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+              ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+            ),
           ),
       ],
     );
@@ -5016,6 +5138,41 @@ class CanvasRightStylePanel extends ConsumerWidget {
     }
     return best;
   }
+}
+
+class UnifiedCanvasBrushPreviewPainter extends CustomPainter {
+  final BrushStudioConfig? config;
+  final Color color;
+  final Color paperColor;
+  final double strokeWidth;
+
+  const UnifiedCanvasBrushPreviewPainter({
+    required this.config,
+    required this.color,
+    required this.paperColor,
+    required this.strokeWidth,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final brush = config;
+    if (brush == null || size.isEmpty) return;
+    UnifiedBrushEngine.paintPreviewCurve(
+      canvas,
+      size,
+      config: brush,
+      color: color,
+      paperColor: paperColor,
+      strokeWidth: strokeWidth,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant UnifiedCanvasBrushPreviewPainter oldDelegate) =>
+      config != oldDelegate.config ||
+      color != oldDelegate.color ||
+      paperColor != oldDelegate.paperColor ||
+      strokeWidth != oldDelegate.strokeWidth;
 }
 
 class _DiagonalSlashPainter extends CustomPainter {
