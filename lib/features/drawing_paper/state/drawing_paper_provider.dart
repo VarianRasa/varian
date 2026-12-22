@@ -2,12 +2,15 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
+import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
 import 'package:varian/features/drawing_paper/domain/models/krita_brush_catalog.dart';
 import 'package:varian/features/drawing_paper/domain/models/manga_frame.dart';
 import 'package:varian/features/drawing_paper/domain/models/raster_edit_operation.dart';
 import 'package:varian/features/drawing_paper/domain/models/ruler_guide.dart';
 import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart';
 import 'package:varian/features/drawing_paper/domain/models/studio_item_selection.dart';
+import 'package:varian/features/drawing_paper/domain/services/brush_engines/unified_brush_engine.dart';
+import 'package:varian/features/drawing_paper/domain/services/brush_engines/saier_capy_engine.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
 import 'package:varian/features/drawing_paper/domain/services/studio_item_selection_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/raster_canvas_engine.dart';
@@ -57,6 +60,9 @@ class DrawingStudioState {
   final double rasterPreviewScale;
   final StudioTool activeTool;
   final StudioBrushCategory activeBrush;
+  final BrushStudioConfig? activeEngineConfig;
+  final List<BrushStudioConfig> customBrushPresets;
+  final StudioStylusSettings stylusSettings;
   final Color primaryColor;
   final Color secondaryColor;
   final double brushSize;
@@ -103,6 +109,9 @@ class DrawingStudioState {
     this.rasterPreviewScale = 1.0,
     this.activeTool = StudioTool.brush,
     this.activeBrush = StudioBrushCategory.gPen,
+    this.activeEngineConfig,
+    this.customBrushPresets = const [],
+    this.stylusSettings = const StudioStylusSettings(),
     this.primaryColor = const Color(0xFF000000),
     this.secondaryColor = const Color(0xFFFFFFFF),
     this.brushSize = 6.0,
@@ -156,6 +165,9 @@ class DrawingStudioState {
     double? rasterPreviewScale,
     StudioTool? activeTool,
     StudioBrushCategory? activeBrush,
+    Object? activeEngineConfig = _unset,
+    List<BrushStudioConfig>? customBrushPresets,
+    StudioStylusSettings? stylusSettings,
     Color? primaryColor,
     Color? secondaryColor,
     double? brushSize,
@@ -202,6 +214,11 @@ class DrawingStudioState {
       rasterPreviewScale: rasterPreviewScale ?? this.rasterPreviewScale,
       activeTool: activeTool ?? this.activeTool,
       activeBrush: activeBrush ?? this.activeBrush,
+      activeEngineConfig: activeEngineConfig == _unset
+          ? this.activeEngineConfig
+          : activeEngineConfig as BrushStudioConfig?,
+      customBrushPresets: customBrushPresets ?? this.customBrushPresets,
+      stylusSettings: stylusSettings ?? this.stylusSettings,
       primaryColor: primaryColor ?? this.primaryColor,
       secondaryColor: secondaryColor ?? this.secondaryColor,
       brushSize: brushSize ?? this.brushSize,
@@ -433,9 +450,52 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
     };
     state = state.copyWith(
       activeBrush: brush,
+      activeEngineConfig: null,
       activeTool: tool,
       selectedItems: const [],
     );
+  }
+
+  void setEngineConfig(BrushStudioConfig config) {
+    state = state.copyWith(
+      activeEngineConfig: config,
+      activeBrush: StudioBrushCategory.gPen,
+      activeTool: StudioTool.brush,
+      selectedItems: const [],
+    );
+  }
+
+  void clearEngineConfig() {
+    state = state.copyWith(activeEngineConfig: null);
+  }
+
+  void saveCustomBrushPreset(BrushStudioConfig config) {
+    final trimmedName = config.name.trim().isEmpty
+        ? 'Custom Brush'
+        : config.name.trim();
+    final saved = config.copyWith(name: trimmedName);
+    final next = [
+      for (final existing in state.customBrushPresets)
+        if (existing.id != saved.id) existing,
+      saved,
+    ];
+    state = state.copyWith(customBrushPresets: next, activeEngineConfig: saved);
+  }
+
+  void deleteCustomBrushPreset(String id) {
+    final next = state.customBrushPresets
+        .where((preset) => preset.id != id)
+        .toList(growable: false);
+    state = state.copyWith(
+      customBrushPresets: next,
+      activeEngineConfig: state.activeEngineConfig?.id == id
+          ? null
+          : state.activeEngineConfig,
+    );
+  }
+
+  void updateStylusSettings(StudioStylusSettings next) {
+    state = state.copyWith(stylusSettings: next);
   }
 
   void swapColors() => state = state.copyWith(
@@ -747,13 +807,7 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
       return s.copyWith(
         points: s.points.map((pt) {
           final np = local(pt.offset);
-          return DrawingStrokePoint(
-            x: np.dx,
-            y: np.dy,
-            pressure: pt.pressure,
-            tilt: pt.tilt,
-            timestamp: pt.timestamp,
-          );
+          return pt.copyWith(x: np.dx, y: np.dy);
         }).toList(),
       );
     }).toList();
@@ -855,13 +909,7 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
     return stroke.copyWith(
       points: stroke.points.map((point) {
         final snapped = snap(point.offset);
-        return DrawingStrokePoint(
-          x: snapped.dx,
-          y: snapped.dy,
-          pressure: point.pressure,
-          tilt: point.tilt,
-          timestamp: point.timestamp,
-        );
+        return point.copyWith(x: snapped.dx, y: snapped.dy);
       }).toList(),
     );
   }
@@ -874,25 +922,59 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
         !_isLayerEditable(state.payload, target)) {
       return;
     }
-    final committedStroke = _snapStrokeToRuler(stroke);
+    var committedStroke = _snapStrokeToRuler(stroke);
+    final engineConfig = BrushStudioConfig.fromStoredStroke(
+      committedStroke.engineConfigJson,
+    );
+    if (engineConfig?.engine == BrushEngineKind.saier &&
+        engineConfig!.saier.recordSemanticStroke) {
+      committedStroke = committedStroke.copyWith(
+        semanticRecordJson: SaierStrokeCodec.encodeSemanticStroke(
+          committedStroke,
+          engineConfig,
+          layerId: target.id,
+        ),
+      );
+    }
 
     final raster = state.rasterSurface?.clone();
     if (raster != null) {
-      RasterCanvasEngine(raster).drawStroke(
-        points: committedStroke.points
-            .map((point) => point.offset * state.rasterPreviewScale)
-            .toList(),
-        pressures: committedStroke.points
-            .map((point) => point.pressure)
-            .toList(),
-        color: committedStroke.color,
-        size: committedStroke.size * state.rasterPreviewScale,
-        opacity: committedStroke.opacity * target.opacity,
-        eraser: committedStroke.isEraser,
-        soft: KritaBrushCatalog.isSoftRasterBrush(committedStroke.brush),
-        brush: committedStroke.brush,
-        selection: state.selection,
-      );
+      final config = engineConfig;
+      if (config != null) {
+        final scaledStroke = committedStroke.copyWith(
+          points: committedStroke.points
+              .map(
+                (point) => point.copyWith(
+                  x: point.x * state.rasterPreviewScale,
+                  y: point.y * state.rasterPreviewScale,
+                ),
+              )
+              .toList(),
+          size: committedStroke.size * state.rasterPreviewScale,
+        );
+        UnifiedBrushEngine.rasterizeStroke(
+          raster,
+          scaledStroke,
+          config,
+          layerOpacity: target.opacity,
+        );
+      } else {
+        RasterCanvasEngine(raster).drawStroke(
+          points: committedStroke.points
+              .map((point) => point.offset * state.rasterPreviewScale)
+              .toList(),
+          pressures: committedStroke.points
+              .map((point) => point.pressure)
+              .toList(),
+          color: committedStroke.color,
+          size: committedStroke.size * state.rasterPreviewScale,
+          opacity: committedStroke.opacity * target.opacity,
+          eraser: committedStroke.isEraser,
+          soft: KritaBrushCatalog.isSoftRasterBrush(committedStroke.brush),
+          brush: committedStroke.brush,
+          selection: state.selection,
+        );
+      }
     }
     _recordHistory('Draw Stroke');
 

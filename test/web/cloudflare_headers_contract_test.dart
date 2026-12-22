@@ -6,7 +6,9 @@ import 'package:flutter_test/flutter_test.dart';
 /// Firebase Hosting security posture without blocking Flutter CanvasKit
 /// or the boot scripts in `web/index.html`.
 void main() {
-  final headers = File('web/_headers').readAsStringSync();
+  final headers = File(
+    'web/_headers',
+  ).readAsStringSync().replaceAll('\r\n', '\n');
 
   test('keeps core enforced security headers matching Firebase Hosting', () {
     expect(headers, contains('X-Content-Type-Options: nosniff'));

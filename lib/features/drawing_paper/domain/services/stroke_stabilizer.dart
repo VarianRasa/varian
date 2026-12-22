@@ -36,12 +36,10 @@ class StrokeStabilizer {
       weightedP += _rawQueue[i].pressure * w;
     }
 
-    return DrawingStrokePoint(
+    return point.copyWith(
       x: weightedX / totalWeight,
       y: weightedY / totalWeight,
       pressure: weightedP / totalWeight,
-      tilt: point.tilt,
-      timestamp: point.timestamp,
     );
   }
 
@@ -71,15 +69,7 @@ class StrokeStabilizer {
         pFactor = (count - i) / (count - endIndex);
       }
 
-      result.add(
-        DrawingStrokePoint(
-          x: pt.x,
-          y: pt.y,
-          pressure: pt.pressure * pFactor.clamp(0.1, 1.0),
-          tilt: pt.tilt,
-          timestamp: pt.timestamp,
-        ),
-      );
+      result.add(pt.copyWith(pressure: pt.pressure * pFactor.clamp(0.1, 1.0)));
     }
 
     return result;

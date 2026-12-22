@@ -8,10 +8,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
+import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
 import 'package:varian/features/drawing_paper/domain/models/krita_brush_catalog.dart';
 import 'package:varian/features/drawing_paper/domain/models/manga_frame.dart';
 import 'package:varian/features/drawing_paper/domain/models/ruler_guide.dart';
 import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart';
+import 'package:varian/features/drawing_paper/presentation/studio/widgets/brush_studio_dialog.dart';
 import 'package:varian/features/drawing_paper/presentation/widgets/krita_brush_picker.dart';
 import 'package:varian/features/drawing_paper/state/drawing_paper_provider.dart';
 
@@ -49,10 +51,43 @@ class StudioBrushSettingsBar extends ConsumerWidget {
               children: [
                 _StudioBrushPreviewPicker(
                   activeBrush: state.activeBrush,
+                  activeEngineConfig: state.activeEngineConfig,
                   inkColor: state.primaryColor,
                   brushSize: state.brushSize,
                   width: compact ? 136 : 164,
                   onSelected: notifier.setBrush,
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                UiButton(
+                  key: const ValueKey('studio-open-brush-studio'),
+                  size: UiButtonSize.sm,
+                  variant: state.activeEngineConfig != null
+                      ? UiButtonVariant.primary
+                      : UiButtonVariant.outline,
+                  prefix: const Icon(
+                    shadcn.LucideIcons.slidersHorizontal,
+                    size: 14,
+                  ),
+                  onPressed: () => showBrushStudioDialog(
+                    context,
+                    initialPayload: initialPayload,
+                  ),
+                  child: Text(compact ? 'Studio' : 'Brush Studio'),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                UiIconButton(
+                  key: const ValueKey('studio-toggle-palm-rejection'),
+                  icon: state.stylusSettings.palmRejection
+                      ? shadcn.LucideIcons.penTool
+                      : shadcn.LucideIcons.hand,
+                  tooltip: state.stylusSettings.palmRejection
+                      ? 'Stylus-only mode (palm rejection ON)'
+                      : 'Touch & stylus draw enabled',
+                  onPressed: () => notifier.updateStylusSettings(
+                    state.stylusSettings.copyWith(
+                      palmRejection: !state.stylusSettings.palmRejection,
+                    ),
+                  ),
                 ),
                 _StudioDivider(color: tokens.panelBorder),
                 if (state.activeTool == StudioTool.shapes) ...[
@@ -304,6 +339,7 @@ class _StudioSlider extends StatelessWidget {
 
 class _StudioBrushPreviewPicker extends StatefulWidget {
   final StudioBrushCategory activeBrush;
+  final BrushStudioConfig? activeEngineConfig;
   final Color inkColor;
   final double brushSize;
   final double width;
@@ -311,6 +347,7 @@ class _StudioBrushPreviewPicker extends StatefulWidget {
 
   const _StudioBrushPreviewPicker({
     required this.activeBrush,
+    this.activeEngineConfig,
     required this.inkColor,
     required this.brushSize,
     required this.width,
@@ -364,7 +401,9 @@ class _StudioBrushPreviewPickerState extends State<_StudioBrushPreviewPicker> {
       tokens.panel,
       tokens.text,
     );
-    final activeLabel = _StudioBrushPreviewPicker.labelFor(widget.activeBrush);
+    final activeLabel =
+        widget.activeEngineConfig?.name ??
+        _StudioBrushPreviewPicker.labelFor(widget.activeBrush);
 
     return OverlayPortal(
       controller: _overlayController,
@@ -471,6 +510,17 @@ class _StudioBrushPreviewPickerState extends State<_StudioBrushPreviewPicker> {
                       ),
                     ),
                     const SizedBox(width: 6),
+                    if (widget.activeEngineConfig != null) ...[
+                      Text(
+                        widget.activeEngineConfig!.engine.shortTag,
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: tokens.accent,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(width: 4),
+                    ],
                     Icon(
                       isOpen
                           ? shadcn.LucideIcons.chevronUp

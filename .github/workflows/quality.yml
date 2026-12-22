@@ -133,6 +133,11 @@ jobs:
       - name: Install Chromium for Playwright
         run: npx playwright install --with-deps chromium
         working-directory: e2e
+      - name: Run Drawing Studio brush suite in Chromium
+        run: |
+          chrome_path="$(find "$HOME/.cache/ms-playwright" -type f -path '*/chrome-linux*/chrome' -print -quit)"
+          test -n "$chrome_path"
+          CHROME_EXECUTABLE="$chrome_path" flutter test --no-pub --platform chrome --reporter expanded test/features/drawing_paper/brush_engines_and_stylus_test.dart
       - name: Run browser E2E with disposable local services
         run: npm run test:e2e
         working-directory: e2e

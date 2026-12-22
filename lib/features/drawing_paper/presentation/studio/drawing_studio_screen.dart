@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 import 'dart:ui' as ui;
 
@@ -13,13 +14,16 @@ import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/features/canvas/presentation/widgets/workspace_studio_switcher.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
+import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
 import 'package:varian/features/drawing_paper/domain/models/manga_frame.dart';
 import 'package:varian/features/drawing_paper/domain/models/raster_edit_operation.dart';
 import 'package:varian/features/drawing_paper/domain/models/ruler_guide.dart';
 import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart';
 import 'package:varian/features/drawing_paper/domain/models/studio_item_selection.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
+import 'package:varian/features/drawing_paper/domain/services/raster_canvas_engine.dart';
 import 'package:varian/features/drawing_paper/domain/services/studio_item_selection_service.dart';
+import 'package:varian/features/drawing_paper/domain/services/stylus_input_engine.dart';
 import '../../domain/services/stroke_stabilizer.dart';
 import '../../state/drawing_paper_provider.dart';
 import 'painters/studio_brush_cursor_painter.dart';
@@ -66,7 +70,11 @@ class DrawingStudioScreen extends ConsumerStatefulWidget {
 
 class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
   final List<DrawingStrokePoint> _activePoints = [];
-  final StrokeStabilizer _stabilizer = StrokeStabilizer();
+  StrokeStabilizer _stabilizer = StrokeStabilizer();
+  int? _brushPointer;
+  String? _brushStrokeId;
+  DrawingStudioState? _brushStrokeState;
+  bool _brushIsEraser = false;
   bool _isDrawing = false;
   bool _isPanning = false;
   bool _isSelecting = false;
@@ -102,8 +110,18 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
   TextObjectData? _editingTextObject;
   SpeechBalloon? _editingBalloon;
   bool _editingNewText = false;
-  double _pointerPressure = 1.0;
-  double _pointerTilt = 0.0;
+  final StylusInputEngine _stylusEngine = StylusInputEngine();
+  StylusSample? _lastStylusSample;
+  PointerDeviceKind _activePointerKind = PointerDeviceKind.mouse;
+  bool _invertedEraserActive = false;
+  final Map<int, Offset> _activeTouchPositions = {};
+  bool _multiTouchActive = false;
+  double _multiTouchLastSpan = 0.0;
+  double _multiTouchLastAngle = 0.0;
+  Offset _multiTouchLastMidpoint = Offset.zero;
+  int _multiTouchMaxCount = 0;
+  int _multiTouchStartTimeMs = 0;
+  bool _multiTouchMoved = false;
   Offset? _lastPointerPosition;
   Offset? _brushCursorPosition;
   Offset? _pointerDownScreenPosition;
@@ -159,42 +177,304 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
         continue;
       }
 
-      final preview = page.id == _activePageId
+      final isActive = page.id == _activePageId;
+      final payload = isActive ? state.payload : page.payload;
+      if (payload.rasterOperations.isEmpty) continue;
+      final preview = isActive
           ? (surface: state.rasterSurface, scale: state.rasterPreviewScale)
-          : DrawingPaperRenderer.buildRasterPreview(page.payload);
-      final surface = preview.surface;
-      if (surface == null) continue;
-
-      _rasterImageScales[page.id] = preview.scale;
+          : DrawingPaperRenderer.buildRasterPreview(payload);
       _rasterDecodePending.add(page.id);
-      final pixels = Uint8List.fromList(surface.pixels);
-      ui.decodeImageFromPixels(
-        pixels,
-        surface.width,
-        surface.height,
-        ui.PixelFormat.rgba8888,
-        (image) {
-          _rasterDecodePending.remove(page.id);
-          if (!mounted) {
-            image.dispose();
-            return;
-          }
-          final oldImage = _rasterImages[page.id];
-          _rasterImages[page.id] = image;
-          _decodedRasterRevisions[page.id] = revision;
-          oldImage?.dispose();
-          setState(() {});
-        },
+      unawaited(
+        _decodePageRaster(
+          page.id,
+          revision,
+          payload,
+          preview.surface,
+          preview.scale,
+        ),
       );
     }
   }
 
-  void _capturePointer(PointerEvent event) {
-    final pressure = event.pressure;
-    _pointerPressure = pressure.isFinite && pressure > 0
-        ? pressure.clamp(0.0, 1.0).toDouble()
-        : 1.0;
-    _pointerTilt = event.tilt.isFinite ? event.tilt : 0.0;
+  Future<void> _decodePageRaster(
+    String pageId,
+    int revision,
+    DrawingPaperPayload payload,
+    RasterSurface? fallback,
+    double scale,
+  ) async {
+    try {
+      final RasterSurface? surface;
+      if (DrawingPaperRenderer.hasBrushStudioStrokes(payload)) {
+        surface = (await DrawingPaperRenderer.buildRenderedRasterPreview(
+          payload,
+          scale: scale,
+        )).surface;
+      } else {
+        surface = fallback;
+      }
+      if (surface == null || !mounted) return;
+      final completer = Completer<ui.Image>();
+      ui.decodeImageFromPixels(
+        Uint8List.fromList(surface.pixels),
+        surface.width,
+        surface.height,
+        ui.PixelFormat.rgba8888,
+        completer.complete,
+      );
+      final image = await completer.future;
+      if (!mounted) {
+        image.dispose();
+        return;
+      }
+      setState(() {
+        _rasterImages[pageId]?.dispose();
+        _rasterImages[pageId] = image;
+        _rasterImageScales[pageId] = scale;
+        _decodedRasterRevisions[pageId] = revision;
+      });
+    } finally {
+      _rasterDecodePending.remove(pageId);
+    }
+  }
+
+  void _capturePointer(PointerEvent event, {bool resetStroke = false}) {
+    final state = ref.read(drawingStudioProviderFamily(widget.initialPayload));
+    final activeEngine = (_brushStrokeState ?? state).activeEngineConfig;
+    if (resetStroke) {
+      _stylusEngine.resetStroke();
+    }
+    final sample = _stylusEngine.capture(
+      event,
+      settings: state.stylusSettings,
+      fineSlowness:
+          activeEngine?.myPaint.valueOf(MyPaintSetting.speed1Slowness) ?? 0.04,
+      grossSlowness:
+          activeEngine?.myPaint.valueOf(MyPaintSetting.speed2Slowness) ?? 0.8,
+      directionFilter:
+          activeEngine?.myPaint.valueOf(MyPaintSetting.directionFilter) ?? 2.0,
+      updateKinematics: event is! PointerHoverEvent,
+    );
+    _lastStylusSample = sample;
+    _activePointerKind = sample.deviceKind;
+    _invertedEraserActive = sample.shouldAutoErase;
+  }
+
+  DrawingStrokePoint _buildStrokePoint(Offset paperPos) {
+    final state = ref.read(drawingStudioProviderFamily(widget.initialPayload));
+    return _lastStylusSample?.toStrokePoint(
+          paperPos,
+          viewRotation: state.viewRotation,
+          zoom: state.viewZoom,
+        ) ??
+        DrawingStrokePoint(x: paperPos.dx, y: paperPos.dy);
+  }
+
+  bool _isInkTool(StudioTool tool) =>
+      tool == StudioTool.brush || tool == StudioTool.eraser;
+
+  void _startBrushStroke(
+    PointerDownEvent event,
+    Size viewportSize,
+    DrawingStudioState state,
+    DrawingStudioNotifier notifier,
+  ) {
+    if (_spacePressed ||
+        !_isInkTool(state.activeTool) ||
+        _multiTouchActive ||
+        (event.buttons != kPrimaryButton && !_invertedEraserActive) ||
+        !StylusInputEngine.canDrawWithDevice(
+          event.kind,
+          state.stylusSettings,
+        )) {
+      return;
+    }
+    final workspacePos = _screenToWorkspaceCoord(
+      event.localPosition,
+      viewportSize,
+      state,
+    );
+    final page = _pageAt(workspacePos);
+    if (page == null) return;
+    if (page.id != _activePageId) _focusPage(page, state, notifier);
+
+    final strokeState = ref.read(
+      drawingStudioProviderFamily(widget.initialPayload),
+    );
+    final point = _buildStrokePoint(workspacePos - page.position);
+    _stabilizer = StrokeStabilizer(
+      strength: strokeState.activeEngineConfig?.streamline ?? 0.5,
+    );
+    setState(() {
+      _brushPointer = event.pointer;
+      _brushStrokeId = 'stroke_${DateTime.now().microsecondsSinceEpoch}';
+      _brushStrokeState = strokeState;
+      _brushIsEraser =
+          _invertedEraserActive ||
+          strokeState.activeTool == StudioTool.eraser ||
+          strokeState.activeBrush.name.contains('eraser');
+      _activePoints
+        ..clear()
+        ..add(_stabilizer.addPoint(point));
+    });
+  }
+
+  void _finishBrushStroke(
+    DrawingStudioNotifier notifier, {
+    bool cancel = false,
+  }) {
+    final state = _brushStrokeState;
+    if (state == null) return;
+    if (!cancel && _activePoints.isNotEmpty) {
+      final points = List<DrawingStrokePoint>.of(_activePoints);
+      notifier.addStrokeToActiveLayer(
+        DrawingStroke(
+          id: _brushStrokeId!,
+          brush: state.activeBrush,
+          color: state.primaryColor,
+          size: state.brushSize,
+          opacity: state.brushOpacity,
+          points: state.enableTaper
+              ? StrokeStabilizer.applyTaper(points)
+              : points,
+          isEraser: _brushIsEraser,
+          toneType: state.activeScreenTone,
+          toneFrequency: state.screenToneFrequency,
+          toneAngle: state.screenToneAngle,
+          engineConfigJson: _brushIsEraser
+              ? null
+              : state.activeEngineConfig?.toJson(),
+        ),
+      );
+    }
+    setState(() {
+      _brushPointer = null;
+      _brushStrokeId = null;
+      _brushStrokeState = null;
+      _brushIsEraser = false;
+      _activePoints.clear();
+    });
+  }
+
+  void _handleMultiTouchDown(PointerDownEvent event) {
+    if (event.kind != PointerDeviceKind.touch) return;
+    _activeTouchPositions[event.pointer] = event.localPosition;
+    final count = _activeTouchPositions.length;
+    if (count == 1) {
+      _multiTouchMaxCount = 1;
+      _multiTouchMoved = false;
+      _multiTouchStartTimeMs = DateTime.now().millisecondsSinceEpoch;
+      return;
+    }
+    // Second (or third) finger landed: cancel any active single-finger stroke
+    // cleanly so pinch/zoom/rotate never leaves stray ink dots.
+    _multiTouchActive = true;
+    _multiTouchMaxCount = max(_multiTouchMaxCount, count);
+    if (_isDrawing) {
+      _isDrawing = false;
+      setState(() => _activePoints.clear());
+    }
+    _rebaseMultiTouch();
+  }
+
+  void _rebaseMultiTouch() {
+    final pts = _activeTouchPositions.values.take(2).toList(growable: false);
+    if (pts.length >= 2) {
+      _multiTouchLastSpan = (pts[1] - pts[0]).distance;
+      _multiTouchLastAngle = atan2(
+        pts[1].dy - pts[0].dy,
+        pts[1].dx - pts[0].dx,
+      );
+      _multiTouchLastMidpoint = (pts[0] + pts[1]) * 0.5;
+    }
+  }
+
+  void _handleMultiTouchMove(
+    PointerMoveEvent event,
+    DrawingStudioNotifier notifier,
+    Size viewportSize,
+  ) {
+    if (event.kind != PointerDeviceKind.touch ||
+        !_activeTouchPositions.containsKey(event.pointer)) {
+      return;
+    }
+    _activeTouchPositions[event.pointer] = event.localPosition;
+    if (!_multiTouchActive || _activeTouchPositions.length < 2) return;
+
+    final pts = _activeTouchPositions.values.toList(growable: false);
+    final span = (pts[1] - pts[0]).distance;
+    final angle = atan2(pts[1].dy - pts[0].dy, pts[1].dx - pts[0].dx);
+    final midpoint = (pts[0] + pts[1]) * 0.5;
+    final panDelta = midpoint - _multiTouchLastMidpoint;
+
+    if (panDelta.distance > 1.5 || (span - _multiTouchLastSpan).abs() > 2.5) {
+      _multiTouchMoved = true;
+    }
+    if (panDelta != Offset.zero) {
+      notifier.panBy(
+        panDelta.dx,
+        panDelta.dy,
+        viewportSize: viewportSize,
+        workspaceSize: _workspaceBounds().size,
+      );
+    }
+    if (_multiTouchLastSpan > 12.0 && span > 12.0) {
+      final zoomFactor = (span / _multiTouchLastSpan).clamp(0.7, 1.4);
+      if ((zoomFactor - 1.0).abs() > 0.005) {
+        notifier.zoomBy(
+          zoomFactor,
+          midpoint,
+          viewportSize,
+          _workspaceBounds().size,
+        );
+      }
+    }
+    var angleDelta = angle - _multiTouchLastAngle;
+    while (angleDelta > pi) {
+      angleDelta -= pi * 2;
+    }
+    while (angleDelta < -pi) {
+      angleDelta += pi * 2;
+    }
+    if (angleDelta.abs() > 0.01) {
+      final currentRot = ref
+          .read(drawingStudioProviderFamily(widget.initialPayload))
+          .viewRotation;
+      notifier.setViewRotation(currentRot + angleDelta);
+    }
+
+    _multiTouchLastSpan = span;
+    _multiTouchLastAngle = angle;
+    _multiTouchLastMidpoint = midpoint;
+  }
+
+  void _handleMultiTouchUp(
+    PointerEvent event,
+    DrawingStudioNotifier notifier,
+    DrawingStudioState state,
+  ) {
+    if (event.kind != PointerDeviceKind.touch) return;
+    if (_activeTouchPositions.remove(event.pointer) == null) return;
+    if (event is PointerCancelEvent) _multiTouchMoved = true;
+    if (_activeTouchPositions.isNotEmpty) {
+      _rebaseMultiTouch();
+      return;
+    }
+
+    final elapsedMs =
+        DateTime.now().millisecondsSinceEpoch - _multiTouchStartTimeMs;
+    if (_multiTouchActive &&
+        !_multiTouchMoved &&
+        elapsedMs < 320 &&
+        state.stylusSettings.twoFingerUndoEnabled) {
+      if (_multiTouchMaxCount == 2) {
+        notifier.undo();
+      } else if (_multiTouchMaxCount >= 3) {
+        notifier.redo();
+      }
+    }
+    _multiTouchActive = false;
+    _multiTouchMoved = false;
   }
 
   bool _usesCustomBrushCursor(StudioTool tool) => switch (tool) {
@@ -1048,6 +1328,11 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
     DrawingStudioState state,
     DrawingStudioNotifier notifier,
   ) {
+    if (_spacePressed ||
+        _isInkTool(state.activeTool) ||
+        (details.kind == PointerDeviceKind.touch && _multiTouchMaxCount > 1)) {
+      return;
+    }
     final workspacePos = _screenToWorkspaceCoord(
       details.localPosition,
       viewportSize,
@@ -1095,31 +1380,6 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
         break;
       case StudioTool.brush:
       case StudioTool.eraser:
-        final isEraser =
-            effectiveState.activeTool == StudioTool.eraser ||
-            effectiveState.activeBrush.name.contains('eraser');
-        notifier.addStrokeToActiveLayer(
-          DrawingStroke(
-            id: 'stroke_${DateTime.now().microsecondsSinceEpoch}',
-            brush: effectiveState.activeBrush,
-            color: effectiveState.primaryColor,
-            size: effectiveState.brushSize,
-            opacity: effectiveState.brushOpacity,
-            points: [
-              DrawingStrokePoint(
-                x: paperPos.dx,
-                y: paperPos.dy,
-                pressure: _pointerPressure,
-                tilt: _pointerTilt,
-                timestamp: DateTime.now().millisecondsSinceEpoch,
-              ),
-            ],
-            isEraser: isEraser,
-            toneType: effectiveState.activeScreenTone,
-            toneFrequency: effectiveState.screenToneFrequency,
-            toneAngle: effectiveState.screenToneAngle,
-          ),
-        );
         break;
       case StudioTool.eyedropper:
         final surface = effectiveState.rasterSurface;
@@ -1199,6 +1459,16 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                             children: [
                               Listener(
                                 onPointerDown: (event) {
+                                  if (_brushPointer != null) {
+                                    if (_activePointerKind !=
+                                            PointerDeviceKind.touch ||
+                                        event.kind != PointerDeviceKind.touch) {
+                                      return;
+                                    }
+                                    _finishBrushStroke(notifier, cancel: true);
+                                  }
+                                  _handleMultiTouchDown(event);
+                                  if (_multiTouchActive) return;
                                   _pointerDownScreenPosition =
                                       event.localPosition;
                                   final previousFocus =
@@ -1219,18 +1489,74 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                     }
                                     _studioKeyboardFocusNode.requestFocus();
                                   });
-                                  _capturePointer(event);
+                                  _capturePointer(event, resetStroke: true);
+                                  _startBrushStroke(
+                                    event,
+                                    viewportSize,
+                                    ref.read(provider),
+                                    notifier,
+                                  );
                                   _updateBrushCursor(
                                     event.localPosition,
                                     state,
                                   );
                                 },
                                 onPointerMove: (event) {
+                                  _handleMultiTouchMove(
+                                    event,
+                                    notifier,
+                                    viewportSize,
+                                  );
+                                  if (_multiTouchActive ||
+                                      (_brushPointer != null &&
+                                          _brushPointer != event.pointer)) {
+                                    return;
+                                  }
                                   _capturePointer(event);
+                                  if (_brushPointer == event.pointer) {
+                                    final workspacePos =
+                                        _screenToWorkspaceCoord(
+                                          event.localPosition,
+                                          viewportSize,
+                                          ref.read(provider),
+                                        );
+                                    final point = _buildStrokePoint(
+                                      workspacePos - _activePage.position,
+                                    );
+                                    setState(
+                                      () => _activePoints.add(
+                                        _stabilizer.addPoint(point),
+                                      ),
+                                    );
+                                  }
                                   _updateBrushCursor(
                                     event.localPosition,
                                     state,
                                   );
+                                },
+                                onPointerUp: (event) {
+                                  if (_brushPointer == event.pointer) {
+                                    _finishBrushStroke(notifier);
+                                  }
+                                  _handleMultiTouchUp(
+                                    event,
+                                    notifier,
+                                    ref.read(provider),
+                                  );
+                                },
+                                onPointerCancel: (event) {
+                                  if (_brushPointer == event.pointer) {
+                                    _finishBrushStroke(notifier, cancel: true);
+                                  }
+                                  _handleMultiTouchUp(
+                                    event,
+                                    notifier,
+                                    ref.read(provider),
+                                  );
+                                  if (_isDrawing) {
+                                    _isDrawing = false;
+                                    setState(() => _activePoints.clear());
+                                  }
                                 },
                                 onPointerSignal: (pointerSignal) {
                                   if (pointerSignal is PointerScrollEvent) {
@@ -1250,11 +1576,18 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                   key: const ValueKey('drawing-studio-canvas'),
                                   behavior: HitTestBehavior.opaque,
                                   onPanStart: (details) {
+                                    if (_brushPointer != null ||
+                                        (details.kind ==
+                                                PointerDeviceKind.touch &&
+                                            _multiTouchMaxCount > 1)) {
+                                      return;
+                                    }
                                     if (_spacePressed ||
                                         state.activeTool == StudioTool.hand) {
                                       _isPanning = true;
                                       return;
                                     }
+                                    if (_isInkTool(state.activeTool)) return;
 
                                     final workspacePos =
                                         _screenToWorkspaceCoord(
@@ -1327,18 +1660,19 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                       return;
                                     }
 
+                                    if (_multiTouchActive ||
+                                        !StylusInputEngine.canDrawWithDevice(
+                                          _activePointerKind,
+                                          gestureState.stylusSettings,
+                                        )) {
+                                      return;
+                                    }
+
                                     _isDrawing = true;
                                     _stabilizer.reset();
                                     _activePoints.clear();
 
-                                    final rawPt = DrawingStrokePoint(
-                                      x: paperPos.dx,
-                                      y: paperPos.dy,
-                                      pressure: _pointerPressure,
-                                      tilt: _pointerTilt,
-                                      timestamp:
-                                          DateTime.now().millisecondsSinceEpoch,
-                                    );
+                                    final rawPt = _buildStrokePoint(paperPos);
                                     final stabilized = _stabilizer.addPoint(
                                       rawPt,
                                     );
@@ -1347,6 +1681,10 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                     );
                                   },
                                   onPanUpdate: (details) {
+                                    if (_brushPointer != null ||
+                                        _multiTouchActive) {
+                                      return;
+                                    }
                                     if (_spacePressed ||
                                         state.activeTool == StudioTool.hand ||
                                         _isPanning) {
@@ -1358,6 +1696,7 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                       );
                                       return;
                                     }
+                                    if (_isInkTool(state.activeTool)) return;
 
                                     final workspacePos =
                                         _screenToWorkspaceCoord(
@@ -1435,16 +1774,11 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                       return;
                                     }
 
-                                    if (!_isDrawing) return;
+                                    if (!_isDrawing || _multiTouchActive) {
+                                      return;
+                                    }
 
-                                    final rawPt = DrawingStrokePoint(
-                                      x: paperPos.dx,
-                                      y: paperPos.dy,
-                                      pressure: _pointerPressure,
-                                      tilt: _pointerTilt,
-                                      timestamp:
-                                          DateTime.now().millisecondsSinceEpoch,
-                                    );
+                                    final rawPt = _buildStrokePoint(paperPos);
                                     final stabilized = _stabilizer.addPoint(
                                       rawPt,
                                     );
@@ -1773,38 +2107,6 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                       return;
                                     }
 
-                                    if (_activePoints.isNotEmpty) {
-                                      final finalPoints =
-                                          currentState.enableTaper &&
-                                              _activePoints.length >= 2
-                                          ? StrokeStabilizer.applyTaper(
-                                              _activePoints,
-                                            )
-                                          : List<DrawingStrokePoint>.from(
-                                              _activePoints,
-                                            );
-
-                                      final newStroke = DrawingStroke(
-                                        id: 'stroke_${DateTime.now().microsecondsSinceEpoch}',
-                                        brush: currentState.activeBrush,
-                                        color: currentState.primaryColor,
-                                        size: currentState.brushSize,
-                                        opacity: currentState.brushOpacity,
-                                        points: finalPoints,
-                                        isEraser:
-                                            currentState.activeTool ==
-                                                StudioTool.eraser ||
-                                            currentState.activeBrush.name
-                                                .contains('eraser'),
-                                        toneType: currentState.activeScreenTone,
-                                        toneFrequency:
-                                            currentState.screenToneFrequency,
-                                        toneAngle: currentState.screenToneAngle,
-                                      );
-                                      notifier.addStrokeToActiveLayer(
-                                        newStroke,
-                                      );
-                                    }
                                     setState(() => _activePoints.clear());
                                   },
                                   onTapUp: (details) => _handleTapUp(
@@ -1821,10 +2123,20 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                         _usesCustomBrushCursor(state.activeTool)
                                         ? SystemMouseCursors.none
                                         : MouseCursor.defer,
-                                    onHover: (event) => _updateBrushCursor(
-                                      event.localPosition,
-                                      state,
-                                    ),
+                                    onHover: (event) {
+                                      if (_brushPointer != null) return;
+                                      if (event.kind ==
+                                              PointerDeviceKind.mouse ||
+                                          state
+                                              .stylusSettings
+                                              .hoverCursorEnabled) {
+                                        _capturePointer(event);
+                                        _updateBrushCursor(
+                                          event.localPosition,
+                                          state,
+                                        );
+                                      }
+                                    },
                                     onExit: (_) => _clearBrushCursor(),
                                     child: ClipRect(
                                       child: CustomPaint(
@@ -1852,13 +2164,23 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                           workspaceCenter:
                                               _workspaceBounds().center,
                                           activePoints: _activePoints,
-                                          activeBrush: state.activeBrush,
-                                          activeColor: state.primaryColor,
-                                          activeSize: state.brushSize,
-                                          activeOpacity: state.brushOpacity,
-                                          isEraser:
-                                              state.activeTool ==
-                                              StudioTool.eraser,
+                                          activeStrokeId: _brushStrokeId,
+                                          activeBrush:
+                                              (_brushStrokeState ?? state)
+                                                  .activeBrush,
+                                          activeEngineConfig:
+                                              (_brushStrokeState ?? state)
+                                                  .activeEngineConfig,
+                                          activeColor:
+                                              (_brushStrokeState ?? state)
+                                                  .primaryColor,
+                                          activeSize:
+                                              (_brushStrokeState ?? state)
+                                                  .brushSize,
+                                          activeOpacity:
+                                              (_brushStrokeState ?? state)
+                                                  .brushOpacity,
+                                          isEraser: _brushIsEraser,
                                           selection: state.selection,
                                           selectedItems:
                                               notifier.selectedItemEntries,

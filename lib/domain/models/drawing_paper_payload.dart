@@ -139,6 +139,10 @@ class DrawingStrokePoint {
   final double y;
   final double pressure;
   final double tilt;
+  final double azimuth;
+  final double speed;
+  final double tiltX;
+  final double tiltY;
   final int timestamp;
 
   const DrawingStrokePoint({
@@ -146,6 +150,10 @@ class DrawingStrokePoint {
     required this.y,
     this.pressure = 1.0,
     this.tilt = 0.0,
+    this.azimuth = 0.0,
+    this.speed = 0.0,
+    this.tiltX = 0.0,
+    this.tiltY = 0.0,
     this.timestamp = 0,
   });
 
@@ -157,6 +165,10 @@ class DrawingStrokePoint {
     'p': pressure,
     't': tilt,
     'ts': timestamp,
+    if (azimuth != 0.0) 'az': azimuth,
+    if (speed != 0.0) 'sp': speed,
+    if (tiltX != 0.0) 'tx': tiltX,
+    if (tiltY != 0.0) 'ty': tiltY,
   };
 
   factory DrawingStrokePoint.fromJson(Map<String, dynamic> json) =>
@@ -165,6 +177,10 @@ class DrawingStrokePoint {
         y: (json['y'] as num).toDouble(),
         pressure: (json['p'] as num?)?.toDouble() ?? 1.0,
         tilt: (json['t'] as num?)?.toDouble() ?? 0.0,
+        azimuth: (json['az'] as num?)?.toDouble() ?? 0.0,
+        speed: (json['sp'] as num?)?.toDouble() ?? 0.0,
+        tiltX: (json['tx'] as num?)?.toDouble() ?? 0.0,
+        tiltY: (json['ty'] as num?)?.toDouble() ?? 0.0,
         timestamp: (json['ts'] as num?)?.toInt() ?? 0,
       );
 
@@ -173,12 +189,20 @@ class DrawingStrokePoint {
     double? y,
     double? pressure,
     double? tilt,
+    double? azimuth,
+    double? speed,
+    double? tiltX,
+    double? tiltY,
     int? timestamp,
   }) => DrawingStrokePoint(
     x: x ?? this.x,
     y: y ?? this.y,
     pressure: pressure ?? this.pressure,
     tilt: tilt ?? this.tilt,
+    azimuth: azimuth ?? this.azimuth,
+    speed: speed ?? this.speed,
+    tiltX: tiltX ?? this.tiltX,
+    tiltY: tiltY ?? this.tiltY,
     timestamp: timestamp ?? this.timestamp,
   );
 }
@@ -613,6 +637,8 @@ class DrawingStroke {
   final ScreenToneType toneType;
   final double toneFrequency;
   final double toneAngle;
+  final Map<String, dynamic>? engineConfigJson;
+  final Map<String, dynamic>? semanticRecordJson;
 
   const DrawingStroke({
     required this.id,
@@ -626,6 +652,8 @@ class DrawingStroke {
     this.toneType = ScreenToneType.none,
     this.toneFrequency = 24.0,
     this.toneAngle = 45.0,
+    this.engineConfigJson,
+    this.semanticRecordJson,
   });
 
   Map<String, dynamic> toJson() => {
@@ -640,6 +668,8 @@ class DrawingStroke {
     'toneType': toneType.name,
     'toneFrequency': toneFrequency,
     'toneAngle': toneAngle,
+    if (engineConfigJson != null) 'engineConfig': engineConfigJson,
+    if (semanticRecordJson != null) 'semanticRecord': semanticRecordJson,
   };
 
   factory DrawingStroke.fromJson(Map<String, dynamic> json) => DrawingStroke(
@@ -669,6 +699,12 @@ class DrawingStroke {
     ),
     toneFrequency: (json['toneFrequency'] as num?)?.toDouble() ?? 24.0,
     toneAngle: (json['toneAngle'] as num?)?.toDouble() ?? 45.0,
+    engineConfigJson: json['engineConfig'] is Map
+        ? Map<String, dynamic>.from(json['engineConfig'] as Map)
+        : null,
+    semanticRecordJson: json['semanticRecord'] is Map
+        ? Map<String, dynamic>.from(json['semanticRecord'] as Map)
+        : null,
   );
 
   DrawingStroke copyWith({
@@ -683,6 +719,9 @@ class DrawingStroke {
     ScreenToneType? toneType,
     double? toneFrequency,
     double? toneAngle,
+    Map<String, dynamic>? engineConfigJson,
+    Map<String, dynamic>? semanticRecordJson,
+    bool clearSemanticRecord = false,
   }) => DrawingStroke(
     id: id ?? this.id,
     brush: brush ?? this.brush,
@@ -695,6 +734,19 @@ class DrawingStroke {
     toneType: toneType ?? this.toneType,
     toneFrequency: toneFrequency ?? this.toneFrequency,
     toneAngle: toneAngle ?? this.toneAngle,
+    engineConfigJson: engineConfigJson ?? this.engineConfigJson,
+    semanticRecordJson: clearSemanticRecord
+        ? null
+        : (semanticRecordJson ??
+              (points != null ||
+                      color != null ||
+                      size != null ||
+                      opacity != null ||
+                      blendMode != null ||
+                      isEraser != null ||
+                      engineConfigJson != null
+                  ? null
+                  : this.semanticRecordJson)),
   );
 
   static Rect boundsOf(List<Offset> pts) {
