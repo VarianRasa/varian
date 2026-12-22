@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
+import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
 import 'package:varian/features/drawing_paper/domain/models/manga_frame.dart';
 import 'package:varian/features/drawing_paper/domain/models/ruler_guide.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
@@ -16,7 +17,9 @@ class StudioCanvasPainter extends CustomPainter {
   final ui.Image? rasterImage;
   final double rasterImageScale;
   final List<DrawingStrokePoint> activePoints;
+  final String? activeStrokeId;
   final StudioBrushCategory activeBrush;
+  final BrushStudioConfig? activeEngineConfig;
   final Color activeColor;
   final double activeSize;
   final double activeOpacity;
@@ -39,7 +42,9 @@ class StudioCanvasPainter extends CustomPainter {
     this.rasterImage,
     this.rasterImageScale = 1.0,
     this.activePoints = const [],
+    this.activeStrokeId,
     this.activeBrush = StudioBrushCategory.gPen,
+    this.activeEngineConfig,
     this.activeColor = Colors.black,
     this.activeSize = 6.0,
     this.activeOpacity = 1.0,
@@ -133,13 +138,14 @@ class StudioCanvasPainter extends CustomPainter {
         : payload.layers[activeLayerIndex.clamp(0, payload.layers.length - 1)];
     if (activeLayer != null && activeLayer.visible && activePoints.isNotEmpty) {
       final liveStroke = DrawingStroke(
-        id: 'live_stroke',
+        id: activeStrokeId ?? 'live_stroke',
         brush: activeBrush,
         color: activeColor,
         size: activeSize,
         opacity: activeOpacity,
         points: activePoints,
         isEraser: isEraser,
+        engineConfigJson: isEraser ? null : activeEngineConfig?.toJson(),
       );
       _paintStroke(canvas, liveStroke, activeLayer.opacity);
     }

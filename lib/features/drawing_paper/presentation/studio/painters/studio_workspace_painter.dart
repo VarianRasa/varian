@@ -2,6 +2,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
+import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
 import 'package:varian/features/drawing_paper/domain/models/ruler_guide.dart';
 import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
@@ -26,7 +27,9 @@ class StudioWorkspacePainter extends CustomPainter {
   final String activePageId;
   final Offset workspaceCenter;
   final List<DrawingStrokePoint> activePoints;
+  final String? activeStrokeId;
   final StudioBrushCategory activeBrush;
+  final BrushStudioConfig? activeEngineConfig;
   final Color activeColor;
   final double activeSize;
   final double activeOpacity;
@@ -45,7 +48,9 @@ class StudioWorkspacePainter extends CustomPainter {
     required this.activePageId,
     required this.workspaceCenter,
     this.activePoints = const [],
+    this.activeStrokeId,
     this.activeBrush = StudioBrushCategory.gPen,
+    this.activeEngineConfig,
     this.activeColor = Colors.black,
     this.activeSize = 6.0,
     this.activeOpacity = 1.0,
@@ -94,7 +99,9 @@ class StudioWorkspacePainter extends CustomPainter {
         rasterImage: pageData.rasterImage,
         rasterImageScale: pageData.rasterImageScale,
         activePoints: isActive ? activePoints : const [],
+        activeStrokeId: activeStrokeId,
         activeBrush: activeBrush,
+        activeEngineConfig: activeEngineConfig,
         activeColor: activeColor,
         activeSize: activeSize,
         activeOpacity: activeOpacity,

@@ -5,11 +5,13 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
+import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
 import 'package:varian/features/drawing_paper/domain/models/krita_brush_catalog.dart';
 import 'package:varian/features/drawing_paper/domain/models/manga_frame.dart';
 import 'package:varian/features/drawing_paper/domain/models/raster_edit_operation.dart';
 import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart';
 
+import 'brush_engines/unified_brush_engine.dart';
 import 'krita_brush_engine.dart';
 import 'raster_canvas_engine.dart';
 
@@ -110,6 +112,39 @@ class DrawingPaperRenderer {
     double? maxDimension = defaultPreviewMaxDimension,
   }) {
     final bounds = workspaceBounds(payload);
+    final preview = _workspacePreviewSurface(payload, bounds, maxDimension);
+    for (final page in workspacePages(payload)) {
+      final pagePreview = buildRasterPreview(
+        page.payload,
+        scale: preview.scale,
+      );
+      _copyPageToWorkspace(preview, bounds, page, pagePreview.surface);
+    }
+    return preview;
+  }
+
+  static Future<({RasterSurface surface, double scale})>
+  _buildRenderedWorkspacePreview(
+    DrawingPaperPayload payload, {
+    double? maxDimension = defaultPreviewMaxDimension,
+  }) async {
+    final bounds = workspaceBounds(payload);
+    final preview = _workspacePreviewSurface(payload, bounds, maxDimension);
+    for (final page in workspacePages(payload)) {
+      final pagePreview = await buildRenderedRasterPreview(
+        page.payload,
+        scale: preview.scale,
+      );
+      _copyPageToWorkspace(preview, bounds, page, pagePreview.surface);
+    }
+    return preview;
+  }
+
+  static ({RasterSurface surface, double scale}) _workspacePreviewSurface(
+    DrawingPaperPayload payload,
+    Rect bounds,
+    double? maxDimension,
+  ) {
     final largestDimension = math.max(bounds.width, bounds.height);
     final resolvedScale =
         maxDimension != null && largestDimension > maxDimension
@@ -124,26 +159,26 @@ class DrawingPaperRenderer {
       payload.paperColor,
     );
 
-    for (final page in workspacePages(payload)) {
-      final pagePreview = buildRasterPreview(
-        page.payload,
-        maxDimension: null,
-        scale: scale,
-      );
-      final offsetX = ((page.position.dx - bounds.left) * scale).round();
-      final offsetY = ((page.position.dy - bounds.top) * scale).round();
-      for (int y = 0; y < pagePreview.surface.height; y++) {
-        for (int x = 0; x < pagePreview.surface.width; x++) {
-          surface.setColor(
-            offsetX + x,
-            offsetY + y,
-            pagePreview.surface.colorAt(x, y),
-          );
-        }
+    return (surface: surface, scale: scale);
+  }
+
+  static void _copyPageToWorkspace(
+    ({RasterSurface surface, double scale}) preview,
+    Rect bounds,
+    DrawingPaperPage page,
+    RasterSurface pageSurface,
+  ) {
+    final offsetX = ((page.position.dx - bounds.left) * preview.scale).round();
+    final offsetY = ((page.position.dy - bounds.top) * preview.scale).round();
+    for (int y = 0; y < pageSurface.height; y++) {
+      for (int x = 0; x < pageSurface.width; x++) {
+        preview.surface.setColor(
+          offsetX + x,
+          offsetY + y,
+          pageSurface.colorAt(x, y),
+        );
       }
     }
-
-    return (surface: surface, scale: scale);
   }
 
   static void paintWorkspaceOverlays(
@@ -235,6 +270,18 @@ class DrawingPaperRenderer {
     required double layerOpacity,
   }) {
     if (stroke.points.isEmpty) return;
+
+    final config = BrushStudioConfig.fromStoredStroke(stroke.engineConfigJson);
+    if (config != null) {
+      UnifiedBrushEngine.paintStroke(
+        canvas,
+        stroke,
+        config,
+        paperColor: paperColor,
+        layerOpacity: layerOpacity,
+      );
+      return;
+    }
 
     final clampedLayerOpacity = layerOpacity.clamp(0.0, 1.0).toDouble();
     final baseAlpha = (stroke.opacity * clampedLayerOpacity)
@@ -379,6 +426,29 @@ class DrawingPaperRenderer {
         continue;
       }
       for (final stroke in layer.strokes) {
+        final config = BrushStudioConfig.fromStoredStroke(
+          stroke.engineConfigJson,
+        );
+        if (config != null) {
+          final scaledStroke = stroke.copyWith(
+            points: stroke.points
+                .map(
+                  (point) => point.copyWith(
+                    x: point.x * previewScale,
+                    y: point.y * previewScale,
+                  ),
+                )
+                .toList(),
+            size: stroke.size * previewScale,
+          );
+          UnifiedBrushEngine.rasterizeStroke(
+            surface,
+            scaledStroke,
+            config,
+            layerOpacity: layer.opacity,
+          );
+          continue;
+        }
         engine.drawStroke(
           points: stroke.points
               .map((point) => point.offset * previewScale)
@@ -394,6 +464,86 @@ class DrawingPaperRenderer {
       }
     }
 
+    _replayRasterOperations(payload, engine, previewScale);
+    return (surface: surface, scale: previewScale);
+  }
+
+  static bool hasBrushStudioStrokes(DrawingPaperPayload payload) =>
+      payload.layers.any(
+        (layer) =>
+            layer.strokes.any((stroke) => stroke.engineConfigJson != null),
+      );
+
+  /// Rasterizes vector brush content before replaying pixel operations.
+  static Future<({RasterSurface surface, double scale})>
+  buildRenderedRasterPreview(
+    DrawingPaperPayload payload, {
+    double? maxDimension = defaultPreviewMaxDimension,
+    double? scale,
+  }) async {
+    if (!hasBrushStudioStrokes(payload)) {
+      return buildRasterPreview(
+        payload,
+        maxDimension: maxDimension,
+        scale: scale,
+      );
+    }
+    final largest = math.max(payload.pixelWidth, payload.pixelHeight);
+    final requestedScale =
+        scale ??
+        (maxDimension != null && largest > maxDimension
+            ? maxDimension / largest
+            : 1.0);
+    final previewScale = requestedScale.isFinite && requestedScale > 0
+        ? requestedScale
+        : 1.0;
+    final width = math.max(1, (payload.pixelWidth * previewScale).round());
+    final height = math.max(1, (payload.pixelHeight * previewScale).round());
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder);
+    canvas.drawColor(payload.paperColor, BlendMode.src);
+    canvas.scale(previewScale);
+    for (final layer in payload.layers.reversed) {
+      if (!_isLayerVisible(payload, layer) || layer.type == LayerType.folder) {
+        continue;
+      }
+      for (final stroke in layer.strokes) {
+        _paintVectorStroke(canvas, stroke, layer.opacity, payload);
+      }
+    }
+    final picture = recorder.endRecording();
+    final ui.Image image;
+    try {
+      image = await picture.toImage(width, height);
+    } finally {
+      picture.dispose();
+    }
+    final ByteData? pixels;
+    try {
+      pixels = await image.toByteData(
+        format: ui.ImageByteFormat.rawStraightRgba,
+      );
+    } finally {
+      image.dispose();
+    }
+    if (pixels == null) throw StateError('Brush stroke rasterization failed');
+    final surface = RasterSurface(
+      width: width,
+      height: height,
+      pixels: pixels.buffer.asUint8List(
+        pixels.offsetInBytes,
+        pixels.lengthInBytes,
+      ),
+    );
+    _replayRasterOperations(payload, RasterCanvasEngine(surface), previewScale);
+    return (surface: surface, scale: previewScale);
+  }
+
+  static void _replayRasterOperations(
+    DrawingPaperPayload payload,
+    RasterCanvasEngine engine,
+    double previewScale,
+  ) {
     SelectionMask? scaleSelection(SelectionMask? selection) {
       if (selection == null) return null;
       return selection.copyWith(
@@ -459,8 +609,6 @@ class DrawingPaperRenderer {
           }
       }
     }
-
-    return (surface: surface, scale: previewScale);
   }
 
   /// Paints all persisted non-raster objects in payload coordinates.
@@ -539,8 +687,11 @@ class DrawingPaperRenderer {
     }
 
     final preview = hasEmbeddedPages
-        ? buildWorkspacePreview(payload, maxDimension: maxDimension)
-        : buildRasterPreview(payload, maxDimension: maxDimension);
+        ? await _buildRenderedWorkspacePreview(
+            payload,
+            maxDimension: maxDimension,
+          )
+        : await buildRenderedRasterPreview(payload, maxDimension: maxDimension);
     final rasterImage = await _decodeSurface(preview.surface);
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
