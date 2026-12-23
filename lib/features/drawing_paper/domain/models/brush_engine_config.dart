@@ -2140,14 +2140,21 @@ class BrushStudioConfig {
     throw const FormatException('Unsupported brush preset format');
   }
 
+  static final Expando<BrushStudioConfig> _storedStrokeCache =
+      Expando<BrushStudioConfig>('BrushStudioConfig.fromStoredStroke');
+
   static BrushStudioConfig? fromStoredStroke(Map<String, dynamic>? json) {
     if (json == null ||
         json['format'] != 'varian-brush' ||
         json['version'] != 1) {
       return null;
     }
+    final cached = _storedStrokeCache[json];
+    if (cached != null) return cached;
     try {
-      return BrushStudioConfig.fromJson(json);
+      final parsed = BrushStudioConfig.fromJson(json);
+      _storedStrokeCache[json] = parsed;
+      return parsed;
     } on TypeError {
       return null;
     } on FormatException {

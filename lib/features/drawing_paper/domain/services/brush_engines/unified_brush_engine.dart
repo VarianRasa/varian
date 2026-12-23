@@ -573,23 +573,28 @@ abstract final class UnifiedBrushEngine {
             (math.pi / 2);
 
         var taperMul = 1.0;
-        if (cc.taperStartLength > 0.005 && u < cc.taperStartLength) {
-          final f = (u / cc.taperStartLength).clamp(0.0, 1.0);
-          taperMul = math.min(
-            taperMul,
-            cc.taperTipScale + (1.0 - cc.taperTipScale) * math.sqrt(f),
-          );
+        if (pts.length > 1) {
+          if (cc.taperStartLength > 0.005 && u < cc.taperStartLength) {
+            final f = (u / cc.taperStartLength).clamp(0.0, 1.0);
+            taperMul = math.min(
+              taperMul,
+              cc.taperTipScale + (1.0 - cc.taperTipScale) * math.sqrt(f),
+            );
+          }
+          if (cc.taperEndLength > 0.005 && u > 1.0 - cc.taperEndLength) {
+            final f = ((1.0 - u) / cc.taperEndLength).clamp(0.0, 1.0);
+            taperMul = math.min(
+              taperMul,
+              cc.taperTipScale + (1.0 - cc.taperTipScale) * math.sqrt(f),
+            );
+          }
         }
-        if (cc.taperEndLength > 0.005 && u > 1.0 - cc.taperEndLength) {
-          final f = ((1.0 - u) / cc.taperEndLength).clamp(0.0, 1.0);
-          taperMul = math.min(
-            taperMul,
-            cc.taperTipScale + (1.0 - cc.taperTipScale) * math.sqrt(f),
-          );
-        }
-        final pressureFactor = cc.taperPressureFree
-            ? taperMul
-            : ((1.0 - config.pressureSize * (1.0 - rawPressure)) * taperMul);
+        final pressureFactor = pts.length == 1
+            ? (1.0 - config.pressureSize * (1.0 - rawPressure))
+            : (cc.taperPressureFree
+                  ? taperMul
+                  : ((1.0 - config.pressureSize * (1.0 - rawPressure)) *
+                        taperMul));
         var radius = baseRadius * pressureFactor;
         if (cc.tiltShading > 0.01) {
           radius *= 1.0 + tiltNorm * cc.tiltShading * 1.45;

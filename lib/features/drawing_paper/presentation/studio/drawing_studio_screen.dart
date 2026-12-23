@@ -285,7 +285,9 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
     if (_spacePressed ||
         !_isInkTool(state.activeTool) ||
         _multiTouchActive ||
-        (event.buttons != kPrimaryButton && !_invertedEraserActive) ||
+        (event.buttons != 0 &&
+            (event.buttons & kPrimaryButton) == 0 &&
+            !_invertedEraserActive) ||
         !StylusInputEngine.canDrawWithDevice(
           event.kind,
           state.stylusSettings,

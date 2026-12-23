@@ -134,5 +134,42 @@ class StudioWorkspacePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant StudioWorkspacePainter oldDelegate) => true;
+  bool shouldRepaint(covariant StudioWorkspacePainter oldDelegate) =>
+      oldDelegate.pages.length != pages.length ||
+      oldDelegate.activePageId != activePageId ||
+      oldDelegate.workspaceCenter != workspaceCenter ||
+      oldDelegate.activePoints.length != activePoints.length ||
+      (activePoints.isNotEmpty &&
+          (oldDelegate.activePoints.isEmpty ||
+              oldDelegate.activePoints.last != activePoints.last)) ||
+      oldDelegate.activeStrokeId != activeStrokeId ||
+      oldDelegate.activeBrush != activeBrush ||
+      oldDelegate.activeEngineConfig != activeEngineConfig ||
+      oldDelegate.activeColor != activeColor ||
+      oldDelegate.activeSize != activeSize ||
+      oldDelegate.activeOpacity != activeOpacity ||
+      oldDelegate.isEraser != isEraser ||
+      oldDelegate.selection != selection ||
+      oldDelegate.selectedItems != selectedItems ||
+      oldDelegate.itemMarquee != itemMarquee ||
+      oldDelegate.rulers != rulers ||
+      oldDelegate.zoom != zoom ||
+      oldDelegate.rotation != rotation ||
+      oldDelegate.pan != pan ||
+      oldDelegate.activeLayerIndex != activeLayerIndex ||
+      _pagesChanged(oldDelegate.pages, pages);
+
+  static bool _pagesChanged(
+    List<StudioPageRenderData> a,
+    List<StudioPageRenderData> b,
+  ) {
+    for (int i = 0; i < a.length; i++) {
+      if (!identical(a[i].page.payload, b[i].page.payload) ||
+          !identical(a[i].rasterImage, b[i].rasterImage) ||
+          a[i].rasterImageScale != b[i].rasterImageScale) {
+        return true;
+      }
+    }
+    return false;
+  }
 }

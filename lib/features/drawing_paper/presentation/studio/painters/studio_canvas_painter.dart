@@ -6,6 +6,7 @@ import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
 import 'package:varian/features/drawing_paper/domain/models/manga_frame.dart';
 import 'package:varian/features/drawing_paper/domain/models/ruler_guide.dart';
+import 'package:varian/features/drawing_paper/domain/services/brush_engines/unified_brush_engine.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
 import 'package:varian/features/drawing_paper/domain/services/studio_item_selection_service.dart';
 import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart';
@@ -102,8 +103,13 @@ class StudioCanvasPainter extends CustomPainter {
     canvas.save();
     canvas.clipRect(paperRect);
 
-    final canRenderStrokesAsVector = payload.rasterOperations.isEmpty;
-    if (rasterImage != null && !canRenderStrokesAsVector) {
+    final hasNativeStrokes = DrawingPaperRenderer.hasBrushStudioStrokes(
+      payload,
+    );
+    final useRasterImage =
+        rasterImage != null &&
+        (payload.rasterOperations.isNotEmpty || hasNativeStrokes);
+    if (useRasterImage) {
       final sourceRect = Rect.fromLTWH(
         0,
         0,
@@ -118,10 +124,11 @@ class StudioCanvasPainter extends CustomPainter {
       );
     }
 
-    if (canRenderStrokesAsVector || rasterImage == null) {
+    if (!useRasterImage) {
       // Regular strokes stay as paths so thin pen lines are not limited by a
-      // downsampled bitmap. Raster operations still use the decoded surface,
-      // with this path as a temporary fallback while it is being decoded.
+      // downsampled bitmap. Raster operations and native WASM/FFI/WebGL2
+      // strokes use the decoded surface, with this path as a fast fallback
+      // while decoding.
       for (int i = payload.layers.length - 1; i >= 0; i--) {
         final layer = payload.layers[i];
         if (!FocusStudioItemCatalog.isLayerVisible(payload, layer) ||
@@ -145,9 +152,20 @@ class StudioCanvasPainter extends CustomPainter {
         opacity: activeOpacity,
         points: activePoints,
         isEraser: isEraser,
-        engineConfigJson: isEraser ? null : activeEngineConfig?.toJson(),
       );
-      _paintStroke(canvas, liveStroke, activeLayer.opacity);
+      if (!isEraser && activeEngineConfig != null) {
+        // Avoid deep JSON serialization + re-parsing on every PointerMove frame.
+        UnifiedBrushEngine.paintStroke(
+          canvas,
+          liveStroke,
+          activeEngineConfig!,
+          paperColor: payload.paperColor,
+          layerOpacity: activeLayer.opacity,
+          zoom: zoom,
+        );
+      } else {
+        _paintStroke(canvas, liveStroke, activeLayer.opacity);
+      }
     }
 
     // 6. Grid & Pixel Grid Overlays
@@ -540,5 +558,27 @@ class StudioCanvasPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant StudioCanvasPainter oldDelegate) => true;
+  bool shouldRepaint(covariant StudioCanvasPainter oldDelegate) =>
+      !identical(oldDelegate.payload, payload) ||
+      !identical(oldDelegate.rasterImage, rasterImage) ||
+      oldDelegate.rasterImageScale != rasterImageScale ||
+      oldDelegate.activePoints.length != activePoints.length ||
+      (activePoints.isNotEmpty &&
+          (oldDelegate.activePoints.isEmpty ||
+              oldDelegate.activePoints.last != activePoints.last)) ||
+      oldDelegate.activeStrokeId != activeStrokeId ||
+      oldDelegate.activeBrush != activeBrush ||
+      oldDelegate.activeEngineConfig != activeEngineConfig ||
+      oldDelegate.activeColor != activeColor ||
+      oldDelegate.activeSize != activeSize ||
+      oldDelegate.activeOpacity != activeOpacity ||
+      oldDelegate.isEraser != isEraser ||
+      oldDelegate.selection != selection ||
+      oldDelegate.selectedItems != selectedItems ||
+      oldDelegate.itemMarquee != itemMarquee ||
+      oldDelegate.rulers != rulers ||
+      oldDelegate.zoom != zoom ||
+      oldDelegate.rotation != rotation ||
+      oldDelegate.pan != pan ||
+      oldDelegate.activeLayerIndex != activeLayerIndex;
 }

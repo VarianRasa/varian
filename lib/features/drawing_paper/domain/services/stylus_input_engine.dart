@@ -81,6 +81,10 @@ class StylusInputEngine {
   double _speed2 = 0.0;
   double _direction = 0.0;
   bool _hasDirection = false;
+  bool _touchHasVariablePressure = false;
+  double? _firstTouchPressure;
+  double? _firstTouchSize;
+  bool _touchHasVariableSize = false;
 
   void resetStroke() {
     _lastPosition = null;
@@ -89,6 +93,10 @@ class StylusInputEngine {
     _speed2 = 0.0;
     _direction = 0.0;
     _hasDirection = false;
+    _touchHasVariablePressure = false;
+    _firstTouchPressure = null;
+    _firstTouchSize = null;
+    _touchHasVariableSize = false;
   }
 
   /// Normalizes raw platform pressure using `pressureMin`..`pressureMax`.
@@ -164,15 +172,54 @@ class StylusInputEngine {
       pressureMax: event.pressureMax,
       kind: kind,
     );
-    final hasRealPressure =
-        isStylus ||
-        (kind == PointerDeviceKind.touch &&
-            event.pressureMax - event.pressureMin > 1e-4 &&
-            event.pressure > 0 &&
-            (event.pressure - 0.5).abs() > 0.01);
-    final calibrated = hasRealPressure
-        ? settings.calibratePressure(normalized)
-        : 1.0;
+    final isPointerDown = event is PointerDownEvent;
+    final hasPressureRange = event.pressureMax - event.pressureMin > 1e-4;
+    bool hasRealPressure = isStylus;
+    double effectiveNorm = normalized;
+
+    if (isStylus) {
+      // Many active/passive/USI/MPP styluses report 0.0 on the initial
+      // PointerDown frame before ramping up on PointerMove. Keep single taps
+      // immediately visible while still preserving light-vs-heavy contrast.
+      if (isPointerDown && effectiveNorm <= 0.02) {
+        effectiveNorm = 0.38;
+      } else {
+        effectiveNorm = effectiveNorm.clamp(0.04, 1.0);
+      }
+    } else if (kind == PointerDeviceKind.touch && hasPressureRange) {
+      final rawP = event.pressure;
+      if (_firstTouchPressure == null) {
+        _firstTouchPressure = rawP;
+        if ((rawP - 0.5).abs() > 0.02 && rawP > 0.02 && rawP < 0.99) {
+          _touchHasVariablePressure = true;
+        }
+      } else if ((rawP - _firstTouchPressure!).abs() > 0.015) {
+        _touchHasVariablePressure = true;
+      }
+      if (_touchHasVariablePressure && rawP > 0.0) {
+        hasRealPressure = true;
+        effectiveNorm = normalized.clamp(0.06, 1.0);
+      }
+    }
+
+    // Track contact area (finger / passive capacitive stylus pad size) when
+    // hardware pressure is unavailable or flat.
+    final contactSize = event.size.isFinite ? event.size : 0.0;
+    if (!hasRealPressure &&
+        kind == PointerDeviceKind.touch &&
+        contactSize > 0.0) {
+      if (_firstTouchSize == null) {
+        _firstTouchSize = contactSize;
+      } else if ((contactSize - _firstTouchSize!).abs() > 0.01) {
+        _touchHasVariableSize = true;
+      }
+      if (_touchHasVariableSize) {
+        final sizeRatio = (contactSize / math.max(0.05, _firstTouchSize!))
+            .clamp(0.35, 1.65);
+        effectiveNorm = ((sizeRatio - 0.35) / 1.3).clamp(0.12, 1.0);
+        hasRealPressure = true;
+      }
+    }
 
     final tilt = isStylus && event.tilt.isFinite
         ? event.tilt.clamp(0.0, math.pi / 2).toDouble()
@@ -218,10 +265,25 @@ class StylusInputEngine {
       _lastTimestampMs = tsMs;
     }
 
+    // For passive touch screens / non-pressure styluses during motion, derive
+    // gentle velocity-based pressure (slower = heavier/darker, fast flick =
+    // thinner/lighter) while keeping single taps crisp at full opacity.
+    double calibrated;
+    if (hasRealPressure) {
+      calibrated = settings.calibratePressure(effectiveNorm);
+    } else if (kind == PointerDeviceKind.touch &&
+        !isPointerDown &&
+        _speed1 > 0.05) {
+      final velFactor = (1.0 - (_speed1 * 0.22)).clamp(0.28, 1.0);
+      calibrated = settings.calibratePressure(velFactor);
+    } else {
+      calibrated = 1.0;
+    }
+
     return StylusSample(
       position: event.localPosition,
       rawPressure: event.pressure.isFinite ? event.pressure : 1.0,
-      normalizedPressure: normalized,
+      normalizedPressure: effectiveNorm,
       calibratedPressure: calibrated,
       tiltMagnitude: tilt,
       tiltXDegrees: tiltXDeg,
@@ -230,7 +292,7 @@ class StylusInputEngine {
       speed1: _speed1,
       speed2: _speed2,
       direction: _direction,
-      contactSize: event.size.isFinite ? event.size : 0.0,
+      contactSize: contactSize,
       deviceKind: kind,
       isInvertedStylus: isInverted,
       isEraserButtonHeld: isEraserBtn,

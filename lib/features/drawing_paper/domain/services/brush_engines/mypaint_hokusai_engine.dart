@@ -496,9 +496,14 @@ abstract final class MyPaintHokusaiEngine {
         );
         final offRand = mp.valueOf(MyPaintSetting.offsetByRandom);
         if (offRand > 0.001) {
+          // On a single click/tap, clamp extreme random offset so bulk/scatter
+          // brushes still leave a visible mark under the cursor/finger/stylus.
+          final clampedOff = points.length == 1
+              ? offRand.clamp(0.0, 0.35)
+              : offRand;
           dabCenter += Offset(
-            rng.nextGaussian() * offRand * baseRadius,
-            rng.nextGaussian() * offRand * baseRadius,
+            rng.nextGaussian() * clampedOff * baseRadius,
+            rng.nextGaussian() * clampedOff * baseRadius,
           );
         }
         final offSpeed = mp.valueOf(MyPaintSetting.offsetBySpeed);
