@@ -10,14 +10,34 @@ import 'package:varian/features/drawing_paper/domain/models/raster_edit_operatio
 import 'package:varian/features/drawing_paper/domain/models/ruler_guide.dart';
 import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart';
 import 'package:varian/features/drawing_paper/domain/models/studio_item_selection.dart';
+import 'package:varian/features/drawing_paper/domain/services/adjustment_filter_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/brush_engines/native_bridge/native_engine_runtime.dart';
 import 'package:varian/features/drawing_paper/domain/services/brush_engines/unified_brush_engine.dart';
 import 'package:varian/features/drawing_paper/domain/services/brush_engines/saier_capy_engine.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
+import 'package:varian/features/drawing_paper/domain/services/flood_fill_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/my_paint_brush_catalog.dart';
+import 'package:varian/features/drawing_paper/domain/services/ruler_assist_service.dart';
+import 'package:varian/features/drawing_paper/domain/services/studio_filter_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/studio_item_selection_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/raster_canvas_engine.dart';
 import 'package:varian/features/drawing_paper/domain/services/timelapse_recorder.dart';
+
+/// Per-tool remembered brush configuration (size, opacity, preset) so switching
+/// between Brush, Eraser, Smudge, and Blur preserves artist preferences.
+class ToolBrushMemory {
+  final StudioBrushCategory brush;
+  final BrushStudioConfig? engineConfig;
+  final double size;
+  final double opacity;
+
+  const ToolBrushMemory({
+    required this.brush,
+    this.engineConfig,
+    required this.size,
+    required this.opacity,
+  });
+}
 
 enum StudioTool {
   brush,
@@ -105,6 +125,15 @@ class DrawingStudioState {
   final bool activeTextVertical;
   final Color activeTextOutlineColor;
   final double activeTextOutlineWidth;
+  final bool valueCheckEnabled;
+  final bool canvasFlippedH;
+  final bool cmykSoftProof;
+  final bool editingMask;
+  final double selectionTolerance;
+  final int symmetrySlices;
+  final Map<StudioTool, ToolBrushMemory> toolBrushMemory;
+  final List<String> favoriteBrushIds;
+  final List<String> recentBrushIds;
 
   const DrawingStudioState({
     required this.payload,
@@ -154,6 +183,15 @@ class DrawingStudioState {
     this.activeTextVertical = false,
     this.activeTextOutlineColor = Colors.transparent,
     this.activeTextOutlineWidth = 0.0,
+    this.valueCheckEnabled = false,
+    this.canvasFlippedH = false,
+    this.cmykSoftProof = false,
+    this.editingMask = false,
+    this.selectionTolerance = 32.0,
+    this.symmetrySlices = 2,
+    this.toolBrushMemory = const {},
+    this.favoriteBrushIds = const [],
+    this.recentBrushIds = const [],
   });
 
   DrawingLayer? get activeLayer {
@@ -210,6 +248,15 @@ class DrawingStudioState {
     bool? activeTextVertical,
     Color? activeTextOutlineColor,
     double? activeTextOutlineWidth,
+    bool? valueCheckEnabled,
+    bool? canvasFlippedH,
+    bool? cmykSoftProof,
+    bool? editingMask,
+    double? selectionTolerance,
+    int? symmetrySlices,
+    Map<StudioTool, ToolBrushMemory>? toolBrushMemory,
+    List<String>? favoriteBrushIds,
+    List<String>? recentBrushIds,
   }) {
     return DrawingStudioState(
       payload: payload ?? this.payload,
@@ -267,6 +314,15 @@ class DrawingStudioState {
           activeTextOutlineColor ?? this.activeTextOutlineColor,
       activeTextOutlineWidth:
           activeTextOutlineWidth ?? this.activeTextOutlineWidth,
+      valueCheckEnabled: valueCheckEnabled ?? this.valueCheckEnabled,
+      canvasFlippedH: canvasFlippedH ?? this.canvasFlippedH,
+      cmykSoftProof: cmykSoftProof ?? this.cmykSoftProof,
+      editingMask: editingMask ?? this.editingMask,
+      selectionTolerance: selectionTolerance ?? this.selectionTolerance,
+      symmetrySlices: symmetrySlices ?? this.symmetrySlices,
+      toolBrushMemory: toolBrushMemory ?? this.toolBrushMemory,
+      favoriteBrushIds: favoriteBrushIds ?? this.favoriteBrushIds,
+      recentBrushIds: recentBrushIds ?? this.recentBrushIds,
     );
   }
 }
@@ -407,10 +463,34 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
     return references.where(allowed.contains).toList();
   }
 
+  static const _paintMemoryTools = {
+    StudioTool.brush,
+    StudioTool.eraser,
+    StudioTool.smudge,
+    StudioTool.blur,
+  };
+
   // --- Tools & Colors ---
   void setTool(StudioTool tool) {
+    final memory = Map<StudioTool, ToolBrushMemory>.from(state.toolBrushMemory);
+    if (_paintMemoryTools.contains(state.activeTool)) {
+      memory[state.activeTool] = ToolBrushMemory(
+        brush: state.activeBrush,
+        engineConfig: state.activeEngineConfig,
+        size: state.brushSize,
+        opacity: state.brushOpacity,
+      );
+    }
+    final restored = memory[tool];
     state = state.copyWith(
       activeTool: tool,
+      toolBrushMemory: memory,
+      activeBrush: restored?.brush ?? state.activeBrush,
+      activeEngineConfig: restored != null
+          ? restored.engineConfig
+          : state.activeEngineConfig,
+      brushSize: restored?.size ?? state.brushSize,
+      brushOpacity: restored?.opacity ?? state.brushOpacity,
       selectedItems: tool == StudioTool.itemSelection
           ? state.selectedItems
           : const [],
@@ -461,11 +541,279 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
 
   void setEngineConfig(BrushStudioConfig config) {
     unawaited(NativeBrushEngineRuntime.warmup(config.engine));
+    final recents = [
+      'engine-${config.id}',
+      ...state.recentBrushIds.where((id) => id != 'engine-${config.id}'),
+    ].take(20).toList(growable: false);
+    final updatedMemory =
+        Map<StudioTool, ToolBrushMemory>.from(state.toolBrushMemory)
+          ..[StudioTool.brush] = ToolBrushMemory(
+            brush: StudioBrushCategory.gPen,
+            engineConfig: config,
+            size: state.brushSize,
+            opacity: state.brushOpacity,
+          );
     state = state.copyWith(
       activeEngineConfig: config,
       activeBrush: StudioBrushCategory.gPen,
       activeTool: StudioTool.brush,
       selectedItems: const [],
+      recentBrushIds: recents,
+      toolBrushMemory: updatedMemory,
+    );
+  }
+
+  void toggleValueCheck() =>
+      state = state.copyWith(valueCheckEnabled: !state.valueCheckEnabled);
+
+  void toggleCanvasFlipH() =>
+      state = state.copyWith(canvasFlippedH: !state.canvasFlippedH);
+
+  void toggleCmykSoftProof() =>
+      state = state.copyWith(cmykSoftProof: !state.cmykSoftProof);
+
+  void setEditingMask(bool editing) =>
+      state = state.copyWith(editingMask: editing);
+
+  void setSelectionTolerance(double tolerance) =>
+      state = state.copyWith(selectionTolerance: tolerance.clamp(1.0, 200.0));
+
+  void setSelectionFeather(double radius) {
+    if (state.selection == null) return;
+    setSelection(
+      state.selection!.copyWith(featherRadius: radius.clamp(0.0, 64.0)),
+    );
+  }
+
+  void toggleFavoriteBrush(String brushId) {
+    final next = List<String>.from(state.favoriteBrushIds);
+    if (next.contains(brushId)) {
+      next.remove(brushId);
+    } else {
+      next.insert(0, brushId);
+    }
+    state = state.copyWith(favoriteBrushIds: next);
+  }
+
+  void recordRecentBrush(String brushId) {
+    final next = [
+      brushId,
+      ...state.recentBrushIds.where((id) => id != brushId),
+    ].take(20).toList(growable: false);
+    state = state.copyWith(recentBrushIds: next);
+  }
+
+  void addAdjustmentLayer(AdjustmentFilterType filterType) {
+    _recordHistory('Add ${AdjustmentFilterService.labelFor(filterType)}');
+    final layer = DrawingLayer(
+      id: 'adj_${DateTime.now().microsecondsSinceEpoch}',
+      name: AdjustmentFilterService.labelFor(filterType),
+      type: LayerType.adjustment,
+      adjustmentFilter: filterType,
+      adjustmentParams: AdjustmentFilterService.defaultParams(filterType),
+    );
+    final layers = List<DrawingLayer>.from(state.payload.layers)
+      ..insert(0, layer);
+    state = state.copyWith(
+      payload: state.payload.copyWith(layers: layers),
+      activeLayerIndex: 0,
+      editingMask: false,
+    );
+    _rebuildRasterPreview();
+  }
+
+  void toggleReferenceLayer(int index) {
+    if (index < 0 || index >= state.payload.layers.length) return;
+    _recordHistory('Toggle Reference Layer');
+    final layers = List<DrawingLayer>.from(state.payload.layers);
+    layers[index] = layers[index].copyWith(
+      isReference: !layers[index].isReference,
+    );
+    state = state.copyWith(payload: state.payload.copyWith(layers: layers));
+  }
+
+  void toggleLayerMask(int index) {
+    if (index < 0 || index >= state.payload.layers.length) return;
+    _recordHistory('Add Layer Mask');
+    final layers = List<DrawingLayer>.from(state.payload.layers);
+    final layer = layers[index];
+    if (!layer.hasMask) {
+      layers[index] = layer.copyWith(hasMask: true, maskEnabled: true);
+      state = state.copyWith(
+        payload: state.payload.copyWith(layers: layers),
+        activeLayerIndex: index,
+        editingMask: true,
+      );
+    } else {
+      layers[index] = layer.copyWith(maskEnabled: !layer.maskEnabled);
+      state = state.copyWith(payload: state.payload.copyWith(layers: layers));
+    }
+    _rebuildRasterPreview();
+  }
+
+  void invertLayerMask(int index) {
+    if (index < 0 || index >= state.payload.layers.length) return;
+    final layer = state.payload.layers[index];
+    if (!layer.hasMask) return;
+    _recordHistory('Invert Layer Mask');
+    final layers = List<DrawingLayer>.from(state.payload.layers);
+    layers[index] = layer.copyWith(maskInverted: !layer.maskInverted);
+    state = state.copyWith(payload: state.payload.copyWith(layers: layers));
+    _rebuildRasterPreview();
+  }
+
+  void removeLayerMask(int index) {
+    if (index < 0 || index >= state.payload.layers.length) return;
+    _recordHistory('Remove Layer Mask');
+    final layers = List<DrawingLayer>.from(state.payload.layers);
+    layers[index] = layers[index].copyWith(
+      hasMask: false,
+      maskEnabled: true,
+      maskInverted: false,
+      maskStrokes: const [],
+    );
+    state = state.copyWith(
+      payload: state.payload.copyWith(layers: layers),
+      editingMask: state.activeLayerIndex == index ? false : state.editingMask,
+    );
+    _rebuildRasterPreview();
+  }
+
+  void moveLayer(int fromIndex, int toIndex) {
+    final layers = List<DrawingLayer>.from(state.payload.layers);
+    if (fromIndex < 0 ||
+        fromIndex >= layers.length ||
+        toIndex < 0 ||
+        toIndex >= layers.length ||
+        fromIndex == toIndex) {
+      return;
+    }
+    _recordHistory('Reorder Layer');
+    final moved = layers.removeAt(fromIndex);
+    layers.insert(toIndex, moved);
+    state = state.copyWith(
+      payload: state.payload.copyWith(layers: layers),
+      activeLayerIndex: toIndex,
+    );
+    _rebuildRasterPreview();
+  }
+
+  void renameLayer(int index, String name) {
+    if (index < 0 || index >= state.payload.layers.length) return;
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return;
+    _recordHistory('Rename Layer');
+    final layers = List<DrawingLayer>.from(state.payload.layers);
+    layers[index] = layers[index].copyWith(name: trimmed);
+    state = state.copyWith(payload: state.payload.copyWith(layers: layers));
+  }
+
+  void flattenVisibleLayers() {
+    final visible = state.payload.layers
+        .where((l) => l.visible && l.type != LayerType.folder)
+        .toList();
+    if (visible.length <= 1) return;
+    _recordHistory('Flatten Visible Layers');
+    final mergedStrokes = <DrawingStroke>[];
+    final mergedShapes = <VectorShapeObject>[];
+    final mergedTexts = <TextObjectData>[];
+    for (int i = visible.length - 1; i >= 0; i--) {
+      final layer = visible[i];
+      if (layer.type == LayerType.adjustment) continue;
+      mergedStrokes.addAll(layer.strokes);
+      mergedShapes.addAll(layer.shapes);
+      mergedTexts.addAll(layer.texts);
+    }
+    final flattened = DrawingLayer(
+      id: 'layer_flat_${DateTime.now().microsecondsSinceEpoch}',
+      name: 'Flattened Layer',
+      type: LayerType.raster,
+      strokes: mergedStrokes,
+      shapes: mergedShapes,
+      texts: mergedTexts,
+    );
+    state = state.copyWith(
+      payload: state.payload.copyWith(layers: [flattened]),
+      activeLayerIndex: 0,
+      editingMask: false,
+    );
+    _rebuildRasterPreview();
+  }
+
+  void updateSymmetrySlices(int slices) {
+    final clamped = slices.clamp(2, 16);
+    final updatedRulers = state.rulers
+        .map(
+          (r) => r.type == RulerType.symmetryMirror
+              ? r.copyWith(symmetrySlices: clamped)
+              : r,
+        )
+        .toList(growable: false);
+    state = state.copyWith(
+      symmetrySlices: clamped,
+      rulers: updatedRulers,
+      payload: state.payload.copyWith(rulers: updatedRulers),
+    );
+  }
+
+  /// Selects a contiguous pixel-tolerance region using real flood-fill tracing.
+  void applyMagicWandAt(Offset seedPoint) {
+    final surface = _referenceCompositeSurface() ?? state.rasterSurface;
+    if (surface == null) return;
+    _recordHistory('Magic Wand Selection');
+    final mask = FloodFillService.magicWandSelect(
+      surface: surface,
+      seedPoint: seedPoint,
+      surfaceScale: state.rasterPreviewScale,
+      tolerance: state.selectionTolerance,
+    );
+    setSelection(mask);
+  }
+
+  /// Builds a temporary raster surface containing only `isReference` layers
+  /// when any exist, allowing Bucket Fill and Magic Wand to follow lineart.
+  RasterSurface? _referenceCompositeSurface() {
+    final refLayers = state.payload.layers
+        .where((l) => l.isReference && l.visible)
+        .toList(growable: false);
+    if (refLayers.isEmpty) return null;
+    final refPayload = state.payload.copyWith(
+      layers: refLayers,
+      paperColor: Colors.white,
+    );
+    return DrawingPaperRenderer.buildRasterPreview(
+      refPayload,
+      scale: state.rasterPreviewScale,
+    ).surface;
+  }
+
+  /// Applies a real pixel filter (blur, sharpen, noise, halftone, liquify, etc.)
+  /// onto the active raster surface preview and records undo history.
+  void applyRasterFilter(
+    StudioRasterFilterKind kind, {
+    double strength = 0.5,
+    double radius = 4.0,
+    double angleDeg = 0.0,
+    Offset? liquifyCenter,
+    Offset liquifyDelta = Offset.zero,
+  }) {
+    final current = state.rasterSurface;
+    if (current == null) return;
+    _recordHistory('Filter: ${kind.label}');
+    final filtered = StudioFilterService.apply(
+      current,
+      kind,
+      strength: strength,
+      radius: radius,
+      angleDeg: angleDeg,
+      liquifyCenter: liquifyCenter,
+      liquifyDelta: liquifyDelta,
+    );
+    state = state.copyWith(
+      rasterSurface: filtered,
+      payload: state.payload.copyWith(
+        rasterRevision: state.payload.rasterRevision + 1,
+      ),
     );
   }
 
@@ -876,46 +1224,8 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
 
   // --- Stroke & Layer Editing ---
   DrawingStroke _snapStrokeToRuler(DrawingStroke stroke) {
-    final ruler = state.rulers.firstWhere(
-      (ruler) => ruler.active && ruler.visible,
-      orElse: () =>
-          const RulerGuide(id: '', type: RulerType.straight, active: false),
-    );
-    if (!ruler.active || stroke.points.isEmpty) return stroke;
-
-    Offset snap(Offset point) {
-      switch (ruler.type) {
-        case RulerType.straight:
-          final vector = ruler.target - ruler.origin;
-          final lengthSquared = vector.distanceSquared;
-          if (lengthSquared == 0) return ruler.origin;
-          final t =
-              ((point - ruler.origin).dx * vector.dx +
-                  (point - ruler.origin).dy * vector.dy) /
-              lengthSquared;
-          final clamped = t.clamp(0.0, 1.0).toDouble();
-          return ruler.origin + vector * clamped;
-        case RulerType.circular:
-          final delta = point - ruler.origin;
-          if (delta.distance == 0) {
-            return ruler.origin + Offset(ruler.radius, 0);
-          }
-          return ruler.origin + delta / delta.distance * ruler.radius;
-        case RulerType.radialFocus:
-        case RulerType.symmetryMirror:
-        case RulerType.perspective1Point:
-        case RulerType.perspective2Point:
-        case RulerType.perspective3Point:
-          return point;
-      }
-    }
-
-    return stroke.copyWith(
-      points: stroke.points.map((point) {
-        final snapped = snap(point.offset);
-        return point.copyWith(x: snapped.dx, y: snapped.dy);
-      }).toList(),
-    );
+    if (state.rulers.isEmpty || stroke.points.isEmpty) return stroke;
+    return RulerAssistService.snapStroke(stroke, state.rulers);
   }
 
   void addStrokeToActiveLayer(DrawingStroke stroke) {
@@ -926,65 +1236,97 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
         !_isLayerEditable(state.payload, target)) {
       return;
     }
-    var committedStroke = _snapStrokeToRuler(stroke);
+
+    // Route strokes to the layer mask when mask-editing mode is active.
+    if (state.editingMask && target.hasMask) {
+      final snappedMask = _snapStrokeToRuler(stroke);
+      final expandedMask = RulerAssistService.expandSymmetryStrokes(
+        snappedMask,
+        state.rulers,
+      );
+      _recordHistory('Paint Layer Mask');
+      final layers = List<DrawingLayer>.from(state.payload.layers);
+      layers[idx] = target.copyWith(
+        maskStrokes: List<DrawingStroke>.from(target.maskStrokes)
+          ..addAll(expandedMask),
+      );
+      state = state.copyWith(
+        payload: state.payload.copyWith(
+          layers: layers,
+          rasterRevision: state.payload.rasterRevision + 1,
+        ),
+      );
+      _rebuildRasterPreview();
+      return;
+    }
+
+    var snappedStroke = _snapStrokeToRuler(stroke);
     final engineConfig = BrushStudioConfig.fromStoredStroke(
-      committedStroke.engineConfigJson,
+      snappedStroke.engineConfigJson,
     );
     if (engineConfig?.engine == BrushEngineKind.saier &&
         engineConfig!.saier.recordSemanticStroke) {
-      committedStroke = committedStroke.copyWith(
+      snappedStroke = snappedStroke.copyWith(
         semanticRecordJson: SaierStrokeCodec.encodeSemanticStroke(
-          committedStroke,
+          snappedStroke,
           engineConfig,
           layerId: target.id,
         ),
       );
     }
 
+    final committedStrokes = RulerAssistService.expandSymmetryStrokes(
+      snappedStroke,
+      state.rulers,
+    );
+
     final raster = state.rasterSurface?.clone();
     if (raster != null) {
-      final config = engineConfig;
-      if (config != null) {
-        final scaledStroke = committedStroke.copyWith(
-          points: committedStroke.points
-              .map(
-                (point) => point.copyWith(
-                  x: point.x * state.rasterPreviewScale,
-                  y: point.y * state.rasterPreviewScale,
-                ),
-              )
-              .toList(),
-          size: committedStroke.size * state.rasterPreviewScale,
-        );
-        UnifiedBrushEngine.rasterizeStroke(
-          raster,
-          scaledStroke,
-          config,
-          layerOpacity: target.opacity,
-        );
-      } else {
-        RasterCanvasEngine(raster).drawStroke(
-          points: committedStroke.points
-              .map((point) => point.offset * state.rasterPreviewScale)
-              .toList(),
-          pressures: committedStroke.points
-              .map((point) => point.pressure)
-              .toList(),
-          color: committedStroke.color,
-          size: committedStroke.size * state.rasterPreviewScale,
-          opacity: committedStroke.opacity * target.opacity,
-          eraser: committedStroke.isEraser,
-          soft: KritaBrushCatalog.isSoftRasterBrush(committedStroke.brush),
-          brush: committedStroke.brush,
-          selection: state.selection,
-        );
+      for (final committedStroke in committedStrokes) {
+        final config = engineConfig;
+        if (config != null) {
+          final scaledStroke = committedStroke.copyWith(
+            points: committedStroke.points
+                .map(
+                  (point) => point.copyWith(
+                    x: point.x * state.rasterPreviewScale,
+                    y: point.y * state.rasterPreviewScale,
+                  ),
+                )
+                .toList(),
+            size: committedStroke.size * state.rasterPreviewScale,
+          );
+          UnifiedBrushEngine.rasterizeStroke(
+            raster,
+            scaledStroke,
+            config,
+            layerOpacity: target.opacity,
+          );
+        } else {
+          RasterCanvasEngine(raster).drawStroke(
+            points: committedStroke.points
+                .map((point) => point.offset * state.rasterPreviewScale)
+                .toList(),
+            pressures: committedStroke.points
+                .map((point) => point.pressure)
+                .toList(),
+            color: committedStroke.color,
+            size: committedStroke.size * state.rasterPreviewScale,
+            opacity: committedStroke.opacity * target.opacity,
+            eraser: committedStroke.isEraser,
+            soft: KritaBrushCatalog.isSoftRasterBrush(committedStroke.brush),
+            brush: committedStroke.brush,
+            selection: state.selection,
+          );
+        }
       }
     }
     _recordHistory('Draw Stroke');
 
     final layers = List<DrawingLayer>.from(state.payload.layers);
     layers[idx] = target.copyWith(
-      strokes: List<DrawingStroke>.from(target.strokes)..add(committedStroke),
+      strokes: List<DrawingStroke>.from(target.strokes)
+        ..addAll(committedStrokes),
     );
     state = state.copyWith(
       payload: state.payload.copyWith(

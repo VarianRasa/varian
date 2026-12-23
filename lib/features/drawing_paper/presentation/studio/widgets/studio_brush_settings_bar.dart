@@ -119,12 +119,13 @@ class StudioBrushSettingsBar extends ConsumerWidget {
                 ],
                 if (state.activeTool == StudioTool.selection) ...[
                   SizedBox(
-                    width: compact ? 108 : 125,
+                    width: compact ? 108 : 132,
                     child: UiSelect<SelectionToolType>(
                       items: const {
                         'Rectangle': SelectionToolType.rectangle,
                         'Ellipse': SelectionToolType.ellipse,
                         'Lasso': SelectionToolType.lasso,
+                        'Magic Wand': SelectionToolType.magicWand,
                       },
                       value: state.activeSelectionTool,
                       label: 'SELECT',
@@ -149,6 +150,32 @@ class StudioBrushSettingsBar extends ConsumerWidget {
                       },
                     ),
                   ),
+                  if (state.activeSelectionTool == SelectionToolType.magicWand)
+                    _StudioSlider(
+                      label: 'Tol',
+                      valueLabel: '${state.selectionTolerance.round()}',
+                      value: state.selectionTolerance,
+                      min: 1,
+                      max: 160,
+                      color: tokens.accent,
+                      width: 68,
+                      onChanged: notifier.setSelectionTolerance,
+                    ),
+                  if (state.selection != null &&
+                      state.selection!.isNotEmpty) ...[
+                    UiButton(
+                      size: UiButtonSize.sm,
+                      variant: UiButtonVariant.ghost,
+                      onPressed: notifier.invertSelection,
+                      child: const Text('Invert'),
+                    ),
+                    UiButton(
+                      size: UiButtonSize.sm,
+                      variant: UiButtonVariant.ghost,
+                      onPressed: notifier.clearSelection,
+                      child: const Text('Clear'),
+                    ),
+                  ],
                   _StudioDivider(color: tokens.panelBorder),
                 ],
                 if (state.activeTool == StudioTool.itemSelection) ...[
@@ -206,6 +233,31 @@ class StudioBrushSettingsBar extends ConsumerWidget {
                       },
                     ),
                   ),
+                  if (state.activeRulerType == RulerType.symmetryMirror) ...[
+                    const SizedBox(width: AppSpacing.xs),
+                    for (final slices in const [2, 4, 6, 8, 12, 16])
+                      Padding(
+                        padding: const EdgeInsets.only(right: 2),
+                        child: UiButton(
+                          size: UiButtonSize.sm,
+                          variant: state.symmetrySlices == slices
+                              ? UiButtonVariant.primary
+                              : UiButtonVariant.outline,
+                          onPressed: () =>
+                              notifier.updateSymmetrySlices(slices),
+                          child: Text('$slices'),
+                        ),
+                      ),
+                  ],
+                  if (state.rulers.isNotEmpty) ...[
+                    const SizedBox(width: AppSpacing.xs),
+                    UiButton(
+                      size: UiButtonSize.sm,
+                      variant: UiButtonVariant.ghost,
+                      onPressed: notifier.clearRulers,
+                      child: const Text('Clear'),
+                    ),
+                  ],
                   _StudioDivider(color: tokens.panelBorder),
                 ],
                 if (state.activeTool == StudioTool.speechBalloon) ...[

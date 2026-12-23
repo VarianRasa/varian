@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/gestures.dart' show kPrimaryButton;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +11,7 @@ import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
+import 'package:varian/features/drawing_paper/domain/services/brush_engines/brush_format_importer.dart';
 import 'package:varian/features/drawing_paper/domain/services/brush_engines/native_bridge/native_engine_runtime.dart';
 import 'package:varian/features/drawing_paper/domain/services/brush_engines/saier_capy_engine.dart';
 import 'package:varian/features/drawing_paper/domain/services/brush_engines/saier_brush_package_codec.dart';
@@ -28,6 +30,7 @@ enum _StudioSection {
   wetMix('Wet Mix'),
   color('Color Dynamics'),
   dynamics('MyPaint Curves'),
+  dual('Dual Brush'),
   p5('p5.brush'),
   stylus('Stylus & Touch'),
   io('Import / Export');
@@ -603,6 +606,7 @@ class _BrushStudioDialogState extends ConsumerState<BrushStudioDialog> {
       _StudioSection.wetMix => _buildWetMixSection(context, tokens),
       _StudioSection.color => _buildColorSection(context, tokens),
       _StudioSection.dynamics => _buildDynamicsSection(context, tokens),
+      _StudioSection.dual => _buildDualBrushSection(context, tokens),
       _StudioSection.p5 => _buildP5Section(context, tokens),
       _StudioSection.stylus => _buildStylusSection(context, tokens, state),
       _StudioSection.io => _buildIoSection(context, tokens),
@@ -2075,6 +2079,208 @@ class _BrushStudioDialogState extends ConsumerState<BrushStudioDialog> {
     );
   }
 
+  Future<void> _importFromFile() async {
+    try {
+      final files = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const [
+          'myb',
+          'json',
+          'kpp',
+          'abr',
+          'brush',
+          'brushset',
+          'saierbrush',
+          'varianbrush',
+        ],
+      );
+      if (files.isEmpty) return;
+      final file = files.first;
+      final bytes = await file.readAsBytes();
+      if (bytes.isEmpty) {
+        setState(() {
+          _ioStatus = 'Could not read bytes from ${file.name}.';
+          _ioError = true;
+        });
+        return;
+      }
+      final report = BrushFormatImporter.importBytes(
+        bytes,
+        fileName: file.name,
+      );
+      final notifier = ref.read(
+        drawingStudioProviderFamily(widget.initialPayload).notifier,
+      );
+      for (final preset in report.presets) {
+        notifier.saveCustomBrushPreset(preset);
+      }
+      if (report.presets.isNotEmpty) {
+        _selectPreset(report.presets.first);
+      }
+      setState(() {
+        _ioStatus =
+            'Imported ${report.presets.length} preset(s) from ${report.format}.'
+            '${report.notes.isEmpty ? '' : ' ${report.notes.first}'}';
+        _ioError = false;
+      });
+    } catch (err) {
+      setState(() {
+        _ioStatus = 'File import failed: $err';
+        _ioError = true;
+      });
+    }
+  }
+
+  Widget _buildDualBrushSection(BuildContext context, AppTokens tokens) {
+    final dual = _draft.dualBrush;
+    final secondaryOptions = <String, String>{
+      for (final p in BrushStudioConfig.builtInPresets.take(40))
+        '${p.name} (${p.engine.label})': p.id,
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const UiSectionHeader(title: 'DUAL / MASKED BRUSH'),
+        const SizedBox(height: AppSpacing.xs),
+        Text(
+          'Combine a secondary brush tip with the primary stroke using multiply, mask clipping, or overlay compositing.',
+          style: Theme.of(
+            context,
+          ).textTheme.bodySmall!.copyWith(color: tokens.textMuted),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        UiSwitch(
+          key: const ValueKey('brush-studio-dual-enabled'),
+          label: const Text('Enable Dual Brush pass'),
+          value: dual.enabled,
+          onChange: (value) => _updateDraft(
+            _draft.copyWith(dualBrush: dual.copyWith(enabled: value)),
+          ),
+        ),
+        if (dual.enabled) ...[
+          const SizedBox(height: AppSpacing.sm),
+          UiSelect<String>(
+            label: 'SECONDARY TIP',
+            items: secondaryOptions,
+            value: secondaryOptions.containsValue(dual.secondaryPresetId)
+                ? dual.secondaryPresetId
+                : secondaryOptions.values.first,
+            onChanged: (id) {
+              if (id != null) {
+                _updateDraft(
+                  _draft.copyWith(
+                    dualBrush: dual.copyWith(secondaryPresetId: id),
+                  ),
+                );
+              }
+            },
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Wrap(
+            spacing: AppSpacing.xs,
+            runSpacing: AppSpacing.xs,
+            children: DualBrushCombineMode.values
+                .map(
+                  (mode) => UiButton(
+                    size: UiButtonSize.sm,
+                    variant: dual.combineMode == mode
+                        ? UiButtonVariant.primary
+                        : UiButtonVariant.outline,
+                    onPressed: () => _updateDraft(
+                      _draft.copyWith(
+                        dualBrush: dual.copyWith(combineMode: mode),
+                      ),
+                    ),
+                    child: Text(mode.label),
+                  ),
+                )
+                .toList(growable: false),
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          _dualSlider(
+            context,
+            label: 'Size Scale',
+            valueLabel: '${(dual.sizeScale * 100).round()}%',
+            value: dual.sizeScale,
+            min: 0.25,
+            max: 2.0,
+            onChanged: (v) => _updateDraft(
+              _draft.copyWith(dualBrush: dual.copyWith(sizeScale: v)),
+            ),
+          ),
+          _dualSlider(
+            context,
+            label: 'Opacity',
+            valueLabel: '${(dual.opacity * 100).round()}%',
+            value: dual.opacity,
+            min: 0.05,
+            max: 1.0,
+            onChanged: (v) => _updateDraft(
+              _draft.copyWith(dualBrush: dual.copyWith(opacity: v)),
+            ),
+          ),
+          _dualSlider(
+            context,
+            label: 'Spacing Scale',
+            valueLabel: '${dual.spacingScale.toStringAsFixed(2)}x',
+            value: dual.spacingScale,
+            min: 0.4,
+            max: 2.5,
+            onChanged: (v) => _updateDraft(
+              _draft.copyWith(dualBrush: dual.copyWith(spacingScale: v)),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _dualSlider(
+    BuildContext context, {
+    required String label,
+    required String valueLabel,
+    required double value,
+    required double min,
+    required double max,
+    required ValueChanged<double> onChanged,
+  }) {
+    final tokens = context.appTokens;
+    final norm = ((value.clamp(min, max) - min) / (max - min)).clamp(0.0, 1.0);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.sm),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  label,
+                  style: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(color: tokens.text),
+                ),
+              ),
+              Text(
+                valueLabel,
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: tokens.textMuted,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+          UiSlider(
+            semanticsLabel: label,
+            semanticValueFormatterCallback: (_) => valueLabel,
+            value: norm,
+            onChanged: (next) => onChanged(min + next * (max - min)),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildIoSection(BuildContext context, AppTokens tokens) {
     final state = ref.watch(drawingStudioProviderFamily(widget.initialPayload));
     final saierPresetsById = <String, BrushStudioConfig>{
@@ -2088,6 +2294,17 @@ class _BrushStudioDialogState extends ConsumerState<BrushStudioDialog> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         const UiSectionHeader(title: 'EXPORT PRESET FORMATS'),
+        const SizedBox(height: AppSpacing.sm),
+        UiButton(
+          key: const ValueKey('brush-studio-import-file'),
+          size: UiButtonSize.sm,
+          variant: UiButtonVariant.secondary,
+          prefix: const Icon(LucideIcons.upload, size: 14),
+          onPressed: _importFromFile,
+          child: const Text(
+            'Import Brush File (.myb, .kpp, .abr, .brush, .brushset)',
+          ),
+        ),
         const SizedBox(height: AppSpacing.sm),
         Wrap(
           spacing: AppSpacing.xs,

@@ -20,6 +20,7 @@ import 'package:varian/features/drawing_paper/domain/models/raster_edit_operatio
 import 'package:varian/features/drawing_paper/domain/models/ruler_guide.dart';
 import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart';
 import 'package:varian/features/drawing_paper/domain/models/studio_item_selection.dart';
+import 'package:varian/features/drawing_paper/domain/services/color_harmony_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
 import 'package:varian/features/drawing_paper/domain/services/raster_canvas_engine.dart';
 import 'package:varian/features/drawing_paper/domain/services/studio_item_selection_service.dart';
@@ -28,11 +29,15 @@ import '../../domain/services/stroke_stabilizer.dart';
 import '../../state/drawing_paper_provider.dart';
 import 'painters/studio_brush_cursor_painter.dart';
 import 'painters/studio_workspace_painter.dart';
+import 'widgets/brush_studio_dialog.dart';
+import 'widgets/publish_artwork_dialog.dart';
 import 'widgets/reference_window.dart';
 import 'widgets/studio_brush_settings_bar.dart';
 import 'widgets/studio_color_panel.dart';
+import 'widgets/studio_filter_dialog.dart';
 import 'widgets/studio_layer_panel.dart';
 import 'widgets/studio_left_toolbar.dart';
+import 'widgets/studio_quick_menu_overlay.dart';
 import 'widgets/studio_top_bar.dart';
 
 enum _ItemTransformHandle {
@@ -647,6 +652,72 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
       return true;
     } else if (event.logicalKey == LogicalKeyboardKey.keyE) {
       notifier.setTool(StudioTool.eraser);
+      return true;
+    } else if (event.logicalKey == LogicalKeyboardKey.keyM) {
+      notifier.toggleCanvasFlipH();
+      return true;
+    } else if (event.logicalKey == LogicalKeyboardKey.keyQ) {
+      final liveState = ref.read(
+        drawingStudioProviderFamily(widget.initialPayload),
+      );
+      unawaited(
+        showStudioQuickMenu(
+          context,
+          actions: [
+            QuickMenuAction(
+              label: 'Value',
+              icon: shadcn.LucideIcons.contrast,
+              active: liveState.valueCheckEnabled,
+              onSelect: notifier.toggleValueCheck,
+            ),
+            QuickMenuAction(
+              label: 'Flip H',
+              icon: shadcn.LucideIcons.flipHorizontal2,
+              active: liveState.canvasFlippedH,
+              onSelect: notifier.toggleCanvasFlipH,
+            ),
+            QuickMenuAction(
+              label: 'Swap',
+              icon: shadcn.LucideIcons.arrowLeftRight,
+              onSelect: notifier.swapColors,
+            ),
+            QuickMenuAction(
+              label: 'Undo',
+              icon: shadcn.LucideIcons.undo,
+              onSelect: notifier.undo,
+            ),
+            QuickMenuAction(
+              label: 'Redo',
+              icon: shadcn.LucideIcons.redo,
+              onSelect: notifier.redo,
+            ),
+            QuickMenuAction(
+              label: 'Brushes',
+              icon: shadcn.LucideIcons.brush,
+              onSelect: () => showBrushStudioDialog(
+                context,
+                initialPayload: widget.initialPayload,
+              ),
+            ),
+            QuickMenuAction(
+              label: 'Filters',
+              icon: shadcn.LucideIcons.slidersHorizontal,
+              onSelect: () => showStudioFilterDialog(
+                context,
+                initialPayload: widget.initialPayload,
+              ),
+            ),
+            QuickMenuAction(
+              label: 'Publish',
+              icon: shadcn.LucideIcons.globe,
+              onSelect: () => showPublishArtworkDialog(
+                context,
+                initialPayload: widget.initialPayload,
+              ),
+            ),
+          ],
+        ),
+      );
       return true;
     }
 
@@ -1624,6 +1695,11 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
 
                                     if (gestureState.activeTool ==
                                         StudioTool.selection) {
+                                      if (gestureState.activeSelectionTool ==
+                                          SelectionToolType.magicWand) {
+                                        notifier.applyMagicWandAt(paperPos);
+                                        return;
+                                      }
                                       _isSelecting = true;
                                       _selectionPoints = [paperPos];
                                       return;
@@ -1985,6 +2061,8 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                                 type: RulerType.symmetryMirror,
                                                 origin: start,
                                                 target: paperPos,
+                                                symmetrySlices:
+                                                    currentState.symmetrySlices,
                                               ),
                                             RulerType.perspective1Point =>
                                               RulerGuide(
@@ -2144,65 +2222,108 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                     },
                                     onExit: (_) => _clearBrushCursor(),
                                     child: ClipRect(
-                                      child: CustomPaint(
-                                        size: Size.infinite,
-                                        painter: StudioWorkspacePainter(
-                                          pages: _pages
-                                              .map(
-                                                (page) => StudioPageRenderData(
-                                                  page: page.id == _activePageId
-                                                      ? page.copyWith(
-                                                          payload:
-                                                              state.payload,
-                                                        )
-                                                      : page,
-                                                  rasterImage:
-                                                      _rasterImages[page.id],
-                                                  rasterImageScale:
-                                                      _rasterImageScales[page
-                                                          .id] ??
-                                                      1.0,
-                                                ),
-                                              )
-                                              .toList(),
-                                          activePageId: _activePageId,
-                                          workspaceCenter:
-                                              _workspaceBounds().center,
-                                          activePoints: _activePoints,
-                                          activeStrokeId: _brushStrokeId,
-                                          activeBrush:
-                                              (_brushStrokeState ?? state)
-                                                  .activeBrush,
-                                          activeEngineConfig:
-                                              (_brushStrokeState ?? state)
-                                                  .activeEngineConfig,
-                                          activeColor:
-                                              (_brushStrokeState ?? state)
-                                                  .primaryColor,
-                                          activeSize:
-                                              (_brushStrokeState ?? state)
-                                                  .brushSize,
-                                          activeOpacity:
-                                              (_brushStrokeState ?? state)
-                                                  .brushOpacity,
-                                          isEraser: _brushIsEraser,
-                                          selection: state.selection,
-                                          selectedItems:
-                                              notifier.selectedItemEntries,
-                                          itemMarquee:
-                                              _itemMarqueeStart != null &&
-                                                  _itemMarqueeCurrent != null
-                                              ? Rect.fromPoints(
-                                                  _itemMarqueeStart!,
-                                                  _itemMarqueeCurrent!,
-                                                )
-                                              : null,
-                                          rulers: state.rulers,
-                                          zoom: state.viewZoom,
-                                          rotation: state.viewRotation,
-                                          pan: state.viewPan,
-                                          activeLayerIndex:
-                                              state.activeLayerIndex,
+                                      child: Transform.flip(
+                                        flipX: state.canvasFlippedH,
+                                        child: ColorFiltered(
+                                          colorFilter: state.valueCheckEnabled
+                                              ? ColorHarmonyService
+                                                    .grayscaleValueCheckFilter
+                                              : (state.cmykSoftProof
+                                                    ? const ColorFilter.matrix(
+                                                        <double>[
+                                                          0.90,
+                                                          0.04,
+                                                          0.03,
+                                                          0,
+                                                          8,
+                                                          0.03,
+                                                          0.89,
+                                                          0.04,
+                                                          0,
+                                                          8,
+                                                          0.02,
+                                                          0.05,
+                                                          0.87,
+                                                          0,
+                                                          10,
+                                                          0,
+                                                          0,
+                                                          0,
+                                                          1,
+                                                          0,
+                                                        ],
+                                                      )
+                                                    : const ColorFilter.mode(
+                                                        Colors.transparent,
+                                                        BlendMode.dst,
+                                                      )),
+                                          child: CustomPaint(
+                                            size: Size.infinite,
+                                            painter: StudioWorkspacePainter(
+                                              pages: _pages
+                                                  .map(
+                                                    (
+                                                      page,
+                                                    ) => StudioPageRenderData(
+                                                      page:
+                                                          page.id ==
+                                                              _activePageId
+                                                          ? page.copyWith(
+                                                              payload:
+                                                                  state.payload,
+                                                            )
+                                                          : page,
+                                                      rasterImage:
+                                                          _rasterImages[page
+                                                              .id],
+                                                      rasterImageScale:
+                                                          _rasterImageScales[page
+                                                              .id] ??
+                                                          1.0,
+                                                    ),
+                                                  )
+                                                  .toList(),
+                                              activePageId: _activePageId,
+                                              workspaceCenter:
+                                                  _workspaceBounds().center,
+                                              activePoints: _activePoints,
+                                              activeStrokeId: _brushStrokeId,
+                                              activeBrush:
+                                                  (_brushStrokeState ?? state)
+                                                      .activeBrush,
+                                              activeEngineConfig:
+                                                  (_brushStrokeState ?? state)
+                                                      .activeEngineConfig,
+                                              activeColor:
+                                                  (_brushStrokeState ?? state)
+                                                      .primaryColor,
+                                              activeSize:
+                                                  (_brushStrokeState ?? state)
+                                                      .brushSize,
+                                              activeOpacity:
+                                                  (_brushStrokeState ?? state)
+                                                      .brushOpacity,
+                                              isEraser: _brushIsEraser,
+                                              selection: state.selection,
+                                              selectedItems:
+                                                  notifier.selectedItemEntries,
+                                              itemMarquee:
+                                                  _itemMarqueeStart != null &&
+                                                      _itemMarqueeCurrent !=
+                                                          null
+                                                  ? Rect.fromPoints(
+                                                      _itemMarqueeStart!,
+                                                      _itemMarqueeCurrent!,
+                                                    )
+                                                  : null,
+                                              rulers: state.rulers,
+                                              zoom: state.viewZoom,
+                                              rotation: state.viewRotation,
+                                              pan: state.viewPan,
+                                              activeLayerIndex:
+                                                  state.activeLayerIndex,
+                                            ),
+                                          ),
                                         ),
                                       ),
                                     ),

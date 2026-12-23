@@ -185,6 +185,8 @@ void main() {
         (unselectedPresetSwatch.decoration! as BoxDecoration).border!.top.width,
         AppBorder.thin,
       );
+      await tester.ensureVisible(swatch);
+      await tester.pumpAndSettle();
       await tester.tap(swatch);
       await tester.pumpAndSettle();
       final recentSwatch = find.bySemanticsLabel('Use recent color #F97316');
@@ -193,6 +195,8 @@ void main() {
         tester.getSize(recentSwatch).height,
         greaterThanOrEqualTo(AppControlSize.minimumHitTarget),
       );
+      await tester.ensureVisible(recentSwatch);
+      await tester.pumpAndSettle();
       await tester.tap(recentSwatch);
       await tester.pumpAndSettle();
       expect(

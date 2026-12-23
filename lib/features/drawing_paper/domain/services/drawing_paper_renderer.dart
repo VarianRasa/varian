@@ -11,10 +11,12 @@ import 'package:varian/features/drawing_paper/domain/models/manga_frame.dart';
 import 'package:varian/features/drawing_paper/domain/models/raster_edit_operation.dart';
 import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart';
 
+import 'adjustment_filter_service.dart';
 import 'brush_engines/native_bridge/native_engine_renderer.dart';
 import 'brush_engines/unified_brush_engine.dart';
 import 'krita_brush_engine.dart';
 import 'raster_canvas_engine.dart';
+import 'studio_filter_service.dart';
 
 /// Composes Drawing Paper content for previews, thumbnails, and exports.
 ///
@@ -424,6 +426,33 @@ class DrawingPaperRenderer {
     for (int i = payload.layers.length - 1; i >= 0; i--) {
       final layer = payload.layers[i];
       if (!_isLayerVisible(payload, layer) || layer.type == LayerType.folder) {
+        continue;
+      }
+      if (layer.type == LayerType.adjustment) {
+        final filterType = layer.adjustmentFilter;
+        if (filterType != null && layer.opacity > 0.0) {
+          if (filterType == AdjustmentFilterType.gaussianBlur) {
+            final sigma =
+                ((layer.adjustmentParams['sigma'] ?? 4.0) * layer.opacity)
+                    .clamp(0.5, 18.0);
+            final blurred = StudioFilterService.apply(
+              surface,
+              StudioRasterFilterKind.gaussianBlur,
+              radius: sigma,
+            );
+            surface.pixels.setAll(0, blurred.pixels);
+          } else {
+            final matrix = AdjustmentFilterService.matrixFor(
+              filterType,
+              layer.adjustmentParams,
+              strength: layer.opacity,
+            );
+            AdjustmentFilterService.applyMatrixToRgbaBytes(
+              surface.pixels,
+              matrix,
+            );
+          }
+        }
         continue;
       }
       for (final stroke in layer.strokes) {

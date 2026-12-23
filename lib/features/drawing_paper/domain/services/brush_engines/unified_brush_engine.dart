@@ -17,6 +17,8 @@ import 'saier_capy_engine.dart';
 /// - **p5.brush** (vector fields, spline, hatching, watercolor bleed fill)
 abstract final class UnifiedBrushEngine {
   /// Renders [stroke] using the matching engine configured in [config].
+  /// When [BrushStudioConfig.dualBrush] is enabled, composites the secondary
+  /// brush pass using [DualBrushCombineMode] inside an isolated layer.
   static void paintStroke(
     Canvas canvas,
     DrawingStroke stroke,
@@ -27,6 +29,71 @@ abstract final class UnifiedBrushEngine {
     double viewRotationDegrees = 0.0,
   }) {
     final baseOpacity = (stroke.opacity * layerOpacity).clamp(0.0, 1.0);
+    if (stroke.points.isEmpty || baseOpacity <= 0.001) return;
+
+    final dual = config.dualBrush;
+    if (!dual.enabled) {
+      _paintSingleEngineStroke(
+        canvas,
+        stroke,
+        config,
+        paperColor: paperColor,
+        baseOpacity: baseOpacity,
+        zoom: zoom,
+        viewRotationDegrees: viewRotationDegrees,
+      );
+      return;
+    }
+
+    final pad = math.max(48.0, stroke.size * 2.5);
+    final bounds = DrawingStroke.boundsOf(
+      stroke.points.map((p) => p.offset).toList(growable: false),
+    ).inflate(pad);
+    canvas.saveLayer(bounds, Paint());
+    _paintSingleEngineStroke(
+      canvas,
+      stroke,
+      config,
+      paperColor: paperColor,
+      baseOpacity: baseOpacity,
+      zoom: zoom,
+      viewRotationDegrees: viewRotationDegrees,
+    );
+
+    final secondaryBase =
+        BrushStudioConfig.presetById(dual.secondaryPresetId) ?? config;
+    final secondaryConfig = secondaryBase.copyWith(
+      blendModeName: dual.combineMode.blendMode.name,
+      spacing: (secondaryBase.spacing * dual.spacingScale).clamp(0.03, 2.0),
+      dualBrush: const DualBrushConfig(enabled: false),
+    );
+    final secondaryStroke = stroke.copyWith(
+      id: '${stroke.id}_dual',
+      size: math.max(1.0, stroke.size * dual.sizeScale),
+      opacity: (stroke.opacity * dual.opacity).clamp(0.01, 1.0),
+      blendMode: dual.combineMode.blendMode,
+    );
+    _paintSingleEngineStroke(
+      canvas,
+      secondaryStroke,
+      secondaryConfig,
+      paperColor: paperColor,
+      baseOpacity: (secondaryStroke.opacity * layerOpacity).clamp(0.0, 1.0),
+      zoom: zoom,
+      viewRotationDegrees: viewRotationDegrees,
+    );
+    canvas.restore();
+  }
+
+  static void _paintSingleEngineStroke(
+    Canvas canvas,
+    DrawingStroke stroke,
+    BrushStudioConfig config, {
+    required Color paperColor,
+    required double baseOpacity,
+    double zoom = 1.0,
+    double viewRotationDegrees = 0.0,
+  }) {
     if (stroke.points.isEmpty || baseOpacity <= 0.001) return;
 
     switch (config.engine) {

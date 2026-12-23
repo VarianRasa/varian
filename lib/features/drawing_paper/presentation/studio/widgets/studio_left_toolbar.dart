@@ -108,7 +108,7 @@ class StudioLeftToolbar extends ConsumerWidget {
             onTap: () => notifier.setTool(StudioTool.text),
           ),
           _ToolButton(
-            icon: shadcn.LucideIcons.layoutGrid,
+            icon: shadcn.LucideIcons.shapes,
             label: 'Shapes (Line/Rect/Ellipse/Polygon)',
             isActive: state.activeTool == StudioTool.shapes,
             onTap: () => notifier.setTool(StudioTool.shapes),

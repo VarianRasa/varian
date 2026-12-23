@@ -132,6 +132,8 @@ enum AdjustmentFilterType {
   invert,
   colorBalance,
   curves,
+  grayscale,
+  gaussianBlur,
 }
 
 class DrawingStrokePoint {
@@ -772,10 +774,15 @@ class DrawingLayer {
   final bool locked;
   final bool alphaLocked;
   final bool clipToBelow;
+  final bool isReference;
+  final bool hasMask;
+  final bool maskEnabled;
+  final bool maskInverted;
   final double opacity;
   final BlendMode blendMode;
   final String? parentFolderId;
   final List<DrawingStroke> strokes;
+  final List<DrawingStroke> maskStrokes;
   final List<VectorShapeObject> shapes;
   final List<TextObjectData> texts;
   final AdjustmentFilterType? adjustmentFilter;
@@ -789,10 +796,15 @@ class DrawingLayer {
     this.locked = false,
     this.alphaLocked = false,
     this.clipToBelow = false,
+    this.isReference = false,
+    this.hasMask = false,
+    this.maskEnabled = true,
+    this.maskInverted = false,
     this.opacity = 1.0,
     this.blendMode = BlendMode.srcOver,
     this.parentFolderId,
     this.strokes = const [],
+    this.maskStrokes = const [],
     this.shapes = const [],
     this.texts = const [],
     this.adjustmentFilter,
@@ -807,10 +819,16 @@ class DrawingLayer {
     'locked': locked,
     'alphaLocked': alphaLocked,
     'clipToBelow': clipToBelow,
+    if (isReference) 'isReference': isReference,
+    if (hasMask) 'hasMask': hasMask,
+    if (!maskEnabled) 'maskEnabled': maskEnabled,
+    if (maskInverted) 'maskInverted': maskInverted,
     'opacity': opacity,
     'blendMode': blendMode.name,
     'parentFolderId': parentFolderId,
     'strokes': strokes.map((s) => s.toJson()).toList(),
+    if (maskStrokes.isNotEmpty)
+      'maskStrokes': maskStrokes.map((s) => s.toJson()).toList(),
     'shapes': shapes.map((s) => s.toJson()).toList(),
     'texts': texts.map((s) => s.toJson()).toList(),
     'adjustmentFilter': adjustmentFilter?.name,
@@ -828,6 +846,10 @@ class DrawingLayer {
     locked: json['locked'] as bool? ?? false,
     alphaLocked: json['alphaLocked'] as bool? ?? false,
     clipToBelow: json['clipToBelow'] as bool? ?? false,
+    isReference: json['isReference'] as bool? ?? false,
+    hasMask: json['hasMask'] as bool? ?? false,
+    maskEnabled: json['maskEnabled'] as bool? ?? true,
+    maskInverted: json['maskInverted'] as bool? ?? false,
     opacity: (json['opacity'] as num?)?.toDouble() ?? 1.0,
     blendMode: BlendMode.values.firstWhere(
       (m) => m.name == json['blendMode'],
@@ -836,6 +858,11 @@ class DrawingLayer {
     parentFolderId: json['parentFolderId'] as String?,
     strokes:
         (json['strokes'] as List<dynamic>?)
+            ?.map((s) => DrawingStroke.fromJson(s as Map<String, dynamic>))
+            .toList() ??
+        const [],
+    maskStrokes:
+        (json['maskStrokes'] as List<dynamic>?)
             ?.map((s) => DrawingStroke.fromJson(s as Map<String, dynamic>))
             .toList() ??
         const [],
@@ -870,10 +897,17 @@ class DrawingLayer {
     locked: locked,
     alphaLocked: alphaLocked,
     clipToBelow: clipToBelow,
+    isReference: isReference,
+    hasMask: hasMask,
+    maskEnabled: maskEnabled,
+    maskInverted: maskInverted,
     opacity: opacity,
     blendMode: blendMode,
     parentFolderId: parentFolderId,
     strokes: strokes
+        .map((stroke) => stroke.copyWith(points: List.of(stroke.points)))
+        .toList(),
+    maskStrokes: maskStrokes
         .map((stroke) => stroke.copyWith(points: List.of(stroke.points)))
         .toList(),
     shapes: shapes
@@ -892,10 +926,15 @@ class DrawingLayer {
     bool? locked,
     bool? alphaLocked,
     bool? clipToBelow,
+    bool? isReference,
+    bool? hasMask,
+    bool? maskEnabled,
+    bool? maskInverted,
     double? opacity,
     BlendMode? blendMode,
     String? parentFolderId,
     List<DrawingStroke>? strokes,
+    List<DrawingStroke>? maskStrokes,
     List<VectorShapeObject>? shapes,
     List<TextObjectData>? texts,
     AdjustmentFilterType? adjustmentFilter,
@@ -908,10 +947,15 @@ class DrawingLayer {
     locked: locked ?? this.locked,
     alphaLocked: alphaLocked ?? this.alphaLocked,
     clipToBelow: clipToBelow ?? this.clipToBelow,
+    isReference: isReference ?? this.isReference,
+    hasMask: hasMask ?? this.hasMask,
+    maskEnabled: maskEnabled ?? this.maskEnabled,
+    maskInverted: maskInverted ?? this.maskInverted,
     opacity: opacity ?? this.opacity,
     blendMode: blendMode ?? this.blendMode,
     parentFolderId: parentFolderId ?? this.parentFolderId,
     strokes: strokes ?? this.strokes,
+    maskStrokes: maskStrokes ?? this.maskStrokes,
     shapes: shapes ?? this.shapes,
     texts: texts ?? this.texts,
     adjustmentFilter: adjustmentFilter ?? this.adjustmentFilter,

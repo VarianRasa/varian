@@ -4,6 +4,8 @@ import 'dart:math' as math;
 import 'package:image/image.dart' as image;
 import 'package:flutter/material.dart';
 
+import '../services/brush_engines/capy_preset_catalog.dart';
+
 /// Identifies the brush engine driving a [BrushStudioConfig] preset.
 enum BrushEngineKind {
   krita,
@@ -1892,6 +1894,92 @@ class StudioStylusSettings {
 }
 
 /// Unified Procreate/ProCraft-style Brush Studio configuration uniting
+/// Optional secondary tip/dynamics layer combined with the primary brush
+/// (modeled after Procreate Dual Brush and Krita Masked Brush).
+enum DualBrushCombineMode {
+  multiply('Multiply'),
+  mask('Mask (Clip)'),
+  screen('Screen'),
+  overlay('Overlay'),
+  srcOver('Layer Over');
+
+  final String label;
+  const DualBrushCombineMode(this.label);
+
+  BlendMode get blendMode => switch (this) {
+    DualBrushCombineMode.multiply => BlendMode.multiply,
+    DualBrushCombineMode.mask => BlendMode.dstIn,
+    DualBrushCombineMode.screen => BlendMode.screen,
+    DualBrushCombineMode.overlay => BlendMode.overlay,
+    DualBrushCombineMode.srcOver => BlendMode.srcOver,
+  };
+}
+
+class DualBrushConfig {
+  final bool enabled;
+  final String secondaryPresetId;
+  final DualBrushCombineMode combineMode;
+  final double sizeScale;
+  final double opacity;
+  final double spacingScale;
+
+  const DualBrushConfig({
+    this.enabled = false,
+    this.secondaryPresetId = 'cc-chalk',
+    this.combineMode = DualBrushCombineMode.multiply,
+    this.sizeScale = 0.85,
+    this.opacity = 0.65,
+    this.spacingScale = 1.0,
+  });
+
+  DualBrushConfig copyWith({
+    bool? enabled,
+    String? secondaryPresetId,
+    DualBrushCombineMode? combineMode,
+    double? sizeScale,
+    double? opacity,
+    double? spacingScale,
+  }) => DualBrushConfig(
+    enabled: enabled ?? this.enabled,
+    secondaryPresetId: secondaryPresetId ?? this.secondaryPresetId,
+    combineMode: combineMode ?? this.combineMode,
+    sizeScale: sizeScale ?? this.sizeScale,
+    opacity: opacity ?? this.opacity,
+    spacingScale: spacingScale ?? this.spacingScale,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'enabled': enabled,
+    'secondaryPresetId': secondaryPresetId,
+    'combineMode': combineMode.name,
+    'sizeScale': sizeScale,
+    'opacity': opacity,
+    'spacingScale': spacingScale,
+  };
+
+  factory DualBrushConfig.fromJson(Map<String, dynamic> json) =>
+      DualBrushConfig(
+        enabled: json['enabled'] as bool? ?? false,
+        secondaryPresetId: json['secondaryPresetId'] as String? ?? 'cc-chalk',
+        combineMode: DualBrushCombineMode.values.firstWhere(
+          (m) => m.name == json['combineMode'],
+          orElse: () => DualBrushCombineMode.multiply,
+        ),
+        sizeScale: ((json['sizeScale'] as num?)?.toDouble() ?? 0.85).clamp(
+          0.2,
+          2.5,
+        ),
+        opacity: ((json['opacity'] as num?)?.toDouble() ?? 0.65).clamp(
+          0.05,
+          1.0,
+        ),
+        spacingScale: ((json['spacingScale'] as num?)?.toDouble() ?? 1.0).clamp(
+          0.3,
+          3.0,
+        ),
+      );
+}
+
 /// libmypaint, Hokusai, Saier, CapyCanvas, and p5.brush parameters.
 class BrushStudioConfig {
   final String id;
@@ -1926,6 +2014,7 @@ class BrushStudioConfig {
   final SaierBrushConfig saier;
   final CapyCanvasBrushConfig capy;
   final P5BrushConfig p5;
+  final DualBrushConfig dualBrush;
 
   const BrushStudioConfig({
     required this.id,
@@ -1960,6 +2049,7 @@ class BrushStudioConfig {
     this.saier = const SaierBrushConfig(),
     this.capy = const CapyCanvasBrushConfig(),
     this.p5 = const P5BrushConfig(),
+    this.dualBrush = const DualBrushConfig(),
   });
 
   BlendMode get blendMode => BlendMode.values.firstWhere(
@@ -2000,6 +2090,7 @@ class BrushStudioConfig {
     SaierBrushConfig? saier,
     CapyCanvasBrushConfig? capy,
     P5BrushConfig? p5,
+    DualBrushConfig? dualBrush,
   }) => BrushStudioConfig(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -2033,6 +2124,7 @@ class BrushStudioConfig {
     saier: saier ?? this.saier,
     capy: capy ?? this.capy,
     p5: p5 ?? this.p5,
+    dualBrush: dualBrush ?? this.dualBrush,
   );
 
   Map<String, dynamic> toJson() => {
@@ -2070,6 +2162,7 @@ class BrushStudioConfig {
     'saier': saier.toJson(),
     'capy': capy.toJson(),
     'p5': p5.toJson(),
+    if (dualBrush.enabled) 'dualBrush': dualBrush.toJson(),
   };
 
   /// Imports Varian presets and recognizes supported external preset data.
@@ -2234,6 +2327,11 @@ class BrushStudioConfig {
     p5: json['p5'] is Map
         ? P5BrushConfig.fromJson(Map<String, dynamic>.from(json['p5'] as Map))
         : const P5BrushConfig(),
+    dualBrush: json['dualBrush'] is Map
+        ? DualBrushConfig.fromJson(
+            Map<String, dynamic>.from(json['dualBrush'] as Map),
+          )
+        : const DualBrushConfig(),
   );
 
   /// Built-in preset catalog covering libmypaint, Hokusai, Saier, CapyCanvas,
@@ -2670,7 +2768,7 @@ class BrushStudioConfig {
       ),
     ),
     ..._additionalP5DefaultPresets(),
-    ..._capyCanvasDefaultPresets(),
+    ..._allCapyCanvasCatalogPresets(),
     ..._additionalSaierDefaultPresets(),
   ]);
 
@@ -3278,6 +3376,16 @@ class BrushStudioConfig {
           textureScale: 1.6,
         ),
       ),
+    ];
+  }
+
+  static List<BrushStudioConfig> _allCapyCanvasCatalogPresets() {
+    final curated = _capyCanvasDefaultPresets();
+    final seenIds = {for (final p in curated) p.id};
+    return [
+      ...curated,
+      for (final entry in CapyPresetCatalog.all)
+        if (seenIds.add(entry.id)) entry.toConfig(),
     ];
   }
 

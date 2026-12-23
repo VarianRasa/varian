@@ -6,8 +6,10 @@ import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
 import 'package:varian/features/drawing_paper/domain/models/manga_frame.dart';
 import 'package:varian/features/drawing_paper/domain/models/ruler_guide.dart';
+import 'package:varian/features/drawing_paper/domain/services/adjustment_filter_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/brush_engines/unified_brush_engine.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
+import 'package:varian/features/drawing_paper/domain/services/ruler_assist_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/studio_item_selection_service.dart';
 import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart';
 
@@ -125,17 +127,47 @@ class StudioCanvasPainter extends CustomPainter {
     }
 
     if (!useRasterImage) {
-      // Regular strokes stay as paths so thin pen lines are not limited by a
-      // downsampled bitmap. Raster operations and native WASM/FFI/WebGL2
-      // strokes use the decoded surface, with this path as a fast fallback
-      // while decoding.
+      // Collect active adjustment layers and wrap the stack beneath each one so
+      // ColorFilter / ImageFilter genuinely transforms layers underneath.
+      final visibleLayers = <DrawingLayer>[];
       for (int i = payload.layers.length - 1; i >= 0; i--) {
         final layer = payload.layers[i];
         if (!FocusStudioItemCatalog.isLayerVisible(payload, layer) ||
             layer.type == LayerType.folder) {
           continue;
         }
-        _paintLegacyStrokes(canvas, layer);
+        visibleLayers.add(layer);
+      }
+
+      // Open saveLayers in reverse (top adjustment wraps everything below it).
+      var openedAdjustments = 0;
+      for (int i = visibleLayers.length - 1; i >= 0; i--) {
+        final layer = visibleLayers[i];
+        if (layer.type == LayerType.adjustment) {
+          final filter = AdjustmentFilterService.imageFilterForLayer(layer);
+          if (filter != null) {
+            canvas.saveLayer(paperRect, Paint()..imageFilter = filter);
+            openedAdjustments++;
+          }
+        }
+      }
+
+      // Paint content layers bottom-to-top, closing adjustment layers when passed.
+      var remainingToClose = openedAdjustments;
+      for (final layer in visibleLayers) {
+        if (layer.type == LayerType.adjustment) {
+          final filter = AdjustmentFilterService.imageFilterForLayer(layer);
+          if (filter != null && remainingToClose > 0) {
+            canvas.restore();
+            remainingToClose--;
+          }
+          continue;
+        }
+        _paintLayerWithBlendAndMask(canvas, layer, paperRect);
+      }
+      while (remainingToClose > 0) {
+        canvas.restore();
+        remainingToClose--;
       }
     }
     DrawingPaperRenderer.paintOverlays(canvas, payload);
@@ -144,27 +176,33 @@ class StudioCanvasPainter extends CustomPainter {
         ? null
         : payload.layers[activeLayerIndex.clamp(0, payload.layers.length - 1)];
     if (activeLayer != null && activeLayer.visible && activePoints.isNotEmpty) {
-      final liveStroke = DrawingStroke(
-        id: activeStrokeId ?? 'live_stroke',
-        brush: activeBrush,
-        color: activeColor,
-        size: activeSize,
-        opacity: activeOpacity,
-        points: activePoints,
-        isEraser: isEraser,
+      final previewGroups = RulerAssistService.expandSymmetryPointLists(
+        activePoints,
+        rulers,
       );
-      if (!isEraser && activeEngineConfig != null) {
-        // Avoid deep JSON serialization + re-parsing on every PointerMove frame.
-        UnifiedBrushEngine.paintStroke(
-          canvas,
-          liveStroke,
-          activeEngineConfig!,
-          paperColor: payload.paperColor,
-          layerOpacity: activeLayer.opacity,
-          zoom: zoom,
+      for (int g = 0; g < previewGroups.length; g++) {
+        final liveStroke = DrawingStroke(
+          id: '${activeStrokeId ?? 'live_stroke'}_$g',
+          brush: activeBrush,
+          color: activeColor,
+          size: activeSize,
+          opacity: activeOpacity,
+          points: previewGroups[g],
+          isEraser: isEraser,
         );
-      } else {
-        _paintStroke(canvas, liveStroke, activeLayer.opacity);
+        if (!isEraser && activeEngineConfig != null) {
+          // Avoid deep JSON serialization + re-parsing on every PointerMove frame.
+          UnifiedBrushEngine.paintStroke(
+            canvas,
+            liveStroke,
+            activeEngineConfig!,
+            paperColor: payload.paperColor,
+            layerOpacity: activeLayer.opacity,
+            zoom: zoom,
+          );
+        } else {
+          _paintStroke(canvas, liveStroke, activeLayer.opacity);
+        }
       }
     }
 
@@ -206,6 +244,54 @@ class StudioCanvasPainter extends CustomPainter {
           ..style = PaintingStyle.stroke
           ..strokeWidth = 2.0 / zoom,
       );
+    }
+
+    canvas.restore();
+  }
+
+  void _paintLayerWithBlendAndMask(
+    Canvas canvas,
+    DrawingLayer layer,
+    Rect paperRect,
+  ) {
+    final needsLayerSave =
+        layer.blendMode != BlendMode.srcOver ||
+        (layer.hasMask && layer.maskEnabled);
+    if (!needsLayerSave) {
+      _paintLegacyStrokes(canvas, layer);
+      return;
+    }
+
+    canvas.saveLayer(paperRect, Paint()..blendMode = layer.blendMode);
+    _paintLegacyStrokes(canvas, layer);
+
+    if (layer.hasMask && layer.maskEnabled) {
+      canvas.saveLayer(paperRect, Paint()..blendMode = BlendMode.dstIn);
+      // Base alpha: visible everywhere unless inverted.
+      canvas.drawRect(
+        paperRect,
+        Paint()
+          ..color = layer.maskInverted
+              ? const Color(0x00000000)
+              : const Color(0xFFFFFFFF),
+      );
+      for (final ms in layer.maskStrokes) {
+        final luminance =
+            0.2126 * ms.color.r + 0.7152 * ms.color.g + 0.0722 * ms.color.b;
+        final reveals = !ms.isEraser && luminance > 0.5;
+        final maskStroke = ms.copyWith(
+          color: const Color(0xFFFFFFFF),
+          blendMode: reveals ? BlendMode.srcOver : BlendMode.dstOut,
+          isEraser: false,
+        );
+        DrawingPaperRenderer.paintStudioStroke(
+          canvas,
+          maskStroke,
+          paperColor: const Color(0x00000000),
+          layerOpacity: 1.0,
+        );
+      }
+      canvas.restore();
     }
 
     canvas.restore();

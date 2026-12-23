@@ -87,14 +87,14 @@ void main() {
     final slider = find.byKey(const ValueKey('timelapse-frame-slider'));
     final semantics = tester.ensureSemantics();
     expect(find.bySemanticsLabel('Time-lapse frame'), findsOneWidget);
-    expect(find.textContaining('Frame: 0 / 2'), findsOneWidget);
-    expect(find.textContaining('Action: Initial Open'), findsOneWidget);
+    expect(find.textContaining('Frame 1 / 2'), findsOneWidget);
+    expect(find.textContaining('Initial Open'), findsOneWidget);
     await tester.tap(slider);
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
     await tester.pumpAndSettle();
-    expect(find.textContaining('Frame: 1 / 2'), findsOneWidget);
-    expect(find.textContaining('Action: Add Layer'), findsOneWidget);
+    expect(find.textContaining('Frame 2 / 2'), findsOneWidget);
+    expect(find.textContaining('Add Layer'), findsOneWidget);
     expect(
       tester.getSize(find.byType(UiDialog).last).height,
       lessThanOrEqualTo(300),

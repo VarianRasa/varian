@@ -8,10 +8,16 @@ import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
+import 'package:varian/features/drawing_paper/domain/services/color_harmony_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
 import 'package:varian/features/drawing_paper/domain/services/psd_export_service.dart';
 import 'package:varian/features/export/data/export_file_saver.dart';
+import 'package:varian/features/drawing_paper/presentation/studio/widgets/brush_studio_dialog.dart';
+import 'package:varian/features/drawing_paper/presentation/studio/widgets/community_artwork_gallery.dart';
+import 'package:varian/features/drawing_paper/presentation/studio/widgets/publish_artwork_dialog.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/widgets/studio_canvas_controls_dialog.dart';
+import 'package:varian/features/drawing_paper/presentation/studio/widgets/studio_filter_dialog.dart';
+import 'package:varian/features/drawing_paper/presentation/studio/widgets/studio_quick_menu_overlay.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/widgets/timelapse_playback_dialog.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/widgets/studio_color_panel.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/widgets/studio_layer_panel.dart';
@@ -169,6 +175,89 @@ class StudioTopBar extends ConsumerWidget {
             const SizedBox(width: AppSpacing.sm),
 
             UiIconButton(
+              key: const ValueKey('studio-flip-horizontal-btn'),
+              icon: shadcn.LucideIcons.flipHorizontal2,
+              tooltip: state.canvasFlippedH
+                  ? 'Reset Canvas Flip (M)'
+                  : 'Flip Canvas Horizontally (M)',
+              variant: state.canvasFlippedH
+                  ? UiButtonVariant.primary
+                  : UiButtonVariant.ghost,
+              onPressed: notifier.toggleCanvasFlipH,
+            ),
+            UiIconButton(
+              key: const ValueKey('studio-filters-btn'),
+              icon: shadcn.LucideIcons.slidersHorizontal,
+              tooltip: 'Filters & Liquify',
+              variant: UiButtonVariant.ghost,
+              onPressed: () => showStudioFilterDialog(
+                context,
+                initialPayload: initialPayload,
+              ),
+            ),
+            UiIconButton(
+              key: const ValueKey('studio-quickmenu-btn'),
+              icon: shadcn.LucideIcons.compass,
+              tooltip: 'QuickMenu (Q)',
+              variant: UiButtonVariant.ghost,
+              onPressed: () => showStudioQuickMenu(
+                context,
+                actions: [
+                  QuickMenuAction(
+                    label: 'Value',
+                    icon: shadcn.LucideIcons.contrast,
+                    active: state.valueCheckEnabled,
+                    onSelect: notifier.toggleValueCheck,
+                  ),
+                  QuickMenuAction(
+                    label: 'Flip H',
+                    icon: shadcn.LucideIcons.flipHorizontal2,
+                    active: state.canvasFlippedH,
+                    onSelect: notifier.toggleCanvasFlipH,
+                  ),
+                  QuickMenuAction(
+                    label: 'Swap',
+                    icon: shadcn.LucideIcons.arrowLeftRight,
+                    onSelect: notifier.swapColors,
+                  ),
+                  QuickMenuAction(
+                    label: 'Undo',
+                    icon: shadcn.LucideIcons.undo,
+                    onSelect: notifier.undo,
+                  ),
+                  QuickMenuAction(
+                    label: 'Redo',
+                    icon: shadcn.LucideIcons.redo,
+                    onSelect: notifier.redo,
+                  ),
+                  QuickMenuAction(
+                    label: 'Brushes',
+                    icon: shadcn.LucideIcons.brush,
+                    onSelect: () => showBrushStudioDialog(
+                      context,
+                      initialPayload: initialPayload,
+                    ),
+                  ),
+                  QuickMenuAction(
+                    label: 'Filters',
+                    icon: shadcn.LucideIcons.slidersHorizontal,
+                    onSelect: () => showStudioFilterDialog(
+                      context,
+                      initialPayload: initialPayload,
+                    ),
+                  ),
+                  QuickMenuAction(
+                    label: 'Publish',
+                    icon: shadcn.LucideIcons.globe,
+                    onSelect: () => showPublishArtworkDialog(
+                      context,
+                      initialPayload: initialPayload,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            UiIconButton(
               icon: shadcn.LucideIcons.video,
               tooltip: 'Time-lapse Playback',
               variant: UiButtonVariant.ghost,
@@ -179,6 +268,24 @@ class StudioTopBar extends ConsumerWidget {
                       TimelapsePlaybackDialog(initialPayload: initialPayload),
                 );
               },
+            ),
+            UiIconButton(
+              key: const ValueKey('studio-community-gallery-btn'),
+              icon: shadcn.LucideIcons.layoutGrid,
+              tooltip: 'Community Artwork Gallery',
+              variant: UiButtonVariant.ghost,
+              onPressed: () => showCommunityArtworkGallery(context),
+            ),
+            UiButton(
+              key: const ValueKey('studio-publish-artwork-btn'),
+              size: UiButtonSize.sm,
+              variant: UiButtonVariant.outline,
+              prefix: const Icon(shadcn.LucideIcons.globe, size: 14),
+              onPressed: () => showPublishArtworkDialog(
+                context,
+                initialPayload: initialPayload,
+              ),
+              child: const Text('Publish'),
             ),
             VerticalDivider(
               color: tokens.panelBorder,
@@ -222,10 +329,51 @@ class StudioTopBar extends ConsumerWidget {
                 final saver = ExportFileSaver();
                 try {
                   if (val == 'cmyk') {
+                    final preview = DrawingPaperRenderer.buildRasterPreview(
+                      state.payload,
+                      maxDimension: 2048,
+                    );
+                    final pixels = preview.surface.pixels;
+                    for (int i = 0; i + 3 < pixels.length; i += 4) {
+                      final proof = ColorHarmonyService.softProofCmyk(
+                        Color.fromARGB(
+                          pixels[i + 3],
+                          pixels[i],
+                          pixels[i + 1],
+                          pixels[i + 2],
+                        ),
+                      );
+                      pixels[i] = (proof.r * 255).round().clamp(0, 255);
+                      pixels[i + 1] = (proof.g * 255).round().clamp(0, 255);
+                      pixels[i + 2] = (proof.b * 255).round().clamp(0, 255);
+                    }
+                    final cmykImg = img.Image.fromBytes(
+                      width: preview.surface.width,
+                      height: preview.surface.height,
+                      bytes: pixels.buffer,
+                      numChannels: 4,
+                    );
+                    final cmykBytes = Uint8List.fromList(
+                      img.encodePng(cmykImg),
+                    );
+                    final outcome = await saver.save(
+                      fileName: 'drawing-paper-cmyk-proof.png',
+                      bytes: cmykBytes,
+                      mimeType: 'image/png',
+                      dialogTitle: 'Save CMYK Soft-Proof PNG',
+                    );
+                    if (!context.mounted) return;
                     showUiToast(
                       context,
-                      'CMYK print simulation export is not available yet.',
-                      variant: UiToastVariant.warning,
+                      switch (outcome) {
+                        ExportSaveOutcome.saved =>
+                          'Saved CMYK soft-proof PNG (${cmykBytes.length} bytes).',
+                        ExportSaveOutcome.canceled => 'Export canceled.',
+                        ExportSaveOutcome.failed => 'Export failed.',
+                      },
+                      variant: outcome == ExportSaveOutcome.saved
+                          ? UiToastVariant.success
+                          : UiToastVariant.info,
                     );
                     return;
                   }
@@ -377,9 +525,20 @@ class StudioTopBar extends ConsumerWidget {
                   : Row(
                       children: [
                         backButton,
-                        const SizedBox(width: AppSpacing.lg),
-                        Expanded(child: presetDetails),
-                        actionBar,
+                        const SizedBox(width: AppSpacing.md),
+                        Flexible(flex: 2, child: presetDetails),
+                        const SizedBox(width: AppSpacing.sm),
+                        Flexible(
+                          flex: 5,
+                          child: Align(
+                            alignment: Alignment.centerRight,
+                            child: SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              hitTestBehavior: HitTestBehavior.deferToChild,
+                              child: actionBar,
+                            ),
+                          ),
+                        ),
                       ],
                     ),
             ),
