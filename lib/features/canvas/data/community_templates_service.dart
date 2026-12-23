@@ -491,11 +491,11 @@ class CommunityTemplatesService {
       }
       mime = 'application/json';
       localPayloadJson = decoded;
-    } else if (ext == 'pptx') {
+    } else if (ext == 'pptx' || ext == 'ppt') {
       final imported = PptxEditableImporter.tryImport(bytes);
       if (imported == null || imported.nodes.isEmpty) {
         throw ArgumentError(
-          'Could not read slides from this .pptx file. Verify it is a valid PowerPoint presentation.',
+          'Could not read slides from this .$ext file. Verify it is a valid PowerPoint presentation.',
         );
       }
       final frames = DeckTemplateComposer.sortedSlideFrames(imported.nodes);
@@ -507,7 +507,7 @@ class CommunityTemplatesService {
           ? frames.first.height.round().clamp(120, 8192)
           : 720;
       kind = CommunityTemplateKind.pptx;
-      mime = 'application/zip';
+      mime = ext == 'ppt' ? 'application/octet-stream' : 'application/zip';
     } else if (const {'png', 'jpg', 'jpeg', 'webp'}.contains(ext)) {
       kind = CommunityTemplateKind.image;
       mime = switch (ext) {
@@ -522,7 +522,7 @@ class CommunityTemplatesService {
       }
     } else {
       throw ArgumentError(
-        'Unsupported template format ".$ext". Supported: .pptx, .json, .png, .jpg, .webp.',
+        'Unsupported template format ".$ext". Supported: .pptx, .ppt, .json, .png, .jpg, .webp.',
       );
     }
 
@@ -714,6 +714,72 @@ class CommunityTemplatesService {
             pageId: pageId,
             x: n.x + dx,
             y: n.y + dy,
+          );
+        })
+        .toList(growable: false);
+  }
+
+  /// Repositions imported PowerPoint slide frames (and all descendants) into
+  /// a single clean horizontal Decks row beside [existingFrames] while keeping
+  /// node IDs and asset references intact for [ImportResult.materializeArtifacts].
+  static List<CanvasNode> layoutDeckSlidesForCanvas({
+    required List<CanvasNode> importedNodes,
+    required List<CanvasNode> existingFrames,
+    required Offset fallbackCenterWorld,
+    required String? pageId,
+  }) {
+    if (importedNodes.isEmpty) return const [];
+    final frameNodes = importedNodes
+        .where((n) => n.type == NodeType.frame && n.parentId == null)
+        .toList(growable: false);
+    if (frameNodes.isEmpty) {
+      return importedNodes
+          .map((n) => n.copyWith(pageId: pageId))
+          .toList(growable: false);
+    }
+
+    final firstOrigin = DeckTemplateComposer.computeNextSlideOrigin(
+      existingFrames,
+      fallbackCenterWorld: fallbackCenterWorld,
+      frameWidth: frameNodes.first.width,
+      frameHeight: frameNodes.first.height,
+    );
+
+    final byParent = <String, List<CanvasNode>>{};
+    for (final n in importedNodes) {
+      final pid = n.parentId;
+      if (pid != null) {
+        byParent.putIfAbsent(pid, () => []).add(n);
+      }
+    }
+
+    final deltaById = <String, Offset>{};
+    var cursorX = firstOrigin.dx;
+    final rowY = firstOrigin.dy;
+
+    for (final frame in frameNodes) {
+      final delta = Offset(cursorX - frame.x, rowY - frame.y);
+      deltaById[frame.id] = delta;
+      void propagate(String pid) {
+        final kids = byParent[pid];
+        if (kids == null) return;
+        for (final kid in kids) {
+          deltaById[kid.id] = delta;
+          propagate(kid.id);
+        }
+      }
+
+      propagate(frame.id);
+      cursorX += frame.width + DeckTemplateComposer.slideGap;
+    }
+
+    return importedNodes
+        .map((n) {
+          final delta = deltaById[n.id] ?? Offset.zero;
+          return n.copyWith(
+            x: n.x + delta.dx,
+            y: n.y + delta.dy,
+            pageId: pageId,
           );
         })
         .toList(growable: false);

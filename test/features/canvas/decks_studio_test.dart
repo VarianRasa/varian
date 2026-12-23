@@ -1626,5 +1626,144 @@ void main() {
         expect(find.text('$maxStep steps'), findsOneWidget);
       },
     );
+
+    testWidgets(
+      'CanvasEditorSurface direct Import PPTX opens external PowerPoint slides immediately as editable Decks & Canva boards',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 760);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: testApp(
+              const CanvasEditorSurface(
+                projectId: 'decks-pptx-direct-import-test',
+                services: CanvasEditorServices(
+                  showProjectHeader: false,
+                  showLayersByDefault: false,
+                  enableAutosave: false,
+                  enableCloudSync: false,
+                  enableCollaboration: false,
+                  enableAiStudio: false,
+                  trackVideoObjectUrls: false,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        container.read(workspaceStudioModeProvider.notifier).state =
+            WorkspaceStudioMode.decks;
+        await tester.pumpAndSettle();
+
+        // Direct Import PPTX button is visible right inside the Decks toolbar.
+        expect(
+          find.byKey(const ValueKey('decks-studio-import-pptx-btn')),
+          findsOneWidget,
+        );
+
+        // Export a 2-slide deck with dark background, transition, speaker notes, and editable text/shapes,
+        // then import it directly onto the active Decks & Canva board!
+        final s1Frame = CanvasNode(
+          id: 'src-s1',
+          type: NodeType.frame,
+          x: 0,
+          y: 0,
+          width: 960,
+          height: 540,
+          payload: FramePayload(
+            name: 'External Cover',
+            background: const Color(0xFF0F172A),
+            speakerNotes: 'Introduce Q4 goals here.',
+            deckTransition: DeckSlideTransition.fade,
+          ),
+        );
+        final s1Title = CanvasNode(
+          id: 'src-s1-title',
+          parentId: 'src-s1',
+          type: NodeType.text,
+          x: 80,
+          y: 90,
+          width: 600,
+          height: 80,
+          payload: TextPayload(
+            text: 'Imported Headline',
+            fontSize: 34,
+            color: const Color(0xFFFFFFFF),
+            fontWeight: FontWeight.w700,
+          ),
+        );
+        final s2Frame = CanvasNode(
+          id: 'src-s2',
+          type: NodeType.frame,
+          x: 1024,
+          y: 0,
+          width: 960,
+          height: 540,
+          payload: FramePayload(
+            name: 'External Metrics',
+            background: const Color(0xFFFFFFFF),
+            deckTransition: DeckSlideTransition.zoom,
+          ),
+        );
+        final s2Card = CanvasNode(
+          id: 'src-s2-card',
+          parentId: 'src-s2',
+          type: NodeType.rectangle,
+          x: 1104,
+          y: 120,
+          width: 280,
+          height: 120,
+          payload: ShapePayload(
+            fill: const Color(0xFF2563EB),
+            label: '99.9% Uptime',
+          ),
+        );
+        final pptxBytes = await DeckExportService.exportDeckPptx(
+          allPageNodes: [s1Frame, s1Title, s2Frame, s2Card],
+          renderTokens: CanvasRenderTokens.light,
+        );
+
+        final dynamic state = tester.state(find.byType(CanvasEditorSurface));
+        await (state.debugImportPowerPointToDeck(
+              pptxBytes,
+              'external-deck.pptx',
+            )
+            as Future<void>);
+        await tester.pumpAndSettle();
+
+        final nodes = container.read(documentNodesProvider);
+        final importedFrames = DeckTemplateComposer.sortedSlideFrames(nodes);
+        expect(importedFrames, hasLength(2));
+        // Arranged horizontally along the Decks row (non-overlapping).
+        expect(importedFrames[1].x, greaterThan(importedFrames[0].x));
+        expect(importedFrames[1].y, importedFrames[0].y);
+        // Preserves background, speaker notes, transition, and editable text!
+        final firstPayload = importedFrames[0].payload as FramePayload;
+        expect(firstPayload.background, const Color(0xFF0F172A));
+        expect(firstPayload.deckTransition, DeckSlideTransition.fade);
+        expect(firstPayload.speakerNotes, 'Introduce Q4 goals here.');
+        expect(
+          nodes.any(
+            (n) =>
+                n.type == NodeType.text &&
+                (n.payload as TextPayload).text.contains('Imported Headline'),
+          ),
+          isTrue,
+        );
+        // Slide Sorter opens automatically and displays the imported slides ready for editing.
+        expect(
+          find.byKey(const ValueKey('decks-slide-sorter-strip')),
+          findsOneWidget,
+        );
+        expect(find.text('2 slides'), findsOneWidget);
+      },
+    );
   });
 }

@@ -242,9 +242,11 @@ import 'package:varian/features/home/presentation/widgets/home_library_widgets.d
     show DeleteProjectDialog, WorkspaceHelpButton;
 import 'package:varian/features/home/presentation/widgets/collaboration_profile_dialog.dart';
 import 'package:varian/features/home/state/home_provider.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:varian/features/import/import_merge_planner.dart';
 import 'package:varian/features/import/import_publication_transaction.dart';
 import 'package:varian/features/import/import_service.dart';
+import 'package:varian/features/import/pptx_editable_importer.dart';
 import 'package:varian/features/import/presentation/import_dialog.dart';
 import 'package:varian/features/canvas/commands/editor_commands.dart';
 import 'package:varian/features/media/audio_player_screen.dart';
@@ -498,6 +500,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   bool _isDraggingNodes = false;
   bool _isMotionExporting = false;
   bool _isDeckExporting = false;
+  bool _isImportingPowerPoint = false;
   double? _leftStudioWidth;
   double? _leftStudioDragWidth;
   bool _isResizingLeftStudio = false;
@@ -10191,6 +10194,122 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     _focusCreatedAiNode(firstFrame);
   }
 
+  Future<void> _pickAndImportPowerPointToDeck() async {
+    if (!_canMutateCanvas || _isImportingPowerPoint) return;
+    final files = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['pptx', 'ppt'],
+    );
+    if (!mounted || files.isEmpty) return;
+    final file = files.first;
+    final bytes = await file.readAsBytes();
+    if (!mounted) return;
+    await _importPowerPointBytesToDeck(bytes, file.name);
+  }
+
+  @visibleForTesting
+  Future<void> debugImportPowerPointToDeck(Uint8List bytes, String fileName) =>
+      _importPowerPointBytesToDeck(bytes, fileName);
+
+  Future<void> _importPowerPointBytesToDeck(
+    Uint8List bytes,
+    String fileName,
+  ) async {
+    if (!_canMutateCanvas || _isImportingPowerPoint) return;
+    if (bytes.isEmpty) {
+      showUiToast(
+        context,
+        'Selected PowerPoint file is empty.',
+        variant: UiToastVariant.error,
+      );
+      return;
+    }
+    setState(() => _isImportingPowerPoint = true);
+    try {
+      final parsed = PptxEditableImporter.tryImport(bytes);
+      if (parsed == null || parsed.nodes.isEmpty) {
+        if (mounted) {
+          showUiToast(
+            context,
+            'Could not read editable slides from "$fileName".',
+            variant: UiToastVariant.error,
+          );
+        }
+        return;
+      }
+
+      final pageId = _navigationLoaded ? _navigationState.activePageId : null;
+      final pageNodes = CanvasNavigationMath.nodesForPage(
+        ref.read(documentNodesProvider),
+        pageId,
+      );
+      final existingFrames = _sortedDeckFrames(pageNodes);
+      final viewportSize = MediaQuery.sizeOf(context);
+      final centerWorld = ref
+          .read(viewportProvider.notifier)
+          .toWorld(Offset(viewportSize.width / 2, viewportSize.height / 2));
+
+      final positionedNodes =
+          CommunityTemplatesService.layoutDeckSlidesForCanvas(
+            importedNodes: parsed.nodes,
+            existingFrames: existingFrames,
+            fallbackCenterWorld: centerWorld,
+            pageId: pageId,
+          );
+
+      final rawResult = ImportResult(
+        nodes: positionedNodes,
+        assets: parsed.assets,
+        transientAssetBytes: parsed.transientAssetBytes,
+        lossReport: parsed.lossReport,
+      );
+      final artifactStores = ref.read(artifactStoreBundleProvider);
+      final materialized = await rawResult.materializeArtifacts(
+        artifactStoreBundle: artifactStores,
+      );
+      if (!mounted) return;
+      await _applyOwnedImport(materialized);
+      if (!mounted) return;
+
+      ref.read(workspaceStudioModeProvider.notifier).state =
+          WorkspaceStudioMode.decks;
+      ref.read(decksSlideSorterOpenProvider.notifier).state = true;
+
+      final afterNodes = CanvasNavigationMath.nodesForPage(
+        ref.read(documentNodesProvider),
+        pageId,
+      );
+      final existingIds = existingFrames.map((f) => f.id).toSet();
+      final newlyAddedFrames = _sortedDeckFrames(
+        afterNodes,
+      ).where((f) => !existingIds.contains(f.id)).toList(growable: false);
+      final targetFrame = newlyAddedFrames.firstOrNull;
+      if (targetFrame != null) {
+        ref.read(selectionProvider.notifier).select(targetFrame.id);
+        _focusCreatedAiNode(targetFrame);
+      }
+      final slideCount = newlyAddedFrames.isNotEmpty
+          ? newlyAddedFrames.length
+          : positionedNodes.where((n) => n.type == NodeType.frame).length;
+      showUiToast(
+        context,
+        'Opened $slideCount editable ${slideCount == 1 ? 'slide' : 'slides'} from $fileName',
+      );
+    } catch (error) {
+      if (mounted) {
+        showUiToast(
+          context,
+          'Could not import PowerPoint file: $error',
+          variant: UiToastVariant.error,
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isImportingPowerPoint = false);
+      }
+    }
+  }
+
   void _addMatchingDeckSlide(List<CanvasNode> pageNodes) {
     if (!_canMutateCanvas) return;
     final frames = _sortedDeckFrames(pageNodes);
@@ -17376,6 +17495,26 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                             _insertCanvaDeckPack,
                                                         onInsertCommunityTemplate:
                                                             _insertCommunityTemplate,
+                                                        onOpenPowerPointDirect:
+                                                            _collaborationReadOnly
+                                                            ? null
+                                                            : (
+                                                                bytes,
+                                                                fileName,
+                                                              ) => unawaited(
+                                                                _importPowerPointBytesToDeck(
+                                                                  bytes,
+                                                                  fileName,
+                                                                ),
+                                                              ),
+                                                        onImportPowerPoint:
+                                                            _collaborationReadOnly
+                                                            ? null
+                                                            : () => unawaited(
+                                                                _pickAndImportPowerPointToDeck(),
+                                                              ),
+                                                        isImportingPowerPoint:
+                                                            _isImportingPowerPoint,
                                                         onFocusFrame: (frameNode) {
                                                           ref
                                                               .read(

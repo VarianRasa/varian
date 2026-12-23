@@ -669,6 +669,9 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
   onInsertCanvaDeckPack;
   final void Function(List<CanvasNode> nodes, String title)?
   onInsertCommunityTemplate;
+  final void Function(Uint8List bytes, String fileName)? onOpenPowerPointDirect;
+  final VoidCallback? onImportPowerPoint;
+  final bool isImportingPowerPoint;
   final ValueChanged<CanvasNode>? onFocusFrame;
   final VoidCallback? onDuplicateSelectedFrame;
   final VoidCallback? onTidyDeckFrames;
@@ -692,6 +695,9 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
     this.onInsertCanvaTemplate,
     this.onInsertCanvaDeckPack,
     this.onInsertCommunityTemplate,
+    this.onOpenPowerPointDirect,
+    this.onImportPowerPoint,
+    this.isImportingPowerPoint = false,
     this.onFocusFrame,
     this.onDuplicateSelectedFrame,
     this.onTidyDeckFrames,
@@ -778,6 +784,8 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
                     picked.nodes,
                     picked.item.title,
                   );
+                } else if (picked is CanvaPowerPointDirectSelection) {
+                  onOpenPowerPointDirect?.call(picked.bytes, picked.fileName);
                 }
               },
               child: Container(
@@ -813,6 +821,63 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
                 ),
               ),
             ),
+            if (onImportPowerPoint != null) ...[
+              const SizedBox(width: AppSpacing.xs),
+              UiPressable(
+                key: const ValueKey('decks-studio-import-pptx-btn'),
+                borderRadius: BorderRadius.circular(tokens.controlRadius),
+                onTap: isImportingPowerPoint ? null : onImportPowerPoint,
+                child: Tooltip(
+                  message:
+                      'Upload .pptx or .ppt and open editable slides directly in Canva & Decks',
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                      vertical: AppSpacing.xs + 1,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.panel,
+                      borderRadius: BorderRadius.circular(tokens.controlRadius),
+                      border: Border.all(
+                        color: tokens.panelBorder,
+                        width: AppBorder.thin,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (isImportingPowerPoint)
+                          SizedBox(
+                            width: 13,
+                            height: 13,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 1.8,
+                              color: tokens.accent,
+                            ),
+                          )
+                        else
+                          Icon(
+                            LucideIcons.fileUp,
+                            size: 13,
+                            color: tokens.accent,
+                          ),
+                        const SizedBox(width: 5),
+                        Text(
+                          isImportingPowerPoint
+                              ? 'Importing...'
+                              : 'Import PPTX',
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                color: tokens.text,
+                                fontWeight: FontWeight.w600,
+                              ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
             const SizedBox(width: AppSpacing.xs),
             // Layout template dropdown picker
             UiMenuButton<WorkspaceDeckTemplate>(

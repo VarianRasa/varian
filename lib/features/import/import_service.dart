@@ -1126,6 +1126,7 @@ class ImportService {
           );
         }
         break;
+      case 'ppt':
       case 'pptx':
         final imported = PptxEditableImporter.tryImport(bytes);
         if (imported != null) {

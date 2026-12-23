@@ -44,6 +44,16 @@ final class CanvaCommunityNodesSelection extends CanvaStudioSelection {
   const CanvaCommunityNodesSelection({required this.nodes, required this.item});
 }
 
+final class CanvaPowerPointDirectSelection extends CanvaStudioSelection {
+  final Uint8List bytes;
+  final String fileName;
+
+  const CanvaPowerPointDirectSelection({
+    required this.bytes,
+    required this.fileName,
+  });
+}
+
 /// Browser tabs supported inside Templates.
 enum _BrowserTab { layouts, deckPacks, community, upload }
 
@@ -295,7 +305,15 @@ class _CanvaTemplateBrowserSheetState
   Future<void> _pickUploadFile() async {
     final files = await FilePicker.pickFiles(
       type: FileType.custom,
-      allowedExtensions: const ['pptx', 'json', 'png', 'jpg', 'jpeg', 'webp'],
+      allowedExtensions: const [
+        'pptx',
+        'ppt',
+        'json',
+        'png',
+        'jpg',
+        'jpeg',
+        'webp',
+      ],
     );
     if (files.isEmpty) return;
     final file = files.first;
@@ -1159,7 +1177,7 @@ class _CanvaTemplateBrowserSheetState
                         : 'Upload File',
                     subtitle: _pickedBytes != null
                         ? '${(_pickedBytes!.length / 1024).ceil()} KB ready'
-                        : '.pptx, .json, PNG, JPG, WebP',
+                        : '.pptx, .ppt, .json, PNG, JPG, WebP',
                     selected:
                         _uploadSource == CommunityTemplateUploadSource.file,
                     onTap: () => unawaited(_pickUploadFile()),
@@ -1349,8 +1367,11 @@ class _CanvaTemplateBrowserSheetState
               ],
 
               const SizedBox(height: 16),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.end,
+              Wrap(
+                alignment: WrapAlignment.end,
+                spacing: 8,
+                runSpacing: 8,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
                   TextButton(
                     onPressed: _uploading
@@ -1358,7 +1379,23 @@ class _CanvaTemplateBrowserSheetState
                         : () => setState(() => _tab = _BrowserTab.community),
                     child: const Text('Cancel'),
                   ),
-                  const SizedBox(width: 8),
+                  if (_uploadSource == CommunityTemplateUploadSource.file &&
+                      _pickedBytes != null &&
+                      (_pickedFilename.toLowerCase().endsWith('.pptx') ||
+                          _pickedFilename.toLowerCase().endsWith('.ppt')))
+                    OutlinedButton.icon(
+                      key: const ValueKey('canva-upload-open-direct-btn'),
+                      onPressed: _uploading
+                          ? null
+                          : () => Navigator.of(context).pop(
+                              CanvaPowerPointDirectSelection(
+                                bytes: _pickedBytes!,
+                                fileName: _pickedFilename,
+                              ),
+                            ),
+                      icon: const Icon(LucideIcons.presentation, size: 14),
+                      label: const Text('Open Directly on Canvas'),
+                    ),
                   FilledButton.icon(
                     key: const ValueKey('canva-upload-submit-btn'),
                     onPressed: _uploading ? null : _submitUpload,
