@@ -437,6 +437,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   Offset? _mousePanLastPosition;
   bool _isMousePanning = false;
   bool _suppressNextSecondaryTapUp = false;
+  bool _suppressNextBrushTapUp = false;
   bool _altPressed = false;
   List<SpacingMeasurement> _activeMeasurements = [];
   List<CanvasNode> _clipboardNodes = [];
@@ -3108,6 +3109,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     _pointerDownLocalPosition = event.localPosition;
     _setLastPointerLocalPosition(null);
     _suppressNextSecondaryTapUp = false;
+    _suppressNextBrushTapUp = false;
     final isPrimaryButton =
         event.buttons == 0 || (event.buttons & kPrimaryButton) != 0;
     if (isPrimaryButton) {
@@ -3270,8 +3272,34 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _handleCanvasPointerUp(PointerUpEvent event) {
-    if (event.pointer == _canvasBrushPointerId) {
-      _lastBrushPointerSample = _captureCanvasBrushSample(event);
+    final wasBrushPointer = event.pointer == _canvasBrushPointerId;
+    if (wasBrushPointer) {
+      final upSample = _captureCanvasBrushSample(event);
+      _lastBrushPointerSample = upSample;
+      final downLocal = _pointerDownLocalPosition;
+      final activeTool = _stackiGatedTool(ref.read(activeToolProvider));
+      final isQuickTap =
+          downLocal == null ||
+          (event.localPosition - downLocal).distance < kTouchSlop;
+      if (!_collaborationReadOnly &&
+          !_isMousePanning &&
+          _activeBrushStroke.isEmpty &&
+          isQuickTap &&
+          (activeTool == CanvasTool.brush ||
+              activeTool == CanvasTool.highlight)) {
+        final brushConfig = activeTool == CanvasTool.highlight
+            ? _effectiveHighlightConfig(ref.read(activeBrushConfigProvider))
+            : ref.read(activeBrushConfigProvider);
+        final dotSample = _brushPointerDownSample ?? upSample;
+        _commitBrushDotAt(dotSample.position, brushConfig, dotSample);
+        _suppressNextBrushTapUp = true;
+        _liveInteraction
+          ..activeBrushStroke = const []
+          ..activeBrushSamples = const []
+          ..brushCursorPosition = dotSample.position
+          ..notify();
+        _resetCanvasBrushInput();
+      }
     }
     _boardHold?.cancel();
     _setLastPointerLocalPosition(event.localPosition);
@@ -21257,6 +21285,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (_stackiBlocksCreation(activeTool)) return;
     if (_suppressNextSecondaryTapUp) {
       _suppressNextSecondaryTapUp = false;
+      _suppressNextBrushTapUp = false;
       return;
     }
     if (activeTool == CanvasTool.pen || _activePenPoints.isNotEmpty) {
@@ -31101,6 +31130,43 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
   }
 
+  void _commitBrushDotAt(
+    Offset worldPos,
+    BrushConfig brushConfig,
+    CanvasBrushPoint? sample,
+  ) {
+    if (brushConfig.brushType == BrushType.eraser) {
+      final nodes = ref.read(documentNodesProvider.notifier);
+      nodes.beginTransaction(name: 'Erase drawing');
+      _applyEraserSegment(worldPos, worldPos, brushConfig);
+      nodes.commitTransaction();
+      return;
+    }
+    final dotRadius = math.max(2.0, brushConfig.strokeWidth * 0.5);
+    final localCenter = Offset(dotRadius, dotRadius);
+    final localSample = (sample ?? CanvasBrushPoint(position: localCenter))
+        .copyWith(position: localCenter);
+    final dotNode = CanvasNode(
+      id: const Uuid().v4(),
+      type: NodeType.drawing,
+      x: worldPos.dx - dotRadius,
+      y: worldPos.dy - dotRadius,
+      width: dotRadius * 2.0,
+      height: dotRadius * 2.0,
+      payload: DrawingPayload(
+        points: [localCenter],
+        inputPoints: [localSample],
+        brushType: brushConfig.brushType,
+        engineConfigJson: brushConfig.engineConfig?.toJson(),
+        strokeColor: brushConfig.color,
+        strokeWidth: brushConfig.strokeWidth,
+        opacity: brushConfig.opacity,
+        isSmoothed: false,
+      ),
+    );
+    ref.read(documentNodesProvider.notifier).addNode(dotNode);
+  }
+
   void _handleTapUp(TapUpDetails details, CanvasTool activeTool) {
     if (_heldBoard) {
       _heldBoard = false;
@@ -31136,6 +31202,21 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     activeTool = gatedTool;
     if (activeTool == CanvasTool.hand) {
       _collapseBezelChromeOnEmptyCanvasTap();
+      return;
+    }
+    if ((activeTool == CanvasTool.brush ||
+            activeTool == CanvasTool.highlight) &&
+        !_collaborationReadOnly) {
+      if (_suppressNextBrushTapUp) {
+        _suppressNextBrushTapUp = false;
+        return;
+      }
+      if (_canvasBrushPointerId == null && _activeBrushStroke.isEmpty) {
+        final brushConfig = activeTool == CanvasTool.highlight
+            ? _effectiveHighlightConfig(ref.read(activeBrushConfigProvider))
+            : ref.read(activeBrushConfigProvider);
+        _commitBrushDotAt(worldPos, brushConfig, null);
+      }
       return;
     }
     if (activeTool == CanvasTool.arrow && !_collaborationReadOnly) {
@@ -35864,7 +35945,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         return;
       }
 
-      if (_activeBrushStroke.length > 1) {
+      if (_activeBrushStroke.length == 1) {
+        final sample = _activeBrushSamples.isNotEmpty
+            ? _activeBrushSamples.first
+            : (_lastBrushPointerSample ?? _brushPointerDownSample);
+        _commitBrushDotAt(_activeBrushStroke.first, brushConfig, sample);
+      } else if (_activeBrushStroke.length > 1) {
         final autoSnap = ref.read(drawAutoSnapShapeProvider);
         final snappedNode = autoSnap
             ? DrawShapeRecognizer.recognize(
