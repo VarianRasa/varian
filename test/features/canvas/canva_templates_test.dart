@@ -219,5 +219,76 @@ void main() {
       expect(insertedSpec?.id, first.id);
       expect(insertedPalette?.id, first.palette.id);
     });
+
+    test(
+      'CanvaTemplateCatalog.composePack creates cohesive multi-slide decks',
+      () {
+        for (final pack in CanvaTemplateCatalog.deckPacks) {
+          var seq = 0;
+          final nodes = CanvaTemplateCatalog.composePack(
+            pack: pack,
+            existingFrames: const [],
+            fallbackCenterWorld: Offset.zero,
+            generateId: () => 'pack-${pack.id}-${++seq}',
+          );
+          final frames = nodes.where((n) => n.type == NodeType.frame).toList();
+          expect(frames.length, pack.slides.length);
+          for (var i = 1; i < frames.length; i++) {
+            expect(frames[i].x, greaterThan(frames[i - 1].x));
+          }
+        }
+      },
+    );
+
+    testWidgets(
+      'DecksFormatToolbarStrip supports selecting a multi-slide Deck Pack from showCanvaStudioBrowser',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        CanvaDeckPackSpec? insertedPack;
+        CanvaTemplatePalette? insertedPalette;
+
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              theme: AppTheme.blueprintChromeTheme(Brightness.light),
+              home: Scaffold(
+                body: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: DecksFormatToolbarStrip(
+                    nodes: const [],
+                    selectedNodeIds: const {},
+                    onInsertDeckFrame: (_) {},
+                    onInsertCanvaDeckPack: (pack, palette) {
+                      insertedPack = pack;
+                      insertedPalette = palette;
+                    },
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(
+          find.byKey(const ValueKey('decks-studio-templates-gallery-chip')),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const ValueKey('canva-browser-tab-packs')));
+        await tester.pumpAndSettle();
+
+        final firstPack = CanvaTemplateCatalog.deckPacks.first;
+        await tester.tap(
+          find.byKey(ValueKey('canva-deck-pack-${firstPack.id}')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(insertedPack?.id, firstPack.id);
+        expect(insertedPalette?.id, firstPack.palette.id);
+      },
+    );
   });
 }

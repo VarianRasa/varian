@@ -9,12 +9,18 @@ import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/domain/canva_template_catalog.dart';
+import 'package:varian/features/canvas/domain/deck_template_composer.dart';
 import 'package:varian/features/canvas/domain/dev_framework_codegen.dart';
 import 'package:varian/features/canvas/presentation/widgets/canva_template_browser.dart';
+import 'package:varian/features/canvas/presentation/widgets/decks_studio_panels.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 
+export 'decks_studio_panels.dart';
 export 'motion_timeline_dock.dart';
+
+/// Output format options for multi-slide Canva & Decks export.
+enum DeckExportFormat { pdf, pngZip }
 
 enum _DevRailTab { inspect, build, tokens }
 
@@ -659,10 +665,18 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
   final ValueChanged<WorkspaceDeckFormat> onInsertDeckFrame;
   final void Function(CanvaTemplateSpec spec, CanvaTemplatePalette palette)?
   onInsertCanvaTemplate;
+  final void Function(CanvaDeckPackSpec pack, CanvaTemplatePalette palette)?
+  onInsertCanvaDeckPack;
   final ValueChanged<CanvasNode>? onFocusFrame;
   final VoidCallback? onDuplicateSelectedFrame;
   final VoidCallback? onTidyDeckFrames;
   final VoidCallback? onStartPresentation;
+  final void Function(WorkspaceDeckTheme theme, {required bool applyAll})?
+  onApplyTheme;
+  final ValueChanged<WorkspaceDeckFormat>? onMagicResize;
+  final ValueChanged<bool>? onToggleSafeZone;
+  final ValueChanged<DeckExportFormat>? onExportDeck;
+  final bool isExportingDeck;
 
   const DecksFormatToolbarStrip({
     super.key,
@@ -670,10 +684,16 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
     required this.selectedNodeIds,
     required this.onInsertDeckFrame,
     this.onInsertCanvaTemplate,
+    this.onInsertCanvaDeckPack,
     this.onFocusFrame,
     this.onDuplicateSelectedFrame,
     this.onTidyDeckFrames,
     this.onStartPresentation,
+    this.onApplyTheme,
+    this.onMagicResize,
+    this.onToggleSafeZone,
+    this.onExportDeck,
+    this.isExportingDeck = false,
   });
 
   @override
@@ -682,22 +702,20 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
     final activeFormat = ref.watch(workspaceDeckFormatProvider);
     final activeTemplate = ref.watch(workspaceDeckTemplateProvider);
     final activeTheme = ref.watch(workspaceDeckThemeProvider);
-    final frames =
-        nodes
-            .where(
-              (node) =>
-                  node.type == NodeType.frame && node.payload is FramePayload,
-            )
-            .toList(growable: false)
-          ..sort((a, b) {
-            final cmpX = a.x.compareTo(b.x);
-            return cmpX != 0 ? cmpX : a.y.compareTo(b.y);
-          });
+    final sorterOpen = ref.watch(decksSlideSorterOpenProvider);
+    final notesOpen = ref.watch(decksSpeakerNotesOpenProvider);
+    final frames = DeckTemplateComposer.sortedSlideFrames(nodes);
 
     final selectedFrameIdx = frames.indexWhere(
       (f) => selectedNodeIds.contains(f.id),
     );
     final currentSlideIdx = selectedFrameIdx >= 0 ? selectedFrameIdx : 0;
+    final safeZoneActive = frames.isNotEmpty && anySlideHasSafeZone(frames);
+    final activeSlideHasNotes =
+        frames.isNotEmpty &&
+        (frames[currentSlideIdx].payload as FramePayload).speakerNotes
+            .trim()
+            .isNotEmpty;
 
     return Container(
       key: const ValueKey('decks-format-dock-strip'),
@@ -709,404 +727,100 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
           top: BorderSide(color: tokens.panelBorder, width: AppBorder.thin),
         ),
       ),
-      child: Row(
-        children: [
-          Text(
-            'DECKS & PRINT',
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: tokens.textMuted,
-              fontWeight: FontWeight.w600,
-              letterSpacing: AppTypography.overlineTracking,
-            ),
-          ),
-          const SizedBox(width: AppSpacing.md),
-          Expanded(
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(
-                children: [
-                  // Canva-style Templates gallery button
-                  UiPressable(
-                    key: const ValueKey('decks-studio-templates-gallery-chip'),
-                    borderRadius: BorderRadius.circular(tokens.controlRadius),
-                    onTap: () async {
-                      final picked = await showCanvaTemplateBrowser(context);
-                      if (picked != null) {
-                        onInsertCanvaTemplate?.call(
-                          picked.spec,
-                          picked.palette,
-                        );
-                      }
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.sm + 2,
-                        vertical: AppSpacing.xs + 1,
-                      ),
-                      decoration: BoxDecoration(
-                        color: tokens.accentSoft,
-                        borderRadius: BorderRadius.circular(
-                          tokens.controlRadius,
-                        ),
-                        border: Border.all(
-                          color: tokens.accent.withValues(alpha: 0.35),
-                          width: AppBorder.thin,
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            LucideIcons.layoutTemplate,
-                            size: 13,
-                            color: tokens.accent,
-                          ),
-                          const SizedBox(width: 5),
-                          Text(
-                            'Templates',
-                            style: Theme.of(context).textTheme.labelSmall
-                                ?.copyWith(
-                                  color: tokens.accent,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: AppSpacing.xs),
-                  // Layout template cycler
-                  UiPressable(
-                    key: const ValueKey('decks-studio-template-chip'),
-                    borderRadius: BorderRadius.circular(tokens.controlRadius),
-                    onTap: () {
-                      const values = WorkspaceDeckTemplate.values;
-                      final next =
-                          values[(values.indexOf(activeTemplate) + 1) %
-                              values.length];
-                      ref.read(workspaceDeckTemplateProvider.notifier).state =
-                          next;
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.sm,
-                        vertical: AppSpacing.xs + 1,
-                      ),
-                      decoration: BoxDecoration(
-                        color: tokens.panel,
-                        borderRadius: BorderRadius.circular(
-                          tokens.controlRadius,
-                        ),
-                        border: Border.all(
-                          color: tokens.panelBorder,
-                          width: AppBorder.thin,
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            LucideIcons.layoutGrid,
-                            size: 13,
-                            color: tokens.accent,
-                          ),
-                          const SizedBox(width: 5),
-                          Text(
-                            activeTemplate.label,
-                            style: Theme.of(context).textTheme.labelSmall
-                                ?.copyWith(
-                                  color: tokens.text,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: AppSpacing.xs),
-                  // Deck color theme cycler
-                  UiPressable(
-                    key: const ValueKey('decks-studio-theme-chip'),
-                    borderRadius: BorderRadius.circular(tokens.controlRadius),
-                    onTap: () {
-                      const values = WorkspaceDeckTheme.values;
-                      final next =
-                          values[(values.indexOf(activeTheme) + 1) %
-                              values.length];
-                      ref.read(workspaceDeckThemeProvider.notifier).state =
-                          next;
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.sm,
-                        vertical: AppSpacing.xs + 1,
-                      ),
-                      decoration: BoxDecoration(
-                        color: tokens.panel,
-                        borderRadius: BorderRadius.circular(
-                          tokens.controlRadius,
-                        ),
-                        border: Border.all(
-                          color: tokens.panelBorder,
-                          width: AppBorder.thin,
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(
-                            width: 11,
-                            height: 11,
-                            decoration: BoxDecoration(
-                              color: Color(activeTheme.backgroundArgb),
-                              shape: BoxShape.circle,
-                              border: Border.all(
-                                color: Color(activeTheme.accentArgb),
-                                width: 2,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 5),
-                          Text(
-                            activeTheme.label,
-                            style: Theme.of(context).textTheme.labelSmall
-                                ?.copyWith(
-                                  color: tokens.text,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  Container(
-                    width: AppBorder.thin,
-                    height: 20,
-                    margin: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.sm,
-                    ),
-                    color: tokens.panelBorder,
-                  ),
-                  for (final preset in WorkspaceDeckFormat.values) ...[
-                    UiPressable(
-                      key: ValueKey('decks-studio-format-${preset.name}'),
-                      borderRadius: BorderRadius.circular(tokens.controlRadius),
-                      onTap: () {
-                        ref.read(workspaceDeckFormatProvider.notifier).state =
-                            preset;
-                        onInsertDeckFrame(preset);
-                      },
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppSpacing.sm + 2,
-                          vertical: AppSpacing.xs + 1,
-                        ),
-                        decoration: BoxDecoration(
-                          color: activeFormat == preset
-                              ? tokens.accentSoft
-                              : tokens.panel,
-                          borderRadius: BorderRadius.circular(
-                            tokens.controlRadius,
-                          ),
-                          border: Border.all(
-                            color: activeFormat == preset
-                                ? tokens.accent
-                                : tokens.panelBorder,
-                            width: AppBorder.thin,
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              LucideIcons.plus,
-                              size: 13,
-                              color: activeFormat == preset
-                                  ? tokens.accent
-                                  : tokens.textMuted,
-                            ),
-                            const SizedBox(width: 5),
-                            Text(
-                              preset.label,
-                              style: Theme.of(context).textTheme.labelSmall
-                                  ?.copyWith(
-                                    color: tokens.text,
-                                    fontWeight: activeFormat == preset
-                                        ? FontWeight.w600
-                                        : FontWeight.w500,
-                                  ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: AppSpacing.xs),
-                  ],
-                  UiPressable(
-                    key: const ValueKey('decks-studio-binder-chip'),
-                    borderRadius: BorderRadius.circular(tokens.controlRadius),
-                    onTap: () {
-                      ref
-                          .read(activeToolProvider.notifier)
-                          .setTool(CanvasTool.binder);
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.sm + 2,
-                        vertical: AppSpacing.xs + 1,
-                      ),
-                      decoration: BoxDecoration(
-                        color: tokens.panel,
-                        borderRadius: BorderRadius.circular(
-                          tokens.controlRadius,
-                        ),
-                        border: Border.all(
-                          color: tokens.panelBorder,
-                          width: AppBorder.thin,
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            LucideIcons.bookHeart,
-                            size: 13,
-                            color: const Color(0xFFCE77B7),
-                          ),
-                          const SizedBox(width: 5),
-                          Text(
-                            'Binder',
-                            style: Theme.of(context).textTheme.labelSmall
-                                ?.copyWith(
-                                  color: tokens.text,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: AppSpacing.xs),
-                  if (frames.isNotEmpty) ...[
-                    Container(
-                      width: AppBorder.thin,
-                      height: 20,
-                      margin: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.xs,
-                      ),
-                      color: tokens.panelBorder,
-                    ),
-                    for (var i = 0; i < frames.length; i++) ...[
-                      UiPressable(
-                        key: ValueKey('decks-studio-slide-chip-$i'),
-                        onTap: () => onFocusFrame?.call(frames[i]),
-                        borderRadius: BorderRadius.circular(
-                          tokens.controlRadius,
-                        ),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppSpacing.sm,
-                            vertical: AppSpacing.xs,
-                          ),
-                          decoration: BoxDecoration(
-                            color: selectedNodeIds.contains(frames[i].id)
-                                ? tokens.accentSoft
-                                : Colors.transparent,
-                            borderRadius: BorderRadius.circular(
-                              tokens.controlRadius,
-                            ),
-                            border: Border.all(
-                              color: selectedNodeIds.contains(frames[i].id)
-                                  ? tokens.accent
-                                  : tokens.panelBorder,
-                              width: AppBorder.thin,
-                            ),
-                          ),
-                          child: Text(
-                            (frames[i].payload as FramePayload).name,
-                            style: Theme.of(context).textTheme.labelSmall
-                                ?.copyWith(color: tokens.text),
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: AppSpacing.xs),
-                    ],
-                  ],
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(width: AppSpacing.xs),
-          if (frames.length >= 2) ...[
-            UiIconButton(
-              key: const ValueKey('decks-studio-prev-slide'),
-              icon: LucideIcons.chevronLeft,
-              tooltip: 'Previous Slide',
-              size: UiButtonSize.sm,
-              onPressed: currentSlideIdx > 0
-                  ? () => onFocusFrame?.call(frames[currentSlideIdx - 1])
-                  : null,
-            ),
-            UiIconButton(
-              key: const ValueKey('decks-studio-next-slide'),
-              icon: LucideIcons.chevronRight,
-              tooltip: 'Next Slide',
-              size: UiButtonSize.sm,
-              onPressed: currentSlideIdx < frames.length - 1
-                  ? () => onFocusFrame?.call(frames[currentSlideIdx + 1])
-                  : null,
-            ),
-            const SizedBox(width: 2),
-          ],
-          if (frames.isNotEmpty && onDuplicateSelectedFrame != null) ...[
-            UiIconButton(
-              key: const ValueKey('decks-studio-duplicate-slide'),
-              icon: LucideIcons.copy,
-              tooltip: 'Duplicate Slide',
-              size: UiButtonSize.sm,
-              onPressed: onDuplicateSelectedFrame,
-            ),
-            const SizedBox(width: 2),
-          ],
-          if (frames.length >= 2 && onTidyDeckFrames != null) ...[
-            UiIconButton(
-              key: const ValueKey('decks-studio-tidy-deck'),
-              icon: LucideIcons.layoutGrid,
-              tooltip: 'Tidy Slides into Row',
-              size: UiButtonSize.sm,
-              onPressed: onTidyDeckFrames,
-            ),
-            const SizedBox(width: 2),
-          ],
-          UiBadge('${frames.length} slides'),
-          if (frames.isNotEmpty && onStartPresentation != null) ...[
-            const SizedBox(width: AppSpacing.xs),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final isWide = constraints.maxWidth >= 980;
+          final leftStripChildren = <Widget>[
+            // Canva-style Templates & Deck Packs gallery button
             UiPressable(
-              key: const ValueKey('decks-studio-present-button'),
+              key: const ValueKey('decks-studio-templates-gallery-chip'),
               borderRadius: BorderRadius.circular(tokens.controlRadius),
-              onTap: onStartPresentation,
+              onTap: () async {
+                if (onInsertCanvaDeckPack == null) {
+                  final picked = await showCanvaTemplateBrowser(context);
+                  if (picked != null) {
+                    onInsertCanvaTemplate?.call(picked.spec, picked.palette);
+                  }
+                  return;
+                }
+                final picked = await showCanvaStudioBrowser(context);
+                if (picked is CanvaSingleTemplateSelection) {
+                  onInsertCanvaTemplate?.call(picked.spec, picked.palette);
+                } else if (picked is CanvaDeckPackSelection) {
+                  onInsertCanvaDeckPack?.call(picked.pack, picked.palette);
+                }
+              },
               child: Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: AppSpacing.sm + 2,
                   vertical: AppSpacing.xs + 1,
                 ),
                 decoration: BoxDecoration(
-                  color: tokens.accent,
+                  color: tokens.accentSoft,
                   borderRadius: BorderRadius.circular(tokens.controlRadius),
+                  border: Border.all(
+                    color: tokens.accent.withValues(alpha: 0.35),
+                    width: AppBorder.thin,
+                  ),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Icon(
-                      LucideIcons.play,
+                      LucideIcons.layoutTemplate,
                       size: 13,
-                      color: tokens.accentForeground,
+                      color: tokens.accent,
                     ),
                     const SizedBox(width: 5),
                     Text(
-                      'Present',
+                      'Templates',
                       style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                        color: tokens.accentForeground,
+                        color: tokens.accent,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: AppSpacing.xs),
+            // Layout template cycler
+            UiPressable(
+              key: const ValueKey('decks-studio-template-chip'),
+              borderRadius: BorderRadius.circular(tokens.controlRadius),
+              onTap: () {
+                const values = WorkspaceDeckTemplate.values;
+                final next =
+                    values[(values.indexOf(activeTemplate) + 1) %
+                        values.length];
+                ref.read(workspaceDeckTemplateProvider.notifier).state = next;
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.sm,
+                  vertical: AppSpacing.xs + 1,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.panel,
+                  borderRadius: BorderRadius.circular(tokens.controlRadius),
+                  border: Border.all(
+                    color: tokens.panelBorder,
+                    width: AppBorder.thin,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      LucideIcons.layoutGrid,
+                      size: 13,
+                      color: tokens.accent,
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      activeTemplate.label,
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: tokens.text,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
@@ -1114,8 +828,447 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
                 ),
               ),
             ),
-          ],
-        ],
+            const SizedBox(width: AppSpacing.xs),
+            // Deck color theme cycler
+            UiPressable(
+              key: const ValueKey('decks-studio-theme-chip'),
+              borderRadius: BorderRadius.circular(tokens.controlRadius),
+              onTap: () {
+                const values = WorkspaceDeckTheme.values;
+                final next =
+                    values[(values.indexOf(activeTheme) + 1) % values.length];
+                ref.read(workspaceDeckThemeProvider.notifier).state = next;
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.sm,
+                  vertical: AppSpacing.xs + 1,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.panel,
+                  borderRadius: BorderRadius.circular(tokens.controlRadius),
+                  border: Border.all(
+                    color: tokens.panelBorder,
+                    width: AppBorder.thin,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 11,
+                      height: 11,
+                      decoration: BoxDecoration(
+                        color: Color(activeTheme.backgroundArgb),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: Color(activeTheme.accentArgb),
+                          width: 2,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      activeTheme.label,
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: tokens.text,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Container(
+              width: AppBorder.thin,
+              height: 20,
+              margin: const EdgeInsets.symmetric(horizontal: AppSpacing.sm),
+              color: tokens.panelBorder,
+            ),
+            for (final preset in WorkspaceDeckFormat.values) ...[
+              UiPressable(
+                key: ValueKey('decks-studio-format-${preset.name}'),
+                borderRadius: BorderRadius.circular(tokens.controlRadius),
+                onTap: () {
+                  ref.read(workspaceDeckFormatProvider.notifier).state = preset;
+                  onInsertDeckFrame(preset);
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.sm + 2,
+                    vertical: AppSpacing.xs + 1,
+                  ),
+                  decoration: BoxDecoration(
+                    color: activeFormat == preset
+                        ? tokens.accentSoft
+                        : tokens.panel,
+                    borderRadius: BorderRadius.circular(tokens.controlRadius),
+                    border: Border.all(
+                      color: activeFormat == preset
+                          ? tokens.accent
+                          : tokens.panelBorder,
+                      width: AppBorder.thin,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        LucideIcons.plus,
+                        size: 13,
+                        color: activeFormat == preset
+                            ? tokens.accent
+                            : tokens.textMuted,
+                      ),
+                      const SizedBox(width: 5),
+                      Text(
+                        preset.label,
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: tokens.text,
+                          fontWeight: activeFormat == preset
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.xs),
+            ],
+            UiPressable(
+              key: const ValueKey('decks-studio-binder-chip'),
+              borderRadius: BorderRadius.circular(tokens.controlRadius),
+              onTap: () {
+                ref
+                    .read(activeToolProvider.notifier)
+                    .setTool(CanvasTool.binder);
+              },
+              child: Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.sm + 2,
+                  vertical: AppSpacing.xs + 1,
+                ),
+                decoration: BoxDecoration(
+                  color: tokens.panel,
+                  borderRadius: BorderRadius.circular(tokens.controlRadius),
+                  border: Border.all(
+                    color: tokens.panelBorder,
+                    width: AppBorder.thin,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      LucideIcons.bookHeart,
+                      size: 13,
+                      color: const Color(0xFFCE77B7),
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      'Binder',
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: tokens.text,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: AppSpacing.xs),
+            if (frames.isNotEmpty) ...[
+              Container(
+                width: AppBorder.thin,
+                height: 20,
+                margin: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+                color: tokens.panelBorder,
+              ),
+              for (var i = 0; i < frames.length; i++) ...[
+                UiPressable(
+                  key: ValueKey('decks-studio-slide-chip-$i'),
+                  onTap: () => onFocusFrame?.call(frames[i]),
+                  borderRadius: BorderRadius.circular(tokens.controlRadius),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                      vertical: AppSpacing.xs,
+                    ),
+                    decoration: BoxDecoration(
+                      color: selectedNodeIds.contains(frames[i].id)
+                          ? tokens.accentSoft
+                          : Colors.transparent,
+                      borderRadius: BorderRadius.circular(tokens.controlRadius),
+                      border: Border.all(
+                        color: selectedNodeIds.contains(frames[i].id)
+                            ? tokens.accent
+                            : tokens.panelBorder,
+                        width: AppBorder.thin,
+                      ),
+                    ),
+                    child: Text(
+                      (frames[i].payload as FramePayload).name,
+                      style: Theme.of(
+                        context,
+                      ).textTheme.labelSmall?.copyWith(color: tokens.text),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+              ],
+            ],
+          ];
+
+          final rightToolWidgets = <Widget>[
+            UiIconButton(
+              key: const ValueKey('decks-studio-sorter-toggle'),
+              icon: LucideIcons.layers,
+              tooltip: sorterOpen ? 'Hide Slide Sorter' : 'Show Slide Sorter',
+              size: UiButtonSize.sm,
+              selected: sorterOpen,
+              onPressed: () {
+                ref.read(decksSlideSorterOpenProvider.notifier).state =
+                    !sorterOpen;
+              },
+            ),
+            const SizedBox(width: 2),
+            UiIconButton(
+              key: const ValueKey('decks-studio-notes-toggle'),
+              icon: LucideIcons.fileText,
+              tooltip: notesOpen ? 'Hide Speaker Notes' : 'Edit Speaker Notes',
+              size: UiButtonSize.sm,
+              selected: notesOpen || activeSlideHasNotes,
+              onPressed: () {
+                ref.read(decksSpeakerNotesOpenProvider.notifier).state =
+                    !notesOpen;
+              },
+            ),
+            const SizedBox(width: 2),
+            if (frames.length >= 2) ...[
+              UiIconButton(
+                key: const ValueKey('decks-studio-prev-slide'),
+                icon: LucideIcons.chevronLeft,
+                tooltip: 'Previous Slide',
+                size: UiButtonSize.sm,
+                onPressed: currentSlideIdx > 0
+                    ? () => onFocusFrame?.call(frames[currentSlideIdx - 1])
+                    : null,
+              ),
+              UiIconButton(
+                key: const ValueKey('decks-studio-next-slide'),
+                icon: LucideIcons.chevronRight,
+                tooltip: 'Next Slide',
+                size: UiButtonSize.sm,
+                onPressed: currentSlideIdx < frames.length - 1
+                    ? () => onFocusFrame?.call(frames[currentSlideIdx + 1])
+                    : null,
+              ),
+              const SizedBox(width: 2),
+            ],
+            if (frames.isNotEmpty && onApplyTheme != null) ...[
+              UiMenuButton<bool>(
+                buttonKey: const ValueKey('decks-studio-apply-theme-btn'),
+                icon: LucideIcons.palette,
+                tooltip: 'Apply "${activeTheme.label}" Theme',
+                items: [
+                  UiMenuAction<bool>(
+                    key: const ValueKey('decks-studio-apply-theme-selected'),
+                    value: false,
+                    icon: LucideIcons.palette,
+                    label: 'Apply "${activeTheme.label}" to Selected Slide',
+                  ),
+                  UiMenuAction<bool>(
+                    key: const ValueKey('decks-studio-apply-theme-all'),
+                    value: true,
+                    icon: LucideIcons.layers,
+                    label:
+                        'Apply "${activeTheme.label}" to All ${frames.length} Slides',
+                  ),
+                ],
+                onSelected: (applyAll) =>
+                    onApplyTheme!(activeTheme, applyAll: applyAll),
+              ),
+              const SizedBox(width: 2),
+            ],
+            if (frames.isNotEmpty && onMagicResize != null) ...[
+              UiMenuButton<WorkspaceDeckFormat>(
+                buttonKey: const ValueKey('decks-studio-resize-btn'),
+                icon: LucideIcons.maximize2,
+                tooltip: 'Magic Resize Selected Slide',
+                items: [
+                  for (final preset in WorkspaceDeckFormat.values)
+                    UiMenuAction<WorkspaceDeckFormat>(
+                      key: ValueKey('decks-studio-resize-${preset.name}'),
+                      value: preset,
+                      icon: LucideIcons.maximize2,
+                      label: '${preset.label} (${preset.dimensions})',
+                    ),
+                ],
+                onSelected: (preset) => onMagicResize!(preset),
+              ),
+              const SizedBox(width: 2),
+            ],
+            if (frames.isNotEmpty && onToggleSafeZone != null) ...[
+              UiIconButton(
+                key: const ValueKey('decks-studio-safezone-btn'),
+                icon: LucideIcons.scan,
+                tooltip: safeZoneActive
+                    ? 'Hide Safe-Zone / Print Margin Guides'
+                    : 'Show Safe-Zone / Print Margin Guides',
+                size: UiButtonSize.sm,
+                selected: safeZoneActive,
+                onPressed: () => onToggleSafeZone!(!safeZoneActive),
+              ),
+              const SizedBox(width: 2),
+            ],
+            if (frames.isNotEmpty && onDuplicateSelectedFrame != null) ...[
+              UiIconButton(
+                key: const ValueKey('decks-studio-duplicate-slide'),
+                icon: LucideIcons.copy,
+                tooltip: 'Duplicate Slide',
+                size: UiButtonSize.sm,
+                onPressed: onDuplicateSelectedFrame,
+              ),
+              const SizedBox(width: 2),
+            ],
+            if (frames.length >= 2 && onTidyDeckFrames != null) ...[
+              UiIconButton(
+                key: const ValueKey('decks-studio-tidy-deck'),
+                icon: LucideIcons.layoutGrid,
+                tooltip: 'Tidy Slides into Row',
+                size: UiButtonSize.sm,
+                onPressed: onTidyDeckFrames,
+              ),
+              const SizedBox(width: 2),
+            ],
+            if (frames.isNotEmpty && onExportDeck != null) ...[
+              UiMenuButton<DeckExportFormat>(
+                buttonKey: const ValueKey('decks-studio-export-btn'),
+                icon: LucideIcons.download,
+                enabled: !isExportingDeck,
+                tooltip: isExportingDeck
+                    ? 'Exporting Deck...'
+                    : 'Export Deck (PDF / PNG Zip)',
+                items: const [
+                  UiMenuAction<DeckExportFormat>(
+                    key: ValueKey('decks-studio-export-pdf'),
+                    value: DeckExportFormat.pdf,
+                    icon: LucideIcons.fileText,
+                    label: 'Export Multi-Page PDF (.pdf)',
+                  ),
+                  UiMenuAction<DeckExportFormat>(
+                    key: ValueKey('decks-studio-export-png-zip'),
+                    value: DeckExportFormat.pngZip,
+                    icon: LucideIcons.download,
+                    label: 'Export PNG Slide Pack (.zip)',
+                  ),
+                ],
+                onSelected: (format) => onExportDeck!(format),
+              ),
+              const SizedBox(width: 2),
+            ],
+            UiBadge('${frames.length} slides'),
+          ];
+
+          final presentWidget = frames.isNotEmpty && onStartPresentation != null
+              ? UiPressable(
+                  key: const ValueKey('decks-studio-present-button'),
+                  borderRadius: BorderRadius.circular(tokens.controlRadius),
+                  onTap: onStartPresentation,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm + 2,
+                      vertical: AppSpacing.xs + 1,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.accent,
+                      borderRadius: BorderRadius.circular(tokens.controlRadius),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          LucideIcons.play,
+                          size: 13,
+                          color: tokens.accentForeground,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          'Present',
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                color: tokens.accentForeground,
+                                fontWeight: FontWeight.w600,
+                              ),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : null;
+
+          if (!isWide) {
+            return Row(
+              children: [
+                Expanded(
+                  child: SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        ...leftStripChildren,
+                        Container(
+                          width: AppBorder.thin,
+                          height: 20,
+                          margin: const EdgeInsets.symmetric(
+                            horizontal: AppSpacing.xs,
+                          ),
+                          color: tokens.panelBorder,
+                        ),
+                        ...rightToolWidgets,
+                      ],
+                    ),
+                  ),
+                ),
+                if (presentWidget != null) ...[
+                  const SizedBox(width: AppSpacing.xs),
+                  presentWidget,
+                ],
+              ],
+            );
+          }
+
+          return Row(
+            children: [
+              Text(
+                'DECKS & PRINT',
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: tokens.textMuted,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: AppTypography.overlineTracking,
+                ),
+              ),
+              const SizedBox(width: AppSpacing.md),
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(children: leftStripChildren),
+                ),
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  ...rightToolWidgets,
+                  if (presentWidget != null) ...[
+                    const SizedBox(width: AppSpacing.xs),
+                    presentWidget,
+                  ],
+                ],
+              ),
+            ],
+          );
+        },
       ),
     );
   }

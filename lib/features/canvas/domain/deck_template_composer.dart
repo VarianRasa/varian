@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../../app/theme.dart';
 import '../../../domain/models/node.dart';
 import '../../../domain/models/node_payload.dart';
 import '../state/workspace_studio_provider.dart';
@@ -541,5 +542,463 @@ class DeckTemplateComposer {
 
     cloneKids(sourceFrame.id, clonedFrameId);
     return clones;
+  }
+
+  /// Returns ordered top-level slide frames on a page (excluding hidden and
+  /// nested child frames), sorted left-to-right then top-to-bottom.
+  static List<CanvasNode> sortedSlideFrames(List<CanvasNode> pageNodes) {
+    final allFrameIds = pageNodes
+        .where(
+          (node) =>
+              node.visible &&
+              node.type == NodeType.frame &&
+              node.payload is FramePayload,
+        )
+        .map((node) => node.id)
+        .toSet();
+    final frames =
+        pageNodes
+            .where(
+              (node) =>
+                  node.visible &&
+                  node.type == NodeType.frame &&
+                  node.payload is FramePayload &&
+                  (node.parentId == null ||
+                      !allFrameIds.contains(node.parentId)),
+            )
+            .toList(growable: false)
+          ..sort((a, b) {
+            final cmpX = a.x.compareTo(b.x);
+            return cmpX != 0 ? cmpX : a.y.compareTo(b.y);
+          });
+    return frames;
+  }
+
+  /// Re-lays out top-level slide frames and their recursive descendants along
+  /// a tidy horizontal strip matching [orderedFrameIds].
+  static List<CanvasNode> computeReorderMoves(
+    List<CanvasNode> pageNodes,
+    List<String> orderedFrameIds, {
+    double gap = slideGap,
+  }) {
+    final currentFrames = sortedSlideFrames(pageNodes);
+    if (currentFrames.length < 2) return const [];
+    final frameById = {for (final f in currentFrames) f.id: f};
+    final ordered = <CanvasNode>[];
+    final seen = <String>{};
+    for (final id in orderedFrameIds) {
+      final frame = frameById[id];
+      if (frame != null && seen.add(id)) {
+        ordered.add(frame);
+      }
+    }
+    for (final frame in currentFrames) {
+      if (seen.add(frame.id)) {
+        ordered.add(frame);
+      }
+    }
+
+    var minX = currentFrames.first.x;
+    var anchorY = currentFrames.first.y;
+    for (final f in currentFrames) {
+      if (f.x < minX) minX = f.x;
+      if (f.y < anchorY) anchorY = f.y;
+    }
+
+    final childrenByParent = _groupChildrenByParent(pageNodes);
+    final updates = <CanvasNode>[];
+    var cursorX = minX;
+    for (final frame in ordered) {
+      if (!frame.locked) {
+        final dx = cursorX - frame.x;
+        final dy = anchorY - frame.y;
+        if (dx.abs() > 0.5 || dy.abs() > 0.5) {
+          updates.add(frame.copyWith(x: cursorX, y: anchorY));
+          _collectShiftedDescendants(
+            frame.id,
+            dx,
+            dy,
+            childrenByParent,
+            updates,
+          );
+        }
+      }
+      cursorX += frame.width + gap;
+    }
+    return updates;
+  }
+
+  /// Collects [targetFrame] and all of its recursive descendant IDs for deletion.
+  static List<String> buildDeleteSlideIds(
+    CanvasNode targetFrame,
+    List<CanvasNode> pageNodes,
+  ) {
+    final childrenByParent = _groupChildrenByParent(pageNodes);
+    final ids = <String>[targetFrame.id];
+    void collect(String parentId) {
+      final kids = childrenByParent[parentId];
+      if (kids == null) return;
+      for (final kid in kids) {
+        ids.add(kid.id);
+        collect(kid.id);
+      }
+    }
+
+    collect(targetFrame.id);
+    return ids;
+  }
+
+  /// Composes a new slide matching [referenceFrame]'s dimensions and palette
+  /// placed cleanly after all existing frames.
+  static List<CanvasNode> composeMatchingSlide({
+    required CanvasNode referenceFrame,
+    required WorkspaceDeckTemplate template,
+    required List<CanvasNode> existingFrames,
+    String? pageId,
+    String Function()? generateId,
+  }) {
+    final refPayload = referenceFrame.payload as FramePayload;
+    final matchingTheme = inferClosestTheme(refPayload.background);
+    final format = WorkspaceDeckFormat.values.firstWhere(
+      (f) =>
+          (f.widthPx * 0.5 - referenceFrame.width).abs() < 2.0 &&
+          (f.heightPx * 0.5 - referenceFrame.height).abs() < 2.0,
+      orElse: () => WorkspaceDeckFormat.slide16x9,
+    );
+    final nodes = compose(
+      format: format,
+      template: template,
+      theme: matchingTheme,
+      existingFrames: existingFrames,
+      fallbackCenterWorld: Offset(
+        referenceFrame.x + referenceFrame.width + slideGap,
+        referenceFrame.y,
+      ),
+      pageId: pageId,
+      generateId: generateId,
+    );
+    if (nodes.isEmpty) return nodes;
+    final first = nodes.first;
+    final firstPayload = first.payload as FramePayload;
+    if ((first.width - referenceFrame.width).abs() > 1.0 ||
+        (first.height - referenceFrame.height).abs() > 1.0) {
+      // Preserve custom reference frame dimensions when they differ from presets.
+      final resized = buildMagicResizeMovesForFrameSize(
+        targetFrame: first,
+        pageNodes: nodes,
+        targetWidth: referenceFrame.width,
+        targetHeight: referenceFrame.height,
+        isLandscape: refPayload.isLandscape,
+      );
+      if (resized.isNotEmpty) {
+        final byId = {for (final n in resized) n.id: n};
+        return [for (final n in nodes) byId[n.id] ?? n];
+      }
+    }
+    if (firstPayload.background != refPayload.background) {
+      return [
+        first.copyWith(
+          payload: firstPayload.copyWith(
+            background: refPayload.background,
+            fills: [FrameFill(color: refPayload.background)],
+          ),
+        ),
+        ...nodes.skip(1),
+      ];
+    }
+    return nodes;
+  }
+
+  /// Infers the nearest [WorkspaceDeckTheme] to [background] luminance/hue.
+  static WorkspaceDeckTheme inferClosestTheme(Color background) {
+    for (final theme in WorkspaceDeckTheme.values) {
+      if (theme.backgroundArgb == background.toARGB32()) {
+        return theme;
+      }
+    }
+    return background.computeLuminance() > 0.5
+        ? WorkspaceDeckTheme.paper
+        : WorkspaceDeckTheme.midnight;
+  }
+
+  /// Re-themes [targetFrames] and their descendant text/shape nodes to [theme]
+  /// while guaranteeing WCAG AA text contrast.
+  static List<CanvasNode> buildThemeApplyMoves({
+    required List<CanvasNode> targetFrames,
+    required List<CanvasNode> pageNodes,
+    required WorkspaceDeckTheme theme,
+  }) {
+    if (targetFrames.isEmpty) return const [];
+    final childrenByParent = _groupChildrenByParent(pageNodes);
+    final bgColor = Color(theme.backgroundArgb);
+    final surfaceColor = Color(theme.surfaceArgb);
+    final accentColor = Color(theme.accentArgb);
+    final inkColor = ensureWcagTextContrast(Color(theme.inkArgb), bgColor);
+    final mutedColor = ensureWcagTextContrast(
+      Color(theme.mutedInkArgb),
+      bgColor,
+    );
+
+    final updates = <CanvasNode>[];
+    for (final frame in targetFrames) {
+      if (frame.locked || frame.payload is! FramePayload) continue;
+      final fp = frame.payload as FramePayload;
+      updates.add(
+        frame.copyWith(
+          payload: fp.copyWith(
+            background: bgColor,
+            clearGradient: true,
+            fills: [FrameFill(color: bgColor)],
+            borderColor: accentColor.withValues(alpha: 0.45),
+            strokes: [
+              FrameStroke(
+                color: accentColor.withValues(alpha: 0.45),
+                weight: fp.borderWidth > 0 ? fp.borderWidth : 1.5,
+              ),
+            ],
+          ),
+        ),
+      );
+
+      final descendants = <CanvasNode>[];
+      void collect(String parentId) {
+        final kids = childrenByParent[parentId];
+        if (kids == null) return;
+        for (final kid in kids) {
+          descendants.add(kid);
+          collect(kid.id);
+        }
+      }
+
+      collect(frame.id);
+
+      for (final node in descendants) {
+        if (node.locked) continue;
+        final payload = node.payload;
+        if (payload is TextPayload) {
+          final isPrimaryText =
+              payload.fontSize >= 20 || payload.fontWeight.value >= 600;
+          updates.add(
+            node.copyWith(
+              payload: payload.copyWith(
+                color: isPrimaryText ? inkColor : mutedColor,
+              ),
+            ),
+          );
+        } else if (payload is ShapePayload) {
+          final isPill = payload.cornerRadius >= 100 && node.height <= 48;
+          final isSolidCta =
+              isPill &&
+              payload.fillOpacity >= 0.85 &&
+              payload.label.trim().isNotEmpty;
+          final Color nextFill;
+          final Color nextStroke;
+          final Color nextLabelColor;
+          if (isSolidCta) {
+            nextFill = accentColor;
+            nextStroke = accentColor;
+            nextLabelColor = ensureWcagTextContrast(inkColor, accentColor);
+          } else if (isPill) {
+            nextFill = accentColor.withValues(alpha: 0.16);
+            nextStroke = accentColor;
+            final blended = Color.alphaBlend(nextFill, bgColor);
+            nextLabelColor = ensureWcagTextContrast(accentColor, blended);
+          } else {
+            nextFill = surfaceColor;
+            nextStroke = accentColor.withValues(alpha: 0.35);
+            nextLabelColor = ensureWcagTextContrast(inkColor, surfaceColor);
+          }
+          updates.add(
+            node.copyWith(
+              payload: payload.copyWith(
+                fill: nextFill,
+                stroke: nextStroke,
+                labelColor: nextLabelColor,
+              ),
+            ),
+          );
+        }
+      }
+    }
+    return updates;
+  }
+
+  /// Resizes [targetFrame] to [targetFormat] while proportionally scaling all
+  /// descendant positions, sizes, and text font sizes, and keeping sibling slides
+  /// cleanly spaced without overlap.
+  static List<CanvasNode> buildMagicResizeMoves({
+    required CanvasNode targetFrame,
+    required List<CanvasNode> pageNodes,
+    required WorkspaceDeckFormat targetFormat,
+    double gap = slideGap,
+  }) {
+    final targetW = targetFormat.widthPx.toDouble() * 0.5;
+    final targetH = targetFormat.heightPx.toDouble() * 0.5;
+    return buildMagicResizeMovesForFrameSize(
+      targetFrame: targetFrame,
+      pageNodes: pageNodes,
+      targetWidth: targetW,
+      targetHeight: targetH,
+      isLandscape: targetFormat.widthPx >= targetFormat.heightPx,
+      gap: gap,
+    );
+  }
+
+  static List<CanvasNode> buildMagicResizeMovesForFrameSize({
+    required CanvasNode targetFrame,
+    required List<CanvasNode> pageNodes,
+    required double targetWidth,
+    required double targetHeight,
+    required bool isLandscape,
+    double gap = slideGap,
+  }) {
+    if (targetFrame.locked || targetFrame.payload is! FramePayload) {
+      return const [];
+    }
+    final oldW = math.max(1.0, targetFrame.width);
+    final oldH = math.max(1.0, targetFrame.height);
+    final scaleX = targetWidth / oldW;
+    final scaleY = targetHeight / oldH;
+    final uniformScale = math.min(scaleX, scaleY);
+    final childrenByParent = _groupChildrenByParent(pageNodes);
+
+    final updatesById = <String, CanvasNode>{};
+    final fp = targetFrame.payload as FramePayload;
+    final resizedFrame = targetFrame.copyWith(
+      width: targetWidth,
+      height: targetHeight,
+      payload: fp.copyWith(isLandscape: isLandscape),
+    );
+    updatesById[targetFrame.id] = resizedFrame;
+
+    void scaleDescendants(String parentId) {
+      final kids = childrenByParent[parentId];
+      if (kids == null) return;
+      for (final kid in kids) {
+        if (!kid.locked) {
+          final relX = kid.x - targetFrame.x;
+          final relY = kid.y - targetFrame.y;
+          var nextPayload = kid.payload;
+          if (nextPayload is TextPayload) {
+            nextPayload = nextPayload.copyWith(
+              fontSize: (nextPayload.fontSize * uniformScale)
+                  .clamp(11.0, 96.0)
+                  .toDouble(),
+            );
+          }
+          updatesById[kid.id] = kid.copyWith(
+            x: targetFrame.x + relX * scaleX,
+            y: targetFrame.y + relY * scaleY,
+            width: math.max(16.0, kid.width * scaleX),
+            height: math.max(16.0, kid.height * scaleY),
+            payload: nextPayload,
+          );
+        }
+        scaleDescendants(kid.id);
+      }
+    }
+
+    scaleDescendants(targetFrame.id);
+
+    // Re-flow subsequent horizontal frames if resizing widened/narrowed targetFrame.
+    final sorted = sortedSlideFrames(pageNodes);
+    final targetIdx = sorted.indexWhere((f) => f.id == targetFrame.id);
+    if (targetIdx >= 0 && targetIdx < sorted.length - 1) {
+      var cursorX = targetFrame.x + targetWidth + gap;
+      for (var i = targetIdx + 1; i < sorted.length; i++) {
+        final sibling = sorted[i];
+        if (!sibling.locked) {
+          final dx = cursorX - sibling.x;
+          if (dx.abs() > 0.5) {
+            updatesById[sibling.id] = sibling.copyWith(x: cursorX);
+            final shifted = <CanvasNode>[];
+            _collectShiftedDescendants(
+              sibling.id,
+              dx,
+              0.0,
+              childrenByParent,
+              shifted,
+            );
+            for (final s in shifted) {
+              updatesById[s.id] = s;
+            }
+          }
+        }
+        cursorX += sibling.width + gap;
+      }
+    }
+
+    return updatesById.values.toList(growable: false);
+  }
+
+  /// Whether [frame] currently has a visible Decks safe-zone margin guide.
+  static bool hasSafeZoneGuide(CanvasNode frame) {
+    final payload = frame.payload;
+    if (payload is! FramePayload) return false;
+    return payload.effectiveLayoutGuides.any(
+      (g) =>
+          g.visible &&
+          (g.type == FrameLayoutGridType.columns ||
+              g.type == FrameLayoutGridType.rows) &&
+          g.margin > 0,
+    );
+  }
+
+  /// Toggles safe-zone margin/column & row guides on [targetFrames].
+  static List<CanvasNode> buildToggleSafeZoneMoves({
+    required List<CanvasNode> targetFrames,
+    required bool enable,
+  }) {
+    final updates = <CanvasNode>[];
+    for (final frame in targetFrames) {
+      if (frame.locked || frame.payload is! FramePayload) continue;
+      final fp = frame.payload as FramePayload;
+      final margin = math.max(18.0, math.min(frame.width, frame.height) * 0.06);
+      final nextGuides = enable
+          ? <FrameLayoutGuide>[
+              FrameLayoutGuide(
+                type: FrameLayoutGridType.columns,
+                visible: true,
+                color: const Color(0xFF38BDF8),
+                opacity: 0.14,
+                count: 2,
+                gutter: 16.0,
+                margin: margin,
+              ),
+              FrameLayoutGuide(
+                type: FrameLayoutGridType.rows,
+                visible: true,
+                color: const Color(0xFF38BDF8),
+                opacity: 0.10,
+                count: 1,
+                gutter: 0.0,
+                margin: margin,
+              ),
+            ]
+          : const <FrameLayoutGuide>[];
+      updates.add(
+        frame.copyWith(
+          payload: fp.copyWith(
+            showLayoutGrid: enable,
+            layoutGuides: nextGuides,
+            clearLayoutGuides: !enable,
+          ),
+        ),
+      );
+    }
+    return updates;
+  }
+
+  static Map<String, List<CanvasNode>> _groupChildrenByParent(
+    List<CanvasNode> pageNodes,
+  ) {
+    final childrenByParent = <String, List<CanvasNode>>{};
+    for (final node in pageNodes) {
+      final pid = node.parentId;
+      if (pid != null) {
+        childrenByParent.putIfAbsent(pid, () => []).add(node);
+      }
+    }
+    return childrenByParent;
   }
 }

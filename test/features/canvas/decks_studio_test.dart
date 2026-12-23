@@ -1,3 +1,4 @@
+import 'package:archive/archive.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,6 +9,7 @@ import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/domain/canva_template_catalog.dart';
 import 'package:varian/features/canvas/domain/deck_template_composer.dart';
+import 'package:varian/features/canvas/presentation/painters/grid_painter.dart';
 import 'package:varian/features/canvas/presentation/painters/node_painter.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_services.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_editor_surface.dart';
@@ -17,6 +19,7 @@ import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/selection_provider.dart';
 import 'package:varian/features/canvas/state/viewport_provider.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
+import 'package:varian/features/export/deck_export_service.dart';
 
 import '../../test_app.dart';
 
@@ -788,6 +791,364 @@ void main() {
         await tester.tap(find.byKey(const ValueKey('deck-present-close-btn')));
         await tester.pumpAndSettle();
         expect(closed, 1);
+      },
+    );
+
+    test(
+      'FramePayload speakerNotes round-trip and DeckTemplateComposer reorder, delete, theme apply, magic resize, and safe-zone guides work cleanly',
+      () {
+        var seq = 0;
+        String nextId() => 'suite-${++seq}';
+
+        final raw = FramePayload(
+          name: 'Pitch Cover',
+          speakerNotes: 'Introduce company mission in 30 seconds.',
+        );
+        final restored = FramePayload.fromJson(raw.toJson());
+        expect(restored.speakerNotes, raw.speakerNotes);
+        expect(restored.clone().speakerNotes, raw.speakerNotes);
+
+        final slide1Group = DeckTemplateComposer.compose(
+          format: WorkspaceDeckFormat.slide16x9,
+          template: WorkspaceDeckTemplate.titleHero,
+          theme: WorkspaceDeckTheme.midnight,
+          existingFrames: const [],
+          fallbackCenterWorld: Offset.zero,
+          generateId: nextId,
+        );
+        final slide2Group = DeckTemplateComposer.compose(
+          format: WorkspaceDeckFormat.slide16x9,
+          template: WorkspaceDeckTemplate.metricDashboard,
+          theme: WorkspaceDeckTheme.midnight,
+          existingFrames: [slide1Group.first],
+          fallbackCenterWorld: Offset.zero,
+          generateId: nextId,
+        );
+        final slide1 = slide1Group.first;
+        final slide2 = slide2Group.first;
+        final allNodes = [...slide1Group, ...slide2Group];
+
+        // Reorder [slide2, slide1] moves slide2 left and shifts children with it.
+        final reorderMoves = DeckTemplateComposer.computeReorderMoves(
+          allNodes,
+          [slide2.id, slide1.id],
+        );
+        expect(reorderMoves, isNotEmpty);
+        final movedSlide2 = reorderMoves.firstWhere((n) => n.id == slide2.id);
+        final movedSlide1 = reorderMoves.firstWhere((n) => n.id == slide1.id);
+        expect(movedSlide2.x, lessThan(movedSlide1.x));
+
+        // Apply Clean Paper theme to all slides with WCAG AA contrast.
+        final themeMoves = DeckTemplateComposer.buildThemeApplyMoves(
+          targetFrames: [slide1, slide2],
+          pageNodes: allNodes,
+          theme: WorkspaceDeckTheme.paper,
+        );
+        final rethemedFrame = themeMoves.firstWhere((n) => n.id == slide1.id);
+        expect(
+          (rethemedFrame.payload as FramePayload).background,
+          Color(WorkspaceDeckTheme.paper.backgroundArgb),
+        );
+        for (final updated in themeMoves.where(
+          (n) => n.payload is TextPayload,
+        )) {
+          final text = updated.payload as TextPayload;
+          expect(
+            wcagContrastRatio(
+              text.color,
+              Color(WorkspaceDeckTheme.paper.backgroundArgb),
+            ),
+            greaterThanOrEqualTo(4.5),
+          );
+        }
+
+        // Magic Resize slide1 from 16:9 (960x540) to Social Square (540x540)
+        // shifts slide2 cleanly so frames remain separated by slideGap.
+        final resizeMoves = DeckTemplateComposer.buildMagicResizeMoves(
+          targetFrame: slide1,
+          pageNodes: allNodes,
+          targetFormat: WorkspaceDeckFormat.socialSquare,
+        );
+        final resized1 = resizeMoves.firstWhere((n) => n.id == slide1.id);
+        final shifted2 = resizeMoves.firstWhere((n) => n.id == slide2.id);
+        expect(resized1.width, 540.0);
+        expect(resized1.height, 540.0);
+        expect(
+          shifted2.x,
+          resized1.x + resized1.width + DeckTemplateComposer.slideGap,
+        );
+
+        // Safe-zone guide toggle sets & clears layoutGuides.
+        final guideOnMoves = DeckTemplateComposer.buildToggleSafeZoneMoves(
+          targetFrames: [slide1],
+          enable: true,
+        );
+        expect(
+          DeckTemplateComposer.hasSafeZoneGuide(guideOnMoves.first),
+          isTrue,
+        );
+        final guideOffMoves = DeckTemplateComposer.buildToggleSafeZoneMoves(
+          targetFrames: guideOnMoves,
+          enable: false,
+        );
+        expect(
+          DeckTemplateComposer.hasSafeZoneGuide(guideOffMoves.first),
+          isFalse,
+        );
+
+        // Delete subtree collects frame and all children.
+        final deleteIds = DeckTemplateComposer.buildDeleteSlideIds(
+          slide1,
+          allNodes,
+        );
+        expect(deleteIds.length, slide1Group.length);
+        expect(deleteIds, contains(slide1.id));
+      },
+    );
+
+    test(
+      'DeckExportService rasterizes multi-slide deck and builds multi-page PDF and PNG ZIP archive',
+      () async {
+        var seq = 0;
+        String nextId() => 'exp-${++seq}';
+        final slide1Group = DeckTemplateComposer.compose(
+          format: WorkspaceDeckFormat.slide16x9,
+          template: WorkspaceDeckTemplate.titleHero,
+          theme: WorkspaceDeckTheme.midnight,
+          existingFrames: const [],
+          fallbackCenterWorld: Offset.zero,
+          generateId: nextId,
+        );
+        final slide2Group = DeckTemplateComposer.compose(
+          format: WorkspaceDeckFormat.socialSquare,
+          template: WorkspaceDeckTemplate.quotePoster,
+          theme: WorkspaceDeckTheme.paper,
+          existingFrames: [slide1Group.first],
+          fallbackCenterWorld: Offset.zero,
+          generateId: nextId,
+        );
+        final allNodes = [...slide1Group, ...slide2Group];
+
+        final rasterized = await DeckExportService.rasterizeDeck(
+          allPageNodes: allNodes,
+          renderTokens: CanvasRenderTokens.dark,
+          pixelRatio: 0.5,
+        );
+        expect(rasterized.length, 2);
+        for (final slide in rasterized) {
+          // PNG magic signature
+          expect(slide.pngBytes.take(4).toList(), [0x89, 0x50, 0x4E, 0x47]);
+        }
+
+        final pdfBytes = await DeckExportService.exportDeckPdfFromSlideImages(
+          rasterized,
+        );
+        expect(String.fromCharCodes(pdfBytes.take(5)), '%PDF-');
+        expect(pdfBytes.length, greaterThan(500));
+
+        final zipBytes = DeckExportService.exportDeckPngZipFromSlideImages(
+          rasterized,
+        );
+        final decoded = ZipDecoder().decodeBytes(zipBytes);
+        expect(decoded.files.length, 2);
+        expect(decoded.files[0].name, startsWith('01-'));
+        expect(decoded.files[0].name, endsWith('.png'));
+        expect(decoded.files[1].name, startsWith('02-'));
+      },
+    );
+
+    testWidgets(
+      'Decks workflow inside CanvasEditorSurface supports slide sorter, speaker notes + Present drawer, theme apply, magic resize, safe-zone guides, and mobile layout',
+      (tester) async {
+        tester.view.physicalSize = const Size(1440, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: testApp(
+              const CanvasEditorSurface(
+                projectId: 'decks-full-suite-test',
+                services: CanvasEditorServices(
+                  showProjectHeader: false,
+                  showLayersByDefault: false,
+                  enableAutosave: false,
+                  enableCloudSync: false,
+                  enableCollaboration: false,
+                  enableAiStudio: false,
+                  trackVideoObjectUrls: false,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        container.read(workspaceStudioModeProvider.notifier).state =
+            WorkspaceStudioMode.decks;
+        await tester.pumpAndSettle();
+
+        // Insert a slide and open Slide Sorter filmstrip.
+        await tester.tap(
+          find.byKey(const ValueKey('decks-studio-format-slide16x9')),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const ValueKey('decks-studio-sorter-toggle')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('decks-slide-sorter-strip')),
+          findsOneWidget,
+        );
+
+        // Add a matching slide directly from the sorter strip.
+        await tester.tap(
+          find.byKey(const ValueKey('decks-sorter-add-slide-btn')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('2 slides'), findsOneWidget);
+
+        // Reorder slide 0 -> right.
+        await tester.tap(
+          find.byKey(const ValueKey('decks-sorter-move-right-0')),
+        );
+        await tester.pumpAndSettle();
+        final sortedAfterMove = DeckTemplateComposer.sortedSlideFrames(
+          container.read(documentNodesProvider),
+        );
+        expect(
+          (sortedAfterMove.first.payload as FramePayload).name,
+          contains('#2'),
+        );
+
+        // Rename slide 0.
+        await tester.tap(find.byKey(const ValueKey('decks-sorter-rename-0')));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('decks-rename-slide-input')),
+          'Opening Cover',
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('decks-rename-slide-confirm')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Opening Cover'), findsWidgets);
+
+        // Open Speaker Notes drawer and write notes for the active slide.
+        await tester.tap(
+          find.byKey(const ValueKey('decks-studio-notes-toggle')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('decks-speaker-notes-drawer')),
+          findsOneWidget,
+        );
+        await tester.enterText(
+          find.byKey(const ValueKey('decks-speaker-notes-input')),
+          'Highlight quarterly traction first.',
+        );
+        await tester.pumpAndSettle();
+
+        // Apply Clean Paper theme to all slides.
+        container.read(workspaceDeckThemeProvider.notifier).state =
+            WorkspaceDeckTheme.paper;
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('decks-studio-apply-theme-btn')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('decks-studio-apply-theme-all')),
+        );
+        await tester.pumpAndSettle();
+        final slidesAfterTheme = DeckTemplateComposer.sortedSlideFrames(
+          container.read(documentNodesProvider),
+        );
+        expect(
+          (slidesAfterTheme.first.payload as FramePayload).background,
+          Color(WorkspaceDeckTheme.paper.backgroundArgb),
+        );
+
+        // Magic Resize selected slide to Social Square (1:1).
+        await tester.tap(find.byKey(const ValueKey('decks-studio-resize-btn')));
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('decks-studio-resize-socialSquare')),
+        );
+        await tester.pumpAndSettle();
+        final resizedSlide = DeckTemplateComposer.sortedSlideFrames(
+          container.read(documentNodesProvider),
+        ).first;
+        expect(resizedSlide.width, 540.0);
+        expect(resizedSlide.height, 540.0);
+
+        // Toggle Safe-Zone guides on.
+        await tester.tap(
+          find.byKey(const ValueKey('decks-studio-safezone-btn')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          DeckTemplateComposer.hasSafeZoneGuide(
+            DeckTemplateComposer.sortedSlideFrames(
+              container.read(documentNodesProvider),
+            ).first,
+          ),
+          isTrue,
+        );
+
+        // Launch Present mode and verify Speaker Notes panel shows saved notes.
+        await tester.tap(
+          find.byKey(const ValueKey('decks-studio-present-button')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('deck-present-notes-btn')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('deck-present-notes-panel')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('deck-present-notes-panel')),
+            matching: find.text('Highlight quarterly traction first.'),
+          ),
+          findsOneWidget,
+        );
+
+        // Close Present mode, collapse left Layers rail, and verify narrow mobile viewport has zero overflow.
+        await tester.tap(find.byKey(const ValueKey('deck-present-close-btn')));
+        await tester.pumpAndSettle();
+        final layersToggle = find.byKey(
+          const ValueKey('canvas-panel-toggle-layers'),
+        );
+        if (layersToggle.evaluate().isNotEmpty) {
+          await tester.tap(layersToggle);
+          await tester.pumpAndSettle();
+        }
+        tester.view.physicalSize = const Size(390, 844);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+
+        // Delete slide 1 from sorter strip (scrolling it into view on mobile).
+        final deleteSlide1 = find.byKey(
+          const ValueKey('decks-sorter-delete-1'),
+        );
+        await tester.ensureVisible(deleteSlide1);
+        await tester.pumpAndSettle();
+        await tester.tap(deleteSlide1);
+        await tester.pumpAndSettle();
+        expect(
+          DeckTemplateComposer.sortedSlideFrames(
+            container.read(documentNodesProvider),
+          ).length,
+          1,
+        );
       },
     );
   });

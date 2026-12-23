@@ -2198,6 +2198,7 @@ class FramePayload extends NodePayload {
   final List<FrameLayoutGuide>? layoutGuides;
   final List<FrameExportSettings>? exportSettings;
   final bool hasExplicitFlow;
+  final String speakerNotes;
 
   FramePayload({
     this.name = 'Frame',
@@ -2243,6 +2244,7 @@ class FramePayload extends NodePayload {
     this.layoutGuides,
     this.exportSettings,
     bool? hasExplicitFlow,
+    this.speakerNotes = '',
     super.stackiStyle,
   }) : flow =
            flow ??
@@ -2415,6 +2417,7 @@ class FramePayload extends NodePayload {
         'exportSettings',
         FrameExportSettings.fromJson,
       ),
+      speakerNotes: json['speakerNotes'] as String? ?? '',
       stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
@@ -2468,6 +2471,7 @@ class FramePayload extends NodePayload {
       'layoutGuides': layoutGuides!.map((value) => value.toJson()).toList(),
     if (exportSettings != null)
       'exportSettings': exportSettings!.map((value) => value.toJson()).toList(),
+    if (speakerNotes.isNotEmpty) 'speakerNotes': speakerNotes,
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
@@ -2516,6 +2520,7 @@ class FramePayload extends NodePayload {
     layoutGuides: _copyFramePaintList(layoutGuides),
     exportSettings: _copyFramePaintList(exportSettings),
     hasExplicitFlow: hasExplicitFlow,
+    speakerNotes: speakerNotes,
 
     stackiStyle: stackiStyle,
   );
@@ -2574,6 +2579,7 @@ class FramePayload extends NodePayload {
     bool clearLayoutGuides = false,
     bool clearExportSettings = false,
     bool? hasExplicitFlow,
+    String? speakerNotes,
     StackiStyle? stackiStyle,
   }) {
     final nextFills = clearFills ? const <FrameFill>[] : (fills ?? this.fills);
@@ -2690,6 +2696,7 @@ class FramePayload extends NodePayload {
       exportSettings: clearExportSettings
           ? const []
           : _copyFramePaintList(exportSettings ?? this.exportSettings),
+      speakerNotes: speakerNotes ?? this.speakerNotes,
     );
   }
 }

@@ -195,6 +195,33 @@ class CanvaTemplateSpec {
   String get dimensionsText => '$widthPx x $heightPx px';
 }
 
+/// Multi-slide deck pack composed of sequential [CanvaTemplateSpec] slides.
+@immutable
+class CanvaDeckPackSpec {
+  final String id;
+  final String title;
+  final String subtitle;
+  final CanvaTemplateCategory category;
+  final CanvaTemplatePalette palette;
+  final List<CanvaTemplateSpec> slides;
+  final List<String> keywords;
+
+  const CanvaDeckPackSpec({
+    required this.id,
+    required this.title,
+    required this.subtitle,
+    required this.category,
+    required this.palette,
+    required this.slides,
+    this.keywords = const [],
+  });
+
+  double get aspectRatio => slides.isEmpty ? 16 / 9 : slides.first.aspectRatio;
+
+  String get dimensionsText =>
+      slides.isEmpty ? '1920 x 1080 px' : slides.first.dimensionsText;
+}
+
 /// Comprehensive original template catalog covering Canva's real template
 /// categories, exact platform aspect ratios, and editable multi-node layouts.
 abstract final class CanvaTemplateCatalog {
@@ -1034,5 +1061,328 @@ abstract final class CanvaTemplateCatalog {
     }
 
     return [frame, ...children];
+  }
+
+  /// Curated multi-slide presentation and social carousel packs.
+  static const List<CanvaDeckPackSpec> deckPacks = [
+    CanvaDeckPackSpec(
+      id: 'pack-startup-pitch',
+      title: 'Startup Pitch Pack',
+      subtitle:
+          '5 cohesive slides: Cover, Problem/Solution, Metrics, Roadmap, CTA',
+      category: CanvaTemplateCategory.presentations,
+      palette: CanvaTemplatePalette.midnight,
+      keywords: ['pitch', 'startup', 'deck', 'investor', 'slides'],
+      slides: [
+        CanvaTemplateSpec(
+          id: 'pack-pitch-1',
+          title: '01 Cover',
+          category: CanvaTemplateCategory.presentations,
+          layout: CanvaLayoutKind.heroCover,
+          formatLabel: 'Presentation 16:9',
+          widthPx: 1920,
+          heightPx: 1080,
+          palette: CanvaTemplatePalette.midnight,
+          tag: 'PITCH DECK',
+          headline: 'Product & Market Vision',
+          subtitle: 'Overview, customer problem, traction, and roadmap',
+        ),
+        CanvaTemplateSpec(
+          id: 'pack-pitch-2',
+          title: '02 Problem & Solution',
+          category: CanvaTemplateCategory.presentations,
+          layout: CanvaLayoutKind.comparison,
+          formatLabel: 'Presentation 16:9',
+          widthPx: 1920,
+          heightPx: 1080,
+          palette: CanvaTemplatePalette.midnight,
+          tag: 'WHY NOW',
+          headline: 'From Friction to Clarity',
+          items: ['Current Bottleneck', 'Our Approach'],
+        ),
+        CanvaTemplateSpec(
+          id: 'pack-pitch-3',
+          title: '03 Key Metrics',
+          category: CanvaTemplateCategory.presentations,
+          layout: CanvaLayoutKind.kpiShowcase,
+          formatLabel: 'Presentation 16:9',
+          widthPx: 1920,
+          heightPx: 1080,
+          palette: CanvaTemplatePalette.midnight,
+          tag: 'TRACTION',
+          headline: 'Quarterly Momentum',
+          items: ['Active Teams', 'Retention', 'Cycle Speed'],
+        ),
+        CanvaTemplateSpec(
+          id: 'pack-pitch-4',
+          title: '04 Execution Plan',
+          category: CanvaTemplateCategory.presentations,
+          layout: CanvaLayoutKind.processSteps,
+          formatLabel: 'Presentation 16:9',
+          widthPx: 1920,
+          heightPx: 1080,
+          palette: CanvaTemplatePalette.midnight,
+          tag: 'ROADMAP',
+          headline: 'Next Three Milestones',
+          items: ['Q1 Foundation', 'Q2 Expansion', 'Q3 Scale'],
+        ),
+        CanvaTemplateSpec(
+          id: 'pack-pitch-5',
+          title: '05 Closing',
+          category: CanvaTemplateCategory.presentations,
+          layout: CanvaLayoutKind.heroCover,
+          formatLabel: 'Presentation 16:9',
+          widthPx: 1920,
+          heightPx: 1080,
+          palette: CanvaTemplatePalette.midnight,
+          tag: 'THANK YOU',
+          headline: 'Questions & Discussion',
+          subtitle: 'Contact details and next steps',
+        ),
+      ],
+    ),
+    CanvaDeckPackSpec(
+      id: 'pack-product-launch',
+      title: 'Product Launch Deck',
+      subtitle:
+          '4 slides for release announcements, highlights, and next actions',
+      category: CanvaTemplateCategory.presentations,
+      palette: CanvaTemplatePalette.cobalt,
+      keywords: ['launch', 'release', 'product', 'announcement'],
+      slides: [
+        CanvaTemplateSpec(
+          id: 'pack-launch-1',
+          title: '01 Launch Hero',
+          category: CanvaTemplateCategory.presentations,
+          layout: CanvaLayoutKind.heroCover,
+          formatLabel: 'Presentation 16:9',
+          widthPx: 1920,
+          heightPx: 1080,
+          palette: CanvaTemplatePalette.cobalt,
+          fontFamily: 'Poppins',
+          tag: 'RELEASE',
+          headline: 'Introducing the New Release',
+          subtitle: 'Designed for speed, clarity, and team alignment',
+        ),
+        CanvaTemplateSpec(
+          id: 'pack-launch-2',
+          title: '02 Core Capabilities',
+          category: CanvaTemplateCategory.presentations,
+          layout: CanvaLayoutKind.kpiShowcase,
+          formatLabel: 'Presentation 16:9',
+          widthPx: 1920,
+          heightPx: 1080,
+          palette: CanvaTemplatePalette.cobalt,
+          fontFamily: 'Poppins',
+          tag: 'WHAT IS NEW',
+          headline: 'Three Focus Pillars',
+          items: ['Workflow', 'Collaboration', 'Export'],
+        ),
+        CanvaTemplateSpec(
+          id: 'pack-launch-3',
+          title: '03 Before & After',
+          category: CanvaTemplateCategory.presentations,
+          layout: CanvaLayoutKind.comparison,
+          formatLabel: 'Presentation 16:9',
+          widthPx: 1920,
+          heightPx: 1080,
+          palette: CanvaTemplatePalette.cobalt,
+          fontFamily: 'Poppins',
+          tag: 'COMPARISON',
+          headline: 'Simplified Team Handoff',
+          items: ['Manual Handoff', 'Unified Workspace'],
+        ),
+        CanvaTemplateSpec(
+          id: 'pack-launch-4',
+          title: '04 Rollout Plan',
+          category: CanvaTemplateCategory.presentations,
+          layout: CanvaLayoutKind.processSteps,
+          formatLabel: 'Presentation 16:9',
+          widthPx: 1920,
+          heightPx: 1080,
+          palette: CanvaTemplatePalette.cobalt,
+          fontFamily: 'Poppins',
+          tag: 'ROLLOUT',
+          headline: 'Adoption Timeline',
+          items: ['Beta Cohort', 'Team Onboarding', 'General Release'],
+        ),
+      ],
+    ),
+    CanvaDeckPackSpec(
+      id: 'pack-workshop-sprint',
+      title: 'Workshop & Sprint Pack',
+      subtitle: '4 slides for facilitation, design sprints, and team retros',
+      category: CanvaTemplateCategory.presentations,
+      palette: CanvaTemplatePalette.forest,
+      keywords: ['workshop', 'sprint', 'retro', 'team', 'agenda'],
+      slides: [
+        CanvaTemplateSpec(
+          id: 'pack-ws-1',
+          title: '01 Session Intro',
+          category: CanvaTemplateCategory.presentations,
+          layout: CanvaLayoutKind.heroCover,
+          formatLabel: 'Presentation 16:9',
+          widthPx: 1920,
+          heightPx: 1080,
+          palette: CanvaTemplatePalette.forest,
+          tag: 'WORKSHOP',
+          headline: 'Team Alignment Session',
+          subtitle: 'Goals, working agreements, and expected outcomes',
+        ),
+        CanvaTemplateSpec(
+          id: 'pack-ws-2',
+          title: '02 Agenda',
+          category: CanvaTemplateCategory.presentations,
+          layout: CanvaLayoutKind.processSteps,
+          formatLabel: 'Presentation 16:9',
+          widthPx: 1920,
+          heightPx: 1080,
+          palette: CanvaTemplatePalette.forest,
+          tag: 'AGENDA',
+          headline: 'Session Structure',
+          items: ['01 Context', '02 Ideation', '03 Prioritization'],
+        ),
+        CanvaTemplateSpec(
+          id: 'pack-ws-3',
+          title: '03 Breakout Prompts',
+          category: CanvaTemplateCategory.presentations,
+          layout: CanvaLayoutKind.comparison,
+          formatLabel: 'Presentation 16:9',
+          widthPx: 1920,
+          heightPx: 1080,
+          palette: CanvaTemplatePalette.forest,
+          tag: 'BREAKOUT',
+          headline: 'Key Questions to Answer',
+          items: ['What Worked Well', 'What Needs Focus'],
+        ),
+        CanvaTemplateSpec(
+          id: 'pack-ws-4',
+          title: '04 Action Items',
+          category: CanvaTemplateCategory.presentations,
+          layout: CanvaLayoutKind.kpiShowcase,
+          formatLabel: 'Presentation 16:9',
+          widthPx: 1920,
+          heightPx: 1080,
+          palette: CanvaTemplatePalette.forest,
+          tag: 'OWNERSHIP',
+          headline: 'Agreed Next Steps',
+          items: ['Owner & Scope', 'Target Date', 'Check-In'],
+        ),
+      ],
+    ),
+    CanvaDeckPackSpec(
+      id: 'pack-linkedin-carousel',
+      title: 'Social Carousel Pack',
+      subtitle:
+          '4 portrait 4:5 slides ready for LinkedIn & Instagram carousels',
+      category: CanvaTemplateCategory.socialMedia,
+      palette: CanvaTemplatePalette.creamEditorial,
+      keywords: ['carousel', 'social', 'linkedin', 'instagram', 'portrait'],
+      slides: [
+        CanvaTemplateSpec(
+          id: 'pack-car-1',
+          title: '01 Hook Cover',
+          category: CanvaTemplateCategory.socialMedia,
+          layout: CanvaLayoutKind.heroCover,
+          formatLabel: 'Portrait Post 4:5',
+          widthPx: 1080,
+          heightPx: 1350,
+          palette: CanvaTemplatePalette.creamEditorial,
+          fontFamily: 'Playfair Display',
+          tag: 'SWIPE GUIDE',
+          headline: 'Clear Visual Hierarchy',
+          subtitle: 'Four practical layout principles for readable slides',
+        ),
+        CanvaTemplateSpec(
+          id: 'pack-car-2',
+          title: '02 Core Principles',
+          category: CanvaTemplateCategory.socialMedia,
+          layout: CanvaLayoutKind.processSteps,
+          formatLabel: 'Portrait Post 4:5',
+          widthPx: 1080,
+          heightPx: 1350,
+          palette: CanvaTemplatePalette.creamEditorial,
+          fontFamily: 'Playfair Display',
+          tag: 'FRAMEWORK',
+          headline: 'Three Building Blocks',
+          items: ['Focal Point', 'Contrast', 'Whitespace'],
+        ),
+        CanvaTemplateSpec(
+          id: 'pack-car-3',
+          title: '03 Contrast Check',
+          category: CanvaTemplateCategory.socialMedia,
+          layout: CanvaLayoutKind.comparison,
+          formatLabel: 'Portrait Post 4:5',
+          widthPx: 1080,
+          heightPx: 1350,
+          palette: CanvaTemplatePalette.creamEditorial,
+          fontFamily: 'Playfair Display',
+          tag: 'CHECKLIST',
+          headline: 'Common Pitfalls',
+          items: ['Crowded Copy', 'Intentional Grouping'],
+        ),
+        CanvaTemplateSpec(
+          id: 'pack-car-4',
+          title: '04 Takeaway',
+          category: CanvaTemplateCategory.socialMedia,
+          layout: CanvaLayoutKind.heroCover,
+          formatLabel: 'Portrait Post 4:5',
+          widthPx: 1080,
+          heightPx: 1350,
+          palette: CanvaTemplatePalette.creamEditorial,
+          fontFamily: 'Playfair Display',
+          tag: 'SAVE FOR LATER',
+          headline: 'Apply on Your Next Deck',
+          subtitle: 'Duplicate and adapt any block in seconds',
+        ),
+      ],
+    ),
+  ];
+
+  static List<CanvaDeckPackSpec> filterDeckPacks({
+    CanvaTemplateCategory category = CanvaTemplateCategory.all,
+    String query = '',
+  }) {
+    final q = query.trim().toLowerCase();
+    return deckPacks
+        .where((pack) {
+          if (category != CanvaTemplateCategory.all &&
+              pack.category != category) {
+            return false;
+          }
+          if (q.isEmpty) return true;
+          return pack.title.toLowerCase().contains(q) ||
+              pack.subtitle.toLowerCase().contains(q) ||
+              pack.keywords.any((k) => k.toLowerCase().contains(q));
+        })
+        .toList(growable: false);
+  }
+
+  /// Composes all slides in [pack] sequentially from left to right.
+  static List<CanvasNode> composePack({
+    required CanvaDeckPackSpec pack,
+    CanvaTemplatePalette? paletteOverride,
+    required List<CanvasNode> existingFrames,
+    required Offset fallbackCenterWorld,
+    String? pageId,
+    String Function()? generateId,
+  }) {
+    final runningFrames = List<CanvasNode>.from(existingFrames);
+    final allNodes = <CanvasNode>[];
+    for (final slideSpec in pack.slides) {
+      final composed = compose(
+        spec: slideSpec,
+        paletteOverride: paletteOverride ?? pack.palette,
+        existingFrames: runningFrames,
+        fallbackCenterWorld: fallbackCenterWorld,
+        pageId: pageId,
+        generateId: generateId,
+      );
+      if (composed.isNotEmpty) {
+        runningFrames.add(composed.first);
+        allNodes.addAll(composed);
+      }
+    }
+    return allNodes;
   }
 }

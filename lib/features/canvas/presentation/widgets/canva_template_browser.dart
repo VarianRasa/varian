@@ -4,23 +4,64 @@ import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:varian/app/theme.dart';
 import '../../domain/canva_template_catalog.dart';
 
-/// Opens the Canva-style Template Gallery modal sheet inside Canva & Decks.
+/// Result returned by [showCanvaStudioBrowser].
+sealed class CanvaStudioSelection {
+  const CanvaStudioSelection();
+}
+
+final class CanvaSingleTemplateSelection extends CanvaStudioSelection {
+  final CanvaTemplateSpec spec;
+  final CanvaTemplatePalette palette;
+
+  const CanvaSingleTemplateSelection(this.spec, this.palette);
+}
+
+final class CanvaDeckPackSelection extends CanvaStudioSelection {
+  final CanvaDeckPackSpec pack;
+  final CanvaTemplatePalette palette;
+
+  const CanvaDeckPackSelection(this.pack, this.palette);
+}
+
+/// Opens the Canva-style Template Gallery modal sheet inside Canva & Decks
+/// (single-layout mode, preserving existing caller contract).
 Future<({CanvaTemplateSpec spec, CanvaTemplatePalette palette})?>
-showCanvaTemplateBrowser(BuildContext context) {
-  return showDialog<({CanvaTemplateSpec spec, CanvaTemplatePalette palette})>(
+showCanvaTemplateBrowser(BuildContext context) async {
+  final result = await showDialog<CanvaStudioSelection>(
     context: context,
     barrierColor: Colors.black.withValues(alpha: 0.38),
     builder: (ctx) => const Dialog(
       insetPadding: EdgeInsets.all(24),
       backgroundColor: Colors.transparent,
       elevation: 0,
-      child: _CanvaTemplateBrowserSheet(),
+      child: _CanvaTemplateBrowserSheet(allowDeckPacks: false),
+    ),
+  );
+  if (result is CanvaSingleTemplateSelection) {
+    return (spec: result.spec, palette: result.palette);
+  }
+  return null;
+}
+
+/// Opens the full Canva & Decks Template Gallery supporting both single layouts
+/// and multi-slide Deck Packs.
+Future<CanvaStudioSelection?> showCanvaStudioBrowser(BuildContext context) {
+  return showDialog<CanvaStudioSelection>(
+    context: context,
+    barrierColor: Colors.black.withValues(alpha: 0.38),
+    builder: (ctx) => const Dialog(
+      insetPadding: EdgeInsets.all(24),
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      child: _CanvaTemplateBrowserSheet(allowDeckPacks: true),
     ),
   );
 }
 
 class _CanvaTemplateBrowserSheet extends StatefulWidget {
-  const _CanvaTemplateBrowserSheet();
+  final bool allowDeckPacks;
+
+  const _CanvaTemplateBrowserSheet({required this.allowDeckPacks});
 
   @override
   State<_CanvaTemplateBrowserSheet> createState() =>
@@ -31,6 +72,7 @@ class _CanvaTemplateBrowserSheetState
     extends State<_CanvaTemplateBrowserSheet> {
   CanvaTemplateCategory _category = CanvaTemplateCategory.all;
   CanvaTemplatePalette? _paletteOverride;
+  bool _showDeckPacks = false;
   final TextEditingController _searchCtrl = TextEditingController();
 
   @override
@@ -46,6 +88,13 @@ class _CanvaTemplateBrowserSheetState
       category: _category,
       query: _searchCtrl.text,
     );
+    final packs = widget.allowDeckPacks
+        ? CanvaTemplateCatalog.filterDeckPacks(
+            category: _category,
+            query: _searchCtrl.text,
+          )
+        : const <CanvaDeckPackSpec>[];
+    final showingPacks = widget.allowDeckPacks && _showDeckPacks;
 
     return Container(
       constraints: const BoxConstraints(maxWidth: 1040, maxHeight: 740),
@@ -84,7 +133,9 @@ class _CanvaTemplateBrowserSheetState
                         ),
                       ),
                       Text(
-                        '${items.length} editable layouts across Presentations, Social, Print, Resumes, Logos & Video',
+                        showingPacks
+                            ? '${packs.length} multi-slide deck packs ready to insert'
+                            : '${items.length} editable layouts across Presentations, Social, Print, Resumes, Logos & Video',
                         style: TextStyle(
                           fontSize: 11.5,
                           color: tokens.textMuted,
@@ -93,6 +144,37 @@ class _CanvaTemplateBrowserSheetState
                     ],
                   ),
                 ),
+                if (widget.allowDeckPacks) ...[
+                  Container(
+                    padding: const EdgeInsets.all(2),
+                    decoration: BoxDecoration(
+                      color: tokens.panel,
+                      borderRadius: BorderRadius.circular(AppRadius.control),
+                      border: Border.all(
+                        color: tokens.panelBorder,
+                        width: AppBorder.thin,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        _BrowserTabChip(
+                          key: const ValueKey('canva-browser-tab-single'),
+                          label: 'Layouts',
+                          selected: !showingPacks,
+                          onTap: () => setState(() => _showDeckPacks = false),
+                        ),
+                        _BrowserTabChip(
+                          key: const ValueKey('canva-browser-tab-packs'),
+                          label: 'Deck Packs',
+                          selected: showingPacks,
+                          onTap: () => setState(() => _showDeckPacks = true),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                ],
                 SizedBox(
                   width: 240,
                   height: 36,
@@ -249,7 +331,43 @@ class _CanvaTemplateBrowserSheetState
 
           // Responsive template preview grid
           Expanded(
-            child: items.isEmpty
+            child: showingPacks
+                ? (packs.isEmpty
+                      ? Center(
+                          child: Text(
+                            'No deck packs match your search.',
+                            style: TextStyle(color: tokens.textMuted),
+                          ),
+                        )
+                      : LayoutBuilder(
+                          builder: (context, constraints) {
+                            final cols = constraints.maxWidth >= 780 ? 2 : 1;
+                            return GridView.builder(
+                              padding: const EdgeInsets.all(20),
+                              gridDelegate:
+                                  SliverGridDelegateWithFixedCrossAxisCount(
+                                    crossAxisCount: cols,
+                                    mainAxisSpacing: 16,
+                                    crossAxisSpacing: 16,
+                                    childAspectRatio: 1.55,
+                                  ),
+                              itemCount: packs.length,
+                              itemBuilder: (context, index) {
+                                final pack = packs[index];
+                                final palette =
+                                    _paletteOverride ?? pack.palette;
+                                return _DeckPackPreviewTile(
+                                  pack: pack,
+                                  palette: palette,
+                                  onTap: () => Navigator.of(
+                                    context,
+                                  ).pop(CanvaDeckPackSelection(pack, palette)),
+                                );
+                              },
+                            );
+                          },
+                        ))
+                : items.isEmpty
                 ? Center(
                     child: Text(
                       'No templates match your search.',
@@ -280,7 +398,7 @@ class _CanvaTemplateBrowserSheetState
                             palette: palette,
                             onTap: () => Navigator.of(
                               context,
-                            ).pop((spec: spec, palette: palette)),
+                            ).pop(CanvaSingleTemplateSelection(spec, palette)),
                           );
                         },
                       );
@@ -510,4 +628,144 @@ class _MiniTemplatePainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _MiniTemplatePainter old) =>
       old.spec != spec || old.palette != palette;
+}
+
+class _BrowserTabChip extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _BrowserTabChip({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(AppRadius.control - 2),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: selected ? tokens.accent : Colors.transparent,
+          borderRadius: BorderRadius.circular(AppRadius.control - 2),
+        ),
+        child: Text(
+          label,
+          style: TextStyle(
+            fontSize: 11.5,
+            fontWeight: FontWeight.w600,
+            color: selected ? tokens.accentForeground : tokens.textMuted,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DeckPackPreviewTile extends StatelessWidget {
+  final CanvaDeckPackSpec pack;
+  final CanvaTemplatePalette palette;
+  final VoidCallback onTap;
+
+  const _DeckPackPreviewTile({
+    required this.pack,
+    required this.palette,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final previewSlides = pack.slides.take(3).toList(growable: false);
+    return InkWell(
+      key: ValueKey('canva-deck-pack-${pack.id}'),
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(AppRadius.panel),
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: tokens.panel,
+          borderRadius: BorderRadius.circular(AppRadius.panel),
+          border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: Row(
+                children: [
+                  for (var i = 0; i < previewSlides.length; i++) ...[
+                    Expanded(
+                      child: Center(
+                        child: AspectRatio(
+                          aspectRatio: previewSlides[i].aspectRatio.clamp(
+                            0.55,
+                            2.2,
+                          ),
+                          child: CustomPaint(
+                            painter: _MiniTemplatePainter(
+                              spec: previewSlides[i],
+                              palette: palette,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    if (i < previewSlides.length - 1) const SizedBox(width: 8),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    pack.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: tokens.text,
+                    ),
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.accentSoft,
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
+                  ),
+                  child: Text(
+                    '${pack.slides.length} slides',
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      fontWeight: FontWeight.w600,
+                      color: tokens.accent,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 2),
+            Text(
+              pack.subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 11, color: tokens.textMuted),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }

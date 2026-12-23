@@ -64,6 +64,7 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
   bool _blackout = false;
   bool _showSlideGrid = false;
   bool _showShortcutsHelp = false;
+  bool _showSpeakerNotes = false;
   bool _isFullscreen = false;
 
   // Presentation elapsed timer state.
@@ -362,6 +363,11 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
 
     if (key == LogicalKeyboardKey.keyB && !primaryMod) {
       setState(() => _blackout = !_blackout);
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.keyN && !primaryMod) {
+      setState(() => _showSpeakerNotes = !_showSpeakerNotes);
       return KeyEventResult.handled;
     }
 
@@ -1019,6 +1025,13 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
                                 ),
                         ),
                       ),
+                      if (_showSpeakerNotes && !_blackout)
+                        _PresenterSpeakerNotesBar(
+                          slideTitle: slidePayload.name,
+                          notes: slidePayload.speakerNotes,
+                          onClose: () =>
+                              setState(() => _showSpeakerNotes = false),
+                        ),
                       // Bottom floating presenter control dock
                       Padding(
                         padding: const EdgeInsets.only(
@@ -1298,6 +1311,18 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
                                 ),
                                 const SizedBox(width: 2),
                                 UiIconButton(
+                                  key: const ValueKey('deck-present-notes-btn'),
+                                  icon: shadcn.LucideIcons.fileText,
+                                  tooltip: 'Speaker Notes (N)',
+                                  size: UiButtonSize.sm,
+                                  selected: _showSpeakerNotes,
+                                  onPressed: () => setState(
+                                    () =>
+                                        _showSpeakerNotes = !_showSpeakerNotes,
+                                  ),
+                                ),
+                                const SizedBox(width: 2),
+                                UiIconButton(
                                   key: const ValueKey('deck-present-help-btn'),
                                   icon: shadcn.LucideIcons.circleHelp,
                                   tooltip: 'Keyboard Shortcuts (?)',
@@ -1345,6 +1370,90 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
             },
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _PresenterSpeakerNotesBar extends StatelessWidget {
+  final String slideTitle;
+  final String notes;
+  final VoidCallback onClose;
+
+  const _PresenterSpeakerNotesBar({
+    required this.slideTitle,
+    required this.notes,
+    required this.onClose,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final trimmed = notes.trim();
+    return Container(
+      key: const ValueKey('deck-present-notes-panel'),
+      width: double.infinity,
+      constraints: const BoxConstraints(maxWidth: 760, maxHeight: 132),
+      margin: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.lg,
+        vertical: AppSpacing.xs,
+      ),
+      padding: const EdgeInsets.symmetric(
+        horizontal: AppSpacing.md,
+        vertical: AppSpacing.sm,
+      ),
+      decoration: BoxDecoration(
+        color: tokens.panelElevated,
+        borderRadius: BorderRadius.circular(AppRadius.panel),
+        border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(
+                shadcn.LucideIcons.fileText,
+                size: AppIconSize.compact,
+                color: tokens.accent,
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              Expanded(
+                child: Text(
+                  'Speaker Notes · $slideTitle',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: tokens.text,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              UiIconButton(
+                key: const ValueKey('deck-present-notes-close-btn'),
+                icon: shadcn.LucideIcons.x,
+                tooltip: 'Hide Speaker Notes (N)',
+                size: UiButtonSize.xs,
+                onPressed: onClose,
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Flexible(
+            child: SingleChildScrollView(
+              child: Text(
+                trimmed.isEmpty ? 'No speaker notes for this slide.' : trimmed,
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  color: trimmed.isEmpty ? tokens.textMuted : tokens.text,
+                  fontStyle: trimmed.isEmpty
+                      ? FontStyle.italic
+                      : FontStyle.normal,
+                ),
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -1791,6 +1900,7 @@ class _ShortcutsHelpModal extends StatelessWidget {
     (keys: 'S / 5', action: 'Spotlight focus mode'),
     (keys: 'Z / C', action: 'Undo stroke or clear slide ink'),
     (keys: 'G', action: 'Toggle slide overview grid'),
+    (keys: 'N', action: 'Toggle speaker notes panel'),
     (keys: 'B', action: 'Pause / blackout presentation screen'),
     (keys: 'T', action: 'Pause or resume elapsed timer'),
     (keys: 'F', action: 'Toggle browser fullscreen'),

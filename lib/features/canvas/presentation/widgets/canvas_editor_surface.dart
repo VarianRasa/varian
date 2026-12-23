@@ -124,6 +124,7 @@ import 'package:varian/features/canvas/presentation/widgets/canvas_rulers_overla
 import 'package:varian/features/canvas/presentation/widgets/math_node_overlay.dart';
 import 'package:varian/features/canvas/presentation/widgets/upcoming_studio_views.dart';
 import 'package:varian/features/canvas/presentation/widgets/deck_present_overlay.dart';
+import 'package:varian/features/export/deck_export_service.dart';
 import 'package:varian/features/canvas/state/motion_timeline_provider.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 import 'package:varian/features/canvas/domain/vector_path_editing.dart';
@@ -495,6 +496,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   int _dockedEditorSequence = 0;
   bool _isDraggingNodes = false;
   bool _isMotionExporting = false;
+  bool _isDeckExporting = false;
   double? _leftStudioWidth;
   double? _leftStudioDragWidth;
   bool _isResizingLeftStudio = false;
@@ -10104,32 +10106,278 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     );
   }
 
-  List<CanvasNode> _sortedDeckFrames(List<CanvasNode> pageNodes) {
-    final allFrameIds = pageNodes
-        .where(
-          (node) =>
-              node.visible &&
-              node.type == NodeType.frame &&
-              node.payload is FramePayload,
-        )
-        .map((node) => node.id)
-        .toSet();
-    final frames =
-        pageNodes
-            .where(
-              (node) =>
-                  node.visible &&
-                  node.type == NodeType.frame &&
-                  node.payload is FramePayload &&
-                  (node.parentId == null ||
-                      !allFrameIds.contains(node.parentId)),
-            )
-            .toList(growable: false)
-          ..sort((a, b) {
-            final cmpX = a.x.compareTo(b.x);
-            return cmpX != 0 ? cmpX : a.y.compareTo(b.y);
-          });
-    return frames;
+  List<CanvasNode> _sortedDeckFrames(List<CanvasNode> pageNodes) =>
+      DeckTemplateComposer.sortedSlideFrames(pageNodes);
+
+  CanvasNode? _activeDeckSlide(List<CanvasNode> pageNodes) {
+    final frames = _sortedDeckFrames(pageNodes);
+    if (frames.isEmpty) return null;
+    final selectedIds = ref.read(selectionProvider);
+    return frames.firstWhere(
+      (f) => selectedIds.contains(f.id),
+      orElse: () => frames.first,
+    );
+  }
+
+  void _insertCanvaDeckPack(
+    CanvaDeckPackSpec pack,
+    CanvaTemplatePalette palette,
+  ) {
+    if (!_canMutateCanvas) return;
+    final pageId = _navigationLoaded ? _navigationState.activePageId : null;
+    final pageNodes = CanvasNavigationMath.nodesForPage(
+      ref.read(documentNodesProvider),
+      pageId,
+    );
+    final existingFrames = _sortedDeckFrames(pageNodes);
+    final viewportSize = MediaQuery.sizeOf(context);
+    final centerWorld = ref
+        .read(viewportProvider.notifier)
+        .toWorld(Offset(viewportSize.width / 2, viewportSize.height / 2));
+    final composedNodes = CanvaTemplateCatalog.composePack(
+      pack: pack,
+      paletteOverride: palette,
+      existingFrames: existingFrames,
+      fallbackCenterWorld: centerWorld,
+      pageId: pageId,
+    );
+    if (composedNodes.isEmpty) return;
+    final nodesNotifier = ref.read(documentNodesProvider.notifier);
+    nodesNotifier.beginTransaction(name: 'Insert ${pack.title}');
+    for (final node in composedNodes) {
+      nodesNotifier.addNode(node);
+    }
+    nodesNotifier.commitTransaction();
+    final firstFrame = composedNodes.firstWhere(
+      (n) => n.type == NodeType.frame,
+      orElse: () => composedNodes.first,
+    );
+    ref.read(selectionProvider.notifier).select(firstFrame.id);
+    _focusCreatedAiNode(firstFrame);
+  }
+
+  void _addMatchingDeckSlide(List<CanvasNode> pageNodes) {
+    if (!_canMutateCanvas) return;
+    final frames = _sortedDeckFrames(pageNodes);
+    if (frames.isEmpty) {
+      _addDeckPresetFrame(ref.read(workspaceDeckFormatProvider));
+      return;
+    }
+    final pageId = _navigationLoaded ? _navigationState.activePageId : null;
+    final refFrame = _activeDeckSlide(pageNodes) ?? frames.last;
+    final template = ref.read(workspaceDeckTemplateProvider);
+    final composedNodes = DeckTemplateComposer.composeMatchingSlide(
+      referenceFrame: refFrame,
+      template: template,
+      existingFrames: frames,
+      pageId: pageId,
+    );
+    if (composedNodes.isEmpty) return;
+    final nodesNotifier = ref.read(documentNodesProvider.notifier);
+    nodesNotifier.beginTransaction(name: 'Add Matching Slide');
+    for (final node in composedNodes) {
+      nodesNotifier.addNode(node);
+    }
+    nodesNotifier.commitTransaction();
+    ref.read(selectionProvider.notifier).select(composedNodes.first.id);
+    _focusCreatedAiNode(composedNodes.first);
+  }
+
+  void _reorderDeckSlides(
+    List<CanvasNode> pageNodes,
+    List<String> orderedFrameIds,
+  ) {
+    if (!_canMutateCanvas) return;
+    final moves = DeckTemplateComposer.computeReorderMoves(
+      pageNodes,
+      orderedFrameIds,
+    );
+    if (moves.isEmpty) return;
+    ref
+        .read(documentNodesProvider.notifier)
+        .updateNodes(moves, historyName: 'Reorder deck slides');
+  }
+
+  void _renameDeckSlide(CanvasNode slide, String nextName) {
+    if (!_canMutateCanvas || slide.payload is! FramePayload) return;
+    final trimmed = nextName.trim();
+    if (trimmed.isEmpty) return;
+    final payload = slide.payload as FramePayload;
+    final nodesNotifier = ref.read(documentNodesProvider.notifier);
+    nodesNotifier.beginTransaction(name: 'Rename slide');
+    nodesNotifier.updateNode(
+      slide.copyWith(
+        name: trimmed,
+        payload: payload.copyWith(name: trimmed),
+      ),
+    );
+    nodesNotifier.commitTransaction();
+  }
+
+  void _deleteDeckSlide(CanvasNode slide, List<CanvasNode> pageNodes) {
+    if (!_canMutateCanvas) return;
+    final ids = DeckTemplateComposer.buildDeleteSlideIds(slide, pageNodes);
+    if (ids.isEmpty) return;
+    final nodesNotifier = ref.read(documentNodesProvider.notifier);
+    nodesNotifier.beginTransaction(name: 'Delete slide');
+    nodesNotifier.deleteNodes(ids);
+    nodesNotifier.commitTransaction();
+    final remaining = _sortedDeckFrames(
+      CanvasNavigationMath.nodesForPage(
+        ref.read(documentNodesProvider),
+        _navigationLoaded ? _navigationState.activePageId : null,
+      ),
+    );
+    if (remaining.isNotEmpty) {
+      ref.read(selectionProvider.notifier).select(remaining.first.id);
+    } else {
+      ref.read(selectionProvider.notifier).clear();
+    }
+  }
+
+  void _saveDeckSlideSpeakerNotes(CanvasNode slide, String notes) {
+    if (!_canMutateCanvas || slide.payload is! FramePayload) return;
+    final payload = slide.payload as FramePayload;
+    if (payload.speakerNotes == notes) return;
+    final nodesNotifier = ref.read(documentNodesProvider.notifier);
+    nodesNotifier.beginTransaction(name: 'Edit speaker notes');
+    nodesNotifier.updateNode(
+      slide.copyWith(payload: payload.copyWith(speakerNotes: notes)),
+    );
+    nodesNotifier.commitTransaction();
+  }
+
+  void _applyThemeToDeckSlides(
+    List<CanvasNode> pageNodes,
+    WorkspaceDeckTheme theme, {
+    required bool applyAll,
+  }) {
+    if (!_canMutateCanvas) return;
+    final frames = _sortedDeckFrames(pageNodes);
+    if (frames.isEmpty) return;
+    final targetFrames = applyAll ? frames : [?_activeDeckSlide(pageNodes)];
+    if (targetFrames.isEmpty) return;
+    final moves = DeckTemplateComposer.buildThemeApplyMoves(
+      targetFrames: targetFrames,
+      pageNodes: pageNodes,
+      theme: theme,
+    );
+    if (moves.isEmpty) return;
+    ref
+        .read(documentNodesProvider.notifier)
+        .updateNodes(
+          moves,
+          historyName: applyAll
+              ? 'Apply ${theme.label} theme to deck'
+              : 'Apply ${theme.label} theme to slide',
+        );
+  }
+
+  void _magicResizeDeckSlide(
+    List<CanvasNode> pageNodes,
+    WorkspaceDeckFormat targetFormat,
+  ) {
+    if (!_canMutateCanvas) return;
+    final target = _activeDeckSlide(pageNodes);
+    if (target == null) return;
+    final moves = DeckTemplateComposer.buildMagicResizeMoves(
+      targetFrame: target,
+      pageNodes: pageNodes,
+      targetFormat: targetFormat,
+    );
+    if (moves.isEmpty) return;
+    ref
+        .read(documentNodesProvider.notifier)
+        .updateNodes(
+          moves,
+          historyName: 'Resize slide to ${targetFormat.label}',
+        );
+    final updated = ref
+        .read(documentNodesProvider)
+        .where((n) => n.id == target.id)
+        .firstOrNull;
+    if (updated != null) {
+      _focusCreatedAiNode(updated);
+    }
+  }
+
+  void _toggleDeckSafeZoneGuides(List<CanvasNode> pageNodes, bool enable) {
+    if (!_canMutateCanvas) return;
+    final frames = _sortedDeckFrames(pageNodes);
+    if (frames.isEmpty) return;
+    final moves = DeckTemplateComposer.buildToggleSafeZoneMoves(
+      targetFrames: frames,
+      enable: enable,
+    );
+    if (moves.isEmpty) return;
+    ref
+        .read(documentNodesProvider.notifier)
+        .updateNodes(
+          moves,
+          historyName: enable
+              ? 'Show safe-zone guides'
+              : 'Hide safe-zone guides',
+        );
+  }
+
+  Future<void> _exportDeckArchive(
+    List<CanvasNode> pageNodes,
+    List<CanvasEdge> edges,
+    CanvasRenderTokens renderTokens,
+    DesignTokenSet? designTokens,
+    DeckExportFormat format,
+  ) async {
+    if (_isDeckExporting) return;
+    final frames = _sortedDeckFrames(pageNodes);
+    if (frames.isEmpty) return;
+    setState(() => _isDeckExporting = true);
+    try {
+      final slides = await DeckExportService.rasterizeDeck(
+        allPageNodes: pageNodes,
+        edges: edges,
+        renderTokens: renderTokens,
+        designTokens: designTokens,
+        imageCache: _imageCache,
+      );
+      if (slides.isEmpty) return;
+      final Uint8List bytes;
+      final String fileName;
+      final String mimeType;
+      final String dialogTitle;
+      switch (format) {
+        case DeckExportFormat.pdf:
+          bytes = await DeckExportService.exportDeckPdfFromSlideImages(slides);
+          fileName = 'varian-deck.pdf';
+          mimeType = 'application/pdf';
+          dialogTitle = 'Export Deck as PDF';
+        case DeckExportFormat.pngZip:
+          bytes = DeckExportService.exportDeckPngZipFromSlideImages(slides);
+          fileName = 'varian-deck-slides.zip';
+          mimeType = 'application/zip';
+          dialogTitle = 'Export Deck Slides as PNG Pack';
+      }
+      final outcome = await ExportFileSaver().save(
+        fileName: fileName,
+        bytes: bytes,
+        mimeType: mimeType,
+        dialogTitle: dialogTitle,
+      );
+      if (mounted && outcome == ExportSaveOutcome.saved) {
+        showUiToast(context, 'Exported $fileName');
+      }
+    } catch (error) {
+      if (mounted) {
+        showUiToast(
+          context,
+          'Could not export deck: $error',
+          variant: UiToastVariant.error,
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isDeckExporting = false);
+      }
+    }
   }
 
   void _addDeckPresetFrame(WorkspaceDeckFormat format) {
@@ -16893,41 +17141,198 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                     WorkspaceStudioMode.decks
                                           ? Theme(
                                               data: blueprintChromeTheme,
-                                              child: DecksFormatToolbarStrip(
-                                                nodes: nodes,
-                                                selectedNodeIds: selectedIds,
-                                                onInsertDeckFrame:
-                                                    _addDeckPresetFrame,
-                                                onInsertCanvaTemplate:
-                                                    _insertCanvaTemplate,
-                                                onFocusFrame: (frameNode) {
-                                                  ref
-                                                      .read(
-                                                        selectionProvider
-                                                            .notifier,
-                                                      )
-                                                      .select(frameNode.id);
-                                                  _focusCreatedAiNode(
-                                                    frameNode,
+                                              child: Builder(
+                                                builder: (deckContext) {
+                                                  final deckSorterOpen = ref.watch(
+                                                    decksSlideSorterOpenProvider,
+                                                  );
+                                                  final deckNotesOpen = ref.watch(
+                                                    decksSpeakerNotesOpenProvider,
+                                                  );
+                                                  final sortedSlides =
+                                                      _sortedDeckFrames(nodes);
+                                                  final activeSlide =
+                                                      _activeDeckSlide(nodes);
+                                                  return Column(
+                                                    mainAxisSize:
+                                                        MainAxisSize.min,
+                                                    children: [
+                                                      if (deckSorterOpen)
+                                                        DecksSlideSorterStrip(
+                                                          allPageNodes: nodes,
+                                                          edges: edges,
+                                                          slides: sortedSlides,
+                                                          selectedNodeIds:
+                                                              selectedIds,
+                                                          designTokens:
+                                                              designTokens,
+                                                          imageCache:
+                                                              _imageCache,
+                                                          onFocusSlide: (frameNode) {
+                                                            ref
+                                                                .read(
+                                                                  selectionProvider
+                                                                      .notifier,
+                                                                )
+                                                                .select(
+                                                                  frameNode.id,
+                                                                );
+                                                            _focusCreatedAiNode(
+                                                              frameNode,
+                                                            );
+                                                          },
+                                                          onReorderSlides:
+                                                              _collaborationReadOnly
+                                                              ? null
+                                                              : (orderedIds) =>
+                                                                    _reorderDeckSlides(
+                                                                      nodes,
+                                                                      orderedIds,
+                                                                    ),
+                                                          onRenameSlide:
+                                                              _collaborationReadOnly
+                                                              ? null
+                                                              : _renameDeckSlide,
+                                                          onDeleteSlide:
+                                                              _collaborationReadOnly
+                                                              ? null
+                                                              : (slide) =>
+                                                                    _deleteDeckSlide(
+                                                                      slide,
+                                                                      nodes,
+                                                                    ),
+                                                          onAddMatchingSlide:
+                                                              _collaborationReadOnly
+                                                              ? null
+                                                              : () =>
+                                                                    _addMatchingDeckSlide(
+                                                                      nodes,
+                                                                    ),
+                                                          onOpenSpeakerNotes: (slide) {
+                                                            ref
+                                                                .read(
+                                                                  selectionProvider
+                                                                      .notifier,
+                                                                )
+                                                                .select(
+                                                                  slide.id,
+                                                                );
+                                                            ref
+                                                                    .read(
+                                                                      decksSpeakerNotesOpenProvider
+                                                                          .notifier,
+                                                                    )
+                                                                    .state =
+                                                                true;
+                                                          },
+                                                        ),
+                                                      if (deckNotesOpen)
+                                                        DecksSpeakerNotesDrawer(
+                                                          activeSlide:
+                                                              activeSlide,
+                                                          readOnly:
+                                                              _collaborationReadOnly,
+                                                          onSaveNotes:
+                                                              _saveDeckSlideSpeakerNotes,
+                                                          onClose: () =>
+                                                              ref
+                                                                      .read(
+                                                                        decksSpeakerNotesOpenProvider
+                                                                            .notifier,
+                                                                      )
+                                                                      .state =
+                                                                  false,
+                                                        ),
+                                                      DecksFormatToolbarStrip(
+                                                        nodes: nodes,
+                                                        selectedNodeIds:
+                                                            selectedIds,
+                                                        onInsertDeckFrame:
+                                                            _addDeckPresetFrame,
+                                                        onInsertCanvaTemplate:
+                                                            _insertCanvaTemplate,
+                                                        onInsertCanvaDeckPack:
+                                                            _insertCanvaDeckPack,
+                                                        onFocusFrame: (frameNode) {
+                                                          ref
+                                                              .read(
+                                                                selectionProvider
+                                                                    .notifier,
+                                                              )
+                                                              .select(
+                                                                frameNode.id,
+                                                              );
+                                                          _focusCreatedAiNode(
+                                                            frameNode,
+                                                          );
+                                                        },
+                                                        onDuplicateSelectedFrame:
+                                                            _collaborationReadOnly
+                                                            ? null
+                                                            : () =>
+                                                                  _duplicateSelectedDeckSlide(
+                                                                    nodes,
+                                                                  ),
+                                                        onTidyDeckFrames:
+                                                            _collaborationReadOnly
+                                                            ? null
+                                                            : () =>
+                                                                  _tidyDeckFrames(
+                                                                    nodes,
+                                                                  ),
+                                                        onApplyTheme:
+                                                            _collaborationReadOnly
+                                                            ? null
+                                                            : (
+                                                                theme, {
+                                                                required applyAll,
+                                                              }) =>
+                                                                  _applyThemeToDeckSlides(
+                                                                    nodes,
+                                                                    theme,
+                                                                    applyAll:
+                                                                        applyAll,
+                                                                  ),
+                                                        onMagicResize:
+                                                            _collaborationReadOnly
+                                                            ? null
+                                                            : (targetFormat) =>
+                                                                  _magicResizeDeckSlide(
+                                                                    nodes,
+                                                                    targetFormat,
+                                                                  ),
+                                                        onToggleSafeZone:
+                                                            _collaborationReadOnly
+                                                            ? null
+                                                            : (enable) =>
+                                                                  _toggleDeckSafeZoneGuides(
+                                                                    nodes,
+                                                                    enable,
+                                                                  ),
+                                                        onExportDeck:
+                                                            (
+                                                              format,
+                                                            ) => unawaited(
+                                                              _exportDeckArchive(
+                                                                nodes,
+                                                                edges,
+                                                                CanvasRenderTokens.fromAppTokens(
+                                                                  tokens,
+                                                                ),
+                                                                designTokens,
+                                                                format,
+                                                              ),
+                                                            ),
+                                                        isExportingDeck:
+                                                            _isDeckExporting,
+                                                        onStartPresentation: () =>
+                                                            _startDeckPresentation(
+                                                              nodes,
+                                                            ),
+                                                      ),
+                                                    ],
                                                   );
                                                 },
-                                                onDuplicateSelectedFrame:
-                                                    _collaborationReadOnly
-                                                    ? null
-                                                    : () =>
-                                                          _duplicateSelectedDeckSlide(
-                                                            nodes,
-                                                          ),
-                                                onTidyDeckFrames:
-                                                    _collaborationReadOnly
-                                                    ? null
-                                                    : () => _tidyDeckFrames(
-                                                        nodes,
-                                                      ),
-                                                onStartPresentation: () =>
-                                                    _startDeckPresentation(
-                                                      nodes,
-                                                    ),
                                               ),
                                             )
                                           : studioMode ==
