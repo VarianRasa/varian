@@ -20,7 +20,7 @@ export 'decks_studio_panels.dart';
 export 'motion_timeline_dock.dart';
 
 /// Output format options for multi-slide Canva & Decks export.
-enum DeckExportFormat { pdf, pngZip }
+enum DeckExportFormat { pdf, pngZip, pptx }
 
 enum _DevRailTab { inspect, build, tokens }
 
@@ -675,6 +675,10 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
   onApplyTheme;
   final ValueChanged<WorkspaceDeckFormat>? onMagicResize;
   final ValueChanged<bool>? onToggleSafeZone;
+  final void Function(DeckSlideTransition transition, {required bool applyAll})?
+  onSetSlideTransition;
+  final ValueChanged<int>? onSetBuildStep;
+  final ValueChanged<bool>? onAutoSequenceBuilds;
   final ValueChanged<DeckExportFormat>? onExportDeck;
   final bool isExportingDeck;
 
@@ -692,6 +696,9 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
     this.onApplyTheme,
     this.onMagicResize,
     this.onToggleSafeZone,
+    this.onSetSlideTransition,
+    this.onSetBuildStep,
+    this.onAutoSequenceBuilds,
     this.onExportDeck,
     this.isExportingDeck = false,
   });
@@ -716,6 +723,12 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
         (frames[currentSlideIdx].payload as FramePayload).speakerNotes
             .trim()
             .isNotEmpty;
+    final activeTransition = frames.isNotEmpty
+        ? (frames[currentSlideIdx].payload as FramePayload).deckTransition
+        : DeckSlideTransition.slide;
+    final hasSelectedNonFrameNode = nodes.any(
+      (n) => selectedNodeIds.contains(n.id) && n.type != NodeType.frame,
+    );
 
     return Container(
       key: const ValueKey('decks-format-dock-strip'),
@@ -1122,6 +1135,89 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
               ),
               const SizedBox(width: 2),
             ],
+            if (frames.isNotEmpty && onSetSlideTransition != null) ...[
+              UiMenuButton<({DeckSlideTransition transition, bool applyAll})>(
+                buttonKey: const ValueKey('decks-studio-transition-btn'),
+                icon: LucideIcons.arrowRightLeft,
+                tooltip: 'Slide Transition (${activeTransition.label})',
+                items: [
+                  for (final t in DeckSlideTransition.values)
+                    UiMenuAction<
+                      ({DeckSlideTransition transition, bool applyAll})
+                    >(
+                      key: ValueKey('decks-studio-transition-${t.name}'),
+                      value: (transition: t, applyAll: false),
+                      icon: LucideIcons.arrowRightLeft,
+                      label: 'Slide: ${t.label}',
+                      selected: activeTransition == t,
+                    ),
+                  UiMenuAction<
+                    ({DeckSlideTransition transition, bool applyAll})
+                  >(
+                    key: const ValueKey('decks-studio-transition-apply-all'),
+                    separatorBefore: true,
+                    value: (transition: activeTransition, applyAll: true),
+                    icon: LucideIcons.layers,
+                    label: 'Apply "${activeTransition.label}" to All Slides',
+                  ),
+                ],
+                onSelected: (choice) => onSetSlideTransition!(
+                  choice.transition,
+                  applyAll: choice.applyAll,
+                ),
+              ),
+              const SizedBox(width: 2),
+            ],
+            if (frames.isNotEmpty &&
+                (onSetBuildStep != null || onAutoSequenceBuilds != null)) ...[
+              UiMenuButton<String>(
+                buttonKey: const ValueKey('decks-studio-build-step-btn'),
+                icon: LucideIcons.listOrdered,
+                tooltip: 'Click-Build Reveal Steps',
+                items: [
+                  if (onAutoSequenceBuilds != null) ...[
+                    const UiMenuAction<String>(
+                      key: ValueKey('decks-studio-build-auto'),
+                      value: 'auto',
+                      icon: LucideIcons.listOrdered,
+                      label: 'Auto-Sequence Slide Elements (1..N)',
+                    ),
+                    const UiMenuAction<String>(
+                      key: ValueKey('decks-studio-build-reset'),
+                      value: 'reset',
+                      icon: LucideIcons.rotateCcw,
+                      label: 'Reset Slide Elements to Immediate',
+                    ),
+                  ],
+                  if (onSetBuildStep != null)
+                    for (var step = 0; step <= 5; step++)
+                      UiMenuAction<String>(
+                        key: ValueKey('decks-studio-build-step-$step'),
+                        separatorBefore:
+                            step == 0 && onAutoSequenceBuilds != null,
+                        enabled: hasSelectedNonFrameNode,
+                        value: 'step:$step',
+                        icon: LucideIcons.layers,
+                        label: step == 0
+                            ? 'Selected Element: Step 0 (Immediate)'
+                            : 'Selected Element: Click Step $step',
+                      ),
+                ],
+                onSelected: (action) {
+                  if (action == 'auto') {
+                    onAutoSequenceBuilds?.call(false);
+                  } else if (action == 'reset') {
+                    onAutoSequenceBuilds?.call(true);
+                  } else if (action.startsWith('step:')) {
+                    final step = int.tryParse(action.substring(5));
+                    if (step != null) {
+                      onSetBuildStep?.call(step);
+                    }
+                  }
+                },
+              ),
+              const SizedBox(width: 2),
+            ],
             if (frames.isNotEmpty && onDuplicateSelectedFrame != null) ...[
               UiIconButton(
                 key: const ValueKey('decks-studio-duplicate-slide'),
@@ -1149,13 +1245,19 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
                 enabled: !isExportingDeck,
                 tooltip: isExportingDeck
                     ? 'Exporting Deck...'
-                    : 'Export Deck (PDF / PNG Zip)',
+                    : 'Export Deck (PDF / PPTX / PNG Zip)',
                 items: const [
                   UiMenuAction<DeckExportFormat>(
                     key: ValueKey('decks-studio-export-pdf'),
                     value: DeckExportFormat.pdf,
                     icon: LucideIcons.fileText,
                     label: 'Export Multi-Page PDF (.pdf)',
+                  ),
+                  UiMenuAction<DeckExportFormat>(
+                    key: ValueKey('decks-studio-export-pptx'),
+                    value: DeckExportFormat.pptx,
+                    icon: LucideIcons.presentation,
+                    label: 'Export Editable PowerPoint (.pptx)',
                   ),
                   UiMenuAction<DeckExportFormat>(
                     key: ValueKey('decks-studio-export-png-zip'),

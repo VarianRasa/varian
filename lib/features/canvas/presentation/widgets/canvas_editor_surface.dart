@@ -10320,6 +10320,73 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         );
   }
 
+  void _setDeckSlideTransition(
+    List<CanvasNode> pageNodes,
+    DeckSlideTransition transition, {
+    required bool applyAll,
+  }) {
+    if (!_canMutateCanvas) return;
+    final frames = _sortedDeckFrames(pageNodes);
+    if (frames.isEmpty) return;
+    final targets = applyAll ? frames : [?_activeDeckSlide(pageNodes)];
+    if (targets.isEmpty) return;
+    final moves = DeckTemplateComposer.buildSlideTransitionMoves(
+      targetFrames: targets,
+      transition: transition,
+    );
+    if (moves.isEmpty) return;
+    ref
+        .read(documentNodesProvider.notifier)
+        .updateNodes(
+          moves,
+          historyName: applyAll
+              ? 'Set ${transition.label} transition on all slides'
+              : 'Set slide transition to ${transition.label}',
+        );
+  }
+
+  void _setSelectedNodesDeckBuildStep(List<CanvasNode> pageNodes, int step) {
+    if (!_canMutateCanvas) return;
+    final selectedIds = ref.read(selectionProvider);
+    final moves = pageNodes
+        .where(
+          (n) =>
+              selectedIds.contains(n.id) &&
+              n.type != NodeType.frame &&
+              !n.locked &&
+              n.deckBuildStep != step,
+        )
+        .map((n) => n.copyWith(deckBuildStep: step))
+        .toList(growable: false);
+    if (moves.isEmpty) return;
+    ref
+        .read(documentNodesProvider.notifier)
+        .updateNodes(moves, historyName: 'Set click-build step $step');
+  }
+
+  void _autoSequenceDeckSlideBuilds(
+    List<CanvasNode> pageNodes, {
+    required bool reset,
+  }) {
+    if (!_canMutateCanvas) return;
+    final slide = _activeDeckSlide(pageNodes);
+    if (slide == null) return;
+    final moves = DeckTemplateComposer.buildAutoSequenceSteps(
+      slideFrame: slide,
+      pageNodes: pageNodes,
+      reset: reset,
+    );
+    if (moves.isEmpty) return;
+    ref
+        .read(documentNodesProvider.notifier)
+        .updateNodes(
+          moves,
+          historyName: reset
+              ? 'Reset slide build steps'
+              : 'Auto-sequence slide build steps',
+        );
+  }
+
   Future<void> _exportDeckArchive(
     List<CanvasNode> pageNodes,
     List<CanvasEdge> edges,
@@ -10332,25 +10399,44 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (frames.isEmpty) return;
     setState(() => _isDeckExporting = true);
     try {
-      final slides = await DeckExportService.rasterizeDeck(
-        allPageNodes: pageNodes,
-        edges: edges,
-        renderTokens: renderTokens,
-        designTokens: designTokens,
-        imageCache: _imageCache,
-      );
-      if (slides.isEmpty) return;
       final Uint8List bytes;
       final String fileName;
       final String mimeType;
       final String dialogTitle;
       switch (format) {
         case DeckExportFormat.pdf:
+          final slides = await DeckExportService.rasterizeDeck(
+            allPageNodes: pageNodes,
+            edges: edges,
+            renderTokens: renderTokens,
+            designTokens: designTokens,
+            imageCache: _imageCache,
+          );
+          if (slides.isEmpty) return;
           bytes = await DeckExportService.exportDeckPdfFromSlideImages(slides);
           fileName = 'varian-deck.pdf';
           mimeType = 'application/pdf';
           dialogTitle = 'Export Deck as PDF';
+        case DeckExportFormat.pptx:
+          bytes = await DeckExportService.exportDeckPptx(
+            allPageNodes: pageNodes,
+            renderTokens: renderTokens,
+            designTokens: designTokens,
+            imageCache: _imageCache,
+          );
+          fileName = 'varian-deck.pptx';
+          mimeType =
+              'application/vnd.openxmlformats-officedocument.presentationml.presentation';
+          dialogTitle = 'Export Editable PowerPoint (.pptx)';
         case DeckExportFormat.pngZip:
+          final slides = await DeckExportService.rasterizeDeck(
+            allPageNodes: pageNodes,
+            edges: edges,
+            renderTokens: renderTokens,
+            designTokens: designTokens,
+            imageCache: _imageCache,
+          );
+          if (slides.isEmpty) return;
           bytes = DeckExportService.exportDeckPngZipFromSlideImages(slides);
           fileName = 'varian-deck-slides.zip';
           mimeType = 'application/zip';
@@ -17308,6 +17394,36 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                   _toggleDeckSafeZoneGuides(
                                                                     nodes,
                                                                     enable,
+                                                                  ),
+                                                        onSetSlideTransition:
+                                                            _collaborationReadOnly
+                                                            ? null
+                                                            : (
+                                                                transition, {
+                                                                required applyAll,
+                                                              }) =>
+                                                                  _setDeckSlideTransition(
+                                                                    nodes,
+                                                                    transition,
+                                                                    applyAll:
+                                                                        applyAll,
+                                                                  ),
+                                                        onSetBuildStep:
+                                                            _collaborationReadOnly
+                                                            ? null
+                                                            : (step) =>
+                                                                  _setSelectedNodesDeckBuildStep(
+                                                                    nodes,
+                                                                    step,
+                                                                  ),
+                                                        onAutoSequenceBuilds:
+                                                            _collaborationReadOnly
+                                                            ? null
+                                                            : (reset) =>
+                                                                  _autoSequenceDeckSlideBuilds(
+                                                                    nodes,
+                                                                    reset:
+                                                                        reset,
                                                                   ),
                                                         onExportDeck:
                                                             (

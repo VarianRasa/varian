@@ -1001,4 +1001,70 @@ class DeckTemplateComposer {
     }
     return childrenByParent;
   }
+
+  /// Updates [DeckSlideTransition] on [targetFrames].
+  static List<CanvasNode> buildSlideTransitionMoves({
+    required List<CanvasNode> targetFrames,
+    required DeckSlideTransition transition,
+  }) {
+    final updates = <CanvasNode>[];
+    for (final frame in targetFrames) {
+      if (frame.locked || frame.payload is! FramePayload) continue;
+      final fp = frame.payload as FramePayload;
+      if (fp.deckTransition == transition) continue;
+      updates.add(
+        frame.copyWith(payload: fp.copyWith(deckTransition: transition)),
+      );
+    }
+    return updates;
+  }
+
+  /// Returns ordered build-step count (`max(deckBuildStep)`) on [slideFrame].
+  static int maxBuildStepForSlide(
+    CanvasNode slideFrame,
+    List<CanvasNode> pageNodes,
+  ) {
+    final childrenByParent = _groupChildrenByParent(pageNodes);
+    var maxStep = 0;
+    void scan(String parentId) {
+      final kids = childrenByParent[parentId];
+      if (kids == null) return;
+      for (final kid in kids) {
+        if (kid.deckBuildStep > maxStep) {
+          maxStep = kid.deckBuildStep;
+        }
+        scan(kid.id);
+      }
+    }
+
+    scan(slideFrame.id);
+    return maxStep;
+  }
+
+  /// Assigns sequential click-build steps (`1..N`) in top-to-bottom, left-to-right
+  /// reading order to direct elements inside [slideFrame], or resets all to `0`
+  /// when [reset] is true.
+  static List<CanvasNode> buildAutoSequenceSteps({
+    required CanvasNode slideFrame,
+    required List<CanvasNode> pageNodes,
+    bool reset = false,
+  }) {
+    final childrenByParent = _groupChildrenByParent(pageNodes);
+    final direct =
+        List<CanvasNode>.from(childrenByParent[slideFrame.id] ?? const [])
+          ..sort((a, b) {
+            final cmpY = (a.y / 36.0).floor().compareTo((b.y / 36.0).floor());
+            return cmpY != 0 ? cmpY : a.x.compareTo(b.x);
+          });
+    final updates = <CanvasNode>[];
+    for (var i = 0; i < direct.length; i++) {
+      final child = direct[i];
+      if (child.locked) continue;
+      final nextStep = reset ? 0 : (i + 1).clamp(1, 99);
+      if (child.deckBuildStep != nextStep) {
+        updates.add(child.copyWith(deckBuildStep: nextStep));
+      }
+    }
+    return updates;
+  }
 }

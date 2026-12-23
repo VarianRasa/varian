@@ -206,6 +206,11 @@ class DecksSlideSorterStrip extends StatelessWidget {
                       final payload = slide.payload as FramePayload;
                       final selected = selectedNodeIds.contains(slide.id);
                       final hasNotes = payload.speakerNotes.trim().isNotEmpty;
+                      final buildStepsCount =
+                          DeckTemplateComposer.maxBuildStepForSlide(
+                            slide,
+                            allPageNodes,
+                          );
                       final slideNodes = _nodesForSlide(
                         slide,
                         nodeById,
@@ -355,31 +360,93 @@ class DecksSlideSorterStrip extends StatelessWidget {
                                               ),
                                             ),
                                           ),
-                                          if (hasNotes)
+                                          if (hasNotes || buildStepsCount > 0)
                                             Positioned(
                                               right: 4,
                                               top: 4,
-                                              child: Tooltip(
-                                                message: 'Has speaker notes',
-                                                child: Container(
-                                                  padding: const EdgeInsets.all(
-                                                    3,
-                                                  ),
-                                                  decoration: BoxDecoration(
-                                                    color: tokens.panelElevated
-                                                        .withValues(alpha: 0.9),
-                                                    shape: BoxShape.circle,
-                                                    border: Border.all(
-                                                      color: tokens.accent,
-                                                      width: AppBorder.thin,
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  if (buildStepsCount > 0)
+                                                    Tooltip(
+                                                      message:
+                                                          '$buildStepsCount click-build steps',
+                                                      child: Container(
+                                                        margin:
+                                                            const EdgeInsets.only(
+                                                              right: 4,
+                                                            ),
+                                                        padding:
+                                                            const EdgeInsets.symmetric(
+                                                              horizontal: 5,
+                                                              vertical: 1,
+                                                            ),
+                                                        decoration: BoxDecoration(
+                                                          color: tokens
+                                                              .panelElevated
+                                                              .withValues(
+                                                                alpha: 0.9,
+                                                              ),
+                                                          borderRadius:
+                                                              BorderRadius.circular(
+                                                                AppRadius.pill,
+                                                              ),
+                                                          border: Border.all(
+                                                            color:
+                                                                tokens.accent,
+                                                            width:
+                                                                AppBorder.thin,
+                                                          ),
+                                                        ),
+                                                        child: Text(
+                                                          '$buildStepsCount steps',
+                                                          style: Theme.of(context)
+                                                              .textTheme
+                                                              .labelSmall
+                                                              ?.copyWith(
+                                                                fontSize: 9.5,
+                                                                color: tokens
+                                                                    .accent,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w700,
+                                                              ),
+                                                        ),
+                                                      ),
                                                     ),
-                                                  ),
-                                                  child: Icon(
-                                                    LucideIcons.fileText,
-                                                    size: 10,
-                                                    color: tokens.accent,
-                                                  ),
-                                                ),
+                                                  if (hasNotes)
+                                                    Tooltip(
+                                                      message:
+                                                          'Has speaker notes',
+                                                      child: Container(
+                                                        padding:
+                                                            const EdgeInsets.all(
+                                                              3,
+                                                            ),
+                                                        decoration:
+                                                            BoxDecoration(
+                                                              color: tokens
+                                                                  .panelElevated
+                                                                  .withValues(
+                                                                    alpha: 0.9,
+                                                                  ),
+                                                              shape: BoxShape
+                                                                  .circle,
+                                                              border: Border.all(
+                                                                color: tokens
+                                                                    .accent,
+                                                                width: AppBorder
+                                                                    .thin,
+                                                              ),
+                                                            ),
+                                                        child: Icon(
+                                                          LucideIcons.fileText,
+                                                          size: 10,
+                                                          color: tokens.accent,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                ],
                                               ),
                                             ),
                                         ],

@@ -16,6 +16,7 @@ import '../canvas/domain/deck_template_composer.dart';
 import '../canvas/presentation/painters/canvas_painter.dart';
 import '../canvas/presentation/painters/grid_painter.dart';
 import '../canvas/utils/canvas_image_cache.dart';
+import 'deck_pptx_exporter.dart';
 
 /// Rasterized PNG representation of a single slide ready for PDF or ZIP bundling.
 @immutable
@@ -207,6 +208,21 @@ class DeckExportService {
     final encoded = ZipEncoder().encode(archive);
     return Uint8List.fromList(encoded);
   }
+
+  /// Exports all ordered top-level slides on [allPageNodes] as an editable
+  /// OpenXML PowerPoint (`.pptx`) deck including shapes, text, media,
+  /// slide transitions, and speaker notes.
+  static Future<Uint8List> exportDeckPptx({
+    required List<CanvasNode> allPageNodes,
+    required CanvasRenderTokens renderTokens,
+    DesignTokenSet? designTokens,
+    CanvasImageCache? imageCache,
+  }) => DeckPptxExporter.exportDeckPptx(
+    allPageNodes: allPageNodes,
+    renderTokens: renderTokens,
+    designTokens: designTokens,
+    imageCache: imageCache,
+  );
 
   static String _sanitizeFileSegment(String raw) {
     final cleaned = raw

@@ -1719,6 +1719,18 @@ enum FrameShaderPreset { none, noise }
 
 enum FrameExportFormat { png, jpeg, svg, pdf }
 
+/// Slide-to-slide transition style used in Decks presentation mode & PPTX export.
+enum DeckSlideTransition {
+  none('None'),
+  fade('Fade'),
+  slide('Slide'),
+  zoom('Zoom');
+
+  final String label;
+
+  const DeckSlideTransition(this.label);
+}
+
 class FrameFill {
   final Color color;
   final Color? gradientEnd;
@@ -2199,6 +2211,7 @@ class FramePayload extends NodePayload {
   final List<FrameExportSettings>? exportSettings;
   final bool hasExplicitFlow;
   final String speakerNotes;
+  final DeckSlideTransition deckTransition;
 
   FramePayload({
     this.name = 'Frame',
@@ -2245,6 +2258,7 @@ class FramePayload extends NodePayload {
     this.exportSettings,
     bool? hasExplicitFlow,
     this.speakerNotes = '',
+    this.deckTransition = DeckSlideTransition.slide,
     super.stackiStyle,
   }) : flow =
            flow ??
@@ -2418,6 +2432,10 @@ class FramePayload extends NodePayload {
         FrameExportSettings.fromJson,
       ),
       speakerNotes: json['speakerNotes'] as String? ?? '',
+      deckTransition: DeckSlideTransition.values.firstWhere(
+        (t) => t.name == (json['deckTransition'] as String?),
+        orElse: () => DeckSlideTransition.slide,
+      ),
       stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
@@ -2472,6 +2490,8 @@ class FramePayload extends NodePayload {
     if (exportSettings != null)
       'exportSettings': exportSettings!.map((value) => value.toJson()).toList(),
     if (speakerNotes.isNotEmpty) 'speakerNotes': speakerNotes,
+    if (deckTransition != DeckSlideTransition.slide)
+      'deckTransition': deckTransition.name,
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
@@ -2521,6 +2541,7 @@ class FramePayload extends NodePayload {
     exportSettings: _copyFramePaintList(exportSettings),
     hasExplicitFlow: hasExplicitFlow,
     speakerNotes: speakerNotes,
+    deckTransition: deckTransition,
 
     stackiStyle: stackiStyle,
   );
@@ -2580,6 +2601,7 @@ class FramePayload extends NodePayload {
     bool clearExportSettings = false,
     bool? hasExplicitFlow,
     String? speakerNotes,
+    DeckSlideTransition? deckTransition,
     StackiStyle? stackiStyle,
   }) {
     final nextFills = clearFills ? const <FrameFill>[] : (fills ?? this.fills);
@@ -2697,6 +2719,7 @@ class FramePayload extends NodePayload {
           ? const []
           : _copyFramePaintList(exportSettings ?? this.exportSettings),
       speakerNotes: speakerNotes ?? this.speakerNotes,
+      deckTransition: deckTransition ?? this.deckTransition,
     );
   }
 }

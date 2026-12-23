@@ -15,11 +15,14 @@ import '../../../../domain/models/design_tokens.dart';
 import '../../../../domain/models/node.dart';
 import '../../../../domain/models/node_payload.dart';
 import '../../../../domain/models/viewport.dart';
+import '../../domain/deck_template_composer.dart';
+import '../../../export/deck_export_service.dart';
 import '../../utils/canvas_image_cache.dart';
 import '../painters/canvas_painter.dart';
 import '../painters/grid_painter.dart';
 import 'deck_present_painters.dart';
 import 'presentation_fullscreen.dart';
+import 'presenter_projector_sync.dart';
 
 /// Fullscreen slideshow presentation overlay for Canva & Decks [NodeType.frame] slides.
 class DeckPresentOverlay extends StatefulWidget {
@@ -55,6 +58,8 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
   static const Duration _laserTrailLifetime = Duration(milliseconds: 650);
 
   late int _index;
+  int _buildStep = 0;
+  int _stepGen = 0;
   int _navDirection = 1;
   late final FocusNode _focusNode;
 
@@ -65,7 +70,14 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
   bool _showSlideGrid = false;
   bool _showShortcutsHelp = false;
   bool _showSpeakerNotes = false;
+  bool _presenterConsole = false;
+  double _notesFontSize = 13.5;
   bool _isFullscreen = false;
+
+  // Dual-window audience projector bridge (Web BroadcastChannel + popup).
+  late final PresenterProjectorBridge _projectorBridge;
+  bool _projectorActive = false;
+  int _projectorSyncSeq = 0;
 
   // Presentation elapsed timer state.
   Timer? _elapsedTimer;
@@ -90,6 +102,9 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
     _index = _clampIndex(widget.initialIndex);
     _focusNode = FocusNode(debugLabel: 'deck-present-overlay-focus');
     _isFullscreen = isBrowserFullscreenActive;
+    _projectorBridge = createPresenterProjectorBridge(
+      'deck-${DateTime.now().microsecondsSinceEpoch}',
+    );
     _startElapsedTimer();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
@@ -104,6 +119,10 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
     final clamped = _clampIndex(_index);
     if (clamped != _index) {
       _index = clamped;
+      _buildStep = 0;
+    }
+    if (_projectorActive) {
+      unawaited(_syncProjectorSlide());
     }
   }
 
@@ -112,6 +131,7 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
     _elapsedTimer?.cancel();
     _laserTicker?.dispose();
     _focusNode.dispose();
+    _projectorBridge.dispose();
     if (_isFullscreen) {
       unawaited(exitBrowserFullscreen());
     }
@@ -142,19 +162,186 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
     return raw.clamp(0, widget.slides.length - 1);
   }
 
-  void _goTo(int next) {
+  void _goTo(int next, {int? buildStep}) {
     if (widget.slides.isEmpty) return;
     final clamped = _clampIndex(next);
-    if (clamped == _index) return;
+    final targetMaxStep = _maxBuildStepForSlide(widget.slides[clamped]);
+    final nextStep = (buildStep ?? 0).clamp(0, targetMaxStep);
+    if (clamped == _index && nextStep == _buildStep) return;
     setState(() {
-      _navDirection = clamped > _index ? 1 : -1;
+      _navDirection = clamped >= _index ? 1 : -1;
       _index = clamped;
+      _buildStep = nextStep;
+      _stepGen++;
       _activeStroke = null;
       _laserSamples.clear();
       _laserPosition = null;
       _showSlideGrid = false;
     });
     widget.onIndexChanged?.call(clamped);
+    if (_projectorActive) {
+      unawaited(_syncProjectorSlide());
+      _syncProjectorOverlay();
+    }
+  }
+
+  int _maxBuildStepForSlide(CanvasNode slide) =>
+      DeckTemplateComposer.maxBuildStepForSlide(slide, widget.allPageNodes);
+
+  bool get _canAdvanceForward {
+    if (widget.slides.isEmpty) return false;
+    final maxStep = _maxBuildStepForSlide(widget.slides[_index]);
+    return _buildStep < maxStep || _index < widget.slides.length - 1;
+  }
+
+  bool get _canStepBackward {
+    if (widget.slides.isEmpty) return false;
+    return _buildStep > 0 || _index > 0;
+  }
+
+  void _advanceForward() {
+    if (widget.slides.isEmpty) return;
+    final maxStep = _maxBuildStepForSlide(widget.slides[_index]);
+    if (_buildStep < maxStep) {
+      setState(() {
+        _buildStep++;
+        _stepGen++;
+      });
+      if (_projectorActive) {
+        unawaited(_syncProjectorSlide());
+      }
+      return;
+    }
+    if (_index < widget.slides.length - 1) {
+      _goTo(_index + 1, buildStep: 0);
+    }
+  }
+
+  void _stepBackward() {
+    if (widget.slides.isEmpty) return;
+    if (_buildStep > 0) {
+      setState(() {
+        _buildStep--;
+        _stepGen++;
+      });
+      if (_projectorActive) {
+        unawaited(_syncProjectorSlide());
+      }
+      return;
+    }
+    if (_index > 0) {
+      final prevMaxStep = _maxBuildStepForSlide(widget.slides[_index - 1]);
+      _goTo(_index - 1, buildStep: prevMaxStep);
+    }
+  }
+
+  void _toggleProjectorWindow() {
+    if (_projectorActive) {
+      _projectorBridge.closeProjectorWindow();
+      setState(() => _projectorActive = false);
+      return;
+    }
+    _projectorBridge.openProjectorWindow(
+      onAudienceReady: () {
+        if (!mounted) return;
+        unawaited(_syncProjectorSlide());
+        _syncProjectorOverlay();
+      },
+    );
+    setState(() {
+      _projectorActive = true;
+      _presenterConsole = true;
+    });
+    unawaited(_syncProjectorSlide());
+  }
+
+  Future<void> _syncProjectorSlide() async {
+    if (!_projectorActive || widget.slides.isEmpty) return;
+    final seq = ++_projectorSyncSeq;
+    final slide = widget.slides[_index];
+    final slidePayload = slide.payload as FramePayload;
+    if (_blackout) {
+      _projectorBridge.sendSlideFrame(
+        pngBytes: Uint8List(0),
+        width: slide.width,
+        height: slide.height,
+        blackout: true,
+        title: slidePayload.name,
+      );
+      return;
+    }
+    try {
+      final isDark = Theme.of(context).brightness == Brightness.dark;
+      final renderTokens = isDark
+          ? CanvasRenderTokens.dark
+          : CanvasRenderTokens.light;
+      final topIds = widget.slides.map((s) => s.id).toSet();
+      final visibleNodes = widget.allPageNodes
+          .where((n) => n.id == slide.id || n.deckBuildStep <= _buildStep)
+          .toList(growable: false);
+      final raster = await DeckExportService.rasterizeSlideToPng(
+        slide: slide,
+        allPageNodes: visibleNodes,
+        edges: widget.edges,
+        topLevelSlideIds: topIds,
+        renderTokens: renderTokens,
+        designTokens: widget.designTokens,
+        imageCache: widget.imageCache,
+        pixelRatio: 1.5,
+      );
+      if (!mounted || seq != _projectorSyncSeq || !_projectorActive) return;
+      _projectorBridge.sendSlideFrame(
+        pngBytes: raster.pngBytes,
+        width: slide.width,
+        height: slide.height,
+        blackout: false,
+        title: slidePayload.name,
+      );
+    } catch (_) {}
+  }
+
+  void _syncProjectorOverlay() {
+    if (!_projectorActive || widget.slides.isEmpty) return;
+    final slideId = widget.slides[_index].id;
+    final strokes = <DeckPresenterStroke>[
+      ...(_slideStrokes[slideId] ?? const []),
+      ?_activeStroke,
+    ];
+    String hexColor(Color c) =>
+        '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
+    _projectorBridge.sendOverlayState({
+      'laser': _tool == DeckPresenterTool.laser && _laserPosition != null
+          ? {'x': _laserPosition!.dx, 'y': _laserPosition!.dy}
+          : null,
+      'laserColor': hexColor(_laserColor),
+      'trail': _tool == DeckPresenterTool.laser
+          ? _laserSamples
+                .map(
+                  (s) => {
+                    'x': s.normalizedPosition.dx,
+                    'y': s.normalizedPosition.dy,
+                    't': s.timestamp.millisecondsSinceEpoch,
+                  },
+                )
+                .toList(growable: false)
+          : const [],
+      'spotlight':
+          _tool == DeckPresenterTool.spotlight && _spotlightPosition != null
+          ? {'x': _spotlightPosition!.dx, 'y': _spotlightPosition!.dy}
+          : null,
+      'strokes': strokes
+          .map(
+            (s) => {
+              'color': hexColor(s.color),
+              'width': s.strokeWidth,
+              'highlighter': s.isHighlighter,
+              'points': s.normalizedPoints
+                  .map((p) => {'x': p.dx, 'y': p.dy})
+                  .toList(growable: false),
+            },
+          )
+          .toList(growable: false),
+    });
   }
 
   void _setTool(DeckPresenterTool next) {
@@ -171,6 +358,10 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
       }
       _blackout = false;
     });
+    if (_projectorActive) {
+      unawaited(_syncProjectorSlide());
+      _syncProjectorOverlay();
+    }
   }
 
   void _ensureLaserTicker() {
@@ -214,11 +405,13 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
       }
     });
     _ensureLaserTicker();
+    _syncProjectorOverlay();
   }
 
   void _clearLaserHover() {
     if (_laserPosition == null) return;
     setState(() => _laserPosition = null);
+    _syncProjectorOverlay();
   }
 
   void _updateSpotlightPosition(Offset local, Size slideSize) {
@@ -228,6 +421,7 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
       (local.dy / slideSize.height).clamp(0.0, 1.0),
     );
     setState(() => _spotlightPosition = norm);
+    _syncProjectorOverlay();
   }
 
   void _beginInkStroke(Offset local, Size slideSize) {
@@ -258,6 +452,7 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
     setState(() {
       _activeStroke = active.copyWithPoint(norm);
     });
+    _syncProjectorOverlay();
   }
 
   void _finishInkStroke(String slideId) {
@@ -269,6 +464,7 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
           .add(active);
       _activeStroke = null;
     });
+    _syncProjectorOverlay();
   }
 
   void _undoInkStroke(String slideId) {
@@ -277,6 +473,7 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
     setState(() {
       strokes.removeLast();
     });
+    _syncProjectorOverlay();
   }
 
   void _clearSlideInk(String slideId) {
@@ -287,6 +484,7 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
       _slideStrokes.remove(slideId);
       _activeStroke = null;
     });
+    _syncProjectorOverlay();
   }
 
   Future<void> _toggleFullscreen() async {
@@ -363,6 +561,14 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
 
     if (key == LogicalKeyboardKey.keyB && !primaryMod) {
       setState(() => _blackout = !_blackout);
+      if (_projectorActive) {
+        unawaited(_syncProjectorSlide());
+      }
+      return KeyEventResult.handled;
+    }
+
+    if (key == LogicalKeyboardKey.keyD && !primaryMod) {
+      setState(() => _presenterConsole = !_presenterConsole);
       return KeyEventResult.handled;
     }
 
@@ -440,16 +646,12 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
         key == LogicalKeyboardKey.space ||
         key == LogicalKeyboardKey.enter ||
         key == LogicalKeyboardKey.pageDown) {
-      if (_index < widget.slides.length - 1) {
-        _goTo(_index + 1);
-      }
+      _advanceForward();
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.arrowLeft ||
         key == LogicalKeyboardKey.pageUp) {
-      if (_index > 0) {
-        _goTo(_index - 1);
-      }
+      _stepBackward();
       return KeyEventResult.handled;
     }
     if (key == LogicalKeyboardKey.home) {
@@ -537,13 +739,46 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
       for (final n in widget.allPageNodes) n.id: n,
     };
     final topLevelSlideIds = widget.slides.map((s) => s.id).toSet();
-    final slideNodes = _nodesForSlide(slide, nodeById, topLevelSlideIds);
+    final allSlideNodes = _nodesForSlide(slide, nodeById, topLevelSlideIds);
+    final maxBuildStep = _maxBuildStepForSlide(slide);
+    final effectiveBuildStep = _buildStep.clamp(0, maxBuildStep);
+    final slideNodes = allSlideNodes
+        .where((n) => n.id == slide.id || n.deckBuildStep <= effectiveBuildStep)
+        .toList(growable: false);
     final slideStrokes =
         _slideStrokes[slide.id] ?? const <DeckPresenterStroke>[];
     final hasInkOnSlide = slideStrokes.isNotEmpty || _activeStroke != null;
     final isInkTool =
         _tool == DeckPresenterTool.pen ||
         _tool == DeckPresenterTool.highlighter;
+
+    // Build next-preview nodes for Presenter Console (either next build step or next slide).
+    final CanvasNode? nextPreviewSlide;
+    final List<CanvasNode> nextPreviewNodes;
+    final String nextPreviewLabel;
+    if (effectiveBuildStep < maxBuildStep) {
+      nextPreviewSlide = slide;
+      nextPreviewNodes = allSlideNodes
+          .where(
+            (n) =>
+                n.id == slide.id || n.deckBuildStep <= effectiveBuildStep + 1,
+          )
+          .toList(growable: false);
+      nextPreviewLabel =
+          'Next Build · Step ${effectiveBuildStep + 1}/$maxBuildStep';
+    } else if (_index < widget.slides.length - 1) {
+      final nextSlide = widget.slides[_index + 1];
+      final nextPayload = nextSlide.payload as FramePayload;
+      nextPreviewSlide = nextSlide;
+      nextPreviewNodes = _nodesForSlide(nextSlide, nodeById, topLevelSlideIds)
+          .where((n) => n.id == nextSlide.id || n.deckBuildStep == 0)
+          .toList(growable: false);
+      nextPreviewLabel = 'Next Slide · ${nextPayload.name}';
+    } else {
+      nextPreviewSlide = null;
+      nextPreviewNodes = const [];
+      nextPreviewLabel = 'End of presentation';
+    }
 
     return Focus(
       focusNode: _focusNode,
@@ -610,22 +845,72 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
                                       '${slide.width.round()} × ${slide.height.round()}',
                                     ),
                                   ],
-                                  const SizedBox(width: AppSpacing.sm),
-                                  _PresentationTimerChip(
-                                    key: const ValueKey(
-                                      'deck-present-timer-btn',
+                                  if (maxBuildStep > 0) ...[
+                                    const SizedBox(width: AppSpacing.xs),
+                                    UiBadge(
+                                      isVeryCompact
+                                          ? '$effectiveBuildStep/$maxBuildStep'
+                                          : 'Step $effectiveBuildStep/$maxBuildStep',
+                                      key: const ValueKey(
+                                        'deck-present-step-counter',
+                                      ),
+                                      variant: UiBadgeVariant.secondary,
                                     ),
-                                    formattedTime: _formatElapsed(
-                                      _elapsedSeconds,
+                                  ],
+                                  if (!isVeryCompact) ...[
+                                    const SizedBox(width: AppSpacing.sm),
+                                    _PresentationTimerChip(
+                                      key: const ValueKey(
+                                        'deck-present-timer-btn',
+                                      ),
+                                      formattedTime: _formatElapsed(
+                                        _elapsedSeconds,
+                                      ),
+                                      running: _timerRunning,
+                                      onTap: _toggleTimerRunning,
+                                      onLongPress: _resetTimer,
                                     ),
-                                    running: _timerRunning,
-                                    onTap: _toggleTimerRunning,
-                                    onLongPress: _resetTimer,
-                                  ),
+                                  ],
                                 ],
                               ),
                             ),
-                            const SizedBox(width: AppSpacing.sm),
+                            SizedBox(
+                              width: isVeryCompact
+                                  ? AppSpacing.xs
+                                  : AppSpacing.sm,
+                            ),
+                            UiIconButton(
+                              key: const ValueKey('deck-present-console-btn'),
+                              icon: shadcn.LucideIcons.panelRight,
+                              size: isCompactWidth
+                                  ? UiButtonSize.sm
+                                  : UiButtonSize.md,
+                              tooltip: _presenterConsole
+                                  ? 'Hide Presenter Console (D)'
+                                  : 'Presenter Console: Next Slide & Notes (D)',
+                              selected: _presenterConsole,
+                              onPressed: () => setState(
+                                () => _presenterConsole = !_presenterConsole,
+                              ),
+                            ),
+                            const SizedBox(width: AppSpacing.xxs),
+                            if (isProjectorWindowSupported) ...[
+                              UiIconButton(
+                                key: const ValueKey(
+                                  'deck-present-projector-btn',
+                                ),
+                                icon: shadcn.LucideIcons.externalLink,
+                                size: isCompactWidth
+                                    ? UiButtonSize.sm
+                                    : UiButtonSize.md,
+                                tooltip: _projectorActive
+                                    ? 'Close Audience Projector Window'
+                                    : 'Open Synchronized Audience Projector Window',
+                                selected: _projectorActive,
+                                onPressed: _toggleProjectorWindow,
+                              ),
+                              const SizedBox(width: AppSpacing.xxs),
+                            ],
                             if (isBrowserFullscreenSupported) ...[
                               UiIconButton(
                                 key: const ValueKey(
@@ -634,6 +919,9 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
                                 icon: _isFullscreen
                                     ? shadcn.LucideIcons.minimize2
                                     : shadcn.LucideIcons.maximize2,
+                                size: isCompactWidth
+                                    ? UiButtonSize.sm
+                                    : UiButtonSize.md,
                                 tooltip: _isFullscreen
                                     ? 'Exit Fullscreen (F)'
                                     : 'Enter Fullscreen (F)',
@@ -664,6 +952,9 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
                             UiIconButton(
                               key: const ValueKey('deck-present-close-btn'),
                               icon: shadcn.LucideIcons.x,
+                              size: isCompactWidth
+                                  ? UiButtonSize.sm
+                                  : UiButtonSize.md,
                               tooltip: 'Exit Present (Esc)',
                               onPressed: widget.onClose,
                             ),
@@ -725,7 +1016,7 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
                                       DeckPresenterTool.spotlight =>
                                         SystemMouseCursors.precise,
                                       DeckPresenterTool.navigate =>
-                                        _index < widget.slides.length - 1
+                                        _canAdvanceForward
                                             ? SystemMouseCursors.click
                                             : SystemMouseCursors.basic,
                                     };
@@ -792,10 +1083,8 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
                                                 if (_tool ==
                                                         DeckPresenterTool
                                                             .navigate &&
-                                                    _index <
-                                                        widget.slides.length -
-                                                            1) {
-                                                  _goTo(_index + 1);
+                                                    _canAdvanceForward) {
+                                                  _advanceForward();
                                                 }
                                               },
                                               onPanStart: (details) {
@@ -851,20 +1140,49 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
                                                 }
                                               },
                                               child: AnimatedSwitcher(
-                                                duration: AppMotion.durationFor(
-                                                  context,
-                                                  AppMotion.snappy,
-                                                ),
+                                                duration:
+                                                    slidePayload
+                                                            .deckTransition ==
+                                                        DeckSlideTransition.none
+                                                    ? Duration.zero
+                                                    : AppMotion.durationFor(
+                                                        context,
+                                                        AppMotion.snappy,
+                                                      ),
                                                 switchInCurve:
                                                     AppMotion.smoothCurve,
                                                 switchOutCurve:
                                                     AppMotion.easeInCurve,
-                                                transitionBuilder:
-                                                    (child, animation) {
+                                                transitionBuilder: (child, animation) {
+                                                  switch (slidePayload
+                                                      .deckTransition) {
+                                                    case DeckSlideTransition
+                                                        .none:
+                                                      return child;
+                                                    case DeckSlideTransition
+                                                        .fade:
+                                                      return FadeTransition(
+                                                        opacity: animation,
+                                                        child: child,
+                                                      );
+                                                    case DeckSlideTransition
+                                                        .zoom:
+                                                      return FadeTransition(
+                                                        opacity: animation,
+                                                        child: ScaleTransition(
+                                                          scale: Tween<double>(
+                                                            begin: 0.94,
+                                                            end: 1.0,
+                                                          ).animate(animation),
+                                                          child: child,
+                                                        ),
+                                                      );
+                                                    case DeckSlideTransition
+                                                        .slide:
                                                       final offsetTween =
                                                           Tween<Offset>(
                                                             begin: Offset(
-                                                              0.025 *
+                                                              0.03 *
                                                                   _navDirection,
                                                               0,
                                                             ),
@@ -880,7 +1198,8 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
                                                           child: child,
                                                         ),
                                                       );
-                                                    },
+                                                  }
+                                                },
                                                 child: SizedBox(
                                                   key: ValueKey(slide.id),
                                                   width: slideDisplayW,
@@ -888,33 +1207,83 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
                                                   child: Stack(
                                                     fit: StackFit.expand,
                                                     children: [
-                                                      CustomPaint(
-                                                        size: slideDisplaySize,
-                                                        painter: CanvasPainter(
-                                                          nodes: slideNodes,
-                                                          edges: widget.edges,
-                                                          viewport: Viewport(
-                                                            x: vx,
-                                                            y: vy,
-                                                            zoom: zoom,
-                                                          ),
-                                                          selectedNodeIds:
-                                                              const <String>{},
-                                                          renderTokens:
-                                                              renderTokens,
-                                                          designTokens: widget
-                                                              .designTokens,
-                                                          renderEdges: true,
-                                                          renderNodes: true,
-                                                          renderForeground:
-                                                              false,
-                                                          showQuickCreateHandles:
-                                                              false,
-                                                          showEditorGuides:
-                                                              false,
-                                                          imageCache:
-                                                              widget.imageCache,
+                                                      TweenAnimationBuilder<
+                                                        double
+                                                      >(
+                                                        key: ValueKey(
+                                                          '${slide.id}-step-$_stepGen',
                                                         ),
+                                                        tween: Tween<double>(
+                                                          begin:
+                                                              effectiveBuildStep >
+                                                                  0
+                                                              ? 0.0
+                                                              : 1.0,
+                                                          end: 1.0,
+                                                        ),
+                                                        duration:
+                                                            AppMotion.durationFor(
+                                                              context,
+                                                              AppMotion.snappy,
+                                                            ),
+                                                        builder: (context, stepAlpha, _) {
+                                                          final animatedNodes =
+                                                              effectiveBuildStep ==
+                                                                  0
+                                                              ? slideNodes
+                                                              : slideNodes
+                                                                    .map(
+                                                                      (n) =>
+                                                                          n.id !=
+                                                                                  slide.id &&
+                                                                              n.deckBuildStep ==
+                                                                                  effectiveBuildStep
+                                                                          ? n.copyWith(
+                                                                              opacity:
+                                                                                  n.opacity *
+                                                                                  stepAlpha,
+                                                                            )
+                                                                          : n,
+                                                                    )
+                                                                    .toList(
+                                                                      growable:
+                                                                          false,
+                                                                    );
+                                                          return CustomPaint(
+                                                            size:
+                                                                slideDisplaySize,
+                                                            painter: CanvasPainter(
+                                                              nodes:
+                                                                  animatedNodes,
+                                                              edges:
+                                                                  widget.edges,
+                                                              viewport:
+                                                                  Viewport(
+                                                                    x: vx,
+                                                                    y: vy,
+                                                                    zoom: zoom,
+                                                                  ),
+                                                              selectedNodeIds:
+                                                                  const <
+                                                                    String
+                                                                  >{},
+                                                              renderTokens:
+                                                                  renderTokens,
+                                                              designTokens: widget
+                                                                  .designTokens,
+                                                              renderEdges: true,
+                                                              renderNodes: true,
+                                                              renderForeground:
+                                                                  false,
+                                                              showQuickCreateHandles:
+                                                                  false,
+                                                              showEditorGuides:
+                                                                  false,
+                                                              imageCache: widget
+                                                                  .imageCache,
+                                                            ),
+                                                          );
+                                                        },
                                                       ),
                                                       if (hasInkOnSlide)
                                                         CustomPaint(
@@ -979,13 +1348,11 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
                                       ),
                                     );
 
-                                    return Stack(
+                                    final stageBody = Stack(
                                       fit: StackFit.expand,
                                       children: [
                                         slideStageCard,
-                                        if (!isCompactWidth &&
-                                            widget.slides.length > 1 &&
-                                            _index > 0)
+                                        if (!isCompactWidth && _canStepBackward)
                                           Positioned(
                                             left: AppSpacing.xs,
                                             top: 0,
@@ -995,15 +1362,13 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
                                                 icon: shadcn
                                                     .LucideIcons
                                                     .chevronLeft,
-                                                tooltip: 'Previous Slide (←)',
-                                                onPressed: () =>
-                                                    _goTo(_index - 1),
+                                                tooltip: 'Previous (←)',
+                                                onPressed: _stepBackward,
                                               ),
                                             ),
                                           ),
                                         if (!isCompactWidth &&
-                                            widget.slides.length > 1 &&
-                                            _index < widget.slides.length - 1)
+                                            _canAdvanceForward)
                                           Positioned(
                                             right: AppSpacing.xs,
                                             top: 0,
@@ -1013,19 +1378,70 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
                                                 icon: shadcn
                                                     .LucideIcons
                                                     .chevronRight,
-                                                tooltip: 'Next Slide (→)',
-                                                onPressed: () =>
-                                                    _goTo(_index + 1),
+                                                tooltip: 'Next (→)',
+                                                onPressed: _advanceForward,
                                               ),
                                             ),
                                           ),
+                                      ],
+                                    );
+                                    if (!_presenterConsole) {
+                                      return stageBody;
+                                    }
+                                    final consolePanel =
+                                        _PresenterConsoleSidebar(
+                                          nextSlide: nextPreviewSlide,
+                                          nextNodes: nextPreviewNodes,
+                                          edges: widget.edges,
+                                          nextLabel: nextPreviewLabel,
+                                          speakerNotes:
+                                              slidePayload.speakerNotes,
+                                          notesFontSize: _notesFontSize,
+                                          onDecreaseNotesFont: () => setState(
+                                            () => _notesFontSize =
+                                                (_notesFontSize - 1.5).clamp(
+                                                  11.0,
+                                                  22.0,
+                                                ),
+                                          ),
+                                          onIncreaseNotesFont: () => setState(
+                                            () => _notesFontSize =
+                                                (_notesFontSize + 1.5).clamp(
+                                                  11.0,
+                                                  22.0,
+                                                ),
+                                          ),
+                                          elapsedLabel: _formatElapsed(
+                                            _elapsedSeconds,
+                                          ),
+                                          renderTokens: renderTokens,
+                                          designTokens: widget.designTokens,
+                                          imageCache: widget.imageCache,
+                                        );
+                                    if (rootConstraints.maxWidth >= 840) {
+                                      return Row(
+                                        children: [
+                                          Expanded(child: stageBody),
+                                          const SizedBox(width: AppSpacing.md),
+                                          SizedBox(
+                                            width: 312,
+                                            child: consolePanel,
+                                          ),
+                                        ],
+                                      );
+                                    }
+                                    return Column(
+                                      children: [
+                                        Expanded(flex: 3, child: stageBody),
+                                        const SizedBox(height: AppSpacing.sm),
+                                        Expanded(flex: 2, child: consolePanel),
                                       ],
                                     );
                                   },
                                 ),
                         ),
                       ),
-                      if (_showSpeakerNotes && !_blackout)
+                      if (_showSpeakerNotes && !_blackout && !_presenterConsole)
                         _PresenterSpeakerNotesBar(
                           slideTitle: slidePayload.name,
                           notes: slidePayload.speakerNotes,
@@ -1062,10 +1478,10 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
                                 UiIconButton(
                                   key: const ValueKey('deck-present-prev-btn'),
                                   icon: shadcn.LucideIcons.chevronLeft,
-                                  tooltip: 'Previous Slide (←)',
+                                  tooltip: 'Previous (←)',
                                   size: UiButtonSize.sm,
-                                  onPressed: _index > 0
-                                      ? () => _goTo(_index - 1)
+                                  onPressed: _canStepBackward
+                                      ? _stepBackward
                                       : null,
                                 ),
                                 const SizedBox(width: AppSpacing.xs),
@@ -1123,10 +1539,10 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
                                 UiIconButton(
                                   key: const ValueKey('deck-present-next-btn'),
                                   icon: shadcn.LucideIcons.chevronRight,
-                                  tooltip: 'Next Slide (→)',
+                                  tooltip: 'Next (→)',
                                   size: UiButtonSize.sm,
-                                  onPressed: _index < widget.slides.length - 1
-                                      ? () => _goTo(_index + 1)
+                                  onPressed: _canAdvanceForward
+                                      ? _advanceForward
                                       : null,
                                 ),
                                 _DockDivider(color: stageTokens.panelBorder),
@@ -1900,6 +2316,7 @@ class _ShortcutsHelpModal extends StatelessWidget {
     (keys: 'S / 5', action: 'Spotlight focus mode'),
     (keys: 'Z / C', action: 'Undo stroke or clear slide ink'),
     (keys: 'G', action: 'Toggle slide overview grid'),
+    (keys: 'D', action: 'Toggle Presenter Console (Next + Notes)'),
     (keys: 'N', action: 'Toggle speaker notes panel'),
     (keys: 'B', action: 'Pause / blackout presentation screen'),
     (keys: 'T', action: 'Pause or resume elapsed timer'),
@@ -1995,6 +2412,239 @@ class _ShortcutsHelpModal extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+}
+
+class _PresenterConsoleSidebar extends StatelessWidget {
+  final CanvasNode? nextSlide;
+  final List<CanvasNode> nextNodes;
+  final List<CanvasEdge> edges;
+  final String nextLabel;
+  final String speakerNotes;
+  final double notesFontSize;
+  final VoidCallback onDecreaseNotesFont;
+  final VoidCallback onIncreaseNotesFont;
+  final String elapsedLabel;
+  final CanvasRenderTokens renderTokens;
+  final DesignTokenSet? designTokens;
+  final CanvasImageCache? imageCache;
+
+  const _PresenterConsoleSidebar({
+    required this.nextSlide,
+    required this.nextNodes,
+    required this.edges,
+    required this.nextLabel,
+    required this.speakerNotes,
+    required this.notesFontSize,
+    required this.onDecreaseNotesFont,
+    required this.onIncreaseNotesFont,
+    required this.elapsedLabel,
+    required this.renderTokens,
+    required this.designTokens,
+    required this.imageCache,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final trimmed = speakerNotes.trim();
+    final now = TimeOfDay.now();
+    final clockText =
+        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+
+    return LayoutBuilder(
+      key: const ValueKey('deck-present-console-panel'),
+      builder: (context, constraints) {
+        final previewHeight = constraints.maxHeight < 320 ? 96.0 : 146.0;
+        return Container(
+          decoration: BoxDecoration(
+            color: tokens.panelElevated,
+            borderRadius: BorderRadius.circular(AppRadius.panel),
+            border: Border.all(
+              color: tokens.panelBorder,
+              width: AppBorder.thin,
+            ),
+          ),
+          padding: EdgeInsets.all(
+            constraints.maxHeight < 320 ? AppSpacing.sm : AppSpacing.md,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(
+                children: [
+                  Text(
+                    'NEXT UP',
+                    style: AppTypography.overline(
+                      context,
+                      fontSize: AppTypography.compactMetadataSize,
+                      color: tokens.textMuted,
+                    ),
+                  ),
+                  const Spacer(),
+                  Text(
+                    '$clockText · $elapsedLabel',
+                    style: AppTypography.mono(
+                      context,
+                      fontSize: AppTypography.compactMetadataSize,
+                      color: tokens.accent,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              Text(
+                nextLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: tokens.text,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              Container(
+                key: const ValueKey('deck-present-next-preview'),
+                height: previewHeight,
+                decoration: BoxDecoration(
+                  color: tokens.canvas,
+                  borderRadius: BorderRadius.circular(AppRadius.control),
+                  border: Border.all(
+                    color: tokens.panelBorder,
+                    width: AppBorder.thin,
+                  ),
+                ),
+                padding: const EdgeInsets.all(AppSpacing.xs),
+                child: nextSlide == null
+                    ? Center(
+                        child: Text(
+                          'End of presentation',
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(
+                                color: tokens.textMuted,
+                                fontStyle: FontStyle.italic,
+                              ),
+                        ),
+                      )
+                    : LayoutBuilder(
+                        builder: (ctx, box) {
+                          final tw = math.max(40.0, box.maxWidth);
+                          final th = math.max(30.0, box.maxHeight);
+                          final z = math
+                              .min(
+                                tw / math.max(1.0, nextSlide!.width),
+                                th / math.max(1.0, nextSlide!.height),
+                              )
+                              .clamp(Viewport.minZoom, Viewport.maxZoom);
+                          final pw = nextSlide!.width * z;
+                          final ph = nextSlide!.height * z;
+                          return Center(
+                            child: ClipRRect(
+                              borderRadius: BorderRadius.circular(4),
+                              child: SizedBox(
+                                width: pw,
+                                height: ph,
+                                child: CustomPaint(
+                                  size: Size(pw, ph),
+                                  painter: CanvasPainter(
+                                    nodes: nextNodes,
+                                    edges: edges,
+                                    viewport: Viewport(
+                                      x: -nextSlide!.x * z,
+                                      y: -nextSlide!.y * z,
+                                      zoom: z,
+                                    ),
+                                    selectedNodeIds: const <String>{},
+                                    renderTokens: renderTokens,
+                                    designTokens: designTokens,
+                                    renderEdges: true,
+                                    renderNodes: true,
+                                    renderForeground: false,
+                                    showQuickCreateHandles: false,
+                                    showEditorGuides: false,
+                                    imageCache: imageCache,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+              ),
+              SizedBox(
+                height: constraints.maxHeight < 320
+                    ? AppSpacing.xs
+                    : AppSpacing.md,
+              ),
+              Row(
+                children: [
+                  Icon(
+                    shadcn.LucideIcons.fileText,
+                    size: AppIconSize.compact,
+                    color: tokens.accent,
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                  Expanded(
+                    child: Text(
+                      'Speaker Notes',
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: tokens.text,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  UiButton(
+                    key: const ValueKey('deck-present-notes-font-dec'),
+                    variant: UiButtonVariant.ghost,
+                    size: UiButtonSize.xs,
+                    onPressed: onDecreaseNotesFont,
+                    child: const Text('A-'),
+                  ),
+                  UiButton(
+                    key: const ValueKey('deck-present-notes-font-inc'),
+                    variant: UiButtonVariant.ghost,
+                    size: UiButtonSize.xs,
+                    onPressed: onIncreaseNotesFont,
+                    child: const Text('A+'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              Expanded(
+                child: Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(AppSpacing.sm),
+                  decoration: BoxDecoration(
+                    color: tokens.panel,
+                    borderRadius: BorderRadius.circular(AppRadius.control),
+                    border: Border.all(
+                      color: tokens.panelBorder,
+                      width: AppBorder.thin,
+                    ),
+                  ),
+                  child: SingleChildScrollView(
+                    child: Text(
+                      trimmed.isEmpty
+                          ? 'No speaker notes for this slide.'
+                          : trimmed,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                        fontSize: notesFontSize,
+                        height: 1.45,
+                        color: trimmed.isEmpty ? tokens.textMuted : tokens.text,
+                        fontStyle: trimmed.isEmpty
+                            ? FontStyle.italic
+                            : FontStyle.normal,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
     );
   }
 }

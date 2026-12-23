@@ -26,6 +26,7 @@ class CanvasNode {
   final List<PrototypeInteraction> prototypeInteractions;
   final String? prototypeStateId;
   final int? createdAtMillis;
+  final int deckBuildStep;
   final NodePayload payload;
 
   const CanvasNode({
@@ -51,6 +52,7 @@ class CanvasNode {
     this.prototypeInteractions = const [],
     this.prototypeStateId,
     this.createdAtMillis,
+    this.deckBuildStep = 0,
     required this.payload,
   });
 
@@ -84,6 +86,7 @@ class CanvasNode {
     List<PrototypeInteraction>? prototypeInteractions,
     Object? prototypeStateId = _sentinel,
     int? createdAtMillis,
+    int? deckBuildStep,
     NodePayload? payload,
   }) {
     return CanvasNode(
@@ -120,6 +123,7 @@ class CanvasNode {
           ? this.prototypeStateId
           : prototypeStateId as String?,
       createdAtMillis: createdAtMillis ?? this.createdAtMillis,
+      deckBuildStep: (deckBuildStep ?? this.deckBuildStep).clamp(0, 99),
       payload: payload ?? this.payload,
     );
   }
@@ -158,6 +162,7 @@ class CanvasNode {
         .toList(),
     'prototypeStateId': prototypeStateId,
     if (createdAtMillis != null) 'createdAtMillis': createdAtMillis,
+    if (deckBuildStep > 0) 'deckBuildStep': deckBuildStep,
     'payload': payloadJson,
   };
 
@@ -206,6 +211,10 @@ class CanvasNode {
           const [],
       prototypeStateId: json['prototypeStateId'] as String?,
       createdAtMillis: (json['createdAtMillis'] as num?)?.toInt(),
+      deckBuildStep: ((json['deckBuildStep'] as num?)?.toInt() ?? 0).clamp(
+        0,
+        99,
+      ),
       payload: NodePayload.fromJson(
         type,
         json['payload'] as Map<String, dynamic>? ?? {},

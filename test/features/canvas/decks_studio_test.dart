@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:archive/archive.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -20,6 +22,7 @@ import 'package:varian/features/canvas/state/selection_provider.dart';
 import 'package:varian/features/canvas/state/viewport_provider.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 import 'package:varian/features/export/deck_export_service.dart';
+import 'package:varian/features/import/pptx_editable_importer.dart';
 
 import '../../test_app.dart';
 
@@ -1149,6 +1152,456 @@ void main() {
           ).length,
           1,
         );
+      },
+    );
+  });
+
+  group('Advanced Decks: PPTX Export, Transitions/Builds, Presenter Console', () {
+    test(
+      'CanvasNode.deckBuildStep and FramePayload.deckTransition round-trip JSON and copy cleanly',
+      () {
+        final node = CanvasNode(
+          id: 'b1',
+          type: NodeType.text,
+          x: 20,
+          y: 30,
+          width: 120,
+          height: 40,
+          deckBuildStep: 3,
+          payload: TextPayload(text: 'Point 3'),
+        );
+        final decodedNode = CanvasNode.fromJson(node.toJson());
+        expect(decodedNode.deckBuildStep, 3);
+        expect(decodedNode.copyWith(deckBuildStep: 1).deckBuildStep, 1);
+
+        final defaultNodeJson = CanvasNode(
+          id: 'b0',
+          type: NodeType.text,
+          x: 0,
+          y: 0,
+          width: 100,
+          height: 30,
+          payload: TextPayload(text: 'Immediate'),
+        ).toJson();
+        expect(defaultNodeJson.containsKey('deckBuildStep'), isFalse);
+
+        final frame = FramePayload(
+          name: 'Slide 1',
+          deckTransition: DeckSlideTransition.zoom,
+          speakerNotes: 'Open with the KPI story.',
+        );
+        final decodedFrame = FramePayload.fromJson(frame.toJson());
+        expect(decodedFrame.deckTransition, DeckSlideTransition.zoom);
+        expect(decodedFrame.clone().deckTransition, DeckSlideTransition.zoom);
+        expect(
+          decodedFrame
+              .copyWith(deckTransition: DeckSlideTransition.fade)
+              .deckTransition,
+          DeckSlideTransition.fade,
+        );
+      },
+    );
+
+    test(
+      'DeckExportService.exportDeckPptx builds valid OpenXML with notes, transitions, and editable shapes that round-trip via PptxEditableImporter',
+      () async {
+        final frameId = 'slide-1';
+        final slideFrame = CanvasNode(
+          id: frameId,
+          type: NodeType.frame,
+          x: 0,
+          y: 0,
+          width: 960,
+          height: 540,
+          zIndex: 0,
+          payload: FramePayload(
+            name: 'Opening Slide',
+            background: const Color(0xFF0F172A),
+            speakerNotes: 'Emphasize 3x conversion growth.',
+            deckTransition: DeckSlideTransition.fade,
+          ),
+        );
+        final titleNode = CanvasNode(
+          id: 'title-1',
+          parentId: frameId,
+          type: NodeType.text,
+          x: 80,
+          y: 90,
+          width: 600,
+          height: 70,
+          zIndex: 1,
+          deckBuildStep: 1,
+          payload: TextPayload(
+            text: 'Series A Growth Plan',
+            fontSize: 36,
+            color: const Color(0xFFFFFFFF),
+            fontWeight: FontWeight.w700,
+          ),
+        );
+        final badgeNode = CanvasNode(
+          id: 'shape-1',
+          parentId: frameId,
+          type: NodeType.rectangle,
+          x: 80,
+          y: 200,
+          width: 240,
+          height: 56,
+          zIndex: 2,
+          payload: ShapePayload(
+            fill: const Color(0xFF38BDF8),
+            label: 'KEY METRIC',
+            labelColor: const Color(0xFF0F172A),
+            cornerRadius: 12,
+          ),
+        );
+        final stickyNode = CanvasNode(
+          id: 'sticky-1',
+          parentId: frameId,
+          type: NodeType.stickyNote,
+          x: 360,
+          y: 200,
+          width: 200,
+          height: 140,
+          zIndex: 3,
+          payload: StickyNotePayload(text: 'Focus on Enterprise retention'),
+        );
+        final arrowNode = CanvasNode(
+          id: 'arrow-1',
+          parentId: frameId,
+          type: NodeType.arrow,
+          x: 80,
+          y: 300,
+          width: 180,
+          height: 4,
+          zIndex: 4,
+          payload: ShapePayload(
+            stroke: const Color(0xFF38BDF8),
+            strokeWidth: 3,
+          ),
+        );
+
+        final pptxBytes = await DeckExportService.exportDeckPptx(
+          allPageNodes: [
+            slideFrame,
+            titleNode,
+            badgeNode,
+            stickyNode,
+            arrowNode,
+          ],
+          renderTokens: CanvasRenderTokens.light,
+        );
+
+        final archive = ZipDecoder().decodeBytes(pptxBytes);
+        final filesByName = {for (final f in archive) f.name: f};
+        expect(filesByName.containsKey('[Content_Types].xml'), isTrue);
+        expect(filesByName.containsKey('ppt/presentation.xml'), isTrue);
+        expect(filesByName.containsKey('ppt/slides/slide1.xml'), isTrue);
+        expect(
+          filesByName.containsKey('ppt/notesSlides/notesSlide1.xml'),
+          isTrue,
+        );
+
+        final slideXml = utf8.decode(
+          filesByName['ppt/slides/slide1.xml']!.content as List<int>,
+        );
+        expect(slideXml, contains('Series A Growth Plan'));
+        expect(slideXml, contains('KEY METRIC'));
+        expect(slideXml, contains('Focus on Enterprise retention'));
+        expect(slideXml, contains('<p:transition'));
+        expect(slideXml, contains('<p:fade/>'));
+
+        final notesXml = utf8.decode(
+          filesByName['ppt/notesSlides/notesSlide1.xml']!.content as List<int>,
+        );
+        expect(notesXml, contains('Emphasize 3x conversion growth.'));
+
+        // Verify the generated .pptx cleanly round-trips through PptxEditableImporter.
+        final reimported = PptxEditableImporter.tryImport(pptxBytes);
+        expect(reimported, isNotNull);
+        expect(
+          reimported!.nodes.where((n) => n.type == NodeType.frame),
+          hasLength(1),
+        );
+        expect(
+          reimported.nodes.any(
+            (n) =>
+                (n.payload is TextPayload &&
+                    (n.payload as TextPayload).text.contains(
+                      'Series A Growth Plan',
+                    )) ||
+                (n.payload is ShapePayload &&
+                    (n.payload as ShapePayload).label.contains(
+                      'Series A Growth Plan',
+                    )),
+          ),
+          isTrue,
+        );
+      },
+    );
+
+    test(
+      'DeckTemplateComposer auto-sequences click builds and updates slide transitions',
+      () {
+        final frame = CanvasNode(
+          id: 's1',
+          type: NodeType.frame,
+          x: 0,
+          y: 0,
+          width: 960,
+          height: 540,
+          payload: FramePayload(name: 'Slide 1'),
+        );
+        final bottom = CanvasNode(
+          id: 'bottom',
+          parentId: 's1',
+          type: NodeType.text,
+          x: 80,
+          y: 300,
+          width: 200,
+          height: 40,
+          payload: TextPayload(text: 'Second'),
+        );
+        final top = CanvasNode(
+          id: 'top',
+          parentId: 's1',
+          type: NodeType.text,
+          x: 80,
+          y: 80,
+          width: 200,
+          height: 40,
+          payload: TextPayload(text: 'First'),
+        );
+        final all = [frame, bottom, top];
+
+        final transitionMoves = DeckTemplateComposer.buildSlideTransitionMoves(
+          targetFrames: [frame],
+          transition: DeckSlideTransition.zoom,
+        );
+        expect(transitionMoves, hasLength(1));
+        expect(
+          (transitionMoves.first.payload as FramePayload).deckTransition,
+          DeckSlideTransition.zoom,
+        );
+
+        final buildMoves = DeckTemplateComposer.buildAutoSequenceSteps(
+          slideFrame: frame,
+          pageNodes: all,
+        );
+        final byId = {for (final n in buildMoves) n.id: n};
+        expect(byId['top']!.deckBuildStep, 1);
+        expect(byId['bottom']!.deckBuildStep, 2);
+
+        final updatedAll = [frame, byId['bottom']!, byId['top']!];
+        expect(DeckTemplateComposer.maxBuildStepForSlide(frame, updatedAll), 2);
+      },
+    );
+
+    testWidgets(
+      'DeckPresentOverlay steps through click-build elements and toggles Presenter Console cleanly on desktop & mobile',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 760);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final s1 = CanvasNode(
+          id: 'slide-1',
+          type: NodeType.frame,
+          x: 0,
+          y: 0,
+          width: 960,
+          height: 540,
+          payload: FramePayload(
+            name: 'Intro',
+            speakerNotes: 'Pause after step 1 before advancing.',
+            deckTransition: DeckSlideTransition.fade,
+          ),
+        );
+        final s1Base = CanvasNode(
+          id: 's1-base',
+          parentId: 'slide-1',
+          type: NodeType.text,
+          x: 80,
+          y: 80,
+          width: 320,
+          height: 48,
+          deckBuildStep: 0,
+          payload: TextPayload(text: 'Immediate Header'),
+        );
+        final s1Step1 = CanvasNode(
+          id: 's1-step1',
+          parentId: 'slide-1',
+          type: NodeType.text,
+          x: 80,
+          y: 160,
+          width: 320,
+          height: 48,
+          deckBuildStep: 1,
+          payload: TextPayload(text: 'Reveal Point 1'),
+        );
+        final s2 = CanvasNode(
+          id: 'slide-2',
+          type: NodeType.frame,
+          x: 1120,
+          y: 0,
+          width: 960,
+          height: 540,
+          payload: FramePayload(
+            name: 'Next Up',
+            deckTransition: DeckSlideTransition.zoom,
+          ),
+        );
+
+        await tester.pumpWidget(
+          testApp(
+            DeckPresentOverlay(
+              allPageNodes: [s1, s1Base, s1Step1, s2],
+              slides: [s1, s2],
+              initialIndex: 0,
+              onClose: () {},
+              onFocusOnCanvas: (_) {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Starts on slide 1 step 0/1: slide counter reads '1 / 2' and step badge 'Step 0/1'.
+        expect(find.text('1 / 2'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('deck-present-step-counter')),
+          findsOneWidget,
+        );
+        expect(find.text('Step 0/1'), findsOneWidget);
+
+        // Next advances build step 0 -> 1 on slide 1 before changing slides.
+        await tester.tap(find.byKey(const ValueKey('deck-present-next-btn')));
+        await tester.pumpAndSettle();
+        expect(find.text('1 / 2'), findsOneWidget);
+        expect(find.text('Step 1/1'), findsOneWidget);
+
+        // Next again moves to slide 2.
+        await tester.tap(find.byKey(const ValueKey('deck-present-next-btn')));
+        await tester.pumpAndSettle();
+        expect(find.text('2 / 2'), findsOneWidget);
+
+        // Previous moves back to slide 1 (restoring its final build step 1).
+        await tester.tap(find.byKey(const ValueKey('deck-present-prev-btn')));
+        await tester.pumpAndSettle();
+        expect(find.text('1 / 2'), findsOneWidget);
+        expect(find.text('Step 1/1'), findsOneWidget);
+
+        // Toggle Presenter Console and verify Next Preview + Notes Font controls work.
+        await tester.tap(
+          find.byKey(const ValueKey('deck-present-console-btn')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('deck-present-console-panel')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('deck-present-next-preview')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('deck-present-console-panel')),
+            matching: find.text('Pause after step 1 before advancing.'),
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('deck-present-notes-font-inc')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('deck-present-notes-font-dec')),
+        );
+        await tester.pumpAndSettle();
+
+        // Mobile viewport with Presenter Console open renders without overflow.
+        tester.view.physicalSize = const Size(390, 844);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'CanvasEditorSurface transition & click-build controls update slide transition and sorter step badges',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 760);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: testApp(
+              const CanvasEditorSurface(
+                projectId: 'decks-advanced-controls-test',
+                services: CanvasEditorServices(
+                  showProjectHeader: false,
+                  showLayersByDefault: false,
+                  enableAutosave: false,
+                  enableCloudSync: false,
+                  enableCollaboration: false,
+                  enableAiStudio: false,
+                  trackVideoObjectUrls: false,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        container.read(workspaceStudioModeProvider.notifier).state =
+            WorkspaceStudioMode.decks;
+        await tester.pumpAndSettle();
+
+        // Insert a Hero slide and open Slide Sorter strip.
+        await tester.tap(
+          find.byKey(const ValueKey('decks-studio-format-slide16x9')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('decks-studio-sorter-toggle')),
+        );
+        await tester.pumpAndSettle();
+
+        // Change slide transition to Zoom.
+        await tester.tap(
+          find.byKey(const ValueKey('decks-studio-transition-btn')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('decks-studio-transition-zoom')),
+        );
+        await tester.pumpAndSettle();
+
+        final slideAfterTransition = DeckTemplateComposer.sortedSlideFrames(
+          container.read(documentNodesProvider),
+        ).first;
+        expect(
+          (slideAfterTransition.payload as FramePayload).deckTransition,
+          DeckSlideTransition.zoom,
+        );
+
+        // Auto-sequence click builds on the slide and verify step badge updates.
+        await tester.tap(
+          find.byKey(const ValueKey('decks-studio-build-step-btn')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('decks-studio-build-auto')));
+        await tester.pumpAndSettle();
+
+        final maxStep = DeckTemplateComposer.maxBuildStepForSlide(
+          slideAfterTransition,
+          container.read(documentNodesProvider),
+        );
+        expect(maxStep, greaterThan(0));
+        expect(find.text('$maxStep steps'), findsOneWidget);
       },
     );
   });
