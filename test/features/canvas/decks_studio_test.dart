@@ -14,6 +14,7 @@ import 'package:varian/features/canvas/presentation/widgets/canvas_editor_surfac
 import 'package:varian/features/canvas/presentation/widgets/deck_present_overlay.dart';
 import 'package:varian/features/canvas/presentation/widgets/upcoming_studio_views.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
+import 'package:varian/features/canvas/state/selection_provider.dart';
 import 'package:varian/features/canvas/state/viewport_provider.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 
@@ -519,6 +520,274 @@ void main() {
             .read(documentNodesProvider)
             .firstWhere((n) => n.id == titleNode.id);
         expect((committed.payload as TextPayload).color, originalColor);
+      },
+    );
+
+    testWidgets(
+      'CanvasEditorSurface with project header keeps DeckPresentOverlay Edit Slide and Close buttons right-aligned and clickable',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 760);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        await tester.pumpWidget(
+          UncontrolledProviderScope(
+            container: container,
+            child: testApp(
+              const CanvasEditorSurface(
+                projectId: 'decks-header-overlay-hit-test',
+                services: CanvasEditorServices(
+                  showProjectHeader: true,
+                  showLayersByDefault: false,
+                  enableAutosave: false,
+                  enableCloudSync: false,
+                  enableCollaboration: false,
+                  enableAiStudio: false,
+                  trackVideoObjectUrls: false,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        container.read(workspaceStudioModeProvider.notifier).state =
+            WorkspaceStudioMode.decks;
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const ValueKey('decks-studio-format-slide16x9')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('decks-studio-duplicate-slide')),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(
+          find.byKey(const ValueKey('decks-studio-present-button')),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey('deck-present-overlay')),
+          findsOneWidget,
+        );
+        // Editor bezel header must not cover or remain active above Present mode.
+        expect(find.byKey(const ValueKey('ui-page-header')), findsNothing);
+
+        final editBtn = find.byKey(const ValueKey('deck-present-edit-btn'));
+        final closeBtn = find.byKey(const ValueKey('deck-present-close-btn'));
+        expect(editBtn, findsOneWidget);
+        expect(closeBtn, findsOneWidget);
+
+        // Close button must be anchored near the right edge, not stranded mid-bar.
+        final closeRect = tester.getRect(closeBtn);
+        expect(closeRect.right, greaterThan(1180.0));
+        expect(tester.getRect(editBtn).right, lessThan(closeRect.left));
+
+        // Tapping Close must actually close Present mode.
+        await tester.tap(closeBtn);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('deck-present-overlay')),
+          findsNothing,
+        );
+
+        // Re-open Present mode and verify Edit Slide focuses the slide & closes overlay.
+        await tester.tap(
+          find.byKey(const ValueKey('decks-studio-present-button')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(editBtn);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('deck-present-overlay')),
+          findsNothing,
+        );
+        expect(container.read(selectionProvider), isNotEmpty);
+      },
+    );
+
+    testWidgets(
+      'DeckPresentOverlay supports laser pointer, pen/highlighter ink, spotlight, blackout, slide grid, shortcuts modal, and mobile layout',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 760);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        final slide1Group = DeckTemplateComposer.compose(
+          format: WorkspaceDeckFormat.slide16x9,
+          template: WorkspaceDeckTemplate.titleHero,
+          theme: WorkspaceDeckTheme.midnight,
+          existingFrames: const [],
+          fallbackCenterWorld: Offset.zero,
+        );
+        final slide1 = slide1Group.first;
+        final slide2 = slide1.copyWith(
+          id: 'slide-2',
+          x: slide1.x + slide1.width + 64,
+          payload: (slide1.payload as FramePayload).copyWith(name: 'Slide 2'),
+        );
+        // Nested child frame inside slide1 must not be treated as a separate slide.
+        final nestedChildFrame = CanvasNode(
+          id: 'nested-card-frame',
+          type: NodeType.frame,
+          x: slide1.x + 40,
+          y: slide1.y + 40,
+          width: 240,
+          height: 140,
+          parentId: slide1.id,
+          payload: FramePayload(name: 'Nested Card'),
+        );
+
+        var closed = 0;
+
+        await tester.pumpWidget(
+          testApp(
+            DeckPresentOverlay(
+              allPageNodes: [...slide1Group, nestedChildFrame, slide2],
+              slides: [slide1, slide2],
+              onFocusOnCanvas: (_) {},
+              onClose: () => closed++,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // 1. Activate Laser Pointer tool & drag across slide without advancing slide.
+        await tester.tap(find.byKey(const ValueKey('deck-present-tool-laser')));
+        await tester.pump();
+        expect(
+          find.byKey(const ValueKey('deck-present-laser-layer')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('deck-present-laser-color-1')),
+        );
+        await tester.pump();
+        await tester.drag(
+          find.byKey(const ValueKey('deck-present-laser-layer')),
+          const Offset(80, 40),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(find.text('1 / 2'), findsOneWidget);
+        // Advance past laser trail lifetime so the ticker stops cleanly before pumpAndSettle.
+        await tester.pump(const Duration(milliseconds: 800));
+        await tester.pumpAndSettle();
+
+        // 2. Pen annotation + Undo + Clear.
+        await tester.tap(find.byKey(const ValueKey('deck-present-tool-pen')));
+        await tester.pumpAndSettle();
+        await tester.dragFrom(const Offset(500, 320), const Offset(120, 60));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('deck-present-ink-layer')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('deck-present-ink-undo-btn')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('deck-present-ink-layer')),
+          findsNothing,
+        );
+
+        // Highlighter + Clear.
+        await tester.tap(
+          find.byKey(const ValueKey('deck-present-tool-highlighter')),
+        );
+        await tester.pumpAndSettle();
+        await tester.dragFrom(const Offset(480, 300), const Offset(140, 20));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('deck-present-ink-layer')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('deck-present-ink-clear-btn')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('deck-present-ink-layer')),
+          findsNothing,
+        );
+
+        // 3. Spotlight Focus mode.
+        await tester.tap(
+          find.byKey(const ValueKey('deck-present-tool-spotlight')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('deck-present-spotlight-layer')),
+          findsOneWidget,
+        );
+
+        // 4. Blackout curtain & Resume.
+        await tester.tap(
+          find.byKey(const ValueKey('deck-present-blackout-btn')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('deck-present-blackout-curtain')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('deck-present-blackout-resume-btn')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('deck-present-blackout-curtain')),
+          findsNothing,
+        );
+
+        // 5. Slide Overview Grid jumps directly to slide 2.
+        await tester.tap(find.byKey(const ValueKey('deck-present-grid-btn')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('deck-present-grid-modal')),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byKey(const ValueKey('deck-present-grid-item-1')),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('deck-present-grid-modal')),
+          findsNothing,
+        );
+        expect(find.text('2 / 2'), findsOneWidget);
+
+        // 6. Shortcuts Help modal opens & closes with Escape without closing overlay.
+        await tester.tap(find.byKey(const ValueKey('deck-present-help-btn')));
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('deck-present-help-modal')),
+          findsOneWidget,
+        );
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('deck-present-help-modal')),
+          findsNothing,
+        );
+        expect(closed, 0);
+
+        // 7. Narrow mobile viewport renders cleanly without overflow and keeps Close clickable.
+        tester.view.physicalSize = const Size(390, 844);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+        expect(
+          find.byKey(const ValueKey('deck-present-edit-btn')),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const ValueKey('deck-present-close-btn')));
+        await tester.pumpAndSettle();
+        expect(closed, 1);
       },
     );
   });
