@@ -84,17 +84,26 @@ class _CanvaTemplateBrowserSheetState
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
+    final query = _searchCtrl.text;
+    final layoutCounts = CanvaTemplateCatalog.categoryCounts(
+      deckPacksMode: false,
+      query: query,
+    );
+    final packCounts = widget.allowDeckPacks
+        ? CanvaTemplateCatalog.categoryCounts(deckPacksMode: true, query: query)
+        : const <CanvaTemplateCategory, int>{};
     final items = CanvaTemplateCatalog.filter(
       category: _category,
-      query: _searchCtrl.text,
+      query: query,
     );
     final packs = widget.allowDeckPacks
         ? CanvaTemplateCatalog.filterDeckPacks(
             category: _category,
-            query: _searchCtrl.text,
+            query: query,
           )
         : const <CanvaDeckPackSpec>[];
     final showingPacks = widget.allowDeckPacks && _showDeckPacks;
+    final activeCategoryCounts = showingPacks ? packCounts : layoutCounts;
 
     return Container(
       constraints: const BoxConstraints(maxWidth: 1040, maxHeight: 740),
@@ -113,142 +122,183 @@ class _CanvaTemplateBrowserSheetState
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          // Header
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 16, 12, 12),
-            child: Row(
-              children: [
-                Icon(LucideIcons.layoutTemplate, size: 18, color: tokens.text),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Templates',
-                        style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                          color: tokens.text,
-                        ),
-                      ),
-                      Text(
-                        showingPacks
-                            ? '${packs.length} multi-slide deck packs ready to insert'
-                            : '${items.length} editable layouts across Presentations, Social, Print, Resumes, Logos & Video',
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          color: tokens.textMuted,
-                        ),
-                      ),
-                    ],
+          // Responsive Header
+          LayoutBuilder(
+            builder: (context, headerConstraints) {
+              final compactHeader = headerConstraints.maxWidth < 740;
+              final titleBlock = Row(
+                children: [
+                  Icon(
+                    LucideIcons.layoutTemplate,
+                    size: 18,
+                    color: tokens.text,
                   ),
-                ),
-                if (widget.allowDeckPacks) ...[
-                  Container(
-                    padding: const EdgeInsets.all(2),
-                    decoration: BoxDecoration(
-                      color: tokens.panel,
-                      borderRadius: BorderRadius.circular(AppRadius.control),
-                      border: Border.all(
-                        color: tokens.panelBorder,
-                        width: AppBorder.thin,
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        _BrowserTabChip(
-                          key: const ValueKey('canva-browser-tab-single'),
-                          label: 'Layouts',
-                          selected: !showingPacks,
-                          onTap: () => setState(() => _showDeckPacks = false),
+                        Text(
+                          'Templates',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: tokens.text,
+                          ),
                         ),
-                        _BrowserTabChip(
-                          key: const ValueKey('canva-browser-tab-packs'),
-                          label: 'Deck Packs',
-                          selected: showingPacks,
-                          onTap: () => setState(() => _showDeckPacks = true),
+                        Text(
+                          showingPacks
+                              ? '${packs.length} multi-slide deck packs ready to insert'
+                              : '${items.length} editable layouts across Presentations, Social, Print, Resumes, Logos & Video',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: tokens.textMuted,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
                         ),
                       ],
                     ),
                   ),
-                  const SizedBox(width: 8),
                 ],
-                SizedBox(
-                  width: 240,
-                  height: 36,
-                  child: TextField(
-                    controller: _searchCtrl,
-                    onChanged: (_) => setState(() {}),
-                    style: TextStyle(fontSize: 12.5, color: tokens.text),
-                    decoration: InputDecoration(
-                      hintText: 'Search templates...',
-                      hintStyle: TextStyle(
-                        fontSize: 12,
-                        color: tokens.textMuted,
-                      ),
-                      prefixIcon: Icon(
-                        LucideIcons.search,
-                        size: 14,
-                        color: tokens.textMuted,
-                      ),
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 10,
-                      ),
-                      filled: true,
-                      fillColor: tokens.panel,
-                      border: OutlineInputBorder(
+              );
+
+              final modeSwitcher = widget.allowDeckPacks
+                  ? Container(
+                      padding: const EdgeInsets.all(2),
+                      decoration: BoxDecoration(
+                        color: tokens.panel,
                         borderRadius: BorderRadius.circular(AppRadius.control),
-                        borderSide: BorderSide.none,
+                        border: Border.all(
+                          color: tokens.panelBorder,
+                          width: AppBorder.thin,
+                        ),
                       ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _BrowserTabChip(
+                            key: const ValueKey('canva-browser-tab-single'),
+                            label: 'Layouts',
+                            count: layoutCounts[CanvaTemplateCategory.all] ?? 0,
+                            selected: !showingPacks,
+                            onTap: () => setState(() => _showDeckPacks = false),
+                          ),
+                          _BrowserTabChip(
+                            key: const ValueKey('canva-browser-tab-packs'),
+                            label: 'Deck Packs',
+                            count: packCounts[CanvaTemplateCategory.all] ?? 0,
+                            selected: showingPacks,
+                            onTap: () => setState(() => _showDeckPacks = true),
+                          ),
+                        ],
+                      ),
+                    )
+                  : null;
+
+              final searchBox = SizedBox(
+                width: compactHeader ? double.infinity : 240,
+                height: 36,
+                child: TextField(
+                  controller: _searchCtrl,
+                  onChanged: (_) => setState(() {}),
+                  style: TextStyle(fontSize: 12.5, color: tokens.text),
+                  decoration: InputDecoration(
+                    hintText: showingPacks
+                        ? 'Search deck packs...'
+                        : 'Search templates...',
+                    hintStyle: TextStyle(fontSize: 12, color: tokens.textMuted),
+                    prefixIcon: Icon(
+                      LucideIcons.search,
+                      size: 14,
+                      color: tokens.textMuted,
+                    ),
+                    suffixIcon: query.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: 'Clear search',
+                            onPressed: () {
+                              _searchCtrl.clear();
+                              setState(() {});
+                            },
+                            icon: Icon(
+                              LucideIcons.x,
+                              size: 13,
+                              color: tokens.textMuted,
+                            ),
+                          ),
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 10),
+                    filled: true,
+                    fillColor: tokens.panel,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(AppRadius.control),
+                      borderSide: BorderSide.none,
                     ),
                   ),
                 ),
-                const SizedBox(width: 6),
-                IconButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                  tooltip: 'Close templates',
-                  icon: Icon(LucideIcons.x, size: 18, color: tokens.textMuted),
-                ),
-              ],
-            ),
+              );
+
+              final closeButton = IconButton(
+                onPressed: () => Navigator.of(context).pop(),
+                tooltip: 'Close templates',
+                icon: Icon(LucideIcons.x, size: 18, color: tokens.textMuted),
+              );
+
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(20, 16, 12, 12),
+                child: compactHeader
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(child: titleBlock),
+                              closeButton,
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          if (modeSwitcher != null) ...[
+                            SingleChildScrollView(
+                              scrollDirection: Axis.horizontal,
+                              child: modeSwitcher,
+                            ),
+                            const SizedBox(height: 8),
+                          ],
+                          searchBox,
+                        ],
+                      )
+                    : Row(
+                        children: [
+                          Expanded(child: titleBlock),
+                          if (modeSwitcher != null) ...[
+                            const SizedBox(width: 8),
+                            modeSwitcher,
+                          ],
+                          const SizedBox(width: 8),
+                          searchBox,
+                          const SizedBox(width: 6),
+                          closeButton,
+                        ],
+                      ),
+              );
+            },
           ),
 
-          // Category pills
+          // Category pills with live template count badges
           SizedBox(
-            height: 32,
+            height: 36,
             child: ListView(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 20),
               children: [
                 for (final cat in CanvaTemplateCategory.values) ...[
-                  InkWell(
+                  _CategoryTagPill(
+                    key: ValueKey('canva-category-${cat.name}'),
+                    category: cat,
+                    count: activeCategoryCounts[cat] ?? 0,
+                    selected: _category == cat,
                     onTap: () => setState(() => _category = cat),
-                    borderRadius: BorderRadius.circular(AppRadius.pill),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 5,
-                      ),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: _category == cat ? tokens.text : tokens.panel,
-                        borderRadius: BorderRadius.circular(AppRadius.pill),
-                      ),
-                      child: Text(
-                        cat.label,
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: _category == cat
-                              ? FontWeight.w600
-                              : FontWeight.w500,
-                          color: _category == cat
-                              ? tokens.panelElevated
-                              : tokens.textMuted,
-                        ),
-                      ),
-                    ),
                   ),
                   const SizedBox(width: 6),
                 ],
@@ -259,71 +309,74 @@ class _CanvaTemplateBrowserSheetState
           // Color palette selector strip
           Padding(
             padding: const EdgeInsets.fromLTRB(20, 10, 20, 8),
-            child: Row(
-              children: [
-                Text(
-                  'Palette:',
-                  style: TextStyle(
-                    fontSize: 11.5,
-                    fontWeight: FontWeight.w600,
-                    color: tokens.textMuted,
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  Text(
+                    'Palette:',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: tokens.textMuted,
+                    ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                InkWell(
-                  onTap: () => setState(() => _paletteOverride = null),
-                  borderRadius: BorderRadius.circular(AppRadius.pill),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: _paletteOverride == null
-                          ? tokens.accentSoft
-                          : Colors.transparent,
-                      borderRadius: BorderRadius.circular(AppRadius.pill),
-                    ),
-                    child: Text(
-                      'Default',
-                      style: TextStyle(
-                        fontSize: 11,
-                        fontWeight: _paletteOverride == null
-                            ? FontWeight.w700
-                            : FontWeight.w500,
-                        color: _paletteOverride == null
-                            ? tokens.accent
-                            : tokens.textMuted,
+                  const SizedBox(width: 8),
+                  InkWell(
+                    onTap: () => setState(() => _paletteOverride = null),
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
                       ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                for (final p in CanvaTemplatePalette.all) ...[
-                  Tooltip(
-                    message: p.label,
-                    child: InkWell(
-                      onTap: () => setState(() => _paletteOverride = p),
-                      borderRadius: BorderRadius.circular(999),
-                      child: Container(
-                        width: 18,
-                        height: 18,
-                        decoration: BoxDecoration(
-                          color: p.background,
-                          shape: BoxShape.circle,
-                          border: Border.all(
-                            color: _paletteOverride?.id == p.id
-                                ? tokens.accent
-                                : p.accent,
-                            width: _paletteOverride?.id == p.id ? 2.4 : 1.4,
-                          ),
+                      decoration: BoxDecoration(
+                        color: _paletteOverride == null
+                            ? tokens.accentSoft
+                            : Colors.transparent,
+                        borderRadius: BorderRadius.circular(AppRadius.pill),
+                      ),
+                      child: Text(
+                        'Default',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: _paletteOverride == null
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          color: _paletteOverride == null
+                              ? tokens.accent
+                              : tokens.textMuted,
                         ),
                       ),
                     ),
                   ),
                   const SizedBox(width: 6),
+                  for (final p in CanvaTemplatePalette.all) ...[
+                    Tooltip(
+                      message: p.label,
+                      child: InkWell(
+                        onTap: () => setState(() => _paletteOverride = p),
+                        borderRadius: BorderRadius.circular(999),
+                        child: Container(
+                          width: 18,
+                          height: 18,
+                          decoration: BoxDecoration(
+                            color: p.background,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: _paletteOverride?.id == p.id
+                                  ? tokens.accent
+                                  : p.accent,
+                              width: _paletteOverride?.id == p.id ? 2.4 : 1.4,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
                 ],
-              ],
+              ),
             ),
           ),
 
@@ -630,14 +683,16 @@ class _MiniTemplatePainter extends CustomPainter {
       old.spec != spec || old.palette != palette;
 }
 
-class _BrowserTabChip extends StatelessWidget {
-  final String label;
+class _CategoryTagPill extends StatelessWidget {
+  final CanvaTemplateCategory category;
+  final int count;
   final bool selected;
   final VoidCallback onTap;
 
-  const _BrowserTabChip({
+  const _CategoryTagPill({
     super.key,
-    required this.label,
+    required this.category,
+    required this.count,
     required this.selected,
     required this.onTap,
   });
@@ -645,6 +700,87 @@ class _BrowserTabChip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
+    final fg = selected ? tokens.panelElevated : tokens.textMuted;
+    final badgeBg = selected
+        ? tokens.panelElevated.withValues(alpha: 0.16)
+        : tokens.panelElevated;
+    final badgeFg = selected
+        ? tokens.panelElevated
+        : (count == 0 ? tokens.textMuted : tokens.text);
+
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: '${category.label} ($count templates)',
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(12, 5, 7, 5),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: selected ? tokens.text : tokens.panel,
+            borderRadius: BorderRadius.circular(AppRadius.pill),
+            border: Border.all(
+              color: selected ? tokens.text : tokens.panelBorder,
+              width: AppBorder.thin,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(
+                category.label,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: fg,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Container(
+                key: ValueKey('canva-category-count-${category.name}'),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                decoration: BoxDecoration(
+                  color: badgeBg,
+                  borderRadius: BorderRadius.circular(AppRadius.pill),
+                ),
+                child: Text(
+                  '$count',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: badgeFg,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _BrowserTabChip extends StatelessWidget {
+  final String label;
+  final int count;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _BrowserTabChip({
+    super.key,
+    required this.label,
+    required this.count,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final fg = selected ? tokens.accentForeground : tokens.textMuted;
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(AppRadius.control - 2),
@@ -654,13 +790,37 @@ class _BrowserTabChip extends StatelessWidget {
           color: selected ? tokens.accent : Colors.transparent,
           borderRadius: BorderRadius.circular(AppRadius.control - 2),
         ),
-        child: Text(
-          label,
-          style: TextStyle(
-            fontSize: 11.5,
-            fontWeight: FontWeight.w600,
-            color: selected ? tokens.accentForeground : tokens.textMuted,
-          ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+                color: fg,
+              ),
+            ),
+            const SizedBox(width: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+              decoration: BoxDecoration(
+                color: selected
+                    ? tokens.accentForeground.withValues(alpha: 0.16)
+                    : tokens.panelElevated,
+                borderRadius: BorderRadius.circular(AppRadius.pill),
+              ),
+              child: Text(
+                '$count',
+                style: TextStyle(
+                  fontSize: 10.5,
+                  fontWeight: FontWeight.w600,
+                  color: selected ? tokens.accentForeground : tokens.text,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -751,6 +911,7 @@ class _DeckPackPreviewTile extends StatelessWidget {
                       fontSize: 10.5,
                       fontWeight: FontWeight.w600,
                       color: tokens.accent,
+                      fontFeatures: const [FontFeature.tabularFigures()],
                     ),
                   ),
                 ),

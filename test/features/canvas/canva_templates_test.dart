@@ -290,5 +290,139 @@ void main() {
         expect(insertedPalette?.id, firstPack.palette.id);
       },
     );
+
+    test(
+      'every category tag has rich templates (>= 8 layouts and >= 3 deck packs) with unique IDs and accurate categoryCounts',
+      () {
+        final layoutIds = <String>{};
+        for (final spec in CanvaTemplateCatalog.all) {
+          expect(
+            layoutIds.add(spec.id),
+            isTrue,
+            reason: 'Duplicate template ID: ${spec.id}',
+          );
+        }
+        final packIds = <String>{};
+        for (final pack in CanvaTemplateCatalog.deckPacks) {
+          expect(
+            packIds.add(pack.id),
+            isTrue,
+            reason: 'Duplicate pack ID: ${pack.id}',
+          );
+          expect(pack.slides.length, greaterThanOrEqualTo(3));
+        }
+
+        final layoutCounts = CanvaTemplateCatalog.categoryCounts(
+          deckPacksMode: false,
+        );
+        final packCounts = CanvaTemplateCatalog.categoryCounts(
+          deckPacksMode: true,
+        );
+
+        expect(
+          layoutCounts[CanvaTemplateCategory.all],
+          CanvaTemplateCatalog.all.length,
+        );
+        expect(
+          packCounts[CanvaTemplateCategory.all],
+          CanvaTemplateCatalog.deckPacks.length,
+        );
+
+        for (final cat in CanvaTemplateCategory.values) {
+          if (cat == CanvaTemplateCategory.all) continue;
+          expect(
+            layoutCounts[cat] ?? 0,
+            greaterThanOrEqualTo(8),
+            reason: '${cat.label} should have at least 8 single layouts',
+          );
+          expect(
+            packCounts[cat] ?? 0,
+            greaterThanOrEqualTo(3),
+            reason:
+                '${cat.label} should have at least 3 multi-slide deck packs',
+          );
+        }
+      },
+    );
+
+    testWidgets(
+      'showCanvaStudioBrowser displays live template counts per category tag on desktop & mobile',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1.0;
+        addTearDown(tester.view.reset);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: AppTheme.blueprintChromeTheme(Brightness.light),
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => ElevatedButton(
+                  onPressed: () {
+                    showCanvaStudioBrowser(context);
+                  },
+                  child: const Text('Open Gallery'),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Open Gallery'));
+        await tester.pumpAndSettle();
+
+        // Check visible category count badges on Layouts tab.
+        final allLayoutBadge = find.byKey(
+          const ValueKey('canva-category-count-all'),
+        );
+        expect(
+          find.descendant(
+            of: allLayoutBadge,
+            matching: find.text('${CanvaTemplateCatalog.all.length}'),
+          ),
+          findsOneWidget,
+        );
+        final presLayouts = CanvaTemplateCatalog.filter(
+          category: CanvaTemplateCategory.presentations,
+        ).length;
+        expect(
+          find.descendant(
+            of: find.byKey(
+              const ValueKey('canva-category-count-presentations'),
+            ),
+            matching: find.text('$presLayouts'),
+          ),
+          findsOneWidget,
+        );
+
+        // Switch to Deck Packs tab and verify every visible tag updates cleanly to pack counts.
+        await tester.tap(find.byKey(const ValueKey('canva-browser-tab-packs')));
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('canva-category-count-all')),
+            matching: find.text('${CanvaTemplateCatalog.deckPacks.length}'),
+          ),
+          findsOneWidget,
+        );
+        final presPacks = CanvaTemplateCatalog.filterDeckPacks(
+          category: CanvaTemplateCategory.presentations,
+        ).length;
+        expect(
+          find.descendant(
+            of: find.byKey(
+              const ValueKey('canva-category-count-presentations'),
+            ),
+            matching: find.text('$presPacks'),
+          ),
+          findsOneWidget,
+        );
+
+        // Verify narrow mobile viewport has zero header or pill overflow.
+        tester.view.physicalSize = const Size(390, 844);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }
