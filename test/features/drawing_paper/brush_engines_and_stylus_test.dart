@@ -1104,4 +1104,187 @@ void main() {
       },
     );
   });
+
+  group('engine parity fixes', () {
+    test(
+      'MyPaint evaluates softness, paintMode, posterize, HSV shift, smudge buckets, and restoreColor',
+      () {
+        final mp = const MyPaintBrushConfig()
+            .withBaseValue(MyPaintSetting.softness, 0.7)
+            .withBaseValue(MyPaintSetting.paintMode, 0.85)
+            .withBaseValue(MyPaintSetting.posterize, 1.0)
+            .withBaseValue(MyPaintSetting.posterizeNum, 0.02)
+            .withBaseValue(MyPaintSetting.changeColorHsvS, 0.8)
+            .withBaseValue(MyPaintSetting.smudge, 0.8)
+            .withBaseValue(MyPaintSetting.smudgeLength, 0.7)
+            .withBaseValue(MyPaintSetting.smudgeLengthLog, 1.5)
+            .withBaseValue(MyPaintSetting.smudgeRadiusLog, 0.6)
+            .withBaseValue(MyPaintSetting.smudgeBucket, 3.0)
+            .withBaseValue(MyPaintSetting.smudgeTransparency, 0.5)
+            .withBaseValue(MyPaintSetting.restoreColor, 0.0)
+            .withBaseValue(MyPaintSetting.colorH, 0.5)
+            .withBaseValue(MyPaintSetting.colorS, 0.9)
+            .withBaseValue(MyPaintSetting.colorV, 0.8);
+
+        expect(MyPaintHokusaiEngine.presetSwatchColor(mp), isNotNull);
+
+        final config = BrushStudioConfig(
+          id: 'mp-full-settings',
+          name: 'MyPaint Full',
+          engine: BrushEngineKind.libmypaint,
+          myPaint: mp,
+        );
+        final res = MyPaintHokusaiEngine.generateDabs(
+          stroke: _sampleStroke(color: const Color(0xFF336699)),
+          studioConfig: config,
+          baseOpacity: 1.0,
+          sampleColor: (_, _) => const Color(0x80FF0000),
+        );
+        expect(res.dabs, isNotEmpty);
+        final dab = res.dabs.last;
+        expect(dab.softness, closeTo(0.7, 1e-6));
+        expect(dab.paintMode, closeTo(0.85, 1e-6));
+        expect(dab.posterize, closeTo(1.0, 1e-6));
+        expect(dab.posterizeLevels, 2);
+        expect(dab.smudgeTransparency, closeTo(0.5, 1e-6));
+        // Posterize at 2 levels quantizes RGB channels to multiples of 0.5.
+        expect(
+          (dab.color.r * 2).roundToDouble() / 2,
+          closeTo(dab.color.r, 1e-6),
+        );
+        expect(
+          (dab.color.g * 2).roundToDouble() / 2,
+          closeTo(dab.color.g, 1e-6),
+        );
+        expect(
+          (dab.color.b * 2).roundToDouble() / 2,
+          closeTo(dab.color.b, 1e-6),
+        );
+        // Smudge mixed red into the dab color.
+        expect(dab.color.r, greaterThan(0.25));
+        // Without posterize, restore color pulls the dab back toward stroke.color.
+        final unposterized = mp.withBaseValue(MyPaintSetting.posterize, 0.0);
+        final smudged = MyPaintHokusaiEngine.generateDabs(
+          stroke: _sampleStroke(color: const Color(0xFF336699)),
+          studioConfig: config.copyWith(myPaint: unposterized),
+          baseOpacity: 1.0,
+          sampleColor: (_, _) => const Color(0x80FF0000),
+        );
+        final restored = MyPaintHokusaiEngine.generateDabs(
+          stroke: _sampleStroke(color: const Color(0xFF336699)),
+          studioConfig: config.copyWith(
+            myPaint: unposterized.withBaseValue(
+              MyPaintSetting.restoreColor,
+              1.0,
+            ),
+          ),
+          baseOpacity: 1.0,
+          sampleColor: (_, _) => const Color(0x80FF0000),
+        );
+        expect(
+          restored.dabs.last.color.b,
+          greaterThan(smudged.dabs.last.color.b),
+        );
+      },
+    );
+
+    test('MyPaint opaque_multiply curve returning zero is preserved', () {
+      final mp = const MyPaintBrushConfig().withCurve(
+        MyPaintSetting.opaqueMultiply,
+        MyPaintInput.pressure,
+        const DynamicsCurve(points: [Offset(0, 0), Offset(1, 0)]),
+      );
+      final res = MyPaintHokusaiEngine.generateDabs(
+        stroke: _sampleStroke(),
+        studioConfig: BrushStudioConfig(
+          id: 'mp-zero-mult',
+          name: 'Zero Mult',
+          engine: BrushEngineKind.libmypaint,
+          myPaint: mp,
+        ),
+        baseOpacity: 1.0,
+      );
+      expect(res.dabs, isNotEmpty);
+      expect(res.dabs.first.opacity, closeTo(0.01, 1e-6));
+    });
+
+    test('P5BrushConfig.wiggle configures the hand flow field', () {
+      final wiggled = const P5BrushConfig().wiggle(5.0);
+      expect(wiggled.fieldType, P5VectorFieldType.hand);
+      expect(wiggled.fieldStrength, closeTo(0.5, 1e-6));
+      final off = wiggled.wiggle(0.0);
+      expect(off.fieldType, P5VectorFieldType.none);
+      expect(off.fieldStrength, 0.0);
+    });
+
+    test(
+      'rasterizeStroke dispatches engines, rotates elliptical dabs, and samples smudge pixels',
+      () {
+        // 1. Elliptical rotated dab covers wider X span than Y span at 0 deg.
+        final ellipseSurface = RasterSurface.solid(100, 100, Colors.white);
+        final ellipseConfig = BrushStudioConfig(
+          id: 'ellipse-test',
+          name: 'Flat Calligraphy',
+          engine: BrushEngineKind.capycanvas,
+          roundness: 0.25,
+          angle: 0.0,
+          capy: const CapyCanvasBrushConfig(
+            taperStartLength: 0.0,
+            taperEndLength: 0.0,
+          ),
+        );
+        UnifiedBrushEngine.rasterizeStroke(
+          ellipseSurface,
+          const DrawingStroke(
+            id: 'dot-ellipse',
+            brush: StudioBrushCategory.gPen,
+            color: Colors.black,
+            size: 28,
+            opacity: 1,
+            points: [DrawingStrokePoint(x: 50, y: 50)],
+          ),
+          ellipseConfig,
+          layerOpacity: 1.0,
+        );
+        // Point (60, 50) lies on the major axis; (50, 60) lies outside minor axis.
+        expect(ellipseSurface.colorAt(60, 50), isNot(Colors.white));
+        expect(ellipseSurface.colorAt(50, 60), Colors.white);
+
+        // 2. CapyCanvas smudge picks up pre-existing canvas pigment.
+        final smudgeSurface = RasterSurface.solid(100, 60, Colors.red);
+        final smudgePreset = BrushStudioConfig.presetById('cc-mixing-brush')!;
+        UnifiedBrushEngine.rasterizeStroke(
+          smudgeSurface,
+          const DrawingStroke(
+            id: 'smudge-pickup',
+            brush: StudioBrushCategory.gPen,
+            color: Colors.blue,
+            size: 16,
+            opacity: 1,
+            points: [
+              DrawingStrokePoint(x: 20, y: 30, pressure: 1),
+              DrawingStrokePoint(x: 80, y: 30, pressure: 1),
+            ],
+          ),
+          smudgePreset,
+          layerOpacity: 1.0,
+        );
+        final mixed = smudgeSurface.colorAt(50, 30);
+        expect(mixed.r, greaterThan(0.1));
+
+        // 3. Saier and p5.brush rasterize through their own paths cleanly.
+        for (final id in ['sr-dual-blend', 'p5-watercolor-fill', 'p5-spray']) {
+          final surface = RasterSurface.solid(120, 100, Colors.white);
+          final preset = BrushStudioConfig.presetById(id)!;
+          final tiles = UnifiedBrushEngine.rasterizeStroke(
+            surface,
+            _sampleStroke(id: 'raster-$id', size: 12),
+            preset,
+            layerOpacity: 1.0,
+          );
+          expect(tiles, isNotEmpty, reason: id);
+        }
+      },
+    );
+  });
 }

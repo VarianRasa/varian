@@ -20,8 +20,11 @@ import '../../../media/media_size_presets.dart';
 import 'package:varian/domain/models/media_timeline.dart';
 import '../../../drawing_paper/domain/models/krita_brush_catalog.dart';
 import '../../../drawing_paper/domain/models/brush_engine_config.dart';
+import '../../../drawing_paper/domain/services/my_paint_brush_catalog.dart';
 import '../../../drawing_paper/domain/services/brush_engines/unified_brush_engine.dart';
+import '../../../drawing_paper/presentation/studio/widgets/brush_studio_dialog.dart';
 import '../../../drawing_paper/presentation/widgets/krita_brush_picker.dart';
+import '../../../drawing_paper/state/drawing_paper_provider.dart';
 import '../../../media/universal_media_classifier.dart';
 import '../../../model3d/presentation/model3d_external_controls_bar.dart';
 import '../../../model3d/presentation/model3d_inspector.dart';
@@ -37,6 +40,7 @@ import '../../utils/align_engine.dart';
 import '../../utils/frame_presets.dart';
 import '../dialogs/frame_preset_dialog.dart';
 import 'canvas_bezel_chrome.dart';
+import 'canvas_brush_library_picker.dart';
 import 'canvas_node_context_menu.dart' show CanvasNodeToolMetadata;
 import 'canvas_tool_artwork.dart';
 import 'color_picker_dialog.dart';
@@ -44,6 +48,10 @@ import 'floating_appearance_popover.dart'
     show FloatingPopoverTrigger, NodeAppearanceAdapter;
 import 'object_context_toolbar.dart' show LineMarkerGlyph;
 import 'shape_preset_popover.dart';
+
+final myPaintBrushPresetsProvider = FutureProvider<List<BrushStudioConfig>>(
+  (ref) => MyPaintBrushCatalog.load(),
+);
 
 /// Docked right-hand Tool & Style Panel inspired by tldraw & Excalidraw and
 /// styled with Varian's Neutral Precision Studio design tokens.
@@ -1510,14 +1518,15 @@ class CanvasRightStylePanel extends ConsumerWidget {
       final brushNotifier = ref.read(activeBrushConfigProvider.notifier);
       final autoSnap = ref.watch(drawAutoSnapShapeProvider);
       final opacityPct = (brush.opacity * 100).round();
-      final selectedEngine =
-          brush.engineConfig?.engine ?? BrushEngineKind.krita;
-      final enginePresets = BrushStudioConfig.presetsForEngine(selectedEngine);
-      final selectedEnginePreset =
-          brush.engineConfig != null &&
-              brush.engineConfig!.engine == selectedEngine
-          ? brush.engineConfig!
-          : (enginePresets.isEmpty ? null : enginePresets.first);
+      final myPaintCatalog = ref.watch(myPaintBrushPresetsProvider);
+      final enginePresets = <BrushStudioConfig>[
+        ...BrushStudioConfig.builtInPresets,
+        ...?myPaintCatalog.valueOrNull,
+      ];
+      final brushLibraryEntries = CanvasBrushLibraryEntry.fromPresets(
+        enginePresets: enginePresets,
+        activeEnginePreset: brush.engineConfig,
+      );
       const opacityLevels = <double>[1.0, 0.75, 0.45, 0.25];
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1611,106 +1620,115 @@ class CanvasRightStylePanel extends ConsumerWidget {
             _sectionDivider(tokens),
             if (activeTool == CanvasTool.brush ||
                 activeTool == CanvasTool.highlight) ...[
-              _sectionLabel(context, tokens, 'Brush engine'),
-              const SizedBox(height: AppSpacing.xs),
-              UiSelect<BrushEngineKind>(
-                key: const ValueKey('canvas-brush-engine-select'),
-                items: const {
-                  'Krita': BrushEngineKind.krita,
-                  'libmypaint': BrushEngineKind.libmypaint,
-                  'Hokusai': BrushEngineKind.hokusai,
-                  'Saier': BrushEngineKind.saier,
-                  'CapyCanvas': BrushEngineKind.capycanvas,
-                  'p5.brush': BrushEngineKind.p5brush,
-                },
-                value: selectedEngine,
-                label: 'Brush engine',
-                onChanged: (engine) {
-                  if (engine != null) brushNotifier.setBrushEngine(engine);
-                },
+              _sectionLabel(
+                context,
+                tokens,
+                'Brush library',
+                trailing:
+                    brush.engineConfig?.name ?? brush.brushType.displayLabel,
               ),
-              if (selectedEngine == BrushEngineKind.krita) ...[
-                const SizedBox(height: AppSpacing.xs),
-                _sectionLabel(
-                  context,
-                  tokens,
-                  'Krita brush presets',
-                  trailing: brush.brushType.displayLabel,
+              const SizedBox(height: AppSpacing.xs),
+              SizedBox(
+                key: const ValueKey('brush-stroke-preview'),
+                height: 30,
+                child: CustomPaint(
+                  painter: brush.engineConfig == null
+                      ? KritaBrushStrokePreviewPainter(
+                          brush: KritaBrushCatalog.toStudioBrush(
+                            brush.brushType,
+                          ),
+                          color: brush.color.withValues(
+                            alpha: brush.opacity.clamp(0.3, 1.0),
+                          ),
+                          strokeWidth: brush.strokeWidth.clamp(1.8, 7.5),
+                        )
+                      : UnifiedCanvasBrushPreviewPainter(
+                          config: brush.engineConfig,
+                          color: brush.color.withValues(
+                            alpha: brush.opacity.clamp(0.3, 1.0),
+                          ),
+                          paperColor: tokens.panel,
+                          strokeWidth: brush.strokeWidth.clamp(2.0, 7.5),
+                        ),
                 ),
-                const SizedBox(height: AppSpacing.xs),
-                SizedBox(
-                  key: const ValueKey('brush-stroke-preview'),
-                  height: 22,
-                  child: CustomPaint(
-                    painter: KritaBrushStrokePreviewPainter(
-                      brush: KritaBrushCatalog.toStudioBrush(brush.brushType),
-                      color: brush.color.withValues(
-                        alpha: brush.opacity.clamp(0.3, 1.0),
-                      ),
-                      strokeWidth: brush.strokeWidth.clamp(1.8, 7.5),
-                    ),
-                  ),
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              CanvasBrushLibraryPicker(
+                key: const ValueKey('canvas-brush-library-picker'),
+                entries: brushLibraryEntries,
+                activeBrush: brush.brushType,
+                activeEngineConfig: brush.engineConfig,
+                inkColor: brush.color.withValues(
+                  alpha: brush.opacity.clamp(0.3, 1.0),
                 ),
-                const SizedBox(height: AppSpacing.xs),
-                KritaBrushPicker(
-                  presets: [
-                    for (final preset in KritaBrushCatalog.presets)
-                      if (preset.canvasBrush != null) preset,
-                  ],
-                  families: KritaBrushCatalog.canvasFamilies,
-                  activeBrush: KritaBrushCatalog.toStudioBrush(brush.brushType),
-                  inkColor: brush.color,
-                  surfaceColor: tokens.panel,
-                  maxListHeight: 240,
-                  columns: 2,
-                  strokeWidth: brush.strokeWidth.clamp(2.2, 6.2).toDouble(),
-                  itemKeyName: (b) => 'canvas-brush-option-${b.name}',
-                  onSelected: (preset) {
-                    final canvasBrush = preset.canvasBrush;
-                    if (canvasBrush != null) {
-                      brushNotifier.setBrushType(canvasBrush);
+                surfaceColor: tokens.panel,
+                strokeWidth: brush.strokeWidth.clamp(2.2, 6.2).toDouble(),
+                onSelectCanvasBrush: brushNotifier.setBrushType,
+                onSelectEnginePreset: brushNotifier.setBrushEngineConfig,
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              UiButton(
+                key: const ValueKey('canvas-brush-studio-open'),
+                size: UiButtonSize.sm,
+                variant: UiButtonVariant.outline,
+                mainAxisSize: MainAxisSize.max,
+                semanticsLabel: 'Open Brush Studio',
+                prefix: Icon(
+                  LucideIcons.slidersHorizontal,
+                  size: AppIconSize.compact,
+                ),
+                onPressed: () async {
+                  final payload = DrawingPaperPayload(
+                    presetName: 'Brush Studio Settings',
+                    pixelWidth: 384,
+                    pixelHeight: 384,
+                  );
+                  final studioProvider = drawingStudioProviderFamily(payload);
+                  final keepAlive = ref.listenManual(studioProvider, (_, _) {});
+                  try {
+                    final initialConfig =
+                        brush.engineConfig ??
+                        BrushStudioConfig.presetsForEngine(
+                          BrushEngineKind.libmypaint,
+                        ).first;
+                    ref
+                        .read(studioProvider.notifier)
+                        .setEngineConfig(initialConfig);
+                    await showBrushStudioDialog(
+                      context,
+                      initialPayload: payload,
+                    );
+                    if (!context.mounted) return;
+                    final updatedConfig = ref
+                        .read(studioProvider)
+                        .activeEngineConfig;
+                    if (updatedConfig != null &&
+                        (brush.engineConfig != null ||
+                            !identical(updatedConfig, initialConfig))) {
+                      brushNotifier.setBrushEngineConfig(updatedConfig);
                     }
-                  },
-                ),
-              ] else ...[
+                  } finally {
+                    keepAlive.close();
+                  }
+                },
+                child: const Text('Brush Studio'),
+              ),
+              if (myPaintCatalog.isLoading) ...[
                 const SizedBox(height: AppSpacing.xs),
-                _sectionLabel(
-                  context,
-                  tokens,
-                  'Brush preset',
-                  trailing: selectedEnginePreset?.name ?? 'No presets',
+                Text(
+                  'Loading MyPaint brush pack…',
+                  style: Theme.of(
+                    context,
+                  ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
                 ),
+              ],
+              if (myPaintCatalog.hasError) ...[
                 const SizedBox(height: AppSpacing.xs),
-                UiSelect<BrushStudioConfig>(
-                  key: const ValueKey('canvas-brush-engine-preset-select'),
-                  items: {
-                    for (final preset in enginePresets)
-                      '${preset.name} · ${preset.category}': preset,
-                  },
-                  value: selectedEnginePreset,
-                  label: '${selectedEngine.label} brush preset',
-                  hint: 'No presets available',
-                  enabled: enginePresets.isNotEmpty,
-                  onChanged: (preset) {
-                    if (preset != null) {
-                      brushNotifier.setBrushEngineConfig(preset);
-                    }
-                  },
-                ),
-                const SizedBox(height: AppSpacing.xs),
-                SizedBox(
-                  key: const ValueKey('brush-stroke-preview'),
-                  height: 34,
-                  child: CustomPaint(
-                    painter: UnifiedCanvasBrushPreviewPainter(
-                      config: selectedEnginePreset,
-                      color: brush.color.withValues(
-                        alpha: brush.opacity.clamp(0.3, 1.0),
-                      ),
-                      paperColor: tokens.panel,
-                      strokeWidth: brush.strokeWidth.clamp(2.0, 7.5),
-                    ),
-                  ),
+                Text(
+                  'MyPaint brush pack could not be loaded.',
+                  style: Theme.of(
+                    context,
+                  ).textTheme.labelSmall?.copyWith(color: tokens.danger),
                 ),
               ],
             ] else ...[

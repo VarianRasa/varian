@@ -36,12 +36,17 @@ class MyPaintDab {
   final Offset center;
   final double radius;
   final double hardness;
+  final double softness;
   final double antiAliasing;
   final double opacity;
   final double aspectRatio;
   final double angleRadians;
   final Color color;
   final double smudge;
+  final double smudgeTransparency;
+  final double paintMode;
+  final double posterize;
+  final int posterizeLevels;
   final bool lockAlpha;
   final bool colorize;
   final bool isEraser;
@@ -51,12 +56,17 @@ class MyPaintDab {
     required this.center,
     required this.radius,
     required this.hardness,
+    this.softness = 0.0,
     required this.antiAliasing,
     required this.opacity,
     required this.aspectRatio,
     required this.angleRadians,
     required this.color,
     required this.smudge,
+    this.smudgeTransparency = 0.0,
+    this.paintMode = 0.0,
+    this.posterize = 0.0,
+    this.posterizeLevels = 5,
     required this.lockAlpha,
     required this.colorize,
     required this.isEraser,
@@ -113,6 +123,22 @@ abstract final class MyPaintHokusaiEngine {
     return value.clamp(setting.min, setting.max).toDouble();
   }
 
+  /// Returns the brush pack's stored HSV swatch color, if explicitly set in
+  /// `color_h`, `color_s`, or `color_v`. Active foreground color still takes
+  /// precedence when painting strokes.
+  static Color? presetSwatchColor(MyPaintBrushConfig config) {
+    final h = config.valueOf(MyPaintSetting.colorH);
+    final s = config.valueOf(MyPaintSetting.colorS);
+    final v = config.valueOf(MyPaintSetting.colorV);
+    if (h == 0.0 && s == 0.0 && v == 0.0) return null;
+    return HSVColor.fromAHSV(
+      1.0,
+      (h * 360.0) % 360.0,
+      s.clamp(0.0, 1.0),
+      v.clamp(0.0, 1.0),
+    ).toColor();
+  }
+
   /// Generates all resolved [MyPaintDab]s for [stroke] using [config].
   /// Returns both the dabs and the set of touched 64×64 Hokusai tile keys.
   static ({List<MyPaintDab> dabs, Set<math.Point<int>> dirtyTiles})
@@ -122,6 +148,7 @@ abstract final class MyPaintHokusaiEngine {
     required double baseOpacity,
     double zoom = 1.0,
     double viewRotationDegrees = 0.0,
+    Color Function(Offset center, double radius)? sampleColor,
   }) {
     final points = stroke.points;
     if (points.isEmpty) {
@@ -157,8 +184,14 @@ abstract final class MyPaintHokusaiEngine {
     var lastDir = 0.0;
     var speed1 = 0.0;
     var speed2 = 0.0;
-    final startTs = points.first.timestamp;
-    final totalPoints = math.max(1, points.length - 1);
+    var smoothedCustomInput = 0.0;
+    var smoothedOffsetSpeed = 0.0;
+    var brushFlip = -1.0;
+    var strokeInput = 0.0;
+    var strokeInputActive =
+        points.first.pressure > mp.valueOf(MyPaintSetting.strokeThreshold);
+    var lastStrokePosition = points.first.offset;
+    final smudgeBuckets = <int, Color>{};
     var prevSmudgeColor = stroke.color;
 
     for (int i = 0; i < points.length; i++) {
@@ -167,18 +200,35 @@ abstract final class MyPaintHokusaiEngine {
       final segVec = p1.offset - p0.offset;
       final segLen = segVec.distance;
       final dtMs = math.max(1, (p1.timestamp - p0.timestamp).abs()).toDouble();
-      final instSpeed = segLen / dtMs;
-
-      final s1Alpha = (1.0 - mp.valueOf(MyPaintSetting.speed1Slowness)).clamp(
-        0.05,
-        0.95,
-      );
-      final s2Alpha = (1.0 - mp.valueOf(MyPaintSetting.speed2Slowness)).clamp(
-        0.02,
-        0.6,
-      );
+      final dtSeconds = dtMs / 1000.0;
+      final instSpeed = segLen * zoom / dtSeconds;
+      final s1Slowness = mp.valueOf(MyPaintSetting.speed1Slowness);
+      final s2Slowness = mp.valueOf(MyPaintSetting.speed2Slowness);
+      final s1Alpha = s1Slowness <= 0.001
+          ? 1.0
+          : (1.0 - math.exp(-dtSeconds / s1Slowness)).clamp(0.0, 1.0);
+      final s2Alpha = s2Slowness <= 0.001
+          ? 1.0
+          : (1.0 - math.exp(-dtSeconds / s2Slowness)).clamp(0.0, 1.0);
       speed1 += (instSpeed - speed1) * s1Alpha;
       speed2 += (instSpeed - speed2) * s2Alpha;
+      final speed1Input = _mapSpeedInput(
+        speed1,
+        mp.valueOf(MyPaintSetting.speed1Gamma),
+      );
+      final speed2Input = _mapSpeedInput(
+        speed2,
+        mp.valueOf(MyPaintSetting.speed2Gamma),
+      );
+      final offsetSlowness = math.max(
+        0.002,
+        math.exp(mp.valueOf(MyPaintSetting.offsetBySpeedSlowSpeed) * 0.01) -
+            1.0,
+      );
+      final offsetAlpha = offsetSlowness <= 0.001
+          ? 1.0
+          : (1.0 - math.exp(-dtSeconds / offsetSlowness)).clamp(0.0, 1.0);
+      smoothedOffsetSpeed += (speed1Input - smoothedOffsetSpeed) * offsetAlpha;
 
       if (segLen > 0.4) {
         final targetDir = math.atan2(segVec.dy, segVec.dx);
@@ -219,26 +269,58 @@ abstract final class MyPaintHokusaiEngine {
       for (int s = 0; s < steps; s++) {
         final t = steps == 1 ? 0.0 : s / steps;
         final rawPos = Offset.lerp(p0.offset, p1.offset, t)!;
-        final pressure = (p0.pressure + (p1.pressure - p0.pressure) * t).clamp(
-          0.02,
-          1.0,
-        );
+        final rawPressure = (p0.pressure + (p1.pressure - p0.pressure) * t)
+            .clamp(0.02, 1.0);
+        final pressure =
+            (rawPressure * math.exp(mp.valueOf(MyPaintSetting.pressureGainLog)))
+                .clamp(0.0, 1.5);
         final tilt = (p0.tilt + (p1.tilt - p0.tilt) * t).clamp(
           0.0,
           math.pi / 2,
         );
         final tiltDeg = tilt * 180.0 / math.pi;
         final azimuth = p0.azimuth + (p1.azimuth - p0.azimuth) * t;
-        final elapsedSec =
-            ((p0.timestamp - startTs) + (p1.timestamp - p0.timestamp) * t) /
-            1000.0;
-        final strokeProgress = (i + t) / totalPoints;
+        final tiltX = p0.tiltX + (p1.tiltX - p0.tiltX) * t;
+        final tiltY = p0.tiltY + (p1.tiltY - p0.tiltY) * t;
+        final strokeThreshold = mp.valueOf(MyPaintSetting.strokeThreshold);
+        if (!strokeInputActive && rawPressure > strokeThreshold + 0.0001) {
+          strokeInputActive = true;
+          strokeInput = 0.0;
+        } else if (strokeInputActive &&
+            rawPressure <= strokeThreshold * 0.9 + 0.0001) {
+          strokeInputActive = false;
+        }
+        if (strokeInputActive) {
+          final stepDistance =
+              (rawPos - lastStrokePosition).distance /
+              math.max(0.6, baseRadius);
+          final durationLog = mp.valueOf(MyPaintSetting.strokeDurationLog);
+          final nextStrokeInput =
+              strokeInput + stepDistance * math.exp(-durationLog);
+          final hold = math.max(0.0, mp.valueOf(MyPaintSetting.strokeHoldtime));
+          final strokeWrap = 1.0 + hold;
+          if (nextStrokeInput >= strokeWrap && strokeWrap > 10.9) {
+            strokeInput = 1.0;
+          } else if (nextStrokeInput >= strokeWrap) {
+            strokeInput = nextStrokeInput % strokeWrap;
+          } else {
+            strokeInput = nextStrokeInput;
+          }
+        }
+        lastStrokePosition = rawPos;
+        final strokeProgress = strokeInput.clamp(0.0, 1.0);
 
         // Slow tracking + tracking noise
         final trackFactor = slowTracking <= 0.01
             ? 1.0
             : (1.0 / (1.0 + slowTracking * 1.4)).clamp(0.08, 1.0);
-        var nextPos = Offset.lerp(tracked, rawPos, trackFactor)!;
+        final perDabFactor =
+            1.0 / (1.0 + mp.valueOf(MyPaintSetting.slowTrackingPerDab) * 0.5);
+        var nextPos = Offset.lerp(
+          tracked,
+          rawPos,
+          (trackFactor * perDabFactor).clamp(0.02, 1.0),
+        )!;
         if (trackingNoise > 0.01) {
           nextPos += Offset(
             rng.nextGaussian() * trackingNoise * baseRadius * 0.08,
@@ -250,22 +332,56 @@ abstract final class MyPaintHokusaiEngine {
         }
         tracked = nextPos;
 
+        final rawDirectionDegrees = lastDir * 180.0 / math.pi;
+        final directionDegrees = _wrapDegrees(
+          rawDirectionDegrees + viewRotationDegrees,
+        );
+        final gridScale = math.exp(mp.valueOf(MyPaintSetting.gridmapScale));
+        final gridXScale = mp.valueOf(MyPaintSetting.gridmapScaleX);
+        final gridYScale = mp.valueOf(MyPaintSetting.gridmapScaleY);
+        final gridX = _gridMapCoordinate(nextPos.dx, gridXScale, gridScale);
+        final gridY = _gridMapCoordinate(nextPos.dy, gridYScale, gridScale);
+        final azimuthDegrees = azimuth * 180.0 / math.pi;
         final inputMap = <MyPaintInput, double>{
           MyPaintInput.pressure: pressure,
-          MyPaintInput.speed1: speed1 * 1.4,
-          MyPaintInput.speed2: speed2 * 1.4,
+          MyPaintInput.speed1: speed1Input,
+          MyPaintInput.speed2: speed2Input,
           MyPaintInput.random: rng.nextDouble(),
           MyPaintInput.stroke: strokeProgress,
-          MyPaintInput.direction: lastDir * 180.0 / math.pi,
+          MyPaintInput.direction: ((directionDegrees % 180.0) + 180.0) % 180.0,
+          MyPaintInput.directionAngle:
+              ((directionDegrees % 360.0) + 360.0) % 360.0,
           MyPaintInput.tiltDeclination: tiltDeg,
-          MyPaintInput.tiltAscension: azimuth * 180.0 / math.pi,
-          MyPaintInput.attackAngle:
-              _wrapAngle(azimuth - lastDir) * 180.0 / math.pi,
-          MyPaintInput.barrelRotation: (azimuth * 180.0 / math.pi) % 360.0,
+          MyPaintInput.tiltAscension: _wrapSignedDegrees(
+            azimuthDegrees + viewRotationDegrees,
+          ),
+          MyPaintInput.tiltDeclinationX: tiltX,
+          MyPaintInput.tiltDeclinationY: tiltY,
+          MyPaintInput.gridmapX: gridX,
+          MyPaintInput.gridmapY: gridY,
+          MyPaintInput.surfaceMapX: gridX,
+          MyPaintInput.surfaceMapY: gridY,
+          MyPaintInput.brushRadius: math.log(math.max(0.05, baseRadius)),
+          MyPaintInput.attackAngle: _wrapSignedDegrees(
+            azimuthDegrees - rawDirectionDegrees - 90.0,
+          ),
+          MyPaintInput.barrelRotation: 0.0,
           MyPaintInput.viewZoom: math.log(math.max(0.05, zoom)),
           MyPaintInput.viewRotation: viewRotationDegrees,
-          MyPaintInput.custom: math.sin(elapsedSec * 2.0),
+          MyPaintInput.custom: 0.0,
         };
+        final customTarget = evaluateSetting(
+          mp,
+          MyPaintSetting.customInput,
+          inputMap,
+        );
+        final customSlowness = mp.valueOf(MyPaintSetting.customInputSlowness);
+        final customAlpha = customSlowness <= 0.001
+            ? 1.0
+            : (1.0 - math.exp(-0.1 / customSlowness)).clamp(0.0, 1.0);
+        smoothedCustomInput +=
+            (customTarget - smoothedCustomInput) * customAlpha;
+        inputMap[MyPaintInput.custom] = smoothedCustomInput;
 
         // Radius calculation (supports MyPaint log radius curves + pressure + tilt)
         final hasRadiusCurve = mp
@@ -303,8 +419,10 @@ abstract final class MyPaintHokusaiEngine {
           final op = evaluateSetting(mp, MyPaintSetting.opaque, inputMap);
           final mult = mp.curvesFor(MyPaintSetting.opaqueMultiply).isNotEmpty
               ? evaluateSetting(mp, MyPaintSetting.opaqueMultiply, inputMap)
-              : 1.0;
-          dabOpacity *= (op * (mult == 0.0 ? 1.0 : mult)).clamp(0.05, 1.6);
+              : (mp.valueOf(MyPaintSetting.opaqueMultiply) > 0.0
+                    ? mp.valueOf(MyPaintSetting.opaqueMultiply)
+                    : 1.0);
+          dabOpacity *= (op * mult).clamp(0.0, 1.6);
         } else {
           dabOpacity *= 1.0 - studioConfig.pressureOpacity * (1.0 - pressure);
         }
@@ -325,19 +443,67 @@ abstract final class MyPaintHokusaiEngine {
 
         // Offsets by random and speed
         var dabCenter = tracked;
+        final offsetMultiplier = math.exp(
+          mp.valueOf(MyPaintSetting.offsetMultiplier),
+        );
+        final offsetX = mp.valueOf(MyPaintSetting.offsetX) * baseRadius;
+        final offsetY = mp.valueOf(MyPaintSetting.offsetY) * baseRadius;
+        if (offsetX.abs() > 0.001 || offsetY.abs() > 0.001) {
+          dabCenter += Offset(offsetX, offsetY) * offsetMultiplier;
+        }
+        final angleAdjustment =
+            mp.valueOf(MyPaintSetting.offsetAngleAdj) * math.pi / 180.0;
+        void addAngularOffset(
+          double distance,
+          double direction, {
+          double? adjustment,
+        }) {
+          if (distance.abs() <= 0.001) return;
+          final angle = direction + (adjustment ?? angleAdjustment);
+          dabCenter +=
+              Offset(math.cos(angle), math.sin(angle)) *
+              (distance * baseRadius * offsetMultiplier);
+        }
+
+        addAngularOffset(
+          mp.valueOf(MyPaintSetting.offsetAngle),
+          lastDir - math.pi / 2.0,
+        );
+        addAngularOffset(
+          mp.valueOf(MyPaintSetting.offsetAngleAsc),
+          azimuth - viewRotationDegrees * math.pi / 180.0,
+        );
+        addAngularOffset(
+          mp.valueOf(MyPaintSetting.offsetAngleView),
+          -viewRotationDegrees * math.pi / 180.0,
+        );
+        brushFlip = -brushFlip;
+        addAngularOffset(
+          math.max(0.0, mp.valueOf(MyPaintSetting.offsetAngle2)) * brushFlip,
+          lastDir - math.pi / 2.0,
+          adjustment: angleAdjustment * brushFlip,
+        );
+        addAngularOffset(
+          math.max(0.0, mp.valueOf(MyPaintSetting.offsetAngle2Asc)) * brushFlip,
+          azimuth - viewRotationDegrees * math.pi / 180.0,
+          adjustment: angleAdjustment * brushFlip,
+        );
+        addAngularOffset(
+          math.max(0.0, mp.valueOf(MyPaintSetting.offsetAngle2View)) *
+              brushFlip,
+          -viewRotationDegrees * math.pi / 180.0,
+          adjustment: angleAdjustment * brushFlip,
+        );
         final offRand = mp.valueOf(MyPaintSetting.offsetByRandom);
         if (offRand > 0.001) {
           dabCenter += Offset(
-            rng.nextGaussian() * offRand * dabRadius * 0.35,
-            rng.nextGaussian() * offRand * dabRadius * 0.35,
+            rng.nextGaussian() * offRand * baseRadius,
+            rng.nextGaussian() * offRand * baseRadius,
           );
         }
         final offSpeed = mp.valueOf(MyPaintSetting.offsetBySpeed);
         if (offSpeed.abs() > 0.001) {
-          final spd = math.min(
-            speed1,
-            math.max(0.2, mp.valueOf(MyPaintSetting.offsetBySpeedSlowSpeed)),
-          );
+          final spd = smoothedOffsetSpeed;
           final dirOffset = Offset(math.cos(lastDir), math.sin(lastDir));
           dabCenter += dirOffset * (offSpeed * spd * dabRadius * 0.8);
         }
@@ -399,24 +565,105 @@ abstract final class MyPaintHokusaiEngine {
             (baseHsl.lightness + dl).clamp(0.0, 1.0),
           ).toColor();
         }
-        if (dv.abs() > 0.002) {
+        final dsHsv =
+            evaluateSetting(mp, MyPaintSetting.changeColorHsvS, inputMap) * 0.2;
+        if (dv.abs() > 0.002 || dsHsv.abs() > 0.002) {
           final hsv = HSVColor.fromColor(dabColor);
           dabColor = hsv
+              .withSaturation((baseHsv.saturation + dsHsv).clamp(0.0, 1.0))
               .withValue((baseHsv.value + dv).clamp(0.0, 1.0))
               .toColor();
         }
         final smudgeAmt = evaluateSetting(mp, MyPaintSetting.smudge, inputMap);
+        final smudgeTransparency = evaluateSetting(
+          mp,
+          MyPaintSetting.smudgeTransparency,
+          inputMap,
+        );
         if (smudgeAmt > 0.01) {
+          final bucket = evaluateSetting(
+            mp,
+            MyPaintSetting.smudgeBucket,
+            inputMap,
+          ).round().clamp(0, 255);
           final smudgeLen = mp.valueOf(MyPaintSetting.smudgeLength);
+          final smudgeLenLog = mp.valueOf(MyPaintSetting.smudgeLengthLog);
+          final lengthScale = (smudgeLen * math.exp(smudgeLenLog * 0.12)).clamp(
+            0.0,
+            0.96,
+          );
+          final smudgeRadius =
+              (dabRadius *
+                      math.exp(
+                        evaluateSetting(
+                          mp,
+                          MyPaintSetting.smudgeRadiusLog,
+                          inputMap,
+                        ),
+                      ))
+                  .clamp(0.5, dabRadius * 5.0);
+          final bucketColor = smudgeBuckets[bucket] ?? prevSmudgeColor;
+          final sampled = sampleColor?.call(dabCenter, smudgeRadius);
+          final sourceColor = sampled != null && sampled.a > 0.001
+              ? Color.lerp(
+                  bucketColor,
+                  sampled,
+                  (1.0 - lengthScale * 0.65).clamp(0.1, 1.0),
+                )!
+              : bucketColor;
+          final mixWeight = (smudgeAmt * (0.25 + lengthScale * 0.7)).clamp(
+            0.0,
+            0.92,
+          );
+          dabColor = Color.lerp(dabColor, sourceColor, mixWeight)!;
+          if (smudgeTransparency > 0.01 && sampled != null) {
+            dabOpacity *= (1.0 - smudgeTransparency * (1.0 - sampled.a) * 0.85)
+                .clamp(0.02, 1.0);
+          } else if (smudgeTransparency < -0.01) {
+            dabOpacity =
+                (dabOpacity + (-smudgeTransparency) * (1.0 - dabOpacity) * 0.45)
+                    .clamp(0.01, 1.0);
+          }
+          smudgeBuckets[bucket] = dabColor;
+          prevSmudgeColor = dabColor;
+        }
+        final restoreColor = evaluateSetting(
+          mp,
+          MyPaintSetting.restoreColor,
+          inputMap,
+        );
+        if (restoreColor > 0.002) {
           dabColor = Color.lerp(
             dabColor,
-            prevSmudgeColor,
-            (smudgeAmt * smudgeLen * 0.65).clamp(0.0, 0.85),
+            stroke.color,
+            restoreColor.clamp(0.0, 1.0),
           )!;
-          prevSmudgeColor = dabColor;
+          prevSmudgeColor = Color.lerp(
+            prevSmudgeColor,
+            stroke.color,
+            restoreColor.clamp(0.0, 1.0),
+          )!;
+        }
+        final paintMode = evaluateSetting(
+          mp,
+          MyPaintSetting.paintMode,
+          inputMap,
+        );
+        final posterize = evaluateSetting(
+          mp,
+          MyPaintSetting.posterize,
+          inputMap,
+        );
+        final posterizeLevels =
+            (evaluateSetting(mp, MyPaintSetting.posterizeNum, inputMap) * 100.0)
+                .round()
+                .clamp(1, 128);
+        if (posterize > 0.01 && posterizeLevels >= 1) {
+          dabColor = _posterizeColor(dabColor, posterizeLevels, posterize);
         }
 
         final hardness = evaluateSetting(mp, MyPaintSetting.hardness, inputMap);
+        final softness = evaluateSetting(mp, MyPaintSetting.softness, inputMap);
         final feather = mp.valueOf(MyPaintSetting.antiAliasing);
         final isEraser =
             stroke.isEraser || mp.valueOf(MyPaintSetting.eraser) > 0.5;
@@ -432,12 +679,17 @@ abstract final class MyPaintHokusaiEngine {
             center: dabCenter,
             radius: dabRadius,
             hardness: hardness,
+            softness: softness,
             antiAliasing: feather,
             opacity: dabOpacity,
             aspectRatio: aspectRatio,
             angleRadians: angleRad,
             color: dabColor,
             smudge: smudgeAmt,
+            smudgeTransparency: smudgeTransparency,
+            paintMode: paintMode,
+            posterize: posterize,
+            posterizeLevels: posterizeLevels,
             lockAlpha: lockAlpha,
             colorize: colorize,
             isEraser: isEraser,
@@ -460,8 +712,11 @@ abstract final class MyPaintHokusaiEngine {
     if (dabs.isEmpty) return;
     final paint = Paint()..isAntiAlias = true;
     for (final dab in dabs) {
-      final softBlur = dab.hardness < 0.92
-          ? ((1.0 - dab.hardness) * dab.radius * 0.55 + dab.antiAliasing * 0.35)
+      final effectiveHardness = (dab.hardness * (1.0 - dab.softness * 0.85))
+          .clamp(0.0, 1.0);
+      final softBlur = effectiveHardness < 0.92
+          ? ((1.0 - effectiveHardness) * dab.radius * 0.55 +
+                    dab.antiAliasing * 0.35)
                 .clamp(0.0, 24.0)
           : (dab.antiAliasing > 0.2 ? dab.antiAliasing * 0.35 : 0.0);
 
@@ -471,7 +726,11 @@ abstract final class MyPaintHokusaiEngine {
             ? BlendMode.clear
             : (dab.lockAlpha
                   ? BlendMode.srcATop
-                  : (dab.colorize ? BlendMode.color : blendMode))
+                  : (dab.colorize
+                        ? BlendMode.color
+                        : (dab.paintMode > 0.5 && blendMode == BlendMode.srcOver
+                              ? BlendMode.multiply
+                              : blendMode)))
         ..color = dab.isEraser
             ? Colors.transparent
             : dab.color.withValues(alpha: dab.opacity)
@@ -497,6 +756,52 @@ abstract final class MyPaintHokusaiEngine {
         canvas.restore();
       }
     }
+  }
+
+  static double _mapSpeedInput(double normalizedSpeed, double gammaLog) {
+    final gamma = math.exp(gammaLog);
+    final multiplier = 0.015 * (45.0 + gamma);
+    final offset = 0.5 - multiplier * math.log(45.0 + gamma);
+    return (math.log(gamma + math.max(0.0, normalizedSpeed)) * multiplier +
+            offset)
+        .clamp(0.0, 4.0);
+  }
+
+  static double _gridMapCoordinate(
+    double coordinate,
+    double scale,
+    double size,
+  ) {
+    final scaledSize = size * 256.0;
+    if (!scaledSize.isFinite || scaledSize <= 0.0001) return 0.0;
+    final wrapped =
+        (coordinate.abs() * scale % scaledSize) / scaledSize * 256.0;
+    return coordinate < 0.0 ? 256.0 - wrapped : wrapped;
+  }
+
+  static double _wrapDegrees(double degrees) =>
+      ((degrees % 360.0) + 360.0) % 360.0;
+
+  static double _wrapSignedDegrees(double degrees) {
+    final wrapped = _wrapDegrees(degrees);
+    return wrapped > 180.0 ? wrapped - 360.0 : wrapped;
+  }
+
+  static Color _posterizeColor(Color color, int levels, double strength) {
+    final k = strength.clamp(0.0, 1.0);
+    double quantize(double c) {
+      final q = levels <= 1
+          ? (c >= 0.5 ? 1.0 : 0.0)
+          : ((c * levels).round() / levels).clamp(0.0, 1.0);
+      return c + (q - c) * k;
+    }
+
+    return Color.from(
+      alpha: color.a,
+      red: quantize(color.r),
+      green: quantize(color.g),
+      blue: quantize(color.b),
+    );
   }
 
   static double _wrapAngle(double angle) {

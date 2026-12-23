@@ -366,100 +366,116 @@ abstract final class SaierCapyEngine {
           1.6,
         );
 
-        var dabPos = pos;
-        if (sr.scatter > 0.001 || sr.positionJitter > 0.001) {
-          final spread = (sr.scatter + sr.positionJitter) * baseRadius;
-          dabPos += Offset(
-            rng.nextSigned() * spread,
-            rng.nextSigned() * spread,
-          );
-        }
+        final stamps = config.stampCount.clamp(1, 12);
+        for (int stamp = 0; stamp < stamps; stamp++) {
+          var dabPos = pos;
+          if (sr.scatter > 0.001 || sr.positionJitter > 0.001 || stamps > 1) {
+            final spread =
+                (sr.scatter + sr.positionJitter + (stamps > 1 ? 0.35 : 0.0)) *
+                baseRadius;
+            dabPos += Offset(
+              rng.nextSigned() * spread,
+              rng.nextSigned() * spread,
+            );
+          }
 
-        final tooth = sr.paperTextureStrength > 0.01
-            ? textureAlpha == null
-                  ? CapyPaperTooth.sample(sr.paperTexture, dabPos.dx, dabPos.dy)
-                  : _sampleBitmapTexture(customTexture!, textureAlpha, dabPos)
-            : 1.0;
-        final toothAlpha = 1.0 - sr.paperTextureStrength * (1.0 - tooth) * 0.85;
+          final tooth = sr.paperTextureStrength > 0.01
+              ? textureAlpha == null
+                    ? CapyPaperTooth.sample(
+                        sr.paperTexture,
+                        dabPos.dx,
+                        dabPos.dy,
+                      )
+                    : _sampleBitmapTexture(customTexture!, textureAlpha, dabPos)
+              : 1.0;
+          final toothAlpha =
+              1.0 - sr.paperTextureStrength * (1.0 - tooth) * 0.85;
 
-        var radius =
-            baseRadius *
-            (1.0 - config.pressureSize * (1.0 - pressure)) *
-            speedMod;
-        if (sr.sizeJitter > 0.001) {
-          radius *= (1.0 + rng.nextSigned() * sr.sizeJitter * 0.55).clamp(
-            0.25,
-            1.8,
-          );
-        }
-        radius = radius.clamp(0.45, baseRadius * 2.8);
+          var radius =
+              baseRadius *
+              (1.0 - config.pressureSize * (1.0 - pressure)) *
+              speedMod;
+          if (stamps > 1) {
+            radius *= (0.45 + 0.55 / math.sqrt(stamps)).clamp(0.28, 1.0);
+          }
+          if (sr.sizeJitter > 0.001) {
+            radius *= (1.0 + rng.nextSigned() * sr.sizeJitter * 0.55).clamp(
+              0.25,
+              1.8,
+            );
+          }
+          radius = radius.clamp(0.45, baseRadius * 2.8);
 
-        var alpha = baseOpacity * config.flow * toothAlpha;
-        alpha *= 1.0 - config.pressureOpacity * (1.0 - pressure);
-        if (sr.opacityJitter > 0.001) {
-          alpha *= (1.0 - rng.nextDouble() * sr.opacityJitter * 0.7).clamp(
-            0.08,
-            1.0,
-          );
-        }
-        if (sr.luminanceMask) {
-          alpha *= (0.35 + tooth * 0.65);
-        }
+          var alpha = baseOpacity * config.flow * toothAlpha;
+          if (stamps > 1) {
+            alpha *= (1.0 / math.sqrt(stamps)).clamp(0.25, 1.0);
+          }
+          alpha *= 1.0 - config.pressureOpacity * (1.0 - pressure);
+          if (sr.opacityJitter > 0.001) {
+            alpha *= (1.0 - rng.nextDouble() * sr.opacityJitter * 0.7).clamp(
+              0.08,
+              1.0,
+            );
+          }
+          if (sr.luminanceMask) {
+            alpha *= (0.35 + tooth * 0.65);
+          }
 
-        final dabColor = sr.dualColorMix > 0.01
-            ? SpectralPigmentMixer.mix(
-                stroke.color,
-                sr.secondaryColor,
-                (sr.dualColorMix * (0.25 + 0.75 * rng.nextDouble())).clamp(
-                  0.0,
-                  1.0,
-                ),
-              )
-            : stroke.color;
-
-        paint
-          ..color = stroke.isEraser
-              ? Colors.transparent
-              : dabColor.withValues(alpha: alpha.clamp(0.01, 1.0))
-          ..maskFilter = config.hardness < 0.88
-              ? MaskFilter.blur(
-                  BlurStyle.normal,
-                  ((1.0 - config.hardness) * radius * 0.45).clamp(0.3, 18.0),
+          final dabColor = sr.dualColorMix > 0.01
+              ? SpectralPigmentMixer.mix(
+                  stroke.color,
+                  sr.secondaryColor,
+                  (sr.dualColorMix * (0.25 + 0.75 * rng.nextDouble())).clamp(
+                    0.0,
+                    1.0,
+                  ),
                 )
-              : null;
+              : stroke.color;
 
-        final roundness = sr.roundness.clamp(0.12, 1.0);
-        if (tipPaths != null) {
-          _paintBitmapTip(
-            canvas,
-            tipPaths,
-            dabPos,
-            radius,
-            roundness,
-            sr.followDirection
-                ? segAngle + sr.angle * math.pi / 180.0
-                : sr.angle * math.pi / 180.0,
-            paint,
-          );
-        } else if (roundness >= 0.96) {
-          canvas.drawCircle(dabPos, radius, paint);
-        } else {
-          canvas.save();
-          canvas.translate(dabPos.dx, dabPos.dy);
-          canvas.rotate(
-            sr.followDirection
-                ? segAngle + sr.angle * math.pi / 180.0
-                : sr.angle * math.pi / 180.0,
-          );
-          canvas.drawOval(
-            Rect.fromCenter(
-              center: Offset.zero,
-              width: radius * 2.0,
-              height: radius * 2.0 * roundness,
-            ),
-            paint,
-          );
-          canvas.restore();
+          paint
+            ..color = stroke.isEraser
+                ? Colors.transparent
+                : dabColor.withValues(alpha: alpha.clamp(0.01, 1.0))
+            ..maskFilter = config.hardness < 0.88
+                ? MaskFilter.blur(
+                    BlurStyle.normal,
+                    ((1.0 - config.hardness) * radius * 0.45).clamp(0.3, 18.0),
+                  )
+                : null;
+
+          final roundness = sr.roundness.clamp(0.12, 1.0);
+          if (tipPaths != null) {
+            _paintBitmapTip(
+              canvas,
+              tipPaths,
+              dabPos,
+              radius,
+              roundness,
+              sr.followDirection
+                  ? segAngle + sr.angle * math.pi / 180.0
+                  : sr.angle * math.pi / 180.0,
+              paint,
+            );
+          } else if (roundness >= 0.96) {
+            canvas.drawCircle(dabPos, radius, paint);
+          } else {
+            canvas.save();
+            canvas.translate(dabPos.dx, dabPos.dy);
+            canvas.rotate(
+              sr.followDirection
+                  ? segAngle + sr.angle * math.pi / 180.0
+                  : sr.angle * math.pi / 180.0,
+            );
+            canvas.drawOval(
+              Rect.fromCenter(
+                center: Offset.zero,
+                width: radius * 2.0,
+                height: radius * 2.0 * roundness,
+              ),
+              paint,
+            );
+            canvas.restore();
+          }
         }
       }
     }
@@ -583,6 +599,7 @@ abstract final class SaierCapyEngine {
     BrushStudioConfig config, {
     required double baseOpacity,
     required Color paperColor,
+    Color Function(Offset center, double radius)? sampleColor,
   }) {
     if (stroke.points.isEmpty) return;
     final cc = config.capy;
@@ -608,8 +625,13 @@ abstract final class SaierCapyEngine {
     }
     final totalLen = math.max(1.0, cumLen.last);
 
-    final isWatercolor = cc.wetness > 0.05 || cc.bleed > 0.05;
-    final isOil = cc.paintLoad > 0.05 || cc.impastoDepth > 0.05;
+    final isWatercolor =
+        cc.wetness > 0.05 || cc.bleed > 0.05 || config.wetEdges > 0.05;
+    final effectiveEdgeDarkening = math.max(cc.edgeDarkening, config.wetEdges);
+    final isOil =
+        cc.paintLoad > 0.05 ||
+        cc.impastoDepth > 0.05 ||
+        cc.smudgeStrength > 0.05;
     final textureAssetAlpha = cc.textureAsset?.alpha;
     final edgeColor = SpectralPigmentMixer.mix(
       stroke.color,
@@ -670,6 +692,11 @@ abstract final class SaierCapyEngine {
     }
 
     var pigmentRemaining = 1.0;
+    var carriedColor = stroke.color;
+    final stamps = config.stampCount.clamp(1, 12);
+    final axisRatio = math
+        .min(cc.ellipseAxisRatio, config.roundness)
+        .clamp(0.15, 1.0);
     final paint = Paint()..isAntiAlias = true;
 
     for (int i = 0; i < pts.length; i++) {
@@ -723,106 +750,172 @@ abstract final class SaierCapyEngine {
         }
         radius = radius.clamp(0.45, baseRadius * 3.2);
 
-        // Paper tooth modulation
-        final tooth = cc.textureDepth <= 0.01
-            ? 1.0
-            : textureAssetAlpha != null
-            ? _sampleBitmapTexture(cc.textureAsset!, textureAssetAlpha, pos)
-            : CapyPaperTooth.sample(
-                cc.paperTexture,
-                pos.dx,
-                pos.dy,
-                scale: cc.textureScale,
-              );
-        final toothMod = 1.0 - cc.textureDepth * (1.0 - tooth) * 0.88;
-
-        // Oil paint load depletion & subtle spectral pickup
-        if (isOil) {
-          final depleteRate = (1.0 - cc.paintLoad) * 0.008;
-          pigmentRemaining = (pigmentRemaining - depleteRate).clamp(0.28, 1.0);
-        }
-
-        var alpha =
-            baseOpacity *
-            config.flow *
-            toothMod *
-            (cc.taperOpacity > 0.0
-                ? (1.0 - cc.taperOpacity * (1.0 - taperMul))
-                : 1.0) *
-            pigmentRemaining;
-        if (cc.pigmentLift > 0.01) {
-          alpha *= (1.0 - cc.pigmentLift * 0.35 * (1.0 - rawPressure));
-        }
-
-        Color dabColor = stroke.color;
-        if (cc.spectralMix && cc.colorPickup > 0.01) {
-          final progressMix = (i + t) / total;
-          dabColor = SpectralPigmentMixer.mix(
-            stroke.color,
-            paperColor,
-            (cc.colorPickup * 0.25 * progressMix).clamp(0.0, 0.45),
-          );
-        }
-        if (isWatercolor && rng.nextDouble() < cc.bleed * 0.2) {
-          dabColor = SpectralPigmentMixer.mix(dabColor, edgeColor, 0.22);
-        }
-
-        final axisRatio = cc.ellipseAxisRatio.clamp(0.15, 1.0);
-        final angle = config.azimuthFollow
+        final baseAngle = config.azimuthFollow
             ? (p0.azimuth != 0.0 ? p0.azimuth : segAngle)
             : segAngle;
+        final angle = baseAngle + config.angle * math.pi / 180.0;
 
-        paint
-          ..style = PaintingStyle.fill
-          ..blendMode = stroke.isEraser
-              ? BlendMode.clear
-              : (config.lockAlpha ? BlendMode.srcATop : config.blendMode)
-          ..color = stroke.isEraser
-              ? Colors.transparent
-              : dabColor.withValues(alpha: alpha.clamp(0.01, 1.0))
-          ..maskFilter = config.hardness < 0.85
-              ? MaskFilter.blur(
-                  BlurStyle.normal,
-                  ((1.0 - config.hardness) * radius * 0.4).clamp(0.3, 18.0),
+        for (int stamp = 0; stamp < stamps; stamp++) {
+          var dabPos = pos;
+          if (config.scatter > 0.001 || config.jitter > 0.001 || stamps > 1) {
+            final spread =
+                (config.scatter * 1.4 +
+                    config.jitter +
+                    (stamps > 1 ? 0.35 : 0.0)) *
+                radius;
+            dabPos += Offset(
+              rng.nextSigned() * spread,
+              rng.nextSigned() * spread,
+            );
+          }
+
+          var stampRadius = radius;
+          if (stamps > 1) {
+            stampRadius = (radius * (0.42 + 0.58 / math.sqrt(stamps))).clamp(
+              0.45,
+              radius,
+            );
+          }
+
+          // Paper tooth modulation
+          final tooth = cc.textureDepth <= 0.01
+              ? 1.0
+              : textureAssetAlpha != null
+              ? _sampleBitmapTexture(
+                  cc.textureAsset!,
+                  textureAssetAlpha,
+                  dabPos,
                 )
-              : null;
+              : CapyPaperTooth.sample(
+                  cc.paperTexture,
+                  dabPos.dx,
+                  dabPos.dy,
+                  scale: cc.textureScale,
+                );
+          final toothMod = 1.0 - cc.textureDepth * (1.0 - tooth) * 0.88;
 
-        canvas.save();
-        canvas.translate(pos.dx, pos.dy);
-        if (axisRatio < 0.96) {
-          canvas.rotate(angle);
-          canvas.drawOval(
-            Rect.fromCenter(
-              center: Offset.zero,
-              width: radius * 2.0,
-              height: radius * 2.0 * axisRatio,
-            ),
-            paint,
-          );
-        } else {
-          canvas.drawCircle(Offset.zero, radius, paint);
-        }
+          // Oil paint load depletion & subtle spectral pickup / smudge
+          if (isOil && stamp == 0) {
+            final depleteRate = (1.0 - cc.paintLoad) * 0.008;
+            pigmentRemaining = (pigmentRemaining - depleteRate).clamp(
+              0.28,
+              1.0,
+            );
+          }
 
-        // Oil impasto subtle lit ridge
-        if (isOil && !stroke.isEraser && cc.impastoDepth > 0.08 && s % 2 == 0) {
-          canvas.drawCircle(
-            Offset(-radius * 0.16, -radius * 0.16),
-            radius * 0.42,
-            Paint()
-              ..color = highlightColor.withValues(
-                alpha: (cc.impastoDepth * 0.18 * alpha).clamp(0.01, 0.25),
-              )
-              ..style = PaintingStyle.fill,
-          );
+          var alpha =
+              baseOpacity *
+              config.flow *
+              toothMod *
+              (cc.taperOpacity > 0.0
+                  ? (1.0 - cc.taperOpacity * (1.0 - taperMul))
+                  : 1.0) *
+              pigmentRemaining;
+          if (stamps > 1) {
+            alpha *= (1.0 / math.sqrt(stamps)).clamp(0.25, 1.0);
+          }
+          if (cc.pigmentLift > 0.01) {
+            alpha *= (1.0 - cc.pigmentLift * 0.35 * (1.0 - rawPressure));
+          }
+
+          Color dabColor = stroke.color;
+          if (cc.smudgeStrength > 0.01 && sampleColor != null) {
+            final sampled = sampleColor(dabPos, stampRadius * 1.15);
+            if (sampled.a > 0.004) {
+              carriedColor = cc.spectralMix
+                  ? SpectralPigmentMixer.mix(
+                      carriedColor,
+                      sampled,
+                      (cc.smudgeStrength * 0.55).clamp(0.0, 0.9),
+                    )
+                  : Color.lerp(
+                      carriedColor,
+                      sampled,
+                      (cc.smudgeStrength * 0.55).clamp(0.0, 0.9),
+                    )!;
+            }
+            dabColor = cc.spectralMix
+                ? SpectralPigmentMixer.mix(
+                    stroke.color,
+                    carriedColor,
+                    (cc.smudgeStrength * 0.85).clamp(0.0, 0.92),
+                  )
+                : Color.lerp(
+                    stroke.color,
+                    carriedColor,
+                    (cc.smudgeStrength * 0.85).clamp(0.0, 0.92),
+                  )!;
+          } else if (cc.spectralMix && cc.colorPickup > 0.01) {
+            final progressMix = (i + t) / total;
+            dabColor = SpectralPigmentMixer.mix(
+              stroke.color,
+              paperColor,
+              (cc.colorPickup * 0.25 * progressMix).clamp(0.0, 0.45),
+            );
+          }
+          if (isWatercolor && rng.nextDouble() < cc.bleed * 0.2) {
+            dabColor = SpectralPigmentMixer.mix(dabColor, edgeColor, 0.22);
+          }
+
+          paint
+            ..style = PaintingStyle.fill
+            ..blendMode = stroke.isEraser
+                ? BlendMode.clear
+                : (config.lockAlpha ? BlendMode.srcATop : config.blendMode)
+            ..color = stroke.isEraser
+                ? Colors.transparent
+                : dabColor.withValues(alpha: alpha.clamp(0.01, 1.0))
+            ..maskFilter = config.hardness < 0.85
+                ? MaskFilter.blur(
+                    BlurStyle.normal,
+                    ((1.0 - config.hardness) * stampRadius * 0.4).clamp(
+                      0.3,
+                      18.0,
+                    ),
+                  )
+                : null;
+
+          canvas.save();
+          canvas.translate(dabPos.dx, dabPos.dy);
+          if (axisRatio < 0.96) {
+            canvas.rotate(angle);
+            canvas.drawOval(
+              Rect.fromCenter(
+                center: Offset.zero,
+                width: stampRadius * 2.0,
+                height: stampRadius * 2.0 * axisRatio,
+              ),
+              paint,
+            );
+          } else {
+            canvas.drawCircle(Offset.zero, stampRadius, paint);
+          }
+
+          // Oil impasto subtle lit ridge
+          if (isOil &&
+              !stroke.isEraser &&
+              cc.impastoDepth > 0.08 &&
+              s % 2 == 0 &&
+              stamp == 0) {
+            canvas.drawCircle(
+              Offset(-stampRadius * 0.16, -stampRadius * 0.16),
+              stampRadius * 0.42,
+              Paint()
+                ..color = highlightColor.withValues(
+                  alpha: (cc.impastoDepth * 0.18 * alpha).clamp(0.01, 0.25),
+                )
+                ..style = PaintingStyle.fill,
+            );
+          }
+          canvas.restore();
         }
-        canvas.restore();
       }
     }
 
     // Watercolor coffee-ring edge darkening pass
     if (isWatercolor &&
         !stroke.isEraser &&
-        cc.edgeDarkening > 0.05 &&
+        effectiveEdgeDarkening > 0.05 &&
         pts.length >= 2) {
       final path = _buildSmoothPath(pts);
       canvas.drawPath(
@@ -834,7 +927,10 @@ abstract final class SaierCapyEngine {
           ..strokeJoin = StrokeJoin.round
           ..strokeWidth = math.max(1.0, stroke.size * 0.96)
           ..color = edgeColor.withValues(
-            alpha: (baseOpacity * cc.edgeDarkening * 0.28).clamp(0.02, 0.35),
+            alpha: (baseOpacity * effectiveEdgeDarkening * 0.28).clamp(
+              0.02,
+              0.35,
+            ),
           )
           ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.4),
       );
