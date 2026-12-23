@@ -78,6 +78,7 @@ import 'package:varian/features/browser/data/browser_video_recorder.dart';
 import 'package:varian/features/canvas/data/web_clipboard_paste.dart';
 import 'package:varian/features/browser/presentation/widgets/browser_panel.dart';
 import 'package:varian/features/stickers/data/community_stickers_service.dart';
+import 'package:varian/features/canvas/data/community_templates_service.dart';
 import 'package:varian/features/stickers/data/third_party_plugins_service.dart';
 import 'package:varian/features/canvas/domain/draw_shape_recognizer.dart';
 import 'package:varian/features/canvas/domain/canva_template_catalog.dart';
@@ -10156,6 +10157,40 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     _focusCreatedAiNode(firstFrame);
   }
 
+  void _insertCommunityTemplate(List<CanvasNode> templateNodes, String title) {
+    if (!_canMutateCanvas || templateNodes.isEmpty) return;
+    final pageId = _navigationLoaded ? _navigationState.activePageId : null;
+    final pageNodes = CanvasNavigationMath.nodesForPage(
+      ref.read(documentNodesProvider),
+      pageId,
+    );
+    final existingFrames = _sortedDeckFrames(pageNodes);
+    final viewportSize = MediaQuery.sizeOf(context);
+    final centerWorld = ref
+        .read(viewportProvider.notifier)
+        .toWorld(Offset(viewportSize.width / 2, viewportSize.height / 2));
+    final placedNodes =
+        CommunityTemplatesService.prepareNodesForCanvasInsertion(
+          templateNodes: templateNodes,
+          existingFrames: existingFrames,
+          fallbackCenterWorld: centerWorld,
+          pageId: pageId,
+        );
+    if (placedNodes.isEmpty) return;
+    final nodesNotifier = ref.read(documentNodesProvider.notifier);
+    nodesNotifier.beginTransaction(name: 'Insert $title');
+    for (final node in placedNodes) {
+      nodesNotifier.addNode(node);
+    }
+    nodesNotifier.commitTransaction();
+    final firstFrame = placedNodes.firstWhere(
+      (n) => n.type == NodeType.frame,
+      orElse: () => placedNodes.first,
+    );
+    ref.read(selectionProvider.notifier).select(firstFrame.id);
+    _focusCreatedAiNode(firstFrame);
+  }
+
   void _addMatchingDeckSlide(List<CanvasNode> pageNodes) {
     if (!_canMutateCanvas) return;
     final frames = _sortedDeckFrames(pageNodes);
@@ -17339,6 +17374,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                             _insertCanvaTemplate,
                                                         onInsertCanvaDeckPack:
                                                             _insertCanvaDeckPack,
+                                                        onInsertCommunityTemplate:
+                                                            _insertCommunityTemplate,
                                                         onFocusFrame: (frameNode) {
                                                           ref
                                                               .read(

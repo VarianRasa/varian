@@ -667,6 +667,8 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
   onInsertCanvaTemplate;
   final void Function(CanvaDeckPackSpec pack, CanvaTemplatePalette palette)?
   onInsertCanvaDeckPack;
+  final void Function(List<CanvasNode> nodes, String title)?
+  onInsertCommunityTemplate;
   final ValueChanged<CanvasNode>? onFocusFrame;
   final VoidCallback? onDuplicateSelectedFrame;
   final VoidCallback? onTidyDeckFrames;
@@ -689,6 +691,7 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
     required this.onInsertDeckFrame,
     this.onInsertCanvaTemplate,
     this.onInsertCanvaDeckPack,
+    this.onInsertCommunityTemplate,
     this.onFocusFrame,
     this.onDuplicateSelectedFrame,
     this.onTidyDeckFrames,
@@ -749,18 +752,32 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
               key: const ValueKey('decks-studio-templates-gallery-chip'),
               borderRadius: BorderRadius.circular(tokens.controlRadius),
               onTap: () async {
-                if (onInsertCanvaDeckPack == null) {
-                  final picked = await showCanvaTemplateBrowser(context);
+                if (onInsertCanvaDeckPack == null &&
+                    onInsertCommunityTemplate == null) {
+                  final picked = await showCanvaTemplateBrowser(
+                    context,
+                    canvasNodes: nodes,
+                    selectedNodeIds: selectedNodeIds,
+                  );
                   if (picked != null) {
                     onInsertCanvaTemplate?.call(picked.spec, picked.palette);
                   }
                   return;
                 }
-                final picked = await showCanvaStudioBrowser(context);
+                final picked = await showCanvaStudioBrowser(
+                  context,
+                  canvasNodes: nodes,
+                  selectedNodeIds: selectedNodeIds,
+                );
                 if (picked is CanvaSingleTemplateSelection) {
                   onInsertCanvaTemplate?.call(picked.spec, picked.palette);
                 } else if (picked is CanvaDeckPackSelection) {
                   onInsertCanvaDeckPack?.call(picked.pack, picked.palette);
+                } else if (picked is CanvaCommunityNodesSelection) {
+                  onInsertCommunityTemplate?.call(
+                    picked.nodes,
+                    picked.item.title,
+                  );
                 }
               },
               child: Container(
