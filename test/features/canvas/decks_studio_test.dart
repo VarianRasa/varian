@@ -185,8 +185,19 @@ void main() {
 
         expect(find.text('2 slides'), findsOneWidget);
 
+        // Open Layout template dropdown list and select Split 2-Col.
         await tester.tap(
           find.byKey(const ValueKey('decks-studio-template-chip')),
+        );
+        await tester.pumpAndSettle();
+        for (final tpl in WorkspaceDeckTemplate.values) {
+          expect(
+            find.byKey(ValueKey('decks-studio-template-${tpl.name}')),
+            findsOneWidget,
+          );
+        }
+        await tester.tap(
+          find.byKey(const ValueKey('decks-studio-template-twoColumnSplit')),
         );
         await tester.pumpAndSettle();
         expect(
@@ -194,7 +205,18 @@ void main() {
           WorkspaceDeckTemplate.twoColumnSplit,
         );
 
+        // Open Deck theme dropdown list and select Clean Paper.
         await tester.tap(find.byKey(const ValueKey('decks-studio-theme-chip')));
+        await tester.pumpAndSettle();
+        for (final theme in WorkspaceDeckTheme.values) {
+          expect(
+            find.byKey(ValueKey('decks-studio-theme-${theme.name}')),
+            findsOneWidget,
+          );
+        }
+        await tester.tap(
+          find.byKey(const ValueKey('decks-studio-theme-paper')),
+        );
         await tester.pumpAndSettle();
         expect(
           container.read(workspaceDeckThemeProvider),

@@ -814,18 +814,32 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
               ),
             ),
             const SizedBox(width: AppSpacing.xs),
-            // Layout template cycler
-            UiPressable(
-              key: const ValueKey('decks-studio-template-chip'),
-              borderRadius: BorderRadius.circular(tokens.controlRadius),
-              onTap: () {
-                const values = WorkspaceDeckTemplate.values;
-                final next =
-                    values[(values.indexOf(activeTemplate) + 1) %
-                        values.length];
-                ref.read(workspaceDeckTemplateProvider.notifier).state = next;
-              },
-              child: Container(
+            // Layout template dropdown picker
+            UiMenuButton<WorkspaceDeckTemplate>(
+              buttonKey: const ValueKey('decks-studio-template-chip'),
+              tooltip: 'Slide layout template (${activeTemplate.label})',
+              onSelected: (template) =>
+                  ref.read(workspaceDeckTemplateProvider.notifier).state =
+                      template,
+              items: [
+                for (final tpl in WorkspaceDeckTemplate.values)
+                  UiMenuAction<WorkspaceDeckTemplate>(
+                    key: ValueKey('decks-studio-template-${tpl.name}'),
+                    value: tpl,
+                    label: tpl.label,
+                    icon: switch (tpl) {
+                      WorkspaceDeckTemplate.blank => LucideIcons.layoutGrid,
+                      WorkspaceDeckTemplate.titleHero => LucideIcons.panelTop,
+                      WorkspaceDeckTemplate.twoColumnSplit =>
+                        LucideIcons.columns2,
+                      WorkspaceDeckTemplate.metricDashboard =>
+                        LucideIcons.chartColumn,
+                      WorkspaceDeckTemplate.quotePoster => LucideIcons.quote,
+                    },
+                    selected: tpl == activeTemplate,
+                  ),
+              ],
+              trigger: Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: AppSpacing.sm,
                   vertical: AppSpacing.xs + 1,
@@ -854,22 +868,93 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
                         fontWeight: FontWeight.w600,
                       ),
                     ),
+                    const SizedBox(width: 3),
+                    Icon(
+                      LucideIcons.chevronDown,
+                      size: 11,
+                      color: tokens.textMuted,
+                    ),
                   ],
                 ),
               ),
             ),
             const SizedBox(width: AppSpacing.xs),
-            // Deck color theme cycler
-            UiPressable(
-              key: const ValueKey('decks-studio-theme-chip'),
-              borderRadius: BorderRadius.circular(tokens.controlRadius),
-              onTap: () {
-                const values = WorkspaceDeckTheme.values;
-                final next =
-                    values[(values.indexOf(activeTheme) + 1) % values.length];
-                ref.read(workspaceDeckThemeProvider.notifier).state = next;
-              },
-              child: Container(
+            // Deck color theme dropdown picker
+            UiMenuButton<WorkspaceDeckTheme>(
+              buttonKey: const ValueKey('decks-studio-theme-chip'),
+              tooltip: 'Slide color theme (${activeTheme.label})',
+              onSelected: (theme) =>
+                  ref.read(workspaceDeckThemeProvider.notifier).state = theme,
+              items: [
+                for (final theme in WorkspaceDeckTheme.values)
+                  UiMenuAction<WorkspaceDeckTheme>(
+                    key: ValueKey('decks-studio-theme-${theme.name}'),
+                    value: theme,
+                    selected: theme == activeTheme,
+                    child: SizedBox(
+                      width: 196,
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 26,
+                            height: 26,
+                            decoration: BoxDecoration(
+                              color: theme == activeTheme
+                                  ? tokens.accent.withValues(alpha: 0.16)
+                                  : tokens.panel,
+                              borderRadius: BorderRadius.circular(
+                                tokens.controlRadius,
+                              ),
+                              border: Border.all(
+                                color: theme == activeTheme
+                                    ? tokens.accent.withValues(alpha: 0.35)
+                                    : tokens.panelBorder.withValues(
+                                        alpha: 0.65,
+                                      ),
+                                width: AppBorder.thin,
+                              ),
+                            ),
+                            alignment: Alignment.center,
+                            child: Container(
+                              width: 13,
+                              height: 13,
+                              decoration: BoxDecoration(
+                                color: Color(theme.backgroundArgb),
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: Color(theme.accentArgb),
+                                  width: 2,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: AppSpacing.sm),
+                          Expanded(
+                            child: Text(
+                              theme.label,
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(
+                                    color: tokens.text,
+                                    fontWeight: theme == activeTheme
+                                        ? FontWeight.w600
+                                        : FontWeight.w500,
+                                  ),
+                            ),
+                          ),
+                          if (theme == activeTheme) ...[
+                            const SizedBox(width: AppSpacing.sm),
+                            Icon(
+                              LucideIcons.check,
+                              size: AppIconSize.compact,
+                              color: tokens.accent,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
+              trigger: Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: AppSpacing.sm,
                   vertical: AppSpacing.xs + 1,
@@ -904,6 +989,12 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
                         color: tokens.text,
                         fontWeight: FontWeight.w500,
                       ),
+                    ),
+                    const SizedBox(width: 3),
+                    Icon(
+                      LucideIcons.chevronDown,
+                      size: 11,
+                      color: tokens.textMuted,
                     ),
                   ],
                 ),
