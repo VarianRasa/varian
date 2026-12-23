@@ -116,6 +116,9 @@ android/key.properties
 *.jks
 *.keystore
 
+# Native Rust build outputs (keep sources and compiled release artifacts only)
+/native/*/target/
+
 # Private local handoffs and deployment-specific configuration
 /AI_AGENT_MILESTONE_BREAKDOWN.md
 /JCODE_CONTINUATION_PROMPT.md

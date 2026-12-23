@@ -8,11 +8,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
+import 'package:varian/features/canvas/presentation/widgets/canvas_brush_library_picker.dart';
 import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
 import 'package:varian/features/drawing_paper/domain/models/krita_brush_catalog.dart';
 import 'package:varian/features/drawing_paper/domain/models/manga_frame.dart';
 import 'package:varian/features/drawing_paper/domain/models/ruler_guide.dart';
 import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart';
+import 'package:varian/features/drawing_paper/domain/services/brush_engines/native_bridge/native_engine_runtime.dart';
+import 'package:varian/features/drawing_paper/domain/services/brush_engines/unified_brush_engine.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/widgets/brush_studio_dialog.dart';
 import 'package:varian/features/drawing_paper/presentation/widgets/krita_brush_picker.dart';
 import 'package:varian/features/drawing_paper/state/drawing_paper_provider.dart';
@@ -52,10 +55,12 @@ class StudioBrushSettingsBar extends ConsumerWidget {
                 _StudioBrushPreviewPicker(
                   activeBrush: state.activeBrush,
                   activeEngineConfig: state.activeEngineConfig,
+                  customPresets: state.customBrushPresets,
                   inkColor: state.primaryColor,
                   brushSize: state.brushSize,
                   width: compact ? 136 : 164,
                   onSelected: notifier.setBrush,
+                  onSelectEnginePreset: notifier.setEngineConfig,
                 ),
                 const SizedBox(width: AppSpacing.xs),
                 UiButton(
@@ -337,21 +342,25 @@ class _StudioSlider extends StatelessWidget {
   }
 }
 
-class _StudioBrushPreviewPicker extends StatefulWidget {
+class _StudioBrushPreviewPicker extends ConsumerStatefulWidget {
   final StudioBrushCategory activeBrush;
   final BrushStudioConfig? activeEngineConfig;
+  final List<BrushStudioConfig> customPresets;
   final Color inkColor;
   final double brushSize;
   final double width;
   final ValueChanged<StudioBrushCategory> onSelected;
+  final ValueChanged<BrushStudioConfig> onSelectEnginePreset;
 
   const _StudioBrushPreviewPicker({
     required this.activeBrush,
     this.activeEngineConfig,
+    this.customPresets = const [],
     required this.inkColor,
     required this.brushSize,
     required this.width,
     required this.onSelected,
+    required this.onSelectEnginePreset,
   });
 
   static String labelFor(StudioBrushCategory brush) =>
@@ -361,11 +370,12 @@ class _StudioBrushPreviewPicker extends StatefulWidget {
       KritaBrushCatalog.isStudioEraser(brush);
 
   @override
-  State<_StudioBrushPreviewPicker> createState() =>
+  ConsumerState<_StudioBrushPreviewPicker> createState() =>
       _StudioBrushPreviewPickerState();
 }
 
-class _StudioBrushPreviewPickerState extends State<_StudioBrushPreviewPicker> {
+class _StudioBrushPreviewPickerState
+    extends ConsumerState<_StudioBrushPreviewPicker> {
   final OverlayPortalController _overlayController = OverlayPortalController();
   final LayerLink _layerLink = LayerLink();
 
@@ -404,6 +414,21 @@ class _StudioBrushPreviewPickerState extends State<_StudioBrushPreviewPicker> {
     final activeLabel =
         widget.activeEngineConfig?.name ??
         _StudioBrushPreviewPicker.labelFor(widget.activeBrush);
+    final myPaintCatalog = ref.watch(sharedMyPaintBrushPresetsProvider);
+    final enginePresets = <BrushStudioConfig>[
+      ...widget.customPresets,
+      ...BrushStudioConfig.builtInPresets,
+      ...?myPaintCatalog.valueOrNull,
+    ];
+    final entries = CanvasBrushLibraryEntry.fromPresets(
+      enginePresets: enginePresets,
+      activeEnginePreset: widget.activeEngineConfig,
+      includeStudioOnlyKrita: true,
+    );
+    final activeEngine = widget.activeEngineConfig?.engine;
+    final activeBackend = activeEngine == null
+        ? null
+        : NativeBrushEngineRuntime.backendFor(activeEngine);
 
     return OverlayPortal(
       controller: _overlayController,
@@ -434,8 +459,8 @@ class _StudioBrushPreviewPickerState extends State<_StudioBrushPreviewPicker> {
                   color: Colors.transparent,
                   child: Container(
                     key: const ValueKey('studio-brush-preview-popover'),
-                    width: 292,
-                    constraints: const BoxConstraints(maxHeight: 420),
+                    width: 316,
+                    constraints: const BoxConstraints(maxHeight: 460),
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(
                       color: overlayTokens.panelElevated,
@@ -444,21 +469,68 @@ class _StudioBrushPreviewPickerState extends State<_StudioBrushPreviewPicker> {
                       ),
                       boxShadow: AppShadows.dock(overlayTokens, dark: isDark),
                     ),
-                    child: KritaBrushPicker(
-                      presets: KritaBrushCatalog.presets,
-                      families: KritaBrushCatalog.studioFamilies,
-                      activeBrush: widget.activeBrush,
+                    child: CanvasBrushLibraryPicker(
+                      key: const ValueKey('studio-brush-library-picker'),
+                      entries: entries,
+                      activeStudioBrush: widget.activeBrush,
+                      activeEngineConfig: widget.activeEngineConfig,
                       inkColor: menuColor,
                       surfaceColor: overlayTokens.panelElevated,
-                      maxListHeight: 300,
-                      columns: 2,
+                      maxGridHeight: 286,
                       strokeWidth: 4.5,
-                      itemKeyName: (brush) =>
-                          'studio-brush-option-${brush.name}',
-                      onSelected: (preset) {
-                        widget.onSelected(preset.studioBrush);
+                      onSelectStudioBrush: (brush) {
+                        widget.onSelected(brush);
                         _closeMenu();
                       },
+                      onSelectEnginePreset: (preset) {
+                        widget.onSelectEnginePreset(preset);
+                        _closeMenu();
+                      },
+                      footer: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              activeEngine == null
+                                  ? 'Krita preset'
+                                  : '${activeEngine.label}: ${activeBackend!.label}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(overlayContext)
+                                  .textTheme
+                                  .labelSmall
+                                  ?.copyWith(
+                                    color: overlayTokens.textMuted,
+                                    fontSize: 10.5,
+                                  ),
+                            ),
+                          ),
+                          if (myPaintCatalog.isLoading)
+                            Text(
+                              'Loading pack…',
+                              style: Theme.of(overlayContext)
+                                  .textTheme
+                                  .labelSmall
+                                  ?.copyWith(
+                                    color: overlayTokens.textMuted,
+                                    fontSize: 10,
+                                  ),
+                            )
+                          else
+                            Text(
+                              '${entries.length} brushes',
+                              style: Theme.of(overlayContext)
+                                  .textTheme
+                                  .labelSmall
+                                  ?.copyWith(
+                                    color: overlayTokens.textMuted,
+                                    fontSize: 10,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                            ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -496,16 +568,23 @@ class _StudioBrushPreviewPickerState extends State<_StudioBrushPreviewPicker> {
                       child: SizedBox(
                         height: 24,
                         child: CustomPaint(
-                          painter: KritaBrushStrokePreviewPainter(
-                            brush: widget.activeBrush,
-                            color:
-                                _StudioBrushPreviewPicker.isEraserBrush(
-                                  widget.activeBrush,
+                          painter: widget.activeEngineConfig == null
+                              ? KritaBrushStrokePreviewPainter(
+                                  brush: widget.activeBrush,
+                                  color:
+                                      _StudioBrushPreviewPicker.isEraserBrush(
+                                        widget.activeBrush,
+                                      )
+                                      ? tokens.danger
+                                      : previewColor,
+                                  strokeWidth: widget.brushSize.clamp(2.5, 9.0),
                                 )
-                                ? tokens.danger
-                                : previewColor,
-                            strokeWidth: widget.brushSize.clamp(2.5, 9.0),
-                          ),
+                              : _StudioEngineStrokePreviewPainter(
+                                  config: widget.activeEngineConfig!,
+                                  color: previewColor,
+                                  paperColor: tokens.panel,
+                                  strokeWidth: widget.brushSize.clamp(2.5, 9.0),
+                                ),
                         ),
                       ),
                     ),
@@ -537,4 +616,37 @@ class _StudioBrushPreviewPickerState extends State<_StudioBrushPreviewPicker> {
       ),
     );
   }
+}
+
+class _StudioEngineStrokePreviewPainter extends CustomPainter {
+  final BrushStudioConfig config;
+  final Color color;
+  final Color paperColor;
+  final double strokeWidth;
+
+  const _StudioEngineStrokePreviewPainter({
+    required this.config,
+    required this.color,
+    required this.paperColor,
+    required this.strokeWidth,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    UnifiedBrushEngine.paintPreviewCurve(
+      canvas,
+      size,
+      config: config,
+      color: color,
+      paperColor: paperColor,
+      strokeWidth: strokeWidth,
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _StudioEngineStrokePreviewPainter oldDelegate) =>
+      config != oldDelegate.config ||
+      color != oldDelegate.color ||
+      paperColor != oldDelegate.paperColor ||
+      strokeWidth != oldDelegate.strokeWidth;
 }

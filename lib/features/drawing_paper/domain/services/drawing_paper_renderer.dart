@@ -11,6 +11,7 @@ import 'package:varian/features/drawing_paper/domain/models/manga_frame.dart';
 import 'package:varian/features/drawing_paper/domain/models/raster_edit_operation.dart';
 import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart';
 
+import 'brush_engines/native_bridge/native_engine_renderer.dart';
 import 'brush_engines/unified_brush_engine.dart';
 import 'krita_brush_engine.dart';
 import 'raster_canvas_engine.dart';
@@ -503,13 +504,55 @@ class DrawingPaperRenderer {
     final canvas = Canvas(recorder);
     canvas.drawColor(payload.paperColor, BlendMode.src);
     canvas.scale(previewScale);
-    for (final layer in payload.layers.reversed) {
-      if (!_isLayerVisible(payload, layer) || layer.type == LayerType.folder) {
-        continue;
+    final nativeImages = <ui.Image>[];
+    try {
+      for (final layer in payload.layers.reversed) {
+        if (!_isLayerVisible(payload, layer) ||
+            layer.type == LayerType.folder) {
+          continue;
+        }
+        for (final stroke in layer.strokes) {
+          final config = BrushStudioConfig.fromStoredStroke(
+            stroke.engineConfigJson,
+          );
+          if (config != null) {
+            final nativeResult =
+                await NativeBrushEngineRenderer.renderStrokePixels(
+                  stroke: stroke,
+                  config: config,
+                  width: width,
+                  height: height,
+                  scale: previewScale,
+                );
+            if (nativeResult != null) {
+              final img = await NativeBrushEngineRenderer.decodeRgbaImage(
+                nativeResult.rgba,
+                nativeResult.width,
+                nativeResult.height,
+              );
+              nativeImages.add(img);
+              canvas.save();
+              canvas.scale(1.0 / previewScale);
+              canvas.drawImage(
+                img,
+                Offset.zero,
+                Paint()
+                  ..color = Colors.white.withValues(
+                    alpha: (layer.opacity * stroke.opacity).clamp(0.0, 1.0),
+                  )
+                  ..blendMode = stroke.isEraser
+                      ? BlendMode.dstOut
+                      : config.blendMode,
+              );
+              canvas.restore();
+              continue;
+            }
+          }
+          _paintVectorStroke(canvas, stroke, layer.opacity, payload);
+        }
       }
-      for (final stroke in layer.strokes) {
-        _paintVectorStroke(canvas, stroke, layer.opacity, payload);
-      }
+    } finally {
+      // Picture records hold references until endRecording/toImage complete.
     }
     final picture = recorder.endRecording();
     final ui.Image image;
@@ -517,6 +560,9 @@ class DrawingPaperRenderer {
       image = await picture.toImage(width, height);
     } finally {
       picture.dispose();
+      for (final img in nativeImages) {
+        img.dispose();
+      }
     }
     final ByteData? pixels;
     try {

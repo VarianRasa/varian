@@ -20,7 +20,6 @@ import '../../../media/media_size_presets.dart';
 import 'package:varian/domain/models/media_timeline.dart';
 import '../../../drawing_paper/domain/models/krita_brush_catalog.dart';
 import '../../../drawing_paper/domain/models/brush_engine_config.dart';
-import '../../../drawing_paper/domain/services/my_paint_brush_catalog.dart';
 import '../../../drawing_paper/domain/services/brush_engines/unified_brush_engine.dart';
 import '../../../drawing_paper/presentation/studio/widgets/brush_studio_dialog.dart';
 import '../../../drawing_paper/presentation/widgets/krita_brush_picker.dart';
@@ -49,9 +48,7 @@ import 'floating_appearance_popover.dart'
 import 'object_context_toolbar.dart' show LineMarkerGlyph;
 import 'shape_preset_popover.dart';
 
-final myPaintBrushPresetsProvider = FutureProvider<List<BrushStudioConfig>>(
-  (ref) => MyPaintBrushCatalog.load(),
-);
+final myPaintBrushPresetsProvider = sharedMyPaintBrushPresetsProvider;
 
 /// Docked right-hand Tool & Style Panel inspired by tldraw & Excalidraw and
 /// styled with Varian's Neutral Precision Studio design tokens.

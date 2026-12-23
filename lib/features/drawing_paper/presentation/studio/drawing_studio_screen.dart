@@ -179,7 +179,10 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
 
       final isActive = page.id == _activePageId;
       final payload = isActive ? state.payload : page.payload;
-      if (payload.rasterOperations.isEmpty) continue;
+      final hasEngineStrokes = DrawingPaperRenderer.hasBrushStudioStrokes(
+        payload,
+      );
+      if (payload.rasterOperations.isEmpty && !hasEngineStrokes) continue;
       final preview = isActive
           ? (surface: state.rasterSurface, scale: state.rasterPreviewScale)
           : DrawingPaperRenderer.buildRasterPreview(payload);

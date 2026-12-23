@@ -10,6 +10,7 @@ import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
+import 'package:varian/features/drawing_paper/domain/services/brush_engines/native_bridge/native_engine_runtime.dart';
 import 'package:varian/features/drawing_paper/domain/services/brush_engines/saier_capy_engine.dart';
 import 'package:varian/features/drawing_paper/domain/services/brush_engines/saier_brush_package_codec.dart';
 import 'package:varian/features/drawing_paper/domain/services/brush_engines/unified_brush_engine.dart';
@@ -265,6 +266,18 @@ class _BrushStudioDialogState extends ConsumerState<BrushStudioDialog> {
                             UiBadge(
                               _draft.engine.label,
                               variant: UiBadgeVariant.secondary,
+                            ),
+                            const SizedBox(width: AppSpacing.sm),
+                            Text(
+                              NativeBrushEngineRuntime.backendFor(
+                                _draft.engine,
+                              ).label,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(dialogContext)
+                                  .textTheme
+                                  .labelSmall
+                                  ?.copyWith(color: tokens.textMuted),
                             ),
                           ],
                         ],

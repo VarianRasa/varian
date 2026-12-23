@@ -38,17 +38,20 @@ class CanvasBrushLibraryEntry {
   static List<CanvasBrushLibraryEntry> fromPresets({
     required Iterable<BrushStudioConfig> enginePresets,
     BrushStudioConfig? activeEnginePreset,
+    bool includeStudioOnlyKrita = false,
   }) {
     final entries = <CanvasBrushLibraryEntry>[
       for (final preset in KritaBrushCatalog.presets)
-        if (preset.canvasBrush case final brush?)
+        if (includeStudioOnlyKrita || preset.canvasBrush != null)
           CanvasBrushLibraryEntry(
-            id: 'krita-${brush.name}',
+            id: includeStudioOnlyKrita
+                ? 'krita-${preset.studioBrush.name}'
+                : 'krita-${preset.canvasBrush!.name}',
             label: preset.label,
             source: 'Krita',
             group: preset.kritaEngineTag,
             family: preset.family,
-            canvasBrush: brush,
+            canvasBrush: preset.canvasBrush,
             studioBrush: preset.studioBrush,
           ),
       for (final preset in enginePresets)
@@ -135,23 +138,31 @@ class CanvasBrushLibraryEntry {
 class CanvasBrushLibraryPicker extends StatefulWidget {
   final List<CanvasBrushLibraryEntry> entries;
   final BrushType activeBrush;
+  final StudioBrushCategory? activeStudioBrush;
   final BrushStudioConfig? activeEngineConfig;
   final Color inkColor;
   final Color surfaceColor;
   final double strokeWidth;
-  final ValueChanged<BrushType> onSelectCanvasBrush;
+  final ValueChanged<BrushType>? onSelectCanvasBrush;
+  final ValueChanged<StudioBrushCategory>? onSelectStudioBrush;
   final ValueChanged<BrushStudioConfig> onSelectEnginePreset;
+  final double maxGridHeight;
+  final Widget? footer;
 
   const CanvasBrushLibraryPicker({
     super.key,
     required this.entries,
-    required this.activeBrush,
+    this.activeBrush = BrushType.ink,
+    this.activeStudioBrush,
     required this.activeEngineConfig,
     required this.inkColor,
     required this.surfaceColor,
-    required this.onSelectCanvasBrush,
+    this.onSelectCanvasBrush,
+    this.onSelectStudioBrush,
     required this.onSelectEnginePreset,
     this.strokeWidth = 4.2,
+    this.maxGridHeight = 242,
+    this.footer,
   });
 
   @override
@@ -173,11 +184,14 @@ class _CanvasBrushLibraryPickerState extends State<CanvasBrushLibraryPicker> {
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
-    final families = KritaBrushCatalog.canvasFamilies
-        .where(
-          (family) => widget.entries.any((entry) => entry.family == family),
-        )
-        .toList(growable: false);
+    final families =
+        (widget.activeStudioBrush != null
+                ? KritaBrushCatalog.studioFamilies
+                : KritaBrushCatalog.canvasFamilies)
+            .where(
+              (family) => widget.entries.any((entry) => entry.family == family),
+            )
+            .toList(growable: false);
     final filtered = widget.entries
         .where(
           (entry) =>
@@ -185,9 +199,11 @@ class _CanvasBrushLibraryPickerState extends State<CanvasBrushLibraryPicker> {
               (_query.isEmpty || entry.searchableText.contains(_query)),
         )
         .toList(growable: false);
-    final activeId = widget.activeEngineConfig == null
-        ? 'krita-${widget.activeBrush.name}'
-        : 'engine-${widget.activeEngineConfig!.id}';
+    final activeId = widget.activeEngineConfig != null
+        ? 'engine-${widget.activeEngineConfig!.id}'
+        : (widget.activeStudioBrush != null
+              ? 'krita-${widget.activeStudioBrush!.name}'
+              : 'krita-${widget.activeBrush.name}');
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -239,7 +255,7 @@ class _CanvasBrushLibraryPickerState extends State<CanvasBrushLibraryPicker> {
           ),
         const SizedBox(height: AppSpacing.xs),
         ConstrainedBox(
-          constraints: const BoxConstraints(maxHeight: 242),
+          constraints: BoxConstraints(maxHeight: widget.maxGridHeight),
           child: filtered.isEmpty
               ? Padding(
                   padding: const EdgeInsets.symmetric(vertical: AppSpacing.lg),
@@ -275,7 +291,9 @@ class _CanvasBrushLibraryPickerState extends State<CanvasBrushLibraryPicker> {
                       child: UiPressable(
                         key: ValueKey(
                           entry.engineConfig == null
-                              ? 'canvas-brush-option-${entry.canvasBrush!.name}'
+                              ? (widget.activeStudioBrush != null
+                                    ? 'studio-brush-option-${entry.studioBrush!.name}'
+                                    : 'canvas-brush-option-${entry.canvasBrush!.name}')
                               : 'canvas-brush-engine-option-${entry.engineConfig!.id}',
                         ),
                         borderRadius: BorderRadius.circular(
@@ -285,8 +303,12 @@ class _CanvasBrushLibraryPickerState extends State<CanvasBrushLibraryPicker> {
                           final engineConfig = entry.engineConfig;
                           if (engineConfig != null) {
                             widget.onSelectEnginePreset(engineConfig);
-                          } else if (entry.canvasBrush != null) {
-                            widget.onSelectCanvasBrush(entry.canvasBrush!);
+                          } else if (widget.onSelectStudioBrush != null &&
+                              entry.studioBrush != null) {
+                            widget.onSelectStudioBrush!(entry.studioBrush!);
+                          } else if (widget.onSelectCanvasBrush != null &&
+                              entry.canvasBrush != null) {
+                            widget.onSelectCanvasBrush!(entry.canvasBrush!);
                           }
                         },
                         child: Container(
@@ -385,6 +407,16 @@ class _CanvasBrushLibraryPickerState extends State<CanvasBrushLibraryPicker> {
                   },
                 ),
         ),
+        if (widget.footer != null) ...[
+          const SizedBox(height: AppSpacing.xs),
+          Divider(
+            color: tokens.panelBorder,
+            height: 1,
+            thickness: AppBorder.thin,
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          widget.footer!,
+        ],
       ],
     );
   }
@@ -429,6 +461,7 @@ class _BrushCategoryTab extends StatelessWidget {
               color: selected ? tokens.text : tokens.textMuted,
               fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
               fontSize: 10.5,
+              fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
         ),

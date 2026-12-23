@@ -1,0 +1,21 @@
+[package]
+name = "varian_capycanvas_bridge"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+description = "C-ABI and raw WebAssembly bridge for capyatelier/capycanvas (layer-core + layer-render + layer-engine)."
+
+[lib]
+name = "varian_capycanvas_bridge"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+layer-core = { git = "https://github.com/capyatelier/capycanvas.git", rev = "b7309f67d2b05bf38e4ef093e7a51a22578d3999" }
+layer-render = { git = "https://github.com/capyatelier/capycanvas.git", rev = "b7309f67d2b05bf38e4ef093e7a51a22578d3999" }
+layer-engine = { git = "https://github.com/capyatelier/capycanvas.git", rev = "b7309f67d2b05bf38e4ef093e7a51a22578d3999" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

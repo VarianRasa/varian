@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -9,9 +10,11 @@ import 'package:varian/features/drawing_paper/domain/models/raster_edit_operatio
 import 'package:varian/features/drawing_paper/domain/models/ruler_guide.dart';
 import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart';
 import 'package:varian/features/drawing_paper/domain/models/studio_item_selection.dart';
+import 'package:varian/features/drawing_paper/domain/services/brush_engines/native_bridge/native_engine_runtime.dart';
 import 'package:varian/features/drawing_paper/domain/services/brush_engines/unified_brush_engine.dart';
 import 'package:varian/features/drawing_paper/domain/services/brush_engines/saier_capy_engine.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
+import 'package:varian/features/drawing_paper/domain/services/my_paint_brush_catalog.dart';
 import 'package:varian/features/drawing_paper/domain/services/studio_item_selection_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/raster_canvas_engine.dart';
 import 'package:varian/features/drawing_paper/domain/services/timelapse_recorder.dart';
@@ -457,6 +460,7 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
   }
 
   void setEngineConfig(BrushStudioConfig config) {
+    unawaited(NativeBrushEngineRuntime.warmup(config.engine));
     state = state.copyWith(
       activeEngineConfig: config,
       activeBrush: StudioBrushCategory.gPen,
@@ -1663,6 +1667,13 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
 
   void clearSelection() => setSelection(null);
 }
+
+/// Cached catalog of all 196 MyPaint v2.0.2 `.myb` brushes for both
+/// libmypaint and Hokusai runtimes, shared across Canvas and Drawing Studio.
+final sharedMyPaintBrushPresetsProvider =
+    FutureProvider<List<BrushStudioConfig>>(
+      (ref) => MyPaintBrushCatalog.load(),
+    );
 
 final drawingStudioProviderFamily = StateNotifierProvider.autoDispose
     .family<DrawingStudioNotifier, DrawingStudioState, DrawingPaperPayload>((
