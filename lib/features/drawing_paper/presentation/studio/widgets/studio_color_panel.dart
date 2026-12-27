@@ -18,8 +18,13 @@ enum _ColorStudioTab { wheel, sliders, harmony, palettes }
 /// grayscale value check, and CMYK soft-proof toggle.
 class StudioColorPanel extends ConsumerStatefulWidget {
   final DrawingPaperPayload initialPayload;
+  final bool embeddedInInspector;
 
-  const StudioColorPanel({super.key, required this.initialPayload});
+  const StudioColorPanel({
+    super.key,
+    required this.initialPayload,
+    this.embeddedInInspector = false,
+  });
 
   @override
   ConsumerState<StudioColorPanel> createState() => _StudioColorPanelState();
@@ -201,6 +206,317 @@ class _StudioColorPanelState extends ConsumerState<StudioColorPanel> {
     final secondary = state.secondaryColor;
     _syncHex(primary);
 
+    final colorContent = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // Header + Proofing Quick Toggles
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'COLOR STUDIO',
+                style: Theme.of(context).textTheme.labelSmall!.copyWith(
+                  color: tokens.text,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            UiIconButton(
+              icon: shadcn.LucideIcons.arrowLeftRight,
+              tooltip: 'Swap primary and secondary colors',
+              size: UiButtonSize.sm,
+              onPressed: notifier.swapColors,
+            ),
+            const SizedBox(width: AppSpacing.xxs),
+            UiIconButton(
+              key: const ValueKey('studio-toggle-value-check'),
+              icon: shadcn.LucideIcons.contrast,
+              tooltip: state.valueCheckEnabled
+                  ? 'Disable Value Check (Grayscale)'
+                  : 'Value Check (Grayscale Preview)',
+              size: UiButtonSize.sm,
+              variant: state.valueCheckEnabled
+                  ? UiButtonVariant.primary
+                  : UiButtonVariant.ghost,
+              onPressed: notifier.toggleValueCheck,
+            ),
+            UiIconButton(
+              key: const ValueKey('studio-toggle-cmyk-proof'),
+              icon: shadcn.LucideIcons.printer,
+              tooltip: state.cmykSoftProof
+                  ? 'Disable CMYK Soft Proof'
+                  : 'CMYK Soft Proof Preview',
+              size: UiButtonSize.sm,
+              variant: state.cmykSoftProof
+                  ? UiButtonVariant.primary
+                  : UiButtonVariant.ghost,
+              onPressed: notifier.toggleCmykSoftProof,
+            ),
+          ],
+        ),
+        const AppDivider(
+          variant: AppDividerVariant.small,
+          padding: EdgeInsets.symmetric(vertical: AppSpacing.xs),
+        ),
+
+        // Primary / Secondary Swatch Pair + Editable Hex
+        Row(
+          children: [
+            SizedBox(
+              width: 44,
+              height: 36,
+              child: Stack(
+                children: [
+                  Positioned(
+                    right: 0,
+                    bottom: 0,
+                    child: Semantics(
+                      button: true,
+                      label: 'Secondary color swatch',
+                      child: GestureDetector(
+                        onTap: notifier.swapColors,
+                        child: Container(
+                          width: 24,
+                          height: 24,
+                          decoration: BoxDecoration(
+                            color: secondary,
+                            borderRadius: BorderRadius.circular(
+                              AppRadius.control,
+                            ),
+                            border: Border.all(
+                              color: tokens.panelBorder,
+                              width: AppBorder.thin,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Positioned(
+                    left: 0,
+                    top: 0,
+                    child: Tooltip(
+                      message: 'Drag onto paper for ColorDrop fill',
+                      child: Draggable<Color>(
+                        data: primary,
+                        feedback: Material(
+                          color: Colors.transparent,
+                          child: Container(
+                            width: 30,
+                            height: 30,
+                            decoration: BoxDecoration(
+                              color: primary,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: Colors.white,
+                                width: 2.5,
+                              ),
+                              boxShadow: AppShadows.dock(tokens),
+                            ),
+                          ),
+                        ),
+                        child: Container(
+                          width: 28,
+                          height: 28,
+                          decoration: BoxDecoration(
+                            color: primary,
+                            borderRadius: BorderRadius.circular(
+                              AppRadius.control,
+                            ),
+                            border: Border.all(
+                              color: tokens.text,
+                              width: AppBorder.thin,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: AppSpacing.xs),
+            Expanded(
+              child: Focus(
+                onFocusChange: (focused) => _hexHasFocus = focused,
+                child: UiTextField(
+                  key: const ValueKey('studio-color-hex-field'),
+                  controller: _hexController,
+                  onSubmitted: (value) {
+                    final parsed = ColorHarmonyService.tryParseHex(value);
+                    if (parsed != null) notifier.setPrimaryColor(parsed);
+                  },
+                ),
+              ),
+            ),
+          ],
+        ),
+
+        const SizedBox(height: AppSpacing.sm),
+
+        // Compact Category Tabs (No Dropdown!)
+        Row(
+          children: [
+            for (final tab in _ColorStudioTab.values)
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.only(right: 2),
+                  child: UiButton(
+                    key: ValueKey('color-tab-${tab.name}'),
+                    size: UiButtonSize.sm,
+                    variant: _tab == tab
+                        ? UiButtonVariant.primary
+                        : UiButtonVariant.ghost,
+                    onPressed: () => setState(() => _tab = tab),
+                    child: Text(
+                      switch (tab) {
+                        _ColorStudioTab.wheel => 'Wheel',
+                        _ColorStudioTab.sliders => 'RGB',
+                        _ColorStudioTab.harmony => 'Mix',
+                        _ColorStudioTab.palettes => 'Pal',
+                      },
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.sm),
+
+        // Tab Body
+        switch (_tab) {
+          _ColorStudioTab.wheel => _HsvColorWheelSection(
+            color: primary,
+            onChanged: notifier.setPrimaryColor,
+          ),
+          _ColorStudioTab.sliders => _RgbHsvSlidersSection(
+            color: primary,
+            opacity: state.brushOpacity,
+            onColorChanged: notifier.setPrimaryColor,
+            onOpacityChanged: notifier.setBrushOpacity,
+          ),
+          _ColorStudioTab.harmony => _HarmonySection(
+            seed: primary,
+            mode: _harmonyMode,
+            onModeChanged: (m) => setState(() => _harmonyMode = m),
+            onSelectColor: notifier.setPrimaryColor,
+          ),
+          _ColorStudioTab.palettes => _PalettesSection(
+            palettes: _allPalettes,
+            activePalette: _activePalette,
+            nameController: _paletteNameController,
+            importController: _paletteImportController,
+            statusText: _paletteStatus,
+            isError: _paletteError,
+            onSelectPalette: (id) => setState(() => _selectedPaletteId = id),
+            onPickColor: notifier.setPrimaryColor,
+            onCreatePalette: _createPalette,
+            onAddCurrentColor: _addCurrentColorToPalette,
+            onDeletePalette: _deleteSelectedPalette,
+            onImportText: _importPaletteText,
+            onExportGpl: _exportPaletteGpl,
+          ),
+        },
+
+        const AppDivider(
+          variant: AppDividerVariant.small,
+          padding: EdgeInsets.symmetric(vertical: AppSpacing.sm),
+        ),
+
+        // Tonal Value Strip
+        Text(
+          'VALUE RAMP',
+          style: Theme.of(
+            context,
+          ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        Row(
+          children: ColorHarmonyService.tonalRamp(primary, steps: 6)
+              .map(
+                (c) => Expanded(
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 2),
+                    child: _CompactSwatch(
+                      color: c,
+                      size: 22,
+                      label: 'Set tone ${ColorHarmonyService.toHex(c)}',
+                      selected: c.toARGB32() == primary.toARGB32(),
+                      onTap: () => notifier.setPrimaryColor(c),
+                    ),
+                  ),
+                ),
+              )
+              .toList(growable: false),
+        ),
+
+        const SizedBox(height: AppSpacing.sm),
+        Text(
+          'PALETTE',
+          style: Theme.of(
+            context,
+          ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children:
+              const [
+                Color(0xFF000000),
+                Color(0xFFFFFFFF),
+                Color(0xFF64748B),
+                Color(0xFFEF4444),
+                Color(0xFFF97316),
+                Color(0xFFF59E0B),
+                Color(0xFF10B981),
+                Color(0xFF06B6D4),
+                Color(0xFF3B82F6),
+                Color(0xFF6366F1),
+                Color(0xFF8B5CF6),
+                Color(0xFFEC4899),
+              ].map((c) {
+                final selected = c.toARGB32() == primary.toARGB32();
+                return _TouchSwatch(
+                  color: c,
+                  selected: selected,
+                  label: 'Set color ${c.toARGB32().toRadixString(16)}',
+                  onTap: () => notifier.setPrimaryColor(c),
+                );
+              }).toList(),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        Text(
+          'RECENT',
+          style: Theme.of(
+            context,
+          ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: state.payload.colorHistory.take(16).map((hex) {
+            final parsed = ColorHarmonyService.tryParseHex(hex) ?? Colors.black;
+            return _CompactSwatch(
+              color: parsed,
+              size: 20,
+              label: 'Use recent color $hex',
+              selected: parsed.toARGB32() == primary.toARGB32(),
+              onTap: () => notifier.setPrimaryColor(parsed),
+            );
+          }).toList(),
+        ),
+      ],
+    );
+
+    if (widget.embeddedInInspector) {
+      return colorContent;
+    }
+
     return UiSurface(
       padding: const EdgeInsets.all(AppSpacing.sm),
       color: tokens.canvas,
@@ -208,293 +524,7 @@ class _StudioColorPanelState extends ConsumerState<StudioColorPanel> {
       bordered: false,
       child: SizedBox(
         width: 216,
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Header + Proofing Quick Toggles
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'COLOR STUDIO',
-                      style: Theme.of(context).textTheme.labelSmall!.copyWith(
-                        color: tokens.text,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  UiIconButton(
-                    icon: shadcn.LucideIcons.arrowLeftRight,
-                    tooltip: 'Swap primary and secondary colors',
-                    size: UiButtonSize.sm,
-                    onPressed: notifier.swapColors,
-                  ),
-                  const SizedBox(width: AppSpacing.xxs),
-                  UiIconButton(
-                    key: const ValueKey('studio-toggle-value-check'),
-                    icon: shadcn.LucideIcons.contrast,
-                    tooltip: state.valueCheckEnabled
-                        ? 'Disable Value Check (Grayscale)'
-                        : 'Value Check (Grayscale Preview)',
-                    size: UiButtonSize.sm,
-                    variant: state.valueCheckEnabled
-                        ? UiButtonVariant.primary
-                        : UiButtonVariant.ghost,
-                    onPressed: notifier.toggleValueCheck,
-                  ),
-                  UiIconButton(
-                    key: const ValueKey('studio-toggle-cmyk-proof'),
-                    icon: shadcn.LucideIcons.printer,
-                    tooltip: state.cmykSoftProof
-                        ? 'Disable CMYK Soft Proof'
-                        : 'CMYK Soft Proof Preview',
-                    size: UiButtonSize.sm,
-                    variant: state.cmykSoftProof
-                        ? UiButtonVariant.primary
-                        : UiButtonVariant.ghost,
-                    onPressed: notifier.toggleCmykSoftProof,
-                  ),
-                ],
-              ),
-              const AppDivider(
-                variant: AppDividerVariant.small,
-                padding: EdgeInsets.symmetric(vertical: AppSpacing.xs),
-              ),
-
-              // Primary / Secondary Swatch Pair + Editable Hex
-              Row(
-                children: [
-                  SizedBox(
-                    width: 44,
-                    height: 36,
-                    child: Stack(
-                      children: [
-                        Positioned(
-                          right: 0,
-                          bottom: 0,
-                          child: Semantics(
-                            button: true,
-                            label: 'Secondary color swatch',
-                            child: GestureDetector(
-                              onTap: notifier.swapColors,
-                              child: Container(
-                                width: 24,
-                                height: 24,
-                                decoration: BoxDecoration(
-                                  color: secondary,
-                                  borderRadius: BorderRadius.circular(
-                                    AppRadius.control,
-                                  ),
-                                  border: Border.all(
-                                    color: tokens.panelBorder,
-                                    width: AppBorder.thin,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        Positioned(
-                          left: 0,
-                          top: 0,
-                          child: Container(
-                            width: 28,
-                            height: 28,
-                            decoration: BoxDecoration(
-                              color: primary,
-                              borderRadius: BorderRadius.circular(
-                                AppRadius.control,
-                              ),
-                              border: Border.all(
-                                color: tokens.text,
-                                width: AppBorder.thin,
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: AppSpacing.xs),
-                  Expanded(
-                    child: Focus(
-                      onFocusChange: (focused) => _hexHasFocus = focused,
-                      child: UiTextField(
-                        key: const ValueKey('studio-color-hex-field'),
-                        controller: _hexController,
-                        onSubmitted: (value) {
-                          final parsed = ColorHarmonyService.tryParseHex(value);
-                          if (parsed != null) notifier.setPrimaryColor(parsed);
-                        },
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-
-              const SizedBox(height: AppSpacing.sm),
-
-              // Compact Category Tabs (No Dropdown!)
-              Row(
-                children: [
-                  for (final tab in _ColorStudioTab.values)
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.only(right: 2),
-                        child: UiButton(
-                          key: ValueKey('color-tab-${tab.name}'),
-                          size: UiButtonSize.sm,
-                          variant: _tab == tab
-                              ? UiButtonVariant.primary
-                              : UiButtonVariant.ghost,
-                          onPressed: () => setState(() => _tab = tab),
-                          child: Text(
-                            switch (tab) {
-                              _ColorStudioTab.wheel => 'Wheel',
-                              _ColorStudioTab.sliders => 'RGB',
-                              _ColorStudioTab.harmony => 'Mix',
-                              _ColorStudioTab.palettes => 'Pal',
-                            },
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: AppSpacing.sm),
-
-              // Tab Body
-              switch (_tab) {
-                _ColorStudioTab.wheel => _HsvColorWheelSection(
-                  color: primary,
-                  onChanged: notifier.setPrimaryColor,
-                ),
-                _ColorStudioTab.sliders => _RgbHsvSlidersSection(
-                  color: primary,
-                  opacity: state.brushOpacity,
-                  onColorChanged: notifier.setPrimaryColor,
-                  onOpacityChanged: notifier.setBrushOpacity,
-                ),
-                _ColorStudioTab.harmony => _HarmonySection(
-                  seed: primary,
-                  mode: _harmonyMode,
-                  onModeChanged: (m) => setState(() => _harmonyMode = m),
-                  onSelectColor: notifier.setPrimaryColor,
-                ),
-                _ColorStudioTab.palettes => _PalettesSection(
-                  palettes: _allPalettes,
-                  activePalette: _activePalette,
-                  nameController: _paletteNameController,
-                  importController: _paletteImportController,
-                  statusText: _paletteStatus,
-                  isError: _paletteError,
-                  onSelectPalette: (id) =>
-                      setState(() => _selectedPaletteId = id),
-                  onPickColor: notifier.setPrimaryColor,
-                  onCreatePalette: _createPalette,
-                  onAddCurrentColor: _addCurrentColorToPalette,
-                  onDeletePalette: _deleteSelectedPalette,
-                  onImportText: _importPaletteText,
-                  onExportGpl: _exportPaletteGpl,
-                ),
-              },
-
-              const AppDivider(
-                variant: AppDividerVariant.small,
-                padding: EdgeInsets.symmetric(vertical: AppSpacing.sm),
-              ),
-
-              // Tonal Value Strip
-              Text(
-                'VALUE RAMP',
-                style: Theme.of(
-                  context,
-                ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
-              ),
-              const SizedBox(height: AppSpacing.xs),
-              Row(
-                children: ColorHarmonyService.tonalRamp(primary, steps: 6)
-                    .map(
-                      (c) => Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.only(right: 2),
-                          child: _CompactSwatch(
-                            color: c,
-                            size: 22,
-                            label: 'Set tone ${ColorHarmonyService.toHex(c)}',
-                            selected: c.toARGB32() == primary.toARGB32(),
-                            onTap: () => notifier.setPrimaryColor(c),
-                          ),
-                        ),
-                      ),
-                    )
-                    .toList(growable: false),
-              ),
-
-              const SizedBox(height: AppSpacing.sm),
-              Text(
-                'PALETTE',
-                style: Theme.of(
-                  context,
-                ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
-              ),
-              const SizedBox(height: AppSpacing.xs),
-              Wrap(
-                spacing: AppSpacing.xs,
-                runSpacing: AppSpacing.xs,
-                children:
-                    const [
-                      Color(0xFF000000),
-                      Color(0xFFFFFFFF),
-                      Color(0xFF64748B),
-                      Color(0xFFEF4444),
-                      Color(0xFFF97316),
-                      Color(0xFFF59E0B),
-                      Color(0xFF10B981),
-                      Color(0xFF06B6D4),
-                      Color(0xFF3B82F6),
-                      Color(0xFF6366F1),
-                      Color(0xFF8B5CF6),
-                      Color(0xFFEC4899),
-                    ].map((c) {
-                      final selected = c.toARGB32() == primary.toARGB32();
-                      return _TouchSwatch(
-                        color: c,
-                        selected: selected,
-                        label: 'Set color ${c.toARGB32().toRadixString(16)}',
-                        onTap: () => notifier.setPrimaryColor(c),
-                      );
-                    }).toList(),
-              ),
-              const SizedBox(height: AppSpacing.sm),
-              Text(
-                'RECENT',
-                style: Theme.of(
-                  context,
-                ).textTheme.labelSmall!.copyWith(color: tokens.textMuted),
-              ),
-              const SizedBox(height: AppSpacing.xs),
-              Wrap(
-                spacing: AppSpacing.xs,
-                runSpacing: AppSpacing.xs,
-                children: state.payload.colorHistory.take(16).map((hex) {
-                  final parsed =
-                      ColorHarmonyService.tryParseHex(hex) ?? Colors.black;
-                  return _CompactSwatch(
-                    color: parsed,
-                    size: 20,
-                    label: 'Use recent color $hex',
-                    selected: parsed.toARGB32() == primary.toARGB32(),
-                    onTap: () => notifier.setPrimaryColor(parsed),
-                  );
-                }).toList(),
-              ),
-            ],
-          ),
-        ),
+        child: SingleChildScrollView(child: colorContent),
       ),
     );
   }

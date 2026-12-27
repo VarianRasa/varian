@@ -21,6 +21,8 @@ import 'package:varian/features/canvas/presentation/widgets/tool_launcher_popove
 import 'package:varian/features/canvas/presentation/widgets/workspace_studio_switcher.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
+import 'package:varian/features/drawing_paper/presentation/studio/widgets/studio_inline_chrome.dart';
+import 'package:varian/features/drawing_paper/state/drawing_paper_provider.dart';
 
 class ToolItem {
   final CanvasTool tool;
@@ -356,6 +358,7 @@ class CanvasToolbar extends ConsumerStatefulWidget {
 class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
   String? _expandedCategoryId;
   bool _toolLauncherOpen = false;
+  bool _drawingProToolsOpen = false;
   final Object _toolLauncherTapGroup = Object();
   final LayerLink _dockLink = LayerLink();
   final Map<String, CanvasTool> _lastGroupTools = {};
@@ -439,9 +442,12 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
   void didUpdateWidget(covariant CanvasToolbar oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.coveredByCompactPanel && !oldWidget.coveredByCompactPanel) {
-      if (_expandedCategoryId != null || _toolLauncherOpen) {
+      if (_expandedCategoryId != null ||
+          _toolLauncherOpen ||
+          _drawingProToolsOpen) {
         _expandedCategoryId = null;
         _toolLauncherOpen = false;
+        _drawingProToolsOpen = false;
       }
       _closeAtelierPanel();
     }
@@ -451,6 +457,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
     setState(() {
       _expandedCategoryId = null;
       _toolLauncherOpen = false;
+      _drawingProToolsOpen = false;
     });
     _closeAtelierPanel();
     if (studioMode != WorkspaceStudioMode.drawing) {
@@ -479,9 +486,19 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
     }
     setState(() {
       _expandedCategoryId = null;
+      _drawingProToolsOpen = false;
       _toolLauncherOpen = !_toolLauncherOpen;
     });
     if (_toolLauncherOpen) _closeAtelierPanel();
+  }
+
+  void _toggleDrawingProTools() {
+    setState(() {
+      _expandedCategoryId = null;
+      _toolLauncherOpen = false;
+      _drawingProToolsOpen = !_drawingProToolsOpen;
+    });
+    if (_drawingProToolsOpen) _closeAtelierPanel();
   }
 
   void _handleLauncherToolSelected(CanvasTool tool) {
@@ -1302,10 +1319,16 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
               ? null
               : _findFlyoutCategory(_expandedCategoryId);
           final isAtelier = studioMode == WorkspaceStudioMode.atelier;
+          final inlineDrawingPayload = studioMode == WorkspaceStudioMode.drawing
+              ? ref.watch(activeInlineDrawingPaperPayloadProvider)
+              : null;
+          final showDrawingProToolsTrigger = inlineDrawingPayload != null;
           final compactModeSelector =
               constraints.maxWidth < AppBreakpoints.medium;
           final showToolLockButton = !compactModeSelector;
-          final launcherTargetCount = showToolLockButton ? 2 : 1;
+          final launcherTargetCount =
+              (showToolLockButton ? 2 : 1) +
+              (showDrawingProToolsTrigger ? 1 : 0);
           final modeGroupWidth = WorkspaceStudioSwitcher.preferredWidth(
             count: WorkspaceStudioMode.values.length,
             compact: compactModeSelector,
@@ -1381,11 +1404,18 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
               expandedCategory != null && expandedCategory.items.length > 1;
           final flyoutCategory = hasFlyoutCategory ? expandedCategory : null;
           final showLauncherPanel = _toolLauncherOpen && !widget.aiActive;
+          final showDrawingProToolsPanel =
+              showDrawingProToolsTrigger &&
+              _drawingProToolsOpen &&
+              !widget.aiActive;
           // Atelier dock panel (merge plan, batch 2): one follower branch
           // below launcher/flyout precedence; stays usable alongside docked AI.
           final showAtelierPanel = isAtelier && atelierPanel != null;
           final anyOverlayOpen =
-              showLauncherPanel || hasFlyoutCategory || showAtelierPanel;
+              showLauncherPanel ||
+              showDrawingProToolsPanel ||
+              hasFlyoutCategory ||
+              showAtelierPanel;
           if (_lastOverlayOpenNotified != anyOverlayOpen &&
               widget.onOverlayOpenChanged != null) {
             _lastOverlayOpenNotified = anyOverlayOpen;
@@ -1411,6 +1441,8 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
               : math.min(maxPopoverHeight, 360.0);
           final panelKey = showLauncherPanel
               ? const ValueKey<String>('tool-launcher')
+              : showDrawingProToolsPanel
+              ? const ValueKey<String>('drawing-pro-tools')
               : hasFlyoutCategory
               ? ValueKey<String>('category-${expandedCategory.id}')
               : showAtelierPanel
@@ -1718,6 +1750,102 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                                 ),
                               ),
                             ),
+                          if (showDrawingProToolsTrigger)
+                            Builder(
+                              builder: (proBtnContext) {
+                                final studioState = ref.watch(
+                                  drawingStudioProviderFamily(
+                                    inlineDrawingPayload,
+                                  ),
+                                );
+                                final activePro = isAdvancedDrawingStudioTool(
+                                  studioState.activeTool,
+                                );
+                                final proIcon = activePro
+                                    ? iconForDrawingStudioTool(
+                                        studioState.activeTool,
+                                      )
+                                    : LucideIcons.wandSparkles;
+                                final proTooltip = activePro
+                                    ? 'Drawing Tools (${labelForDrawingStudioTool(studioState.activeTool)})'
+                                    : 'More Drawing Tools (Fill, Liquify, Select, Guides)';
+                                return TapRegion(
+                                  groupId: _toolLauncherTapGroup,
+                                  child: UiFollowerSafeTooltip(
+                                    message: proTooltip,
+                                    preferBelow: false,
+                                    child: Semantics(
+                                      button: true,
+                                      toggled:
+                                          _drawingProToolsOpen || activePro,
+                                      label: proTooltip,
+                                      onTap: _toggleDrawingProTools,
+                                      excludeSemantics: true,
+                                      child: Material(
+                                        color: Colors.transparent,
+                                        child: UiPressable(
+                                          borderRadius: BorderRadius.circular(
+                                            AppRadius.pill,
+                                          ),
+                                          onTap: _toggleDrawingProTools,
+                                          child: SizedBox(
+                                            key: const ValueKey(
+                                              'drawing-studio-pro-tools-button',
+                                            ),
+                                            width:
+                                                AppControlSize.minimumHitTarget,
+                                            height:
+                                                AppControlSize.minimumHitTarget,
+                                            child: Center(
+                                              child: AnimatedContainer(
+                                                duration: AppMotion.durationFor(
+                                                  context,
+                                                  AppMotion.hover,
+                                                ),
+                                                width: AppControlSize.regular,
+                                                height: AppControlSize.regular,
+                                                decoration: BoxDecoration(
+                                                  color:
+                                                      (_drawingProToolsOpen ||
+                                                          activePro)
+                                                      ? tokens.accent
+                                                      : tokens.accentSoft,
+                                                  borderRadius:
+                                                      BorderRadius.circular(
+                                                        AppRadius.pill,
+                                                      ),
+                                                  border: Border.all(
+                                                    color:
+                                                        (_drawingProToolsOpen ||
+                                                            activePro)
+                                                        ? tokens
+                                                              .accentForeground
+                                                              .withValues(
+                                                                alpha: 0.2,
+                                                              )
+                                                        : tokens.panelBorder,
+                                                    width: AppBorder.thin,
+                                                  ),
+                                                ),
+                                                child: Icon(
+                                                  proIcon,
+                                                  size: AppIconSize.compact,
+                                                  color:
+                                                      (_drawingProToolsOpen ||
+                                                          activePro)
+                                                      ? tokens.accentForeground
+                                                      : tokens.text,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
                           TapRegion(
                             groupId: _toolLauncherTapGroup,
                             child: UiFollowerSafeTooltip(
@@ -1805,6 +1933,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                   hasActiveIndicator: activeTool != CanvasTool.select,
                   forceExpanded:
                       showLauncherPanel ||
+                      showDrawingProToolsPanel ||
                       hasFlyoutCategory ||
                       showAtelierPanel,
                   child: dockStack,
@@ -1838,6 +1967,43 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
+                            if (showDrawingProToolsPanel)
+                              TapRegion(
+                                groupId: _toolLauncherTapGroup,
+                                onTapOutside: (_) {
+                                  if (mounted && _drawingProToolsOpen) {
+                                    setState(
+                                      () => _drawingProToolsOpen = false,
+                                    );
+                                  }
+                                },
+                                child: AppFloatingBar(
+                                  elevated: true,
+                                  padding: const EdgeInsets.all(AppSpacing.md),
+                                  child: ConstrainedBox(
+                                    constraints: BoxConstraints(
+                                      maxWidth: math.min(
+                                        400.0,
+                                        launcherPanelWidth,
+                                      ),
+                                      maxHeight: launcherPanelHeight,
+                                    ),
+                                    child: SingleChildScrollView(
+                                      child: StudioProToolsPopover(
+                                        initialPayload: inlineDrawingPayload,
+                                        onClose: () {
+                                          if (mounted) {
+                                            setState(
+                                              () =>
+                                                  _drawingProToolsOpen = false,
+                                            );
+                                          }
+                                        },
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
                             // Atelier dock panel (merge plan, batch 2):
                             // one follower branch; the feature buttons and
                             // this panel share the launcher TapRegion group
@@ -2403,6 +2569,7 @@ class _CanvasToolbarState extends ConsumerState<CanvasToolbar> {
 
                         final panelContent =
                             showLauncherPanel ||
+                                showDrawingProToolsPanel ||
                                 hasFlyoutCategory ||
                                 showAtelierPanel
                             ? KeyedSubtree(key: panelKey, child: panels)

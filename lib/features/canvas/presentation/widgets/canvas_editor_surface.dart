@@ -47,6 +47,7 @@ import 'package:varian/domain/models/connector_edge.dart';
 import 'package:varian/domain/models/document.dart';
 import 'package:varian/domain/models/document_asset.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
+import 'package:varian/features/drawing_paper/state/drawing_paper_provider.dart';
 import 'package:varian/domain/models/drawing_payload.dart';
 import 'package:varian/domain/models/ai_job.dart';
 import 'package:varian/domain/models/model3d_payload.dart';
@@ -205,6 +206,7 @@ import 'package:varian/features/drawing_paper/domain/services/drawing_paper_rend
 import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
 import 'package:varian/features/drawing_paper/domain/services/stylus_input_engine.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/drawing_studio_screen.dart';
+import 'package:varian/features/drawing_paper/presentation/studio/widgets/studio_inline_chrome.dart';
 import 'package:varian/features/drawing_paper/presentation/dialogs/paper_template_dialog.dart';
 import 'package:varian/features/canvas/presentation/widgets/alignment_scale_inline_editor.dart';
 import 'package:varian/features/canvas/presentation/widgets/card_inline_editors.dart';
@@ -497,6 +499,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   CanvasDockedEditorEntry? _activeDockedEditor;
   Completer<Object?>? _activeDockedEditorCompleter;
   int _dockedEditorSequence = 0;
+  String? _inlineDrawingStudioNodeId;
+  DrawingPaperPayload? _inlineDrawingStudioInitialPayload;
+  VoidCallback? _inlineDrawingStudioFlush;
   bool _isDraggingNodes = false;
   bool _isMotionExporting = false;
   bool _isDeckExporting = false;
@@ -9498,6 +9503,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
 
   @override
   void dispose() {
+    _inlineDrawingStudioFlush?.call();
+    _inlineDrawingStudioFlush = null;
     _webClipboardPaste.dispose();
     _cursorScreenNotifier.dispose();
     _boardHold?.cancel();
@@ -10062,6 +10069,198 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     ref.read(documentNodesProvider.notifier).addNode(paperNode);
     ref.read(selectionProvider.notifier).select(paperNode.id);
     _openDrawingPaperStudio(paperNode);
+  }
+
+  void _activateInlineDrawingStudio({CanvasNode? preferredNode}) {
+    if (!mounted) return;
+    final activePageId = _navigationLoaded
+        ? _navigationState.activePageId
+        : null;
+    final pageNodes = CanvasNavigationMath.nodesForPage(
+      ref.read(documentNodesProvider),
+      activePageId,
+    );
+    final preferredId =
+        preferredNode?.id ?? ref.read(activeDrawingStudioNodeIdProvider);
+
+    CanvasNode? paperNode;
+    if (preferredNode != null &&
+        preferredNode.type == NodeType.drawingPaper &&
+        preferredNode.payload is DrawingPaperPayload) {
+      paperNode = preferredNode;
+    }
+    if (paperNode == null && preferredId != null) {
+      paperNode = pageNodes
+          .where(
+            (n) =>
+                n.id == preferredId &&
+                n.type == NodeType.drawingPaper &&
+                n.payload is DrawingPaperPayload,
+          )
+          .firstOrNull;
+    }
+    if (paperNode == null) {
+      final selectedIds = ref.read(selectionProvider);
+      paperNode = pageNodes
+          .where(
+            (n) =>
+                selectedIds.contains(n.id) &&
+                n.type == NodeType.drawingPaper &&
+                n.payload is DrawingPaperPayload,
+          )
+          .firstOrNull;
+    }
+    paperNode ??= pageNodes
+        .where(
+          (n) =>
+              n.type == NodeType.drawingPaper &&
+              n.payload is DrawingPaperPayload,
+        )
+        .firstOrNull;
+
+    if (paperNode == null && _canMutateCanvas) {
+      final preset = ref.read(activeDrawingPaperPresetProvider);
+      final payload = DrawingPaperPayload(
+        presetName: preset.name,
+        dpi: preset.defaultDpi,
+        pixelWidth: preset.pixelWidth.toDouble(),
+        pixelHeight: preset.pixelHeight.toDouble(),
+        paperColor: Colors.white,
+      );
+      const targetWidth = 400.0;
+      final targetHeight =
+          targetWidth * payload.pixelHeight / payload.pixelWidth;
+      final viewportSize = MediaQuery.sizeOf(context);
+      final centerWorld = ref
+          .read(viewportProvider.notifier)
+          .toWorld(Offset(viewportSize.width / 2, viewportSize.height / 2));
+      paperNode = CanvasNode(
+        id: const Uuid().v4(),
+        type: NodeType.drawingPaper,
+        x: centerWorld.dx - targetWidth / 2,
+        y: centerWorld.dy - targetHeight / 2,
+        width: targetWidth,
+        height: targetHeight,
+        pageId: activePageId,
+        payload: payload,
+      );
+      ref.read(documentNodesProvider.notifier).addNode(paperNode);
+    }
+
+    if (paperNode == null || paperNode.payload is! DrawingPaperPayload) return;
+    final resolvedPaper = paperNode;
+    final resolvedPayload = resolvedPaper.payload as DrawingPaperPayload;
+    ref.read(activeDrawingStudioNodeIdProvider.notifier).state =
+        resolvedPaper.id;
+    ref.read(activeInlineDrawingPaperPayloadProvider.notifier).state =
+        resolvedPayload;
+    setState(() {
+      _inlineDrawingStudioNodeId = resolvedPaper.id;
+      _inlineDrawingStudioInitialPayload = resolvedPayload;
+    });
+  }
+
+  void _deactivateInlineDrawingStudio() {
+    _inlineDrawingStudioFlush?.call();
+    _inlineDrawingStudioFlush = null;
+    ref.read(activeInlineDrawingPaperPayloadProvider.notifier).state = null;
+    if (!mounted) return;
+    if (_inlineDrawingStudioInitialPayload != null) {
+      setState(() {
+        _inlineDrawingStudioInitialPayload = null;
+      });
+    }
+  }
+
+  List<InlineDrawingPaperOption> _availableInlineDrawingPapers() {
+    final activePageId = _navigationLoaded
+        ? _navigationState.activePageId
+        : null;
+    final pageNodes = CanvasNavigationMath.nodesForPage(
+      ref.read(documentNodesProvider),
+      activePageId,
+    );
+    return [
+      for (final node in pageNodes)
+        if (node.type == NodeType.drawingPaper &&
+            node.payload is DrawingPaperPayload)
+          InlineDrawingPaperOption(
+            nodeId: node.id,
+            label: (node.payload as DrawingPaperPayload).presetName,
+            dimensionsLabel:
+                '${(node.payload as DrawingPaperPayload).pixelWidth.toInt()}×${(node.payload as DrawingPaperPayload).pixelHeight.toInt()}',
+          ),
+    ];
+  }
+
+  void _switchInlineDrawingPaper(String nodeId) {
+    if (!mounted || nodeId == _inlineDrawingStudioNodeId) return;
+    _inlineDrawingStudioFlush?.call();
+    _inlineDrawingStudioFlush = null;
+    final target = ref
+        .read(documentNodesProvider)
+        .where(
+          (n) =>
+              n.id == nodeId &&
+              n.type == NodeType.drawingPaper &&
+              n.payload is DrawingPaperPayload,
+        )
+        .firstOrNull;
+    if (target == null) return;
+    _activateInlineDrawingStudio(preferredNode: target);
+  }
+
+  void _createAndActivateInlineDrawingPaper() {
+    if (!mounted || !_canMutateCanvas) return;
+    _inlineDrawingStudioFlush?.call();
+    _inlineDrawingStudioFlush = null;
+    final activePageId = _navigationLoaded
+        ? _navigationState.activePageId
+        : null;
+    final existing = CanvasNavigationMath.nodesForPage(
+      ref.read(documentNodesProvider),
+      activePageId,
+    ).where((n) => n.type == NodeType.drawingPaper).toList();
+    final preset = ref.read(activeDrawingPaperPresetProvider);
+    final payload = DrawingPaperPayload(
+      presetName: '${preset.name} ${existing.length + 1}',
+      dpi: preset.defaultDpi,
+      pixelWidth: preset.pixelWidth.toDouble(),
+      pixelHeight: preset.pixelHeight.toDouble(),
+      paperColor: Colors.white,
+    );
+    const targetWidth = 400.0;
+    final targetHeight = targetWidth * payload.pixelHeight / payload.pixelWidth;
+    final offsetX = existing.isEmpty
+        ? 0.0
+        : existing.map((n) => n.x + n.width).reduce(math.max) + 48.0;
+    final offsetY = existing.isEmpty ? 0.0 : existing.first.y;
+    final newPaper = CanvasNode(
+      id: const Uuid().v4(),
+      type: NodeType.drawingPaper,
+      x: offsetX,
+      y: offsetY,
+      width: targetWidth,
+      height: targetHeight,
+      pageId: activePageId,
+      payload: payload,
+    );
+    ref.read(documentNodesProvider.notifier).addNode(newPaper);
+    _activateInlineDrawingStudio(preferredNode: newPaper);
+  }
+
+  void _saveInlineDrawingStudioDraft(
+    String nodeId,
+    DrawingPaperPayload originalPayload,
+    DrawingPaperPayload updatedPayload,
+  ) {
+    if (!_canMutateCanvas) return;
+    final latestNode = ref
+        .read(documentNodesProvider)
+        .where((n) => n.id == nodeId && n.type == NodeType.drawingPaper)
+        .firstOrNull;
+    if (latestNode == null) return;
+    _saveDrawingStudioWorkspace(latestNode, originalPayload, updatedPayload);
   }
 
   void _openDrawingPaperStudio(CanvasNode node) {
@@ -12706,8 +12905,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             !_stackiBlocksCreation(CanvasTool.brush)) {
           ref.read(activeToolProvider.notifier).setTool(CanvasTool.brush);
         }
+        _activateInlineDrawingStudio();
       } else if (prev == WorkspaceStudioMode.drawing &&
           next != WorkspaceStudioMode.drawing) {
+        _deactivateInlineDrawingStudio();
         final currentTool = ref.read(activeToolProvider);
         if (currentTool == CanvasTool.brush ||
             currentTool == CanvasTool.pen ||
@@ -12813,6 +13014,49 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final activeDiagramShape = ref.watch(activeDiagramShapeProvider);
     final brushConfig = ref.watch(activeBrushConfigProvider);
     final history = ref.watch(historyProvider);
+    final inlineDrawingPayload = studioMode == WorkspaceStudioMode.drawing
+        ? _inlineDrawingStudioInitialPayload
+        : null;
+    if (studioMode == WorkspaceStudioMode.drawing &&
+        _inlineDrawingStudioInitialPayload == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (ref.read(workspaceStudioModeProvider) ==
+                WorkspaceStudioMode.drawing &&
+            _inlineDrawingStudioInitialPayload == null) {
+          _activateInlineDrawingStudio();
+        }
+      });
+    }
+    final inlineDrawingState = inlineDrawingPayload != null
+        ? ref.watch(drawingStudioProviderFamily(inlineDrawingPayload))
+        : null;
+    final canHeaderUndo = inlineDrawingState != null
+        ? inlineDrawingState.undoCount > 0
+        : history.canUndo;
+    final canHeaderRedo = inlineDrawingState != null
+        ? inlineDrawingState.redoCount > 0
+        : history.canRedo;
+    void performHeaderUndo() {
+      if (inlineDrawingPayload != null) {
+        ref
+            .read(drawingStudioProviderFamily(inlineDrawingPayload).notifier)
+            .undo();
+      } else {
+        ref.read(documentNodesProvider.notifier).undo();
+      }
+    }
+
+    void performHeaderRedo() {
+      if (inlineDrawingPayload != null) {
+        ref
+            .read(drawingStudioProviderFamily(inlineDrawingPayload).notifier)
+            .redo();
+      } else {
+        ref.read(documentNodesProvider.notifier).redo();
+      }
+    }
+
     final precision = ref.watch(canvasPrecisionProvider(widget.projectId));
     final colorTheme = ref.watch(appColorThemeProvider);
     final panelPreferences = ref.watch(canvasPanelPreferencesProvider);
@@ -13067,43 +13311,27 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                           tooltip: 'Undo (Ctrl/Cmd+Z)',
                           icon: LucideIcons.undo2,
                           visualSize: bezelBtnDim,
-                          onPressed: history.canUndo
-                              ? () => ref
-                                    .read(documentNodesProvider.notifier)
-                                    .undo()
-                              : null,
+                          onPressed: canHeaderUndo ? performHeaderUndo : null,
                         ),
                         CanvasBezelIconButton(
                           key: const ValueKey('canvas-redo'),
                           tooltip: 'Redo (Ctrl/Cmd+Y)',
                           icon: LucideIcons.redo2,
                           visualSize: bezelBtnDim,
-                          onPressed: history.canRedo
-                              ? () => ref
-                                    .read(documentNodesProvider.notifier)
-                                    .redo()
-                              : null,
+                          onPressed: canHeaderRedo ? performHeaderRedo : null,
                         ),
                       ] else ...[
                         UiIconButton(
                           key: const ValueKey('canvas-undo'),
                           tooltip: 'Undo (Ctrl/Cmd+Z)',
                           icon: LucideIcons.undo2,
-                          onPressed: history.canUndo
-                              ? () => ref
-                                    .read(documentNodesProvider.notifier)
-                                    .undo()
-                              : null,
+                          onPressed: canHeaderUndo ? performHeaderUndo : null,
                         ),
                         UiIconButton(
                           key: const ValueKey('canvas-redo'),
                           tooltip: 'Redo (Ctrl/Cmd+Y)',
                           icon: LucideIcons.redo2,
-                          onPressed: history.canRedo
-                              ? () => ref
-                                    .read(documentNodesProvider.notifier)
-                                    .redo()
-                              : null,
+                          onPressed: canHeaderRedo ? performHeaderRedo : null,
                         ),
                       ],
                     ],
@@ -16496,9 +16724,18 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                         36,
                                                                     child: UiButton(
                                                                       onPressed: () {
-                                                                        _openDrawingPaperStudio(
-                                                                          paperNode,
-                                                                        );
+                                                                        ref
+                                                                            .read(
+                                                                              activeDrawingStudioNodeIdProvider.notifier,
+                                                                            )
+                                                                            .state = paperNode
+                                                                            .id;
+                                                                        ref
+                                                                            .read(
+                                                                              workspaceStudioModeProvider.notifier,
+                                                                            )
+                                                                            .state = WorkspaceStudioMode
+                                                                            .drawing;
                                                                       },
                                                                       prefix: const Icon(
                                                                         LucideIcons
@@ -16919,6 +17156,100 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                         );
                                                                       },
                                                                 ),
+                                                              ),
+                                                            ),
+                                                          if (studioMode ==
+                                                                  WorkspaceStudioMode
+                                                                      .drawing &&
+                                                              _inlineDrawingStudioInitialPayload !=
+                                                                  null &&
+                                                              _inlineDrawingStudioNodeId !=
+                                                                  null)
+                                                            Positioned.fill(
+                                                              child: DrawingStudioScreen(
+                                                                key: ValueKey(
+                                                                  'inline-drawing-studio-$_inlineDrawingStudioNodeId',
+                                                                ),
+                                                                initialPayload:
+                                                                    _inlineDrawingStudioInitialPayload!,
+                                                                inlineCanvasMode:
+                                                                    true,
+                                                                leftContentInset:
+                                                                    (bezelActive &&
+                                                                        (!studioVisible ||
+                                                                            compactPanels))
+                                                                    ? bezelSidePocket +
+                                                                          AppSpacing
+                                                                              .xs
+                                                                    : AppSpacing
+                                                                          .xs,
+                                                                topContentInset:
+                                                                    leftPanelContentTopInset +
+                                                                    compactBootstrapNoticeReserve,
+                                                                bottomContentInset:
+                                                                    safeBottomInset +
+                                                                    92.0,
+                                                                rightContentInset:
+                                                                    (!_collaborationReadOnly &&
+                                                                        !_rightStylePanelCollapsed)
+                                                                    ? ((canvasSize.width <
+                                                                                  720
+                                                                              ? 224.0
+                                                                              : 244.0) +
+                                                                          (bezelActive
+                                                                              ? bezelSidePocket
+                                                                              : 0.0) +
+                                                                          AppSpacing
+                                                                              .md)
+                                                                    : (bezelActive
+                                                                          ? bezelSidePocket +
+                                                                                AppSpacing.md
+                                                                          : AppSpacing.md),
+                                                                onRegisterDraftFlush:
+                                                                    (cb) =>
+                                                                        _inlineDrawingStudioFlush =
+                                                                            cb,
+                                                                onLiveDraftChanged: (updated) {
+                                                                  final nodeId =
+                                                                      _inlineDrawingStudioNodeId;
+                                                                  final original =
+                                                                      _inlineDrawingStudioInitialPayload;
+                                                                  if (nodeId !=
+                                                                          null &&
+                                                                      original !=
+                                                                          null) {
+                                                                    _saveInlineDrawingStudioDraft(
+                                                                      nodeId,
+                                                                      original,
+                                                                      updated,
+                                                                    );
+                                                                  }
+                                                                },
+                                                                onSaveAndExit: (updated) {
+                                                                  final nodeId =
+                                                                      _inlineDrawingStudioNodeId;
+                                                                  final original =
+                                                                      _inlineDrawingStudioInitialPayload;
+                                                                  if (nodeId !=
+                                                                          null &&
+                                                                      original !=
+                                                                          null) {
+                                                                    _saveInlineDrawingStudioDraft(
+                                                                      nodeId,
+                                                                      original,
+                                                                      updated,
+                                                                    );
+                                                                  }
+                                                                },
+                                                                onExitToInfiniteCanvas: () {
+                                                                  ref
+                                                                      .read(
+                                                                        workspaceStudioModeProvider
+                                                                            .notifier,
+                                                                      )
+                                                                      .state = WorkspaceStudioMode
+                                                                      .canvas;
+                                                                },
                                                               ),
                                                             ),
                                                           if (!_collaborationReadOnly)
@@ -20650,7 +20981,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final hasActiveTarget =
         selectedNodes.isNotEmpty ||
         selectedEdge != null ||
-        CanvasRightStylePanel.toolHasStyleSettings(activeTool);
+        CanvasRightStylePanel.toolHasStyleSettings(activeTool) ||
+        (ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.drawing &&
+            _inlineDrawingStudioInitialPayload != null);
     final effectiveCollapsed = hasActiveTarget
         ? _rightStylePanelCollapsed
         : (bezelMode ? !_rightStyleEmptyOpen : _rightStylePanelCollapsed);
@@ -20668,6 +21001,25 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               activeTool: activeTool,
               selectedNodes: selectedNodes,
               selectedEdge: selectedEdge,
+              activeDrawingPaperPayload:
+                  ref.read(workspaceStudioModeProvider) ==
+                      WorkspaceStudioMode.drawing
+                  ? _inlineDrawingStudioInitialPayload
+                  : null,
+              availableDrawingPapers:
+                  ref.read(workspaceStudioModeProvider) ==
+                      WorkspaceStudioMode.drawing
+                  ? _availableInlineDrawingPapers()
+                  : const [],
+              activeDrawingPaperNodeId: _inlineDrawingStudioNodeId,
+              onSelectDrawingPaperNode: _switchInlineDrawingPaper,
+              onCreateDrawingPaperNode: _canMutateCanvas
+                  ? _createAndActivateInlineDrawingPaper
+                  : null,
+              onExitDrawingStudioToCanvas: () {
+                ref.read(workspaceStudioModeProvider.notifier).state =
+                    WorkspaceStudioMode.canvas;
+              },
               readOnly:
                   _collaborationReadOnly ||
                   (singleNode?.payload is TodoListPayload &&

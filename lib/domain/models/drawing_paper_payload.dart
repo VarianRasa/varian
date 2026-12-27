@@ -134,6 +134,118 @@ enum AdjustmentFilterType {
   curves,
   grayscale,
   gaussianBlur,
+  gradientMap,
+}
+
+/// Non-destructive layer effects rendered around a [DrawingLayer]'s artwork.
+class LayerEffects {
+  final bool strokeEnabled;
+  final Color strokeColor;
+  final double strokeWidth;
+  final bool dropShadowEnabled;
+  final Color shadowColor;
+  final double shadowBlur;
+  final Offset shadowOffset;
+  final bool outerGlowEnabled;
+  final Color glowColor;
+  final double glowRadius;
+
+  const LayerEffects({
+    this.strokeEnabled = false,
+    this.strokeColor = const Color(0xFF111827),
+    this.strokeWidth = 3.0,
+    this.dropShadowEnabled = false,
+    this.shadowColor = const Color(0x80000000),
+    this.shadowBlur = 8.0,
+    this.shadowOffset = const Offset(4, 6),
+    this.outerGlowEnabled = false,
+    this.glowColor = const Color(0xCC38BDF8),
+    this.glowRadius = 10.0,
+  });
+
+  bool get isActive => strokeEnabled || dropShadowEnabled || outerGlowEnabled;
+
+  Map<String, dynamic> toJson() => {
+    if (strokeEnabled) 'strokeEnabled': true,
+    if (strokeEnabled) 'strokeColor': strokeColor.toARGB32(),
+    if (strokeEnabled) 'strokeWidth': strokeWidth,
+    if (dropShadowEnabled) 'dropShadowEnabled': true,
+    if (dropShadowEnabled) 'shadowColor': shadowColor.toARGB32(),
+    if (dropShadowEnabled) 'shadowBlur': shadowBlur,
+    if (dropShadowEnabled) 'shadowOffsetX': shadowOffset.dx,
+    if (dropShadowEnabled) 'shadowOffsetY': shadowOffset.dy,
+    if (outerGlowEnabled) 'outerGlowEnabled': true,
+    if (outerGlowEnabled) 'glowColor': glowColor.toARGB32(),
+    if (outerGlowEnabled) 'glowRadius': glowRadius,
+  };
+
+  factory LayerEffects.fromJson(Map<String, dynamic> json) => LayerEffects(
+    strokeEnabled: json['strokeEnabled'] as bool? ?? false,
+    strokeColor: Color((json['strokeColor'] as num?)?.toInt() ?? 0xFF111827),
+    strokeWidth: (json['strokeWidth'] as num?)?.toDouble() ?? 3.0,
+    dropShadowEnabled: json['dropShadowEnabled'] as bool? ?? false,
+    shadowColor: Color((json['shadowColor'] as num?)?.toInt() ?? 0x80000000),
+    shadowBlur: (json['shadowBlur'] as num?)?.toDouble() ?? 8.0,
+    shadowOffset: Offset(
+      (json['shadowOffsetX'] as num?)?.toDouble() ?? 4.0,
+      (json['shadowOffsetY'] as num?)?.toDouble() ?? 6.0,
+    ),
+    outerGlowEnabled: json['outerGlowEnabled'] as bool? ?? false,
+    glowColor: Color((json['glowColor'] as num?)?.toInt() ?? 0xCC38BDF8),
+    glowRadius: (json['glowRadius'] as num?)?.toDouble() ?? 10.0,
+  );
+
+  LayerEffects copyWith({
+    bool? strokeEnabled,
+    Color? strokeColor,
+    double? strokeWidth,
+    bool? dropShadowEnabled,
+    Color? shadowColor,
+    double? shadowBlur,
+    Offset? shadowOffset,
+    bool? outerGlowEnabled,
+    Color? glowColor,
+    double? glowRadius,
+  }) => LayerEffects(
+    strokeEnabled: strokeEnabled ?? this.strokeEnabled,
+    strokeColor: strokeColor ?? this.strokeColor,
+    strokeWidth: strokeWidth ?? this.strokeWidth,
+    dropShadowEnabled: dropShadowEnabled ?? this.dropShadowEnabled,
+    shadowColor: shadowColor ?? this.shadowColor,
+    shadowBlur: shadowBlur ?? this.shadowBlur,
+    shadowOffset: shadowOffset ?? this.shadowOffset,
+    outerGlowEnabled: outerGlowEnabled ?? this.outerGlowEnabled,
+    glowColor: glowColor ?? this.glowColor,
+    glowRadius: glowRadius ?? this.glowRadius,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is LayerEffects &&
+      other.strokeEnabled == strokeEnabled &&
+      other.strokeColor.toARGB32() == strokeColor.toARGB32() &&
+      other.strokeWidth == strokeWidth &&
+      other.dropShadowEnabled == dropShadowEnabled &&
+      other.shadowColor.toARGB32() == shadowColor.toARGB32() &&
+      other.shadowBlur == shadowBlur &&
+      other.shadowOffset == shadowOffset &&
+      other.outerGlowEnabled == outerGlowEnabled &&
+      other.glowColor.toARGB32() == glowColor.toARGB32() &&
+      other.glowRadius == glowRadius;
+
+  @override
+  int get hashCode => Object.hash(
+    strokeEnabled,
+    strokeColor.toARGB32(),
+    strokeWidth,
+    dropShadowEnabled,
+    shadowColor.toARGB32(),
+    shadowBlur,
+    shadowOffset,
+    outerGlowEnabled,
+    glowColor.toARGB32(),
+    glowRadius,
+  );
 }
 
 class DrawingStrokePoint {
@@ -848,6 +960,7 @@ class DrawingLayer {
   final List<TextObjectData> texts;
   final AdjustmentFilterType? adjustmentFilter;
   final Map<String, double> adjustmentParams;
+  final LayerEffects effects;
   final String? imageDataBase64;
   final Rect? imageBounds;
 
@@ -873,6 +986,7 @@ class DrawingLayer {
     this.texts = const [],
     this.adjustmentFilter,
     this.adjustmentParams = const {},
+    this.effects = const LayerEffects(),
     this.imageDataBase64,
     this.imageBounds,
   });
@@ -901,6 +1015,7 @@ class DrawingLayer {
     'texts': texts.map((s) => s.toJson()).toList(),
     'adjustmentFilter': adjustmentFilter?.name,
     'adjustmentParams': adjustmentParams,
+    if (effects.isActive) 'effects': effects.toJson(),
     if (imageDataBase64 != null) 'imageDataBase64': imageDataBase64,
     if (imageBounds != null)
       'imageBounds': {
@@ -968,6 +1083,11 @@ class DrawingLayer {
           (k, v) => MapEntry(k, (v as num).toDouble()),
         ) ??
         const {},
+    effects: json['effects'] is Map
+        ? LayerEffects.fromJson(
+            Map<String, dynamic>.from(json['effects'] as Map),
+          )
+        : const LayerEffects(),
     imageDataBase64: json['imageDataBase64'] as String?,
     imageBounds: json['imageBounds'] is Map
         ? Rect.fromLTWH(
@@ -1007,6 +1127,7 @@ class DrawingLayer {
     texts: texts.toList(),
     adjustmentFilter: adjustmentFilter,
     adjustmentParams: Map.of(adjustmentParams),
+    effects: effects,
     imageDataBase64: imageDataBase64,
     imageBounds: imageBounds,
   );
@@ -1033,6 +1154,7 @@ class DrawingLayer {
     List<TextObjectData>? texts,
     AdjustmentFilterType? adjustmentFilter,
     Map<String, double>? adjustmentParams,
+    LayerEffects? effects,
     Object? imageDataBase64 = _unset,
     Object? imageBounds = _unset,
   }) => DrawingLayer(
@@ -1057,6 +1179,7 @@ class DrawingLayer {
     texts: texts ?? this.texts,
     adjustmentFilter: adjustmentFilter ?? this.adjustmentFilter,
     adjustmentParams: adjustmentParams ?? this.adjustmentParams,
+    effects: effects ?? this.effects,
     imageDataBase64: imageDataBase64 == _unset
         ? this.imageDataBase64
         : imageDataBase64 as String?,
@@ -1073,33 +1196,39 @@ class ReferenceImageConfig {
   final String? storagePath;
   final String? localPath;
   final String? url;
+  final String? imageDataBase64;
   final double x;
   final double y;
   final double width;
   final double height;
   final double zoom;
+  final bool grayscale;
   final bool visible;
 
   const ReferenceImageConfig({
     this.storagePath,
     this.localPath,
     this.url,
+    this.imageDataBase64,
     this.x = 20,
     this.y = 80,
     this.width = 220,
     this.height = 180,
     this.zoom = 1.0,
+    this.grayscale = false,
     this.visible = false,
   });
 
   Map<String, dynamic> toJson() => {
     'storagePath': ?durableAssetReference(storagePath),
+    if (imageDataBase64 != null) 'imageDataBase64': imageDataBase64,
     // Local paths and delivery URLs are runtime-only.
     'x': x,
     'y': y,
     'width': width,
     'height': height,
     'zoom': zoom,
+    if (grayscale) 'grayscale': grayscale,
     'visible': visible,
   };
 
@@ -1110,11 +1239,13 @@ class ReferenceImageConfig {
         // transient source resolver, never restored from durable JSON.
         localPath: null,
         url: null,
+        imageDataBase64: json['imageDataBase64'] as String?,
         x: (json['x'] as num?)?.toDouble() ?? 20.0,
         y: (json['y'] as num?)?.toDouble() ?? 80.0,
         width: (json['width'] as num?)?.toDouble() ?? 220.0,
         height: (json['height'] as num?)?.toDouble() ?? 180.0,
         zoom: (json['zoom'] as num?)?.toDouble() ?? 1.0,
+        grayscale: json['grayscale'] as bool? ?? false,
         visible: json['visible'] as bool? ?? false,
       );
 
@@ -1122,11 +1253,13 @@ class ReferenceImageConfig {
     Object? storagePath = _sentinel,
     Object? localPath = _sentinel,
     Object? url = _sentinel,
+    Object? imageDataBase64 = _sentinel,
     double? x,
     double? y,
     double? width,
     double? height,
     double? zoom,
+    bool? grayscale,
     bool? visible,
   }) => ReferenceImageConfig(
     storagePath: storagePath == _sentinel
@@ -1134,11 +1267,15 @@ class ReferenceImageConfig {
         : durableAssetReference(storagePath as String?),
     localPath: localPath == _sentinel ? this.localPath : localPath as String?,
     url: url == _sentinel ? this.url : url as String?,
+    imageDataBase64: imageDataBase64 == _sentinel
+        ? this.imageDataBase64
+        : imageDataBase64 as String?,
     x: x ?? this.x,
     y: y ?? this.y,
     width: width ?? this.width,
     height: height ?? this.height,
     zoom: zoom ?? this.zoom,
+    grayscale: grayscale ?? this.grayscale,
     visible: visible ?? this.visible,
   );
 }

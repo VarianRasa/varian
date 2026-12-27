@@ -38,7 +38,7 @@ class StudioLeftToolbar extends ConsumerWidget {
             onTap: () => notifier.setTool(StudioTool.brush),
           ),
           _ToolButton(
-            icon: shadcn.LucideIcons.wandSparkles,
+            icon: shadcn.LucideIcons.eraser,
             label: 'Eraser (E)',
             isActive: state.activeTool == StudioTool.eraser,
             onTap: () => notifier.setTool(StudioTool.eraser),
@@ -56,7 +56,7 @@ class StudioLeftToolbar extends ConsumerWidget {
             onTap: () => notifier.setTool(StudioTool.gradient),
           ),
           _ToolButton(
-            icon: shadcn.LucideIcons.grid3x3,
+            icon: shadcn.LucideIcons.droplets,
             label: 'Smudge & Blend',
             isActive: state.activeTool == StudioTool.smudge,
             onTap: () => notifier.setTool(StudioTool.smudge),

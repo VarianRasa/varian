@@ -110,7 +110,185 @@ abstract final class LayerCompositorService {
       }
     }
 
+    // 5. Non-destructive Layer Effects (Drop Shadow, Outer Glow, Stroke Outline).
+    if (layer.effects.isActive) {
+      return _applyLayerEffects(surface, layer.effects, scale);
+    }
+
     return surface;
+  }
+
+  static RasterSurface _applyLayerEffects(
+    RasterSurface source,
+    LayerEffects effects,
+    double scale,
+  ) {
+    final w = source.width;
+    final h = source.height;
+    final out = RasterSurface(width: w, height: h);
+    final srcAlpha = Uint8List(w * h);
+    for (int p = 0; p < w * h; p++) {
+      srcAlpha[p] = source.pixels[p * 4 + 3];
+    }
+
+    // 5a. Drop Shadow (behind layer artwork)
+    if (effects.dropShadowEnabled) {
+      final blurR = math
+          .max(1, (effects.shadowBlur * scale).round())
+          .clamp(1, 18);
+      final blurred = _boxBlurAlpha(srcAlpha, w, h, blurR);
+      final ox = (effects.shadowOffset.dx * scale).round();
+      final oy = (effects.shadowOffset.dy * scale).round();
+      final shadowSurf = RasterSurface(width: w, height: h);
+      final sr = (effects.shadowColor.r * 255).round().clamp(0, 255);
+      final sg = (effects.shadowColor.g * 255).round().clamp(0, 255);
+      final sb = (effects.shadowColor.b * 255).round().clamp(0, 255);
+      final saBase = effects.shadowColor.a;
+      for (int y = 0; y < h; y++) {
+        final sy = y - oy;
+        if (sy < 0 || sy >= h) continue;
+        for (int x = 0; x < w; x++) {
+          final sx = x - ox;
+          if (sx < 0 || sx >= w) continue;
+          final a = (blurred[sy * w + sx] * saBase).round().clamp(0, 255);
+          if (a == 0) continue;
+          final idx = (y * w + x) * 4;
+          shadowSurf.pixels[idx] = sr;
+          shadowSurf.pixels[idx + 1] = sg;
+          shadowSurf.pixels[idx + 2] = sb;
+          shadowSurf.pixels[idx + 3] = a;
+        }
+      }
+      compositeSurface(
+        source: shadowSurf,
+        destination: out,
+        blendMode: BlendMode.srcOver,
+      );
+    }
+
+    // 5b. Outer Glow (blurred halo around alpha silhouette)
+    if (effects.outerGlowEnabled) {
+      final glowR = math
+          .max(1, (effects.glowRadius * scale).round())
+          .clamp(1, 20);
+      final dilated = _dilateAlpha(srcAlpha, w, h, math.max(1, glowR ~/ 2));
+      final halo = _boxBlurAlpha(dilated, w, h, glowR);
+      final glowSurf = RasterSurface(width: w, height: h);
+      final gr = (effects.glowColor.r * 255).round().clamp(0, 255);
+      final gg = (effects.glowColor.g * 255).round().clamp(0, 255);
+      final gb = (effects.glowColor.b * 255).round().clamp(0, 255);
+      final gaBase = effects.glowColor.a;
+      for (int p = 0; p < w * h; p++) {
+        final a = (halo[p] * gaBase).round().clamp(0, 255);
+        if (a == 0) continue;
+        final idx = p * 4;
+        glowSurf.pixels[idx] = gr;
+        glowSurf.pixels[idx + 1] = gg;
+        glowSurf.pixels[idx + 2] = gb;
+        glowSurf.pixels[idx + 3] = a;
+      }
+      compositeSurface(
+        source: glowSurf,
+        destination: out,
+        blendMode: BlendMode.srcOver,
+      );
+    }
+
+    // 5c. Crisp Stroke Outline (dilated silhouette around layer pixels)
+    if (effects.strokeEnabled) {
+      final strokeR = math
+          .max(1, (effects.strokeWidth * scale).round())
+          .clamp(1, 14);
+      final dilated = _dilateAlpha(srcAlpha, w, h, strokeR);
+      final strokeSurf = RasterSurface(width: w, height: h);
+      final cr = (effects.strokeColor.r * 255).round().clamp(0, 255);
+      final cg = (effects.strokeColor.g * 255).round().clamp(0, 255);
+      final cb = (effects.strokeColor.b * 255).round().clamp(0, 255);
+      final caBase = effects.strokeColor.a;
+      for (int p = 0; p < w * h; p++) {
+        final a = (dilated[p] * caBase).round().clamp(0, 255);
+        if (a == 0) continue;
+        final idx = p * 4;
+        strokeSurf.pixels[idx] = cr;
+        strokeSurf.pixels[idx + 1] = cg;
+        strokeSurf.pixels[idx + 2] = cb;
+        strokeSurf.pixels[idx + 3] = a;
+      }
+      compositeSurface(
+        source: strokeSurf,
+        destination: out,
+        blendMode: BlendMode.srcOver,
+      );
+    }
+
+    // 5d. Composite the original layer artwork cleanly on top of all effects.
+    compositeSurface(
+      source: source,
+      destination: out,
+      blendMode: BlendMode.srcOver,
+    );
+    return out;
+  }
+
+  static Uint8List _dilateAlpha(Uint8List alpha, int w, int h, int radius) {
+    final horiz = Uint8List(w * h);
+    for (int y = 0; y < h; y++) {
+      final row = y * w;
+      for (int x = 0; x < w; x++) {
+        var maxA = 0;
+        final x0 = math.max(0, x - radius);
+        final x1 = math.min(w - 1, x + radius);
+        for (int kx = x0; kx <= x1; kx++) {
+          final v = alpha[row + kx];
+          if (v > maxA) maxA = v;
+          if (maxA == 255) break;
+        }
+        horiz[row + x] = maxA;
+      }
+    }
+    final out = Uint8List(w * h);
+    for (int x = 0; x < w; x++) {
+      for (int y = 0; y < h; y++) {
+        var maxA = 0;
+        final y0 = math.max(0, y - radius);
+        final y1 = math.min(h - 1, y + radius);
+        for (int ky = y0; ky <= y1; ky++) {
+          final v = horiz[ky * w + x];
+          if (v > maxA) maxA = v;
+          if (maxA == 255) break;
+        }
+        out[y * w + x] = maxA;
+      }
+    }
+    return out;
+  }
+
+  static Uint8List _boxBlurAlpha(Uint8List alpha, int w, int h, int radius) {
+    final horiz = Uint8List(w * h);
+    final inv = 1.0 / (radius * 2 + 1);
+    for (int y = 0; y < h; y++) {
+      final row = y * w;
+      for (int x = 0; x < w; x++) {
+        var sum = 0;
+        for (int dx = -radius; dx <= radius; dx++) {
+          final kx = (x + dx).clamp(0, w - 1);
+          sum += alpha[row + kx];
+        }
+        horiz[row + x] = (sum * inv).round().clamp(0, 255);
+      }
+    }
+    final out = Uint8List(w * h);
+    for (int x = 0; x < w; x++) {
+      for (int y = 0; y < h; y++) {
+        var sum = 0;
+        for (int dy = -radius; dy <= radius; dy++) {
+          final ky = (y + dy).clamp(0, h - 1);
+          sum += horiz[ky * w + x];
+        }
+        out[y * w + x] = (sum * inv).round().clamp(0, 255);
+      }
+    }
+    return out;
   }
 
   /// Composites [source] onto [destination] using real Porter-Duff + Photoshop

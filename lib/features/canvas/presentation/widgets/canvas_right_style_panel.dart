@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 
 import '../../../../app/theme.dart';
@@ -22,8 +23,12 @@ import '../../../drawing_paper/domain/models/krita_brush_catalog.dart';
 import '../../../drawing_paper/domain/models/brush_engine_config.dart';
 import '../../../drawing_paper/domain/services/brush_engines/unified_brush_engine.dart';
 import '../../../drawing_paper/presentation/studio/widgets/brush_studio_dialog.dart';
+import '../../../drawing_paper/presentation/studio/widgets/studio_color_panel.dart';
+import '../../../drawing_paper/presentation/studio/widgets/studio_inline_chrome.dart';
+import '../../../drawing_paper/presentation/studio/widgets/studio_layer_panel.dart';
 import '../../../drawing_paper/presentation/widgets/krita_brush_picker.dart';
 import '../../../drawing_paper/state/drawing_paper_provider.dart';
+import '../../state/workspace_studio_provider.dart';
 import '../../../media/universal_media_classifier.dart';
 import '../../../model3d/presentation/model3d_external_controls_bar.dart';
 import '../../../model3d/presentation/model3d_inspector.dart';
@@ -98,6 +103,12 @@ class CanvasRightStylePanel extends ConsumerWidget {
   final ValueChanged<CanvasNode>? onCreateComponentInstance;
   final ValueChanged<CanvasNode>? onGoToMainComponent;
   final VoidCallback? onOpenDrawingStudio;
+  final DrawingPaperPayload? activeDrawingPaperPayload;
+  final VoidCallback? onExitDrawingStudioToCanvas;
+  final List<InlineDrawingPaperOption> availableDrawingPapers;
+  final String? activeDrawingPaperNodeId;
+  final ValueChanged<String>? onSelectDrawingPaperNode;
+  final VoidCallback? onCreateDrawingPaperNode;
   final VoidCallback? onOpenThemePicker;
   final VoidCallback? onOpenExportCenter;
   final VoidCallback? onToggleFocusMode;
@@ -162,6 +173,12 @@ class CanvasRightStylePanel extends ConsumerWidget {
     this.onCreateComponentInstance,
     this.onGoToMainComponent,
     this.onOpenDrawingStudio,
+    this.activeDrawingPaperPayload,
+    this.onExitDrawingStudioToCanvas,
+    this.availableDrawingPapers = const [],
+    this.activeDrawingPaperNodeId,
+    this.onSelectDrawingPaperNode,
+    this.onCreateDrawingPaperNode,
     this.onOpenThemePicker,
     this.onOpenExportCenter,
     this.onToggleFocusMode,
@@ -203,7 +220,13 @@ class CanvasRightStylePanel extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final hasSelection = selectedNodes.isNotEmpty || selectedEdge != null;
-    final hasToolDefaults = toolHasStyleSettings(activeTool);
+    final hasInlineDrawingStudio =
+        activeDrawingPaperPayload != null && !hasSelection;
+    final hasToolDefaults =
+        toolHasStyleSettings(activeTool) || hasInlineDrawingStudio;
+    final activeDrawingTab = hasInlineDrawingStudio
+        ? ref.watch(drawingRightInspectorTabProvider)
+        : DrawingRightInspectorTab.brush;
 
     // Stay out of the user's way when nothing is selected & pointer/hand tool is active.
     if (!bezelMode && !hasSelection && !hasToolDefaults && collapsed) {
@@ -256,6 +279,14 @@ class CanvasRightStylePanel extends ConsumerWidget {
     );
     final body = (!hasSelection && !hasToolDefaults)
         ? _buildEmptyStateBody(context, tokens)
+        : hasInlineDrawingStudio
+        ? _buildDrawingStudioTabbedBody(
+            context,
+            ref,
+            tokens,
+            activeTab: activeDrawingTab,
+            payload: activeDrawingPaperPayload!,
+          )
         : _buildBody(context, ref, tokens);
 
     final Widget panel = showBrowser
@@ -693,6 +724,150 @@ class CanvasRightStylePanel extends ConsumerWidget {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildDrawingStudioTabbedBody(
+    BuildContext context,
+    WidgetRef ref,
+    AppTokens tokens, {
+    required DrawingRightInspectorTab activeTab,
+    required DrawingPaperPayload payload,
+  }) {
+    final colorScheme = shadcn.Theme.of(context).colorScheme;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          key: const ValueKey('right-drawing-studio-tabs'),
+          padding: const EdgeInsets.all(2),
+          decoration: BoxDecoration(
+            color: colorScheme.muted,
+            borderRadius: BorderRadius.circular(AppRadius.control),
+            border: Border.all(
+              color: tokens.panelBorder,
+              width: AppBorder.thin,
+            ),
+          ),
+          child: Row(
+            children: [
+              for (final tab in DrawingRightInspectorTab.values)
+                Expanded(
+                  child: Tooltip(
+                    message: '${tab.label} panel',
+                    child: Material(
+                      color: Colors.transparent,
+                      child: InkWell(
+                        key: ValueKey('right-studio-tab-${tab.name}'),
+                        borderRadius: BorderRadius.circular(
+                          AppRadius.control - 2,
+                        ),
+                        onTap: () =>
+                            ref
+                                    .read(
+                                      drawingRightInspectorTabProvider.notifier,
+                                    )
+                                    .state =
+                                tab,
+                        child: AnimatedContainer(
+                          duration: disableAnimations
+                              ? Duration.zero
+                              : AppMotion.short,
+                          curve: AppMotion.smoothCurve,
+                          padding: const EdgeInsets.symmetric(
+                            vertical: AppSpacing.xs,
+                          ),
+                          decoration: BoxDecoration(
+                            color: activeTab == tab
+                                ? tokens.panelElevated
+                                : Colors.transparent,
+                            borderRadius: BorderRadius.circular(
+                              AppRadius.control - 2,
+                            ),
+                            border: activeTab == tab
+                                ? Border.all(
+                                    color: tokens.panelBorder,
+                                    width: AppBorder.thin,
+                                  )
+                                : null,
+                          ),
+                          child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                switch (tab) {
+                                  DrawingRightInspectorTab.brush =>
+                                    LucideIcons.brush,
+                                  DrawingRightInspectorTab.layers =>
+                                    LucideIcons.layers,
+                                  DrawingRightInspectorTab.color =>
+                                    LucideIcons.palette,
+                                  DrawingRightInspectorTab.studio =>
+                                    LucideIcons.slidersHorizontal,
+                                },
+                                size: 13,
+                                color: activeTab == tab
+                                    ? tokens.text
+                                    : tokens.textMuted,
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                tab.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.labelSmall
+                                    ?.copyWith(
+                                      fontSize: 10.5,
+                                      color: activeTab == tab
+                                          ? tokens.text
+                                          : tokens.textMuted,
+                                      fontWeight: activeTab == tab
+                                          ? FontWeight.w600
+                                          : FontWeight.w500,
+                                    ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        switch (activeTab) {
+          DrawingRightInspectorTab.brush => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              StudioContextualToolStrip(initialPayload: payload),
+              _buildBody(context, ref, tokens),
+            ],
+          ),
+          DrawingRightInspectorTab.layers => StudioLayerPanel(
+            initialPayload: payload,
+            embeddedInInspector: true,
+          ),
+          DrawingRightInspectorTab.color => StudioColorPanel(
+            initialPayload: payload,
+            embeddedInInspector: true,
+          ),
+          DrawingRightInspectorTab.studio => StudioInlineRightStudioTab(
+            initialPayload: payload,
+            onExitToInfiniteCanvas: onExitDrawingStudioToCanvas,
+            availablePapers: availableDrawingPapers,
+            activePaperNodeId: activeDrawingPaperNodeId,
+            onSelectPaperNode: onSelectDrawingPaperNode,
+            onCreatePaperNode: onCreateDrawingPaperNode,
+          ),
+        },
+      ],
     );
   }
 
@@ -1830,7 +2005,8 @@ class CanvasRightStylePanel extends ConsumerWidget {
               ],
             ),
           ],
-          if (onOpenDrawingStudio != null) ...[
+          if (onOpenDrawingStudio != null &&
+              activeDrawingPaperPayload == null) ...[
             _sectionDivider(tokens),
             _actionTile(
               context,

@@ -1,6 +1,7 @@
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
+import 'package:varian/domain/models/drawing_paper_payload.dart';
 
 /// Top-level creative workspaces inside a project editor.
 ///
@@ -177,6 +178,27 @@ final workspaceStudioModeProvider = StateProvider<WorkspaceStudioMode>(
 
 /// Optional DrawingPaper node ID targeted when entering [WorkspaceStudioMode.drawing].
 final activeDrawingStudioNodeIdProvider = StateProvider<String?>((ref) => null);
+
+/// Active inline DrawingPaper initial payload while [WorkspaceStudioMode.drawing]
+/// is mounted directly inside the main Canvas Page.
+final activeInlineDrawingPaperPayloadProvider =
+    StateProvider<DrawingPaperPayload?>((ref) => null);
+
+/// Active tab inside the right inspector when the integrated Drawing Studio is active.
+enum DrawingRightInspectorTab {
+  brush('Brush'),
+  layers('Layers'),
+  color('Color'),
+  studio('Studio');
+
+  final String label;
+  const DrawingRightInspectorTab(this.label);
+}
+
+final drawingRightInspectorTabProvider =
+    StateProvider<DrawingRightInspectorTab>(
+      (ref) => DrawingRightInspectorTab.brush,
+    );
 
 /// Selected target framework inside [WorkspaceStudioMode.dev].
 final workspaceDevFrameworkProvider = StateProvider<WorkspaceDevFramework>(

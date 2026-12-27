@@ -518,8 +518,20 @@ void main() {
           findsOneWidget,
         );
         expect(
-          find.byKey(const ValueKey('draw-open-paper-studio')),
+          find.byKey(const ValueKey('drawing-studio-inline-canvas-workspace')),
           findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('drawing-studio-pro-tools-button')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('right-drawing-studio-tabs')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('draw-open-paper-studio')),
+          findsNothing,
         );
 
         // Switching away from Drawing Studio switches off brush controls
@@ -536,14 +548,20 @@ void main() {
           WorkspaceStudioMode.atelier,
         ]) {
           await selectWorkspaceStudio(tester, mode);
-          final expectBrushTools = mode == WorkspaceStudioMode.drawing;
+          final expectDrawingStudio = mode == WorkspaceStudioMode.drawing;
           expect(
             find.byKey(const ValueKey('brush-settings-pill')),
             findsNothing,
           );
           expect(
-            find.byKey(const ValueKey('draw-open-paper-studio')),
-            expectBrushTools ? findsOneWidget : findsNothing,
+            find.byKey(
+              const ValueKey('drawing-studio-inline-canvas-workspace'),
+            ),
+            expectDrawingStudio ? findsOneWidget : findsNothing,
+          );
+          expect(
+            find.byKey(const ValueKey('drawing-studio-pro-tools-button')),
+            expectDrawingStudio ? findsOneWidget : findsNothing,
           );
         }
       },

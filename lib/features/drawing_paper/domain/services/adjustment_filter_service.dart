@@ -15,7 +15,18 @@ abstract final class AdjustmentFilterService {
     AdjustmentFilterType.curves => 'Curves (Lift / Gamma)',
     AdjustmentFilterType.grayscale => 'Grayscale',
     AdjustmentFilterType.gaussianBlur => 'Gaussian Blur',
+    AdjustmentFilterType.gradientMap => 'Gradient Map',
   };
+
+  /// Curated 3-stop artist palettes for [AdjustmentFilterType.gradientMap]:
+  /// `(name, shadowColor, midtoneColor, highlightColor)`.
+  static const List<(String, Color, Color, Color)> gradientMapPresets = [
+    ('Sepia Ink', Color(0xFF1F140E), Color(0xFF8C5A3C), Color(0xFFF6E7D2)),
+    ('Cyber Duotone', Color(0xFF0F172A), Color(0xFF7C3AED), Color(0xFF38BDF8)),
+    ('Warm Sunset', Color(0xFF2B103A), Color(0xFFE14B5A), Color(0xFFFDE08D)),
+    ('Noir Contrast', Color(0xFF09090B), Color(0xFF52525B), Color(0xFFFAFAFA)),
+    ('Cool Moonlight', Color(0xFF0B132B), Color(0xFF3A506B), Color(0xFFC8E7FF)),
+  ];
 
   static Map<String, double> defaultParams(AdjustmentFilterType type) =>
       switch (type) {
@@ -41,6 +52,10 @@ abstract final class AdjustmentFilterService {
         },
         AdjustmentFilterType.grayscale => const {'amount': 1.0},
         AdjustmentFilterType.gaussianBlur => const {'sigma': 4.0},
+        AdjustmentFilterType.gradientMap => const {
+          'preset': 0.0,
+          'amount': 1.0,
+        },
       };
 
   /// Returns a Flutter [ImageFilter] for an adjustment layer, or null if no-op.
@@ -98,6 +113,10 @@ abstract final class AdjustmentFilterService {
         1.0 - (params['amount'] ?? 1.0).clamp(0.0, 1.0),
       ),
       AdjustmentFilterType.gaussianBlur => _identityMatrix,
+      AdjustmentFilterType.gradientMap => _gradientMapMatrix(
+        presetIndex: (params['preset'] ?? 0.0).round(),
+        amount: (params['amount'] ?? 1.0).clamp(0.0, 1.0),
+      ),
     };
 
     if (s >= 0.999) return raw;
@@ -144,6 +163,81 @@ abstract final class AdjustmentFilterService {
       rgba[i + 2] = nb.round().clamp(0, 255);
       rgba[i + 3] = na.round().clamp(0, 255);
     }
+  }
+
+  /// Applies a 3-stop artist Gradient Map LUT directly to RGBA8 pixel bytes.
+  static void applyGradientMapToRgbaBytes(
+    List<int> rgba, {
+    required int presetIndex,
+    double strength = 1.0,
+  }) {
+    final s = strength.clamp(0.0, 1.0);
+    if (s <= 0.0001) return;
+    final clampedIdx = presetIndex.clamp(0, gradientMapPresets.length - 1);
+    final (_, shadow, mid, high) = gradientMapPresets[clampedIdx];
+    final sr = shadow.r * 255.0;
+    final sg = shadow.g * 255.0;
+    final sb = shadow.b * 255.0;
+    final mr = mid.r * 255.0;
+    final mg = mid.g * 255.0;
+    final mb = mid.b * 255.0;
+    final hr = high.r * 255.0;
+    final hg = high.g * 255.0;
+    final hb = high.b * 255.0;
+
+    for (int i = 0; i + 3 < rgba.length; i += 4) {
+      if (rgba[i + 3] == 0) continue;
+      final r = rgba[i].toDouble();
+      final g = rgba[i + 1].toDouble();
+      final b = rgba[i + 2].toDouble();
+      final lum = ((0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0).clamp(
+        0.0,
+        1.0,
+      );
+      final double mrOut;
+      final double mgOut;
+      final double mbOut;
+      if (lum <= 0.5) {
+        final t = lum * 2.0;
+        mrOut = sr + (mr - sr) * t;
+        mgOut = sg + (mg - sg) * t;
+        mbOut = sb + (mb - sb) * t;
+      } else {
+        final t = (lum - 0.5) * 2.0;
+        mrOut = mr + (hr - mr) * t;
+        mgOut = mg + (hg - mg) * t;
+        mbOut = mb + (hb - mb) * t;
+      }
+      rgba[i] = (r + (mrOut - r) * s).round().clamp(0, 255);
+      rgba[i + 1] = (g + (mgOut - g) * s).round().clamp(0, 255);
+      rgba[i + 2] = (b + (mbOut - b) * s).round().clamp(0, 255);
+    }
+  }
+
+  static List<double> _gradientMapMatrix({
+    required int presetIndex,
+    required double amount,
+  }) {
+    final clampedIdx = presetIndex.clamp(0, gradientMapPresets.length - 1);
+    final (_, shadow, _, high) = gradientMapPresets[clampedIdx];
+    const lr = 0.2126;
+    const lg = 0.7152;
+    const lb = 0.0722;
+    final dr = high.r - shadow.r;
+    final dg = high.g - shadow.g;
+    final db = high.b - shadow.b;
+    final raw = <double>[
+      dr * lr, dr * lg, dr * lb, 0, shadow.r * 255.0, //
+      dg * lr, dg * lg, dg * lb, 0, shadow.g * 255.0, //
+      db * lr, db * lg, db * lb, 0, shadow.b * 255.0, //
+      0, 0, 0, 1, 0, //
+    ];
+    if (amount >= 0.999) return raw;
+    return List<double>.generate(
+      20,
+      (i) => _identityMatrix[i] * (1.0 - amount) + raw[i] * amount,
+      growable: false,
+    );
   }
 
   static const List<double> _identityMatrix = <double>[

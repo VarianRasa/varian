@@ -446,6 +446,14 @@ class DrawingPaperRenderer {
               radius: sigma,
             );
             surface.pixels.setAll(0, blurred.pixels);
+          } else if (filterType == AdjustmentFilterType.gradientMap) {
+            AdjustmentFilterService.applyGradientMapToRgbaBytes(
+              surface.pixels,
+              presetIndex: (layer.adjustmentParams['preset'] ?? 0.0).round(),
+              strength:
+                  ((layer.adjustmentParams['amount'] ?? 1.0) * layer.opacity)
+                      .clamp(0.0, 1.0),
+            );
           } else {
             final matrix = AdjustmentFilterService.matrixFor(
               filterType,
@@ -466,6 +474,7 @@ class DrawingPaperRenderer {
           layer.clipToBelow ||
           layer.alphaLocked ||
           (layer.hasMask && layer.maskEnabled) ||
+          layer.effects.isActive ||
           layer.gradients.isNotEmpty ||
           (layer.imageDataBase64?.isNotEmpty ?? false) ||
           // Keep base layer alpha buffer ready if the layer above clips to it.
