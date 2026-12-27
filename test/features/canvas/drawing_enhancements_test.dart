@@ -599,7 +599,7 @@ void main() {
         expect(find.text('Add Label'), findsNothing);
         expect(find.text('Brush / Freehand'), findsOneWidget);
         expect(find.text('Ink color'), findsOneWidget);
-        expect(find.text('Krita brush presets'), findsOneWidget);
+        expect(find.text('Brush library'), findsOneWidget);
 
         // Selecting a node while in Drawing Studio and clicking Brush on the toolbar
         // clears canvas selection and switches right panel to Brush settings.

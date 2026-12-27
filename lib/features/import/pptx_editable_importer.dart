@@ -13,6 +13,7 @@ import '../../domain/models/node.dart';
 import '../../domain/models/node_payload.dart';
 import 'bounded_zip.dart';
 import 'import_loss_report.dart';
+import 'ppt_legacy_importer.dart';
 
 class PptxEditableImportResult {
   final List<CanvasNode> nodes;
@@ -37,6 +38,9 @@ class PptxEditableImporter {
   static const int _maxSlides = 256;
 
   static PptxEditableImportResult? tryImport(Uint8List bytes) {
+    if (PptLegacyImporter.looksLikeLegacyOle2(bytes)) {
+      return PptLegacyImporter.tryImport(bytes);
+    }
     try {
       final archive = BoundedZip.decode(bytes);
       final entries = <String, ArchiveFile>{
@@ -59,8 +63,8 @@ class PptxEditableImporter {
       final imageAssetIds = <String, String>{};
       final transientAssetBytes = <String, Uint8List>{};
       final lossy = <String>[
-        'PPTX slide geometry and text are mapped to editable canvas nodes.',
-        'PPTX theme, master, font, and exact visual style fidelity is not preserved.',
+        'PPTX slide geometry, backgrounds, speaker notes, and text are mapped to editable canvas nodes.',
+        'Complex master themes, custom animations, and tables may be simplified.',
       ];
       final unsupported = <String>[];
 
@@ -68,6 +72,11 @@ class PptxEditableImporter {
         final slideName = slideNames[index];
         final document = _parseDocument(entries[slideName]);
         if (document == null) continue;
+
+        final relationships = _relationships(entries, slideName);
+        final bgColor = _slideBackgroundColor(document);
+        final deckTransition = _slideTransition(document);
+        final speakerNotes = _slideSpeakerNotes(relationships, entries);
 
         final frameId = const Uuid().v4();
         final frameX = 80.0 + (index % 2) * (slideSize.width + 80.0);
@@ -83,7 +92,10 @@ class PptxEditableImporter {
             name: 'Slide ${index + 1}',
             payload: FramePayload(
               name: 'Slide ${index + 1}',
+              background: bgColor ?? const Color(0xFFFFFFFF),
               isLandscape: slideSize.width >= slideSize.height,
+              speakerNotes: speakerNotes,
+              deckTransition: deckTransition,
             ),
           ),
         );
@@ -100,11 +112,27 @@ class PptxEditableImporter {
             frameY: frameY,
             slideWidth: slideSize.width,
             slideHeight: slideSize.height,
+            slideBackground: bgColor ?? const Color(0xFFFFFFFF),
             unsupported: unsupported,
           );
           if (node != null) nodes.add(node);
         }
-        final relationships = _relationships(entries, slideName);
+
+        final connectors = document.descendants.whereType<XmlElement>().where(
+          (element) => element.name.local == 'cxnSp',
+        );
+        for (final connector in connectors) {
+          final connNode = _connectorNode(
+            connector,
+            frameId: frameId,
+            frameX: frameX,
+            frameY: frameY,
+            slideWidth: slideSize.width,
+            slideHeight: slideSize.height,
+          );
+          if (connNode != null) nodes.add(connNode);
+        }
+
         final pictures = document.descendants.whereType<XmlElement>().where(
           (element) => element.name.local == 'pic',
         );
@@ -169,8 +197,8 @@ class PptxEditableImporter {
           format: ImportSourceFormat.pptx,
           preserved: [
             'Slide count and slide order',
-            'Editable shape geometry',
-            'Editable shape text',
+            'Slide backgrounds, speaker notes, and transitions',
+            'Editable text boxes, shapes, and connectors',
             'Embedded raster image assets',
           ],
           lossy: lossy,
@@ -189,9 +217,11 @@ class PptxEditableImporter {
     required double frameY,
     required double slideWidth,
     required double slideHeight,
+    required Color slideBackground,
     required List<String> unsupported,
   }) {
-    final transform = _descendant(shape, 'xfrm');
+    final spPr = _descendant(shape, 'spPr');
+    final transform = _descendant(spPr ?? shape, 'xfrm');
     final offset = _descendant(transform, 'off');
     final extent = _descendant(transform, 'ext');
     final x = _emuToPixels(_number(offset?.getAttribute('x')) ?? 0);
@@ -206,18 +236,93 @@ class PptxEditableImporter {
       fallback: 90,
       max: slideHeight,
     );
-    final geometry = _descendant(shape, 'prstGeom')?.getAttribute('prst');
-    final type = _nodeTypeForGeometry(geometry, unsupported);
+    final geometry = _descendant(
+      spPr ?? shape,
+      'prstGeom',
+    )?.getAttribute('prst');
     final label = _shapeText(shape);
     final name = _descendant(shape, 'cNvPr')?.getAttribute('name');
-    final fill =
-        _colorFromElement(_descendant(shape, 'solidFill')) ??
-        const Color(0xFF2563EB);
-    final stroke =
-        _colorFromElement(_descendant(_descendant(shape, 'ln'), 'solidFill')) ??
-        const Color(0xFF60A5FA);
-    final line = _descendant(shape, 'ln');
-    final textStyle = _shapeTextStyle(shape);
+    final rotation = _rotationRadians(
+      _number(_attributeByLocalName(transform, 'rot')) ?? 0,
+    );
+
+    if (geometry == 'line' || geometry == 'straightConnector1') {
+      final lineEl = _descendant(spPr ?? shape, 'ln');
+      final stroke =
+          _colorFromElement(_descendant(lineEl, 'solidFill')) ??
+          const Color(0xFF94A3B8);
+      final tailEnd = _descendant(lineEl, 'tailEnd');
+      final isArrow = tailEnd != null && tailEnd.getAttribute('type') != 'none';
+      return CanvasNode(
+        id: const Uuid().v4(),
+        type: isArrow ? NodeType.arrow : NodeType.line,
+        x: frameX + x,
+        y: frameY + y,
+        width: width,
+        height: height,
+        rotation: rotation,
+        parentId: frameId,
+        name: name,
+        payload: ShapePayload(
+          stroke: stroke,
+          strokeWidth: _strokeWidth(lineEl),
+        ),
+      );
+    }
+
+    final cNvSpPr = _descendant(shape, 'cNvSpPr');
+    final isDeclaredTextBox = cNvSpPr?.getAttribute('txBox') == '1';
+    final hasExplicitNoFill =
+        spPr != null && _directChild(spPr, 'noFill') != null;
+    final hasDirectShapeFill =
+        spPr != null && _directChild(spPr, 'solidFill') != null;
+
+    if ((isDeclaredTextBox || (hasExplicitNoFill && !hasDirectShapeFill)) &&
+        label.isNotEmpty) {
+      final defaultInk = slideBackground.computeLuminance() < 0.35
+          ? const Color(0xFFF8FAFC)
+          : const Color(0xFF0F172A);
+      final textStyle = _shapeTextStyle(shape, fallbackColor: defaultInk);
+      return CanvasNode(
+        id: const Uuid().v4(),
+        type: NodeType.text,
+        x: frameX + x,
+        y: frameY + y,
+        width: width,
+        height: height,
+        rotation: rotation,
+        parentId: frameId,
+        name: name ?? 'Text',
+        payload: TextPayload(
+          text: label,
+          fontFamily: textStyle.fontFamily ?? 'Inter',
+          fontSize: textStyle.fontSize,
+          fontWeight: textStyle.bold ? FontWeight.w700 : FontWeight.w400,
+          fontStyle: textStyle.italic ? FontStyle.italic : FontStyle.normal,
+          color: textStyle.color,
+          textAlign: textStyle.textAlign,
+        ),
+      );
+    }
+
+    final type = _nodeTypeForGeometry(geometry, unsupported);
+    final fillEl = spPr == null
+        ? _descendant(shape, 'solidFill')
+        : _directChild(spPr, 'solidFill');
+    final fill = hasExplicitNoFill
+        ? Colors.transparent
+        : (_colorFromElement(fillEl) ?? const Color(0xFF2563EB));
+    final fillOpacity = hasExplicitNoFill
+        ? 0.0
+        : (_opacityFromElement(fillEl) ?? 1.0);
+    final lineEl = _descendant(spPr ?? shape, 'ln');
+    final lineHasNoFill =
+        lineEl != null && _directChild(lineEl, 'noFill') != null;
+    final stroke = lineHasNoFill
+        ? Colors.transparent
+        : (_colorFromElement(_descendant(lineEl, 'solidFill')) ??
+              const Color(0xFF60A5FA));
+    final textStyle = _shapeTextStyle(shape, fallbackColor: Colors.white);
 
     return CanvasNode(
       id: const Uuid().v4(),
@@ -226,20 +331,68 @@ class PptxEditableImporter {
       y: frameY + y,
       width: width,
       height: height,
-      rotation: _rotationRadians(
-        _number(_attributeByLocalName(transform, 'rot')) ?? 0,
-      ),
+      rotation: rotation,
       parentId: frameId,
       name: name,
       payload: ShapePayload(
         fill: fill,
+        fillOpacity: fillOpacity,
         stroke: stroke,
-        strokeWidth: _strokeWidth(line),
+        strokeWidth: lineHasNoFill ? 0.0 : _strokeWidth(lineEl),
         label: label,
         labelColor: textStyle.color,
         labelFontSize: textStyle.fontSize,
+        labelFontFamily: textStyle.fontFamily ?? 'Inter',
         cornerRadius: geometry == 'roundRect' ? 12.0 : 4.0,
       ),
+    );
+  }
+
+  static CanvasNode? _connectorNode(
+    XmlElement connector, {
+    required String frameId,
+    required double frameX,
+    required double frameY,
+    required double slideWidth,
+    required double slideHeight,
+  }) {
+    final spPr = _descendant(connector, 'spPr');
+    final transform = _descendant(spPr ?? connector, 'xfrm');
+    final offset = _descendant(transform, 'off');
+    final extent = _descendant(transform, 'ext');
+    final x = _emuToPixels(_number(offset?.getAttribute('x')) ?? 0);
+    final y = _emuToPixels(_number(offset?.getAttribute('y')) ?? 0);
+    final width = _safeDimension(
+      _emuToPixels(_number(extent?.getAttribute('cx')) ?? 0),
+      fallback: 120,
+      max: slideWidth,
+    );
+    final height = math.max(
+      4.0,
+      math.min(
+        slideHeight,
+        _emuToPixels(_number(extent?.getAttribute('cy')) ?? 0),
+      ),
+    );
+    final lineEl = _descendant(spPr ?? connector, 'ln');
+    final stroke =
+        _colorFromElement(_descendant(lineEl, 'solidFill')) ??
+        const Color(0xFF94A3B8);
+    final tailEnd = _descendant(lineEl, 'tailEnd');
+    final isArrow = tailEnd != null && tailEnd.getAttribute('type') != 'none';
+    return CanvasNode(
+      id: const Uuid().v4(),
+      type: isArrow ? NodeType.arrow : NodeType.line,
+      x: frameX + x,
+      y: frameY + y,
+      width: width,
+      height: height,
+      rotation: _rotationRadians(
+        _number(_attributeByLocalName(transform, 'rot')) ?? 0,
+      ),
+      parentId: frameId,
+      name: _descendant(connector, 'cNvPr')?.getAttribute('name'),
+      payload: ShapePayload(stroke: stroke, strokeWidth: _strokeWidth(lineEl)),
     );
   }
 
@@ -281,18 +434,94 @@ class PptxEditableImporter {
     return text.join('\n').trim();
   }
 
-  static _PptxTextStyle _shapeTextStyle(XmlElement shape) {
+  static _PptxTextStyle _shapeTextStyle(
+    XmlElement shape, {
+    Color fallbackColor = Colors.white,
+  }) {
     final runProperties =
         _descendant(shape, 'rPr') ?? _descendant(shape, 'defRPr');
+    final pPr = _descendant(shape, 'pPr');
+    final algn = pPr?.getAttribute('algn');
+    final textAlign = switch (algn) {
+      'ctr' => TextAlign.center,
+      'r' => TextAlign.right,
+      'just' => TextAlign.justify,
+      _ => TextAlign.left,
+    };
     final fontSize = _number(_attributeByLocalName(runProperties, 'sz'));
+    final latin = _descendant(runProperties, 'latin');
+    final fontFamily = latin?.getAttribute('typeface')?.trim();
     return _PptxTextStyle(
       color:
           _colorFromElement(_descendant(runProperties, 'solidFill')) ??
-          Colors.white,
+          fallbackColor,
       fontSize: fontSize == null
           ? 14.0
           : (fontSize / 100.0) * _pixelsPerInch / 72.0,
+      bold: _attributeByLocalName(runProperties, 'b') == '1',
+      italic: _attributeByLocalName(runProperties, 'i') == '1',
+      textAlign: textAlign,
+      fontFamily: (fontFamily == null || fontFamily.isEmpty)
+          ? null
+          : fontFamily,
     );
+  }
+
+  static Color? _slideBackgroundColor(XmlDocument document) {
+    final bg = _descendant(document.rootElement, 'bg');
+    final bgPr = _descendant(bg, 'bgPr');
+    return _colorFromElement(_descendant(bgPr ?? bg, 'solidFill'));
+  }
+
+  static DeckSlideTransition _slideTransition(XmlDocument document) {
+    final transition = _descendant(document.rootElement, 'transition');
+    if (transition == null) return DeckSlideTransition.slide;
+    if (_descendant(transition, 'fade') != null) {
+      return DeckSlideTransition.fade;
+    }
+    if (_descendant(transition, 'zoom') != null) {
+      return DeckSlideTransition.zoom;
+    }
+    if (_descendant(transition, 'cut') != null) {
+      return DeckSlideTransition.none;
+    }
+    return DeckSlideTransition.slide;
+  }
+
+  static String _slideSpeakerNotes(
+    Map<String, String> relationships,
+    Map<String, ArchiveFile> entries,
+  ) {
+    final notesPath = relationships.values
+        .where((p) => p.contains('notesSlide'))
+        .firstOrNull;
+    if (notesPath == null) return '';
+    final doc = _parseDocument(entries[notesPath]);
+    if (doc == null) return '';
+    final lines = <String>[];
+    for (final sp in doc.descendants.whereType<XmlElement>().where(
+      (e) => e.name.local == 'sp',
+    )) {
+      final ph = _descendant(sp, 'ph');
+      if (ph?.getAttribute('type') == 'sldNum') continue;
+      final t = _shapeText(sp);
+      if (t.isNotEmpty) lines.add(t);
+    }
+    return lines.join('\n').trim();
+  }
+
+  static double? _opacityFromElement(XmlElement? element) {
+    final alphaEl = _descendant(element, 'alpha');
+    final val = _number(alphaEl?.getAttribute('val'));
+    if (val == null) return null;
+    return (val / 100000.0).clamp(0.0, 1.0);
+  }
+
+  static XmlElement? _directChild(XmlElement parent, String localName) {
+    for (final child in parent.children.whereType<XmlElement>()) {
+      if (child.name.local == localName) return child;
+    }
+    return null;
   }
 
   static double _strokeWidth(XmlElement? line) {
@@ -317,9 +546,6 @@ class PptxEditableImporter {
     }
     if (elements.any((element) => element.name.local == 'timing')) {
       unsupported.add('PPTX animations and timings are not imported.');
-    }
-    if (elements.any((element) => element.name.local == 'cxnSp')) {
-      unsupported.add('PPTX connectors are not converted to canvas edges.');
     }
   }
 
@@ -548,6 +774,17 @@ class _PptxImagePlacement {
 class _PptxTextStyle {
   final Color color;
   final double fontSize;
+  final bool bold;
+  final bool italic;
+  final TextAlign textAlign;
+  final String? fontFamily;
 
-  const _PptxTextStyle({required this.color, required this.fontSize});
+  const _PptxTextStyle({
+    required this.color,
+    required this.fontSize,
+    this.bold = false,
+    this.italic = false,
+    this.textAlign = TextAlign.left,
+    this.fontFamily,
+  });
 }

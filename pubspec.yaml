@@ -118,6 +118,7 @@ flutter:
   shaders:
     - assets/shaders/varian.frag
   assets:
+    - assets/brushes/mypaint/
     - assets/image/Logo.png
     - assets/image/canvas_tools/
     - assets/fonts/Inter-OFL.txt

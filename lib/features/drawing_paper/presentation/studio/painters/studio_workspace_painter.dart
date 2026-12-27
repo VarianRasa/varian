@@ -42,6 +42,14 @@ class StudioWorkspacePainter extends CustomPainter {
   final double rotation;
   final Offset pan;
   final int activeLayerIndex;
+  final bool animationAssistEnabled;
+  final bool onionSkinEnabled;
+  final Offset? gradientPreviewStart;
+  final Offset? gradientPreviewEnd;
+  final bool gradientPreviewRadial;
+  final Color gradientSecondaryColor;
+  final List<Offset>? transformCagePoints;
+  final bool transformCageIsMesh;
 
   const StudioWorkspacePainter({
     required this.pages,
@@ -63,6 +71,14 @@ class StudioWorkspacePainter extends CustomPainter {
     this.rotation = 0.0,
     this.pan = Offset.zero,
     this.activeLayerIndex = 0,
+    this.animationAssistEnabled = false,
+    this.onionSkinEnabled = true,
+    this.gradientPreviewStart,
+    this.gradientPreviewEnd,
+    this.gradientPreviewRadial = false,
+    this.gradientSecondaryColor = Colors.transparent,
+    this.transformCagePoints,
+    this.transformCageIsMesh = false,
   });
 
   @override
@@ -116,6 +132,14 @@ class StudioWorkspacePainter extends CustomPainter {
         activeLayerIndex: isActive ? activeLayerIndex : 0,
         applyTransform: false,
         paintPaperChrome: false,
+        animationAssistEnabled: isActive && animationAssistEnabled,
+        onionSkinEnabled: onionSkinEnabled,
+        gradientPreviewStart: isActive ? gradientPreviewStart : null,
+        gradientPreviewEnd: isActive ? gradientPreviewEnd : null,
+        gradientPreviewRadial: gradientPreviewRadial,
+        gradientSecondaryColor: gradientSecondaryColor,
+        transformCagePoints: isActive ? transformCagePoints : null,
+        transformCageIsMesh: transformCageIsMesh,
       ).paint(canvas, page.payload.pixelSize);
       canvas.restore();
     }
@@ -134,5 +158,49 @@ class StudioWorkspacePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant StudioWorkspacePainter oldDelegate) => true;
+  bool shouldRepaint(covariant StudioWorkspacePainter oldDelegate) =>
+      oldDelegate.pages.length != pages.length ||
+      oldDelegate.activePageId != activePageId ||
+      oldDelegate.workspaceCenter != workspaceCenter ||
+      oldDelegate.activePoints.length != activePoints.length ||
+      (activePoints.isNotEmpty &&
+          (oldDelegate.activePoints.isEmpty ||
+              oldDelegate.activePoints.last != activePoints.last)) ||
+      oldDelegate.activeStrokeId != activeStrokeId ||
+      oldDelegate.activeBrush != activeBrush ||
+      oldDelegate.activeEngineConfig != activeEngineConfig ||
+      oldDelegate.activeColor != activeColor ||
+      oldDelegate.activeSize != activeSize ||
+      oldDelegate.activeOpacity != activeOpacity ||
+      oldDelegate.isEraser != isEraser ||
+      oldDelegate.selection != selection ||
+      oldDelegate.selectedItems != selectedItems ||
+      oldDelegate.itemMarquee != itemMarquee ||
+      oldDelegate.rulers != rulers ||
+      oldDelegate.zoom != zoom ||
+      oldDelegate.rotation != rotation ||
+      oldDelegate.pan != pan ||
+      oldDelegate.activeLayerIndex != activeLayerIndex ||
+      oldDelegate.animationAssistEnabled != animationAssistEnabled ||
+      oldDelegate.onionSkinEnabled != onionSkinEnabled ||
+      oldDelegate.gradientPreviewStart != gradientPreviewStart ||
+      oldDelegate.gradientPreviewEnd != gradientPreviewEnd ||
+      oldDelegate.gradientPreviewRadial != gradientPreviewRadial ||
+      oldDelegate.transformCagePoints != transformCagePoints ||
+      oldDelegate.transformCageIsMesh != transformCageIsMesh ||
+      _pagesChanged(oldDelegate.pages, pages);
+
+  static bool _pagesChanged(
+    List<StudioPageRenderData> a,
+    List<StudioPageRenderData> b,
+  ) {
+    for (int i = 0; i < a.length; i++) {
+      if (!identical(a[i].page.payload, b[i].page.payload) ||
+          !identical(a[i].rasterImage, b[i].rasterImage) ||
+          a[i].rasterImageScale != b[i].rasterImageScale) {
+        return true;
+      }
+    }
+    return false;
+  }
 }

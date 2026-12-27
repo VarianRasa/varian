@@ -20,19 +20,27 @@ import 'package:varian/features/drawing_paper/domain/models/raster_edit_operatio
 import 'package:varian/features/drawing_paper/domain/models/ruler_guide.dart';
 import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart';
 import 'package:varian/features/drawing_paper/domain/models/studio_item_selection.dart';
+import 'package:varian/features/drawing_paper/domain/services/color_harmony_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
 import 'package:varian/features/drawing_paper/domain/services/raster_canvas_engine.dart';
 import 'package:varian/features/drawing_paper/domain/services/studio_item_selection_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/stylus_input_engine.dart';
+import 'package:varian/features/drawing_paper/domain/services/transform_warp_service.dart';
 import '../../domain/services/stroke_stabilizer.dart';
 import '../../state/drawing_paper_provider.dart';
 import 'painters/studio_brush_cursor_painter.dart';
 import 'painters/studio_workspace_painter.dart';
+import 'widgets/animation_assist_bar.dart';
+import 'widgets/brush_studio_dialog.dart';
+import 'widgets/publish_artwork_dialog.dart';
 import 'widgets/reference_window.dart';
 import 'widgets/studio_brush_settings_bar.dart';
+import 'widgets/studio_canvas_side_sliders.dart';
 import 'widgets/studio_color_panel.dart';
+import 'widgets/studio_filter_dialog.dart';
 import 'widgets/studio_layer_panel.dart';
 import 'widgets/studio_left_toolbar.dart';
+import 'widgets/studio_quick_menu_overlay.dart';
 import 'widgets/studio_top_bar.dart';
 
 enum _ItemTransformHandle {
@@ -92,6 +100,12 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
   Offset? _transformStartPos;
   Offset? _transformCurrentPos;
   Rect? _transformBounds;
+  List<Offset>? _transformCagePoints;
+  int? _activeCageHandleIndex;
+  Offset? _gradientStartPos;
+  Offset? _gradientEndPos;
+  bool _isLiquifying = false;
+  Offset? _liquifyLastPos;
   bool _isItemMarquee = false;
   bool _isItemMoving = false;
   bool _isItemResizing = false;
@@ -179,7 +193,10 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
 
       final isActive = page.id == _activePageId;
       final payload = isActive ? state.payload : page.payload;
-      if (payload.rasterOperations.isEmpty) continue;
+      final hasEngineStrokes = DrawingPaperRenderer.hasBrushStudioStrokes(
+        payload,
+      );
+      if (payload.rasterOperations.isEmpty && !hasEngineStrokes) continue;
       final preview = isActive
           ? (surface: state.rasterSurface, scale: state.rasterPreviewScale)
           : DrawingPaperRenderer.buildRasterPreview(payload);
@@ -282,7 +299,9 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
     if (_spacePressed ||
         !_isInkTool(state.activeTool) ||
         _multiTouchActive ||
-        (event.buttons != kPrimaryButton && !_invertedEraserActive) ||
+        (event.buttons != 0 &&
+            (event.buttons & kPrimaryButton) == 0 &&
+            !_invertedEraserActive) ||
         !StylusInputEngine.canDrawWithDevice(
           event.kind,
           state.stylusSettings,
@@ -642,6 +661,94 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
       return true;
     } else if (event.logicalKey == LogicalKeyboardKey.keyE) {
       notifier.setTool(StudioTool.eraser);
+      return true;
+    } else if (event.logicalKey == LogicalKeyboardKey.keyM) {
+      notifier.toggleCanvasFlipH();
+      return true;
+    } else if (event.logicalKey == LogicalKeyboardKey.keyX) {
+      notifier.swapColors();
+      return true;
+    } else if (event.logicalKey == LogicalKeyboardKey.keyI) {
+      notifier.setTool(StudioTool.eyedropper);
+      return true;
+    } else if (event.logicalKey == LogicalKeyboardKey.keyG) {
+      notifier.setTool(StudioTool.gradient);
+      return true;
+    } else if (event.logicalKey == LogicalKeyboardKey.keyL) {
+      notifier.setTool(StudioTool.liquify);
+      return true;
+    } else if (event.logicalKey == LogicalKeyboardKey.bracketLeft) {
+      notifier.adjustBrushSizeBy(-4.0);
+      return true;
+    } else if (event.logicalKey == LogicalKeyboardKey.bracketRight) {
+      notifier.adjustBrushSizeBy(4.0);
+      return true;
+    } else if (HardwareKeyboard.instance.isAltPressed &&
+        event.logicalKey == LogicalKeyboardKey.backspace) {
+      notifier.fillActiveSelection();
+      return true;
+    } else if (event.logicalKey == LogicalKeyboardKey.keyQ) {
+      final liveState = ref.read(
+        drawingStudioProviderFamily(widget.initialPayload),
+      );
+      unawaited(
+        showStudioQuickMenu(
+          context,
+          actions: [
+            QuickMenuAction(
+              label: 'Value',
+              icon: shadcn.LucideIcons.contrast,
+              active: liveState.valueCheckEnabled,
+              onSelect: notifier.toggleValueCheck,
+            ),
+            QuickMenuAction(
+              label: 'Flip H',
+              icon: shadcn.LucideIcons.flipHorizontal2,
+              active: liveState.canvasFlippedH,
+              onSelect: notifier.toggleCanvasFlipH,
+            ),
+            QuickMenuAction(
+              label: 'Swap',
+              icon: shadcn.LucideIcons.arrowLeftRight,
+              onSelect: notifier.swapColors,
+            ),
+            QuickMenuAction(
+              label: 'Undo',
+              icon: shadcn.LucideIcons.undo,
+              onSelect: notifier.undo,
+            ),
+            QuickMenuAction(
+              label: 'Redo',
+              icon: shadcn.LucideIcons.redo,
+              onSelect: notifier.redo,
+            ),
+            QuickMenuAction(
+              label: 'Brushes',
+              icon: shadcn.LucideIcons.brush,
+              onSelect: () => showBrushStudioDialog(
+                context,
+                initialPayload: widget.initialPayload,
+              ),
+            ),
+            QuickMenuAction(
+              label: 'Filters',
+              icon: shadcn.LucideIcons.slidersHorizontal,
+              onSelect: () => showStudioFilterDialog(
+                context,
+                initialPayload: widget.initialPayload,
+              ),
+            ),
+            QuickMenuAction(
+              label: 'Publish',
+              icon: shadcn.LucideIcons.globe,
+              onSelect: () => showPublishArtworkDialog(
+                context,
+                initialPayload: widget.initialPayload,
+              ),
+            ),
+          ],
+        ),
+      );
       return true;
     }
 
@@ -1364,13 +1471,20 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
         _beginInlineTextEdit(paperPos, effectiveState);
         break;
       case StudioTool.bucketFill:
-        notifier.applyRasterOperation(
-          RasterEditOperation.bucketFill(
-            seedPoint: paperPos,
-            color: effectiveState.primaryColor,
-            selection: effectiveState.selection,
-          ),
+        final hasReference = effectiveState.payload.layers.any(
+          (l) => l.isReference && l.visible,
         );
+        if (hasReference) {
+          notifier.applyReferenceBucketFill(paperPos);
+        } else {
+          notifier.applyRasterOperation(
+            RasterEditOperation.bucketFill(
+              seedPoint: paperPos,
+              color: effectiveState.primaryColor,
+              selection: effectiveState.selection,
+            ),
+          );
+        }
         break;
       case StudioTool.speechBalloon:
         final balloon = _balloonAt(effectiveState, paperPos);
@@ -1619,8 +1733,30 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
 
                                     if (gestureState.activeTool ==
                                         StudioTool.selection) {
+                                      if (gestureState.activeSelectionTool ==
+                                          SelectionToolType.magicWand) {
+                                        notifier.applyMagicWandAt(paperPos);
+                                        return;
+                                      }
                                       _isSelecting = true;
                                       _selectionPoints = [paperPos];
+                                      return;
+                                    }
+
+                                    if (gestureState.activeTool ==
+                                        StudioTool.gradient) {
+                                      setState(() {
+                                        _gradientStartPos = paperPos;
+                                        _gradientEndPos = paperPos;
+                                      });
+                                      return;
+                                    }
+
+                                    if (gestureState.activeTool ==
+                                        StudioTool.liquify) {
+                                      _isLiquifying = true;
+                                      _liquifyLastPos = paperPos;
+                                      notifier.beginLiquifyStroke();
                                       return;
                                     }
 
@@ -1629,12 +1765,60 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                       final bounds =
                                           gestureState.selection?.boundingBox ??
                                           notifier.activeLayerBounds;
-                                      if (bounds != null &&
-                                          bounds.contains(paperPos)) {
-                                        _isTransforming = true;
-                                        _transformStartPos = paperPos;
-                                        _transformCurrentPos = paperPos;
-                                        _transformBounds = bounds;
+                                      if (bounds != null) {
+                                        final isWarpMode =
+                                            gestureState.transformMode ==
+                                                StudioTransformMode
+                                                    .perspective ||
+                                            gestureState.transformMode ==
+                                                StudioTransformMode.meshWarp;
+                                        if (isWarpMode) {
+                                          final isMesh =
+                                              gestureState.transformMode ==
+                                              StudioTransformMode.meshWarp;
+                                          final cage =
+                                              (_transformCagePoints != null &&
+                                                  _transformCagePoints!
+                                                          .length ==
+                                                      (isMesh ? 9 : 4))
+                                              ? _transformCagePoints!
+                                              : (isMesh
+                                                    ? TransformWarpService.mesh3x3For(
+                                                        bounds,
+                                                      )
+                                                    : TransformWarpService.quadCageFor(
+                                                        bounds,
+                                                      ));
+                                          var nearestIdx = 0;
+                                          var bestDist = double.infinity;
+                                          for (
+                                            int i = 0;
+                                            i < cage.length;
+                                            i++
+                                          ) {
+                                            final d =
+                                                (paperPos - cage[i]).distance;
+                                            if (d < bestDist) {
+                                              bestDist = d;
+                                              nearestIdx = i;
+                                            }
+                                          }
+                                          setState(() {
+                                            _transformBounds = bounds;
+                                            _transformCagePoints = List.of(
+                                              cage,
+                                            );
+                                            _activeCageHandleIndex = nearestIdx;
+                                            _isTransforming = true;
+                                          });
+                                          return;
+                                        }
+                                        if (bounds.contains(paperPos)) {
+                                          _isTransforming = true;
+                                          _transformStartPos = paperPos;
+                                          _transformCurrentPos = paperPos;
+                                          _transformBounds = bounds;
+                                        }
                                       }
                                       return;
                                     }
@@ -1760,7 +1944,34 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                       return;
                                     }
 
+                                    if (_gradientStartPos != null) {
+                                      setState(
+                                        () => _gradientEndPos = paperPos,
+                                      );
+                                      return;
+                                    }
+
+                                    if (_isLiquifying) {
+                                      final delta = _liquifyLastPos == null
+                                          ? Offset.zero
+                                          : paperPos - _liquifyLastPos!;
+                                      _liquifyLastPos = paperPos;
+                                      notifier.applyLiquifyStep(
+                                        paperPos,
+                                        delta,
+                                      );
+                                      return;
+                                    }
+
                                     if (_isTransforming) {
+                                      if (_transformCagePoints != null &&
+                                          _activeCageHandleIndex != null) {
+                                        setState(() {
+                                          _transformCagePoints![_activeCageHandleIndex!] =
+                                              paperPos;
+                                        });
+                                        return;
+                                      }
                                       setState(
                                         () => _transformCurrentPos = paperPos,
                                       );
@@ -1826,7 +2037,63 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                       return;
                                     }
 
+                                    if (_gradientStartPos != null &&
+                                        _gradientEndPos != null) {
+                                      final start = _gradientStartPos!;
+                                      final end = _gradientEndPos!;
+                                      setState(() {
+                                        _gradientStartPos = null;
+                                        _gradientEndPos = null;
+                                      });
+                                      if ((end - start).distance >= 4.0) {
+                                        notifier.addGradientToActiveLayer(
+                                          StudioGradientFill(
+                                            id: 'grad_${DateTime.now().microsecondsSinceEpoch}',
+                                            start: start,
+                                            end: end,
+                                            startColor:
+                                                currentState.primaryColor,
+                                            endColor:
+                                                currentState
+                                                    .gradientToTransparent
+                                                ? currentState.primaryColor
+                                                      .withValues(alpha: 0.0)
+                                                : currentState.secondaryColor,
+                                            isRadial:
+                                                currentState.gradientRadial,
+                                            opacity: currentState.brushOpacity,
+                                          ),
+                                        );
+                                      }
+                                      return;
+                                    }
+
+                                    if (_isLiquifying) {
+                                      _isLiquifying = false;
+                                      _liquifyLastPos = null;
+                                      notifier.commitLiquifyStroke();
+                                      return;
+                                    }
+
                                     if (_isTransforming) {
+                                      if (_transformCagePoints != null &&
+                                          _transformBounds != null) {
+                                        final isMesh =
+                                            _transformCagePoints!.length == 9;
+                                        notifier.applyTransformWarp(
+                                          sourceBounds: _transformBounds!,
+                                          cagePoints: List.of(
+                                            _transformCagePoints!,
+                                          ),
+                                          isMesh: isMesh,
+                                        );
+                                        _isTransforming = false;
+                                        _transformCagePoints = null;
+                                        _activeCageHandleIndex = null;
+                                        _transformBounds = null;
+                                        setState(() {});
+                                        return;
+                                      }
                                       final bounds = _transformBounds;
                                       final start = _transformStartPos;
                                       final end = _transformCurrentPos;
@@ -1980,6 +2247,8 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                                 type: RulerType.symmetryMirror,
                                                 origin: start,
                                                 target: paperPos,
+                                                symmetrySlices:
+                                                    currentState.symmetrySlices,
                                               ),
                                             RulerType.perspective1Point =>
                                               RulerGuide(
@@ -2139,65 +2408,128 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                     },
                                     onExit: (_) => _clearBrushCursor(),
                                     child: ClipRect(
-                                      child: CustomPaint(
-                                        size: Size.infinite,
-                                        painter: StudioWorkspacePainter(
-                                          pages: _pages
-                                              .map(
-                                                (page) => StudioPageRenderData(
-                                                  page: page.id == _activePageId
-                                                      ? page.copyWith(
-                                                          payload:
-                                                              state.payload,
-                                                        )
-                                                      : page,
-                                                  rasterImage:
-                                                      _rasterImages[page.id],
-                                                  rasterImageScale:
-                                                      _rasterImageScales[page
-                                                          .id] ??
-                                                      1.0,
-                                                ),
-                                              )
-                                              .toList(),
-                                          activePageId: _activePageId,
-                                          workspaceCenter:
-                                              _workspaceBounds().center,
-                                          activePoints: _activePoints,
-                                          activeStrokeId: _brushStrokeId,
-                                          activeBrush:
-                                              (_brushStrokeState ?? state)
-                                                  .activeBrush,
-                                          activeEngineConfig:
-                                              (_brushStrokeState ?? state)
-                                                  .activeEngineConfig,
-                                          activeColor:
-                                              (_brushStrokeState ?? state)
-                                                  .primaryColor,
-                                          activeSize:
-                                              (_brushStrokeState ?? state)
-                                                  .brushSize,
-                                          activeOpacity:
-                                              (_brushStrokeState ?? state)
-                                                  .brushOpacity,
-                                          isEraser: _brushIsEraser,
-                                          selection: state.selection,
-                                          selectedItems:
-                                              notifier.selectedItemEntries,
-                                          itemMarquee:
-                                              _itemMarqueeStart != null &&
-                                                  _itemMarqueeCurrent != null
-                                              ? Rect.fromPoints(
-                                                  _itemMarqueeStart!,
-                                                  _itemMarqueeCurrent!,
-                                                )
-                                              : null,
-                                          rulers: state.rulers,
-                                          zoom: state.viewZoom,
-                                          rotation: state.viewRotation,
-                                          pan: state.viewPan,
-                                          activeLayerIndex:
-                                              state.activeLayerIndex,
+                                      child: Transform.flip(
+                                        flipX: state.canvasFlippedH,
+                                        child: ColorFiltered(
+                                          colorFilter: state.valueCheckEnabled
+                                              ? ColorHarmonyService
+                                                    .grayscaleValueCheckFilter
+                                              : (state.cmykSoftProof
+                                                    ? const ColorFilter.matrix(
+                                                        <double>[
+                                                          0.90,
+                                                          0.04,
+                                                          0.03,
+                                                          0,
+                                                          8,
+                                                          0.03,
+                                                          0.89,
+                                                          0.04,
+                                                          0,
+                                                          8,
+                                                          0.02,
+                                                          0.05,
+                                                          0.87,
+                                                          0,
+                                                          10,
+                                                          0,
+                                                          0,
+                                                          0,
+                                                          1,
+                                                          0,
+                                                        ],
+                                                      )
+                                                    : const ColorFilter.mode(
+                                                        Colors.transparent,
+                                                        BlendMode.dst,
+                                                      )),
+                                          child: CustomPaint(
+                                            size: Size.infinite,
+                                            painter: StudioWorkspacePainter(
+                                              pages: _pages
+                                                  .map(
+                                                    (
+                                                      page,
+                                                    ) => StudioPageRenderData(
+                                                      page:
+                                                          page.id ==
+                                                              _activePageId
+                                                          ? page.copyWith(
+                                                              payload:
+                                                                  state.payload,
+                                                            )
+                                                          : page,
+                                                      rasterImage:
+                                                          _rasterImages[page
+                                                              .id],
+                                                      rasterImageScale:
+                                                          _rasterImageScales[page
+                                                              .id] ??
+                                                          1.0,
+                                                    ),
+                                                  )
+                                                  .toList(),
+                                              activePageId: _activePageId,
+                                              workspaceCenter:
+                                                  _workspaceBounds().center,
+                                              activePoints: _activePoints,
+                                              activeStrokeId: _brushStrokeId,
+                                              activeBrush:
+                                                  (_brushStrokeState ?? state)
+                                                      .activeBrush,
+                                              activeEngineConfig:
+                                                  (_brushStrokeState ?? state)
+                                                      .activeEngineConfig,
+                                              activeColor:
+                                                  (_brushStrokeState ?? state)
+                                                      .primaryColor,
+                                              activeSize:
+                                                  (_brushStrokeState ?? state)
+                                                      .brushSize,
+                                              activeOpacity:
+                                                  (_brushStrokeState ?? state)
+                                                      .brushOpacity,
+                                              isEraser: _brushIsEraser,
+                                              selection: state.selection,
+                                              selectedItems:
+                                                  notifier.selectedItemEntries,
+                                              itemMarquee:
+                                                  _itemMarqueeStart != null &&
+                                                      _itemMarqueeCurrent !=
+                                                          null
+                                                  ? Rect.fromPoints(
+                                                      _itemMarqueeStart!,
+                                                      _itemMarqueeCurrent!,
+                                                    )
+                                                  : null,
+                                              rulers: state.rulers,
+                                              zoom: state.viewZoom,
+                                              rotation: state.viewRotation,
+                                              pan: state.viewPan,
+                                              activeLayerIndex:
+                                                  state.activeLayerIndex,
+                                              animationAssistEnabled:
+                                                  state.animationAssistEnabled,
+                                              onionSkinEnabled:
+                                                  state.onionSkinEnabled,
+                                              gradientPreviewStart:
+                                                  _gradientStartPos,
+                                              gradientPreviewEnd:
+                                                  _gradientEndPos,
+                                              gradientPreviewRadial:
+                                                  state.gradientRadial,
+                                              gradientSecondaryColor:
+                                                  state.gradientToTransparent
+                                                  ? state.primaryColor
+                                                        .withValues(alpha: 0.0)
+                                                  : state.secondaryColor,
+                                              transformCagePoints:
+                                                  _transformCagePoints,
+                                              transformCageIsMesh:
+                                                  state.transformMode ==
+                                                  StudioTransformMode.meshWarp,
+                                            ),
+                                          ),
                                         ),
                                       ),
                                     ),
@@ -2240,6 +2572,18 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                                   state,
                                   notifier,
                                 ),
+                              if (MediaQuery.sizeOf(context).width >=
+                                  AppBreakpoints.medium)
+                                Positioned(
+                                  left: AppSpacing.md,
+                                  top: 0,
+                                  bottom: 0,
+                                  child: Center(
+                                    child: StudioCanvasSideSliders(
+                                      initialPayload: widget.initialPayload,
+                                    ),
+                                  ),
+                                ),
                             ],
                           );
                         },
@@ -2255,6 +2599,7 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
                   ],
                 ),
               ),
+              AnimationAssistBar(initialPayload: widget.initialPayload),
             ],
           ),
 

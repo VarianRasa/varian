@@ -6,7 +6,10 @@ import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
 import 'package:varian/features/drawing_paper/domain/models/manga_frame.dart';
 import 'package:varian/features/drawing_paper/domain/models/ruler_guide.dart';
+import 'package:varian/features/drawing_paper/domain/services/adjustment_filter_service.dart';
+import 'package:varian/features/drawing_paper/domain/services/brush_engines/unified_brush_engine.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
+import 'package:varian/features/drawing_paper/domain/services/ruler_assist_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/studio_item_selection_service.dart';
 import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart';
 
@@ -36,6 +39,14 @@ class StudioCanvasPainter extends CustomPainter {
   final int activeLayerIndex;
   final bool applyTransform;
   final bool paintPaperChrome;
+  final bool animationAssistEnabled;
+  final bool onionSkinEnabled;
+  final Offset? gradientPreviewStart;
+  final Offset? gradientPreviewEnd;
+  final bool gradientPreviewRadial;
+  final Color gradientSecondaryColor;
+  final List<Offset>? transformCagePoints;
+  final bool transformCageIsMesh;
 
   const StudioCanvasPainter({
     required this.payload,
@@ -61,6 +72,14 @@ class StudioCanvasPainter extends CustomPainter {
     this.activeLayerIndex = 0,
     this.applyTransform = true,
     this.paintPaperChrome = true,
+    this.animationAssistEnabled = false,
+    this.onionSkinEnabled = true,
+    this.gradientPreviewStart,
+    this.gradientPreviewEnd,
+    this.gradientPreviewRadial = false,
+    this.gradientSecondaryColor = Colors.transparent,
+    this.transformCagePoints,
+    this.transformCageIsMesh = false,
   });
 
   @override
@@ -102,8 +121,19 @@ class StudioCanvasPainter extends CustomPainter {
     canvas.save();
     canvas.clipRect(paperRect);
 
-    final canRenderStrokesAsVector = payload.rasterOperations.isEmpty;
-    if (rasterImage != null && !canRenderStrokesAsVector) {
+    final hasNativeStrokes = DrawingPaperRenderer.hasBrushStudioStrokes(
+      payload,
+    );
+    final hasEmbeddedImages = payload.layers.any(
+      (l) => l.visible && (l.imageDataBase64?.isNotEmpty ?? false),
+    );
+    final useRasterImage =
+        !animationAssistEnabled &&
+        rasterImage != null &&
+        (payload.rasterOperations.isNotEmpty ||
+            hasNativeStrokes ||
+            hasEmbeddedImages);
+    if (useRasterImage) {
       final sourceRect = Rect.fromLTWH(
         0,
         0,
@@ -118,17 +148,141 @@ class StudioCanvasPainter extends CustomPainter {
       );
     }
 
-    if (canRenderStrokesAsVector || rasterImage == null) {
-      // Regular strokes stay as paths so thin pen lines are not limited by a
-      // downsampled bitmap. Raster operations still use the decoded surface,
-      // with this path as a temporary fallback while it is being decoded.
+    if (!useRasterImage) {
+      // Collect active adjustment layers and wrap the stack beneath each one so
+      // ColorFilter / ImageFilter genuinely transforms layers underneath.
+      final visibleLayers = <DrawingLayer>[];
       for (int i = payload.layers.length - 1; i >= 0; i--) {
         final layer = payload.layers[i];
         if (!FocusStudioItemCatalog.isLayerVisible(payload, layer) ||
             layer.type == LayerType.folder) {
           continue;
         }
-        _paintLegacyStrokes(canvas, layer);
+        visibleLayers.add(layer);
+      }
+
+      // Open saveLayers in reverse (top adjustment wraps everything below it).
+      var openedAdjustments = 0;
+      for (int i = visibleLayers.length - 1; i >= 0; i--) {
+        final layer = visibleLayers[i];
+        if (layer.type == LayerType.adjustment) {
+          final filter = AdjustmentFilterService.imageFilterForLayer(layer);
+          if (filter != null) {
+            canvas.saveLayer(paperRect, Paint()..imageFilter = filter);
+            openedAdjustments++;
+          }
+        }
+      }
+
+      // Paint content layers bottom-to-top with real Clipping Mask groups,
+      // Animation Assist Onion Skinning, and Adjustment Layer closures.
+      if (animationAssistEnabled && visibleLayers.isNotEmpty) {
+        final active = payload.layers.isEmpty
+            ? null
+            : payload.layers[activeLayerIndex.clamp(
+                0,
+                payload.layers.length - 1,
+              )];
+        final frameLayers = payload.layers
+            .where(
+              (l) =>
+                  l.type != LayerType.folder && l.type != LayerType.adjustment,
+            )
+            .toList(growable: false);
+        final activeFramePos = active == null
+            ? 0
+            : frameLayers.indexWhere((l) => l.id == active.id);
+        final currentPos = activeFramePos >= 0 ? activeFramePos : 0;
+
+        // Note: frameLayers[0] is top of layer stack; previous frame in time is +1.
+        if (onionSkinEnabled && currentPos + 1 < frameLayers.length) {
+          canvas.saveLayer(
+            paperRect,
+            Paint()
+              ..colorFilter = const ColorFilter.mode(
+                Color(0x552563EB),
+                BlendMode.srcATop,
+              ),
+          );
+          _paintLayerWithBlendAndMask(
+            canvas,
+            frameLayers[currentPos + 1].copyWith(opacity: 0.35),
+            paperRect,
+          );
+          canvas.restore();
+        }
+        if (onionSkinEnabled && currentPos - 1 >= 0) {
+          canvas.saveLayer(
+            paperRect,
+            Paint()
+              ..colorFilter = const ColorFilter.mode(
+                Color(0x5516A34A),
+                BlendMode.srcATop,
+              ),
+          );
+          _paintLayerWithBlendAndMask(
+            canvas,
+            frameLayers[currentPos - 1].copyWith(opacity: 0.28),
+            paperRect,
+          );
+          canvas.restore();
+        }
+        if (currentPos < frameLayers.length) {
+          _paintLayerWithBlendAndMask(
+            canvas,
+            frameLayers[currentPos],
+            paperRect,
+          );
+        }
+      } else {
+        var remainingToClose = openedAdjustments;
+        int idx = 0;
+        while (idx < visibleLayers.length) {
+          final layer = visibleLayers[idx];
+          if (layer.type == LayerType.adjustment) {
+            final filter = AdjustmentFilterService.imageFilterForLayer(layer);
+            if (filter != null && remainingToClose > 0) {
+              canvas.restore();
+              remainingToClose--;
+            }
+            idx++;
+            continue;
+          }
+
+          // Check if one or more subsequent layers clip onto this base layer.
+          final hasClippedChildren =
+              idx + 1 < visibleLayers.length &&
+              visibleLayers[idx + 1].type != LayerType.adjustment &&
+              visibleLayers[idx + 1].clipToBelow;
+          if (hasClippedChildren) {
+            canvas.saveLayer(paperRect, Paint());
+            _paintLayerWithBlendAndMask(canvas, layer, paperRect);
+            idx++;
+            while (idx < visibleLayers.length &&
+                visibleLayers[idx].type != LayerType.adjustment &&
+                visibleLayers[idx].clipToBelow) {
+              canvas.saveLayer(
+                paperRect,
+                Paint()..blendMode = BlendMode.srcATop,
+              );
+              _paintLayerWithBlendAndMask(
+                canvas,
+                visibleLayers[idx],
+                paperRect,
+              );
+              canvas.restore();
+              idx++;
+            }
+            canvas.restore();
+          } else {
+            _paintLayerWithBlendAndMask(canvas, layer, paperRect);
+            idx++;
+          }
+        }
+        while (remainingToClose > 0) {
+          canvas.restore();
+          remainingToClose--;
+        }
       }
     }
     DrawingPaperRenderer.paintOverlays(canvas, payload);
@@ -137,17 +291,68 @@ class StudioCanvasPainter extends CustomPainter {
         ? null
         : payload.layers[activeLayerIndex.clamp(0, payload.layers.length - 1)];
     if (activeLayer != null && activeLayer.visible && activePoints.isNotEmpty) {
-      final liveStroke = DrawingStroke(
-        id: activeStrokeId ?? 'live_stroke',
-        brush: activeBrush,
-        color: activeColor,
-        size: activeSize,
-        opacity: activeOpacity,
-        points: activePoints,
-        isEraser: isEraser,
-        engineConfigJson: isEraser ? null : activeEngineConfig?.toJson(),
+      final previewGroups = RulerAssistService.expandSymmetryPointLists(
+        activePoints,
+        rulers,
       );
-      _paintStroke(canvas, liveStroke, activeLayer.opacity);
+      for (int g = 0; g < previewGroups.length; g++) {
+        final liveStroke = DrawingStroke(
+          id: '${activeStrokeId ?? 'live_stroke'}_$g',
+          brush: activeBrush,
+          color: activeColor,
+          size: activeSize,
+          opacity: activeOpacity,
+          points: previewGroups[g],
+          isEraser: isEraser,
+        );
+        if (!isEraser && activeEngineConfig != null) {
+          // Avoid deep JSON serialization + re-parsing on every PointerMove frame.
+          UnifiedBrushEngine.paintStroke(
+            canvas,
+            liveStroke,
+            activeEngineConfig!,
+            paperColor: payload.paperColor,
+            layerOpacity: activeLayer.opacity,
+            zoom: zoom,
+          );
+        } else {
+          _paintStroke(canvas, liveStroke, activeLayer.opacity);
+        }
+      }
+    }
+
+    // Live Gradient Tool drag preview line + fill preview
+    if (gradientPreviewStart != null && gradientPreviewEnd != null) {
+      _paintGradientFill(
+        canvas,
+        StudioGradientFill(
+          id: 'live_grad',
+          start: gradientPreviewStart!,
+          end: gradientPreviewEnd!,
+          startColor: activeColor,
+          endColor: gradientSecondaryColor,
+          isRadial: gradientPreviewRadial,
+          opacity: activeOpacity,
+        ),
+        paperRect,
+      );
+      final guidePaint = Paint()
+        ..color = const Color(0xFF2563EB)
+        ..strokeWidth = 1.5 / zoom;
+      canvas.drawLine(gradientPreviewStart!, gradientPreviewEnd!, guidePaint);
+      canvas.drawCircle(
+        gradientPreviewStart!,
+        4.5 / zoom,
+        Paint()..color = activeColor,
+      );
+      canvas.drawCircle(
+        gradientPreviewEnd!,
+        4.5 / zoom,
+        Paint()
+          ..color = const Color(0xFFFFFFFF)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5 / zoom,
+      );
     }
 
     // 6. Grid & Pixel Grid Overlays
@@ -179,6 +384,11 @@ class StudioCanvasPainter extends CustomPainter {
       StudioItemSelectionPainter.paintMarquee(canvas, itemMarquee!, zoom);
     }
 
+    // Interactive Transform / Perspective / Mesh Warp Cage overlay
+    if (transformCagePoints != null && transformCagePoints!.length >= 4) {
+      _paintTransformCage(canvas, transformCagePoints!, transformCageIsMesh);
+    }
+
     // 9. Paper Outer Border
     if (paintPaperChrome) {
       canvas.drawRect(
@@ -193,9 +403,132 @@ class StudioCanvasPainter extends CustomPainter {
     canvas.restore();
   }
 
-  void _paintLegacyStrokes(Canvas canvas, DrawingLayer layer) {
-    for (final stroke in layer.strokes) {
-      _paintStroke(canvas, stroke, layer.opacity.clamp(0.0, 1.0).toDouble());
+  void _paintLayerWithBlendAndMask(
+    Canvas canvas,
+    DrawingLayer layer,
+    Rect paperRect,
+  ) {
+    final needsLayerSave =
+        layer.blendMode != BlendMode.srcOver ||
+        layer.alphaLocked ||
+        (layer.hasMask && layer.maskEnabled);
+    if (!needsLayerSave) {
+      _paintLayerContents(canvas, layer, paperRect);
+      return;
+    }
+
+    canvas.saveLayer(paperRect, Paint()..blendMode = layer.blendMode);
+    _paintLayerContents(canvas, layer, paperRect);
+
+    if (layer.hasMask && layer.maskEnabled) {
+      canvas.saveLayer(paperRect, Paint()..blendMode = BlendMode.dstIn);
+      // Base alpha: visible everywhere unless inverted.
+      canvas.drawRect(
+        paperRect,
+        Paint()
+          ..color = layer.maskInverted
+              ? const Color(0x00000000)
+              : const Color(0xFFFFFFFF),
+      );
+      for (final ms in layer.maskStrokes) {
+        final luminance =
+            0.2126 * ms.color.r + 0.7152 * ms.color.g + 0.0722 * ms.color.b;
+        final reveals = !ms.isEraser && luminance > 0.5;
+        final maskStroke = ms.copyWith(
+          color: const Color(0xFFFFFFFF),
+          blendMode: reveals ? BlendMode.srcOver : BlendMode.dstOut,
+          isEraser: false,
+        );
+        DrawingPaperRenderer.paintStudioStroke(
+          canvas,
+          maskStroke,
+          paperColor: const Color(0x00000000),
+          layerOpacity: 1.0,
+        );
+      }
+      canvas.restore();
+    }
+
+    canvas.restore();
+  }
+
+  void _paintLayerContents(Canvas canvas, DrawingLayer layer, Rect paperRect) {
+    final op = layer.opacity.clamp(0.0, 1.0).toDouble();
+    for (final grad in layer.gradients) {
+      _paintGradientFill(canvas, grad, paperRect, layerOpacity: op);
+    }
+    if (!layer.alphaLocked || layer.strokes.length <= 1) {
+      for (final stroke in layer.strokes) {
+        _paintStroke(canvas, stroke, op);
+      }
+      return;
+    }
+    // Alpha-locked: paint initial base stroke, then restrict subsequent strokes
+    // strictly inside existing opaque pixels via srcATop.
+    _paintStroke(canvas, layer.strokes.first, op);
+    for (int i = 1; i < layer.strokes.length; i++) {
+      canvas.saveLayer(paperRect, Paint()..blendMode = BlendMode.srcATop);
+      _paintStroke(canvas, layer.strokes[i], op);
+      canvas.restore();
+    }
+  }
+
+  void _paintGradientFill(
+    Canvas canvas,
+    StudioGradientFill grad,
+    Rect paperRect, {
+    double layerOpacity = 1.0,
+  }) {
+    final alpha = (grad.opacity * layerOpacity).clamp(0.0, 1.0);
+    if (alpha <= 0.001) return;
+    final c0 = grad.startColor.withValues(alpha: grad.startColor.a * alpha);
+    final c1 = grad.endColor.withValues(alpha: grad.endColor.a * alpha);
+    final shader = grad.isRadial
+        ? ui.Gradient.radial(
+            grad.start,
+            max(1.0, (grad.end - grad.start).distance),
+            [c0, c1],
+          )
+        : ui.Gradient.linear(grad.start, grad.end, [c0, c1]);
+    canvas.drawRect(
+      paperRect,
+      Paint()
+        ..shader = shader
+        ..blendMode = grad.blendMode,
+    );
+  }
+
+  void _paintTransformCage(Canvas canvas, List<Offset> pts, bool isMesh) {
+    final strokePaint = Paint()
+      ..color = const Color(0xFF2563EB)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5 / zoom;
+    final handleFill = Paint()..color = const Color(0xFFFFFFFF);
+    final handleRadius = 5.5 / zoom;
+
+    if (isMesh && pts.length == 9) {
+      // 3x3 mesh grid lines
+      for (int r = 0; r < 3; r++) {
+        canvas.drawLine(pts[r * 3], pts[r * 3 + 1], strokePaint);
+        canvas.drawLine(pts[r * 3 + 1], pts[r * 3 + 2], strokePaint);
+      }
+      for (int c = 0; c < 3; c++) {
+        canvas.drawLine(pts[c], pts[c + 3], strokePaint);
+        canvas.drawLine(pts[c + 3], pts[c + 6], strokePaint);
+      }
+    } else if (pts.length >= 4) {
+      final path = Path()
+        ..moveTo(pts[0].dx, pts[0].dy)
+        ..lineTo(pts[1].dx, pts[1].dy)
+        ..lineTo(pts[2].dx, pts[2].dy)
+        ..lineTo(pts[3].dx, pts[3].dy)
+        ..close();
+      canvas.drawPath(path, strokePaint);
+    }
+
+    for (final pt in pts) {
+      canvas.drawCircle(pt, handleRadius, handleFill);
+      canvas.drawCircle(pt, handleRadius, strokePaint);
     }
   }
 
@@ -540,5 +873,27 @@ class StudioCanvasPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(covariant StudioCanvasPainter oldDelegate) => true;
+  bool shouldRepaint(covariant StudioCanvasPainter oldDelegate) =>
+      !identical(oldDelegate.payload, payload) ||
+      !identical(oldDelegate.rasterImage, rasterImage) ||
+      oldDelegate.rasterImageScale != rasterImageScale ||
+      oldDelegate.activePoints.length != activePoints.length ||
+      (activePoints.isNotEmpty &&
+          (oldDelegate.activePoints.isEmpty ||
+              oldDelegate.activePoints.last != activePoints.last)) ||
+      oldDelegate.activeStrokeId != activeStrokeId ||
+      oldDelegate.activeBrush != activeBrush ||
+      oldDelegate.activeEngineConfig != activeEngineConfig ||
+      oldDelegate.activeColor != activeColor ||
+      oldDelegate.activeSize != activeSize ||
+      oldDelegate.activeOpacity != activeOpacity ||
+      oldDelegate.isEraser != isEraser ||
+      oldDelegate.selection != selection ||
+      oldDelegate.selectedItems != selectedItems ||
+      oldDelegate.itemMarquee != itemMarquee ||
+      oldDelegate.rulers != rulers ||
+      oldDelegate.zoom != zoom ||
+      oldDelegate.rotation != rotation ||
+      oldDelegate.pan != pan ||
+      oldDelegate.activeLayerIndex != activeLayerIndex;
 }

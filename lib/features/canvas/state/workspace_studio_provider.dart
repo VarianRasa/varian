@@ -266,3 +266,9 @@ final workspaceDeckThemeProvider = StateProvider<WorkspaceDeckTheme>(
 /// Active full-screen slideshow presentation index inside [WorkspaceStudioMode.decks].
 /// `null` means presentation mode is closed.
 final activeDeckPresentationIndexProvider = StateProvider<int?>((ref) => null);
+
+/// Whether the collapsible slide sorter filmstrip is expanded inside [WorkspaceStudioMode.decks].
+final decksSlideSorterOpenProvider = StateProvider<bool>((ref) => false);
+
+/// Whether the speaker-notes editor bar is expanded inside [WorkspaceStudioMode.decks].
+final decksSpeakerNotesOpenProvider = StateProvider<bool>((ref) => false);

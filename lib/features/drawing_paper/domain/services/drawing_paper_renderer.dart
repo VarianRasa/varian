@@ -11,9 +11,13 @@ import 'package:varian/features/drawing_paper/domain/models/manga_frame.dart';
 import 'package:varian/features/drawing_paper/domain/models/raster_edit_operation.dart';
 import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart';
 
+import 'adjustment_filter_service.dart';
+import 'brush_engines/native_bridge/native_engine_renderer.dart';
 import 'brush_engines/unified_brush_engine.dart';
 import 'krita_brush_engine.dart';
+import 'layer_compositor_service.dart';
 import 'raster_canvas_engine.dart';
+import 'studio_filter_service.dart';
 
 /// Composes Drawing Paper content for previews, thumbnails, and exports.
 ///
@@ -420,11 +424,74 @@ class DrawingPaperRenderer {
     );
     final engine = RasterCanvasEngine(surface);
 
+    // Track the most recent non-clipped base layer alpha buffer so any
+    // consecutive `clipToBelow` layers clip strictly to their base layer.
+    RasterSurface? clipBaseSurface;
+
     for (int i = payload.layers.length - 1; i >= 0; i--) {
       final layer = payload.layers[i];
       if (!_isLayerVisible(payload, layer) || layer.type == LayerType.folder) {
         continue;
       }
+      if (layer.type == LayerType.adjustment) {
+        final filterType = layer.adjustmentFilter;
+        if (filterType != null && layer.opacity > 0.0) {
+          if (filterType == AdjustmentFilterType.gaussianBlur) {
+            final sigma =
+                ((layer.adjustmentParams['sigma'] ?? 4.0) * layer.opacity)
+                    .clamp(0.5, 18.0);
+            final blurred = StudioFilterService.apply(
+              surface,
+              StudioRasterFilterKind.gaussianBlur,
+              radius: sigma,
+            );
+            surface.pixels.setAll(0, blurred.pixels);
+          } else {
+            final matrix = AdjustmentFilterService.matrixFor(
+              filterType,
+              layer.adjustmentParams,
+              strength: layer.opacity,
+            );
+            AdjustmentFilterService.applyMatrixToRgbaBytes(
+              surface.pixels,
+              matrix,
+            );
+          }
+        }
+        continue;
+      }
+
+      final needsDedicatedLayer =
+          layer.blendMode != BlendMode.srcOver ||
+          layer.clipToBelow ||
+          layer.alphaLocked ||
+          (layer.hasMask && layer.maskEnabled) ||
+          layer.gradients.isNotEmpty ||
+          (layer.imageDataBase64?.isNotEmpty ?? false) ||
+          // Keep base layer alpha buffer ready if the layer above clips to it.
+          (i > 0 && payload.layers[i - 1].clipToBelow);
+
+      if (needsDedicatedLayer) {
+        final layerSurface = LayerCompositorService.renderLayerToSurface(
+          layer,
+          width: surface.width,
+          height: surface.height,
+          scale: previewScale,
+        );
+        LayerCompositorService.compositeSurface(
+          source: layerSurface,
+          destination: surface,
+          blendMode: layer.blendMode,
+          opacity: layer.opacity,
+          clipAlphaMask: layer.clipToBelow ? clipBaseSurface?.pixels : null,
+        );
+        if (!layer.clipToBelow) {
+          clipBaseSurface = layerSurface;
+        }
+        continue;
+      }
+
+      clipBaseSurface = null;
       for (final stroke in layer.strokes) {
         final config = BrushStudioConfig.fromStoredStroke(
           stroke.engineConfigJson,
@@ -503,13 +570,55 @@ class DrawingPaperRenderer {
     final canvas = Canvas(recorder);
     canvas.drawColor(payload.paperColor, BlendMode.src);
     canvas.scale(previewScale);
-    for (final layer in payload.layers.reversed) {
-      if (!_isLayerVisible(payload, layer) || layer.type == LayerType.folder) {
-        continue;
+    final nativeImages = <ui.Image>[];
+    try {
+      for (final layer in payload.layers.reversed) {
+        if (!_isLayerVisible(payload, layer) ||
+            layer.type == LayerType.folder) {
+          continue;
+        }
+        for (final stroke in layer.strokes) {
+          final config = BrushStudioConfig.fromStoredStroke(
+            stroke.engineConfigJson,
+          );
+          if (config != null) {
+            final nativeResult =
+                await NativeBrushEngineRenderer.renderStrokePixels(
+                  stroke: stroke,
+                  config: config,
+                  width: width,
+                  height: height,
+                  scale: previewScale,
+                );
+            if (nativeResult != null) {
+              final img = await NativeBrushEngineRenderer.decodeRgbaImage(
+                nativeResult.rgba,
+                nativeResult.width,
+                nativeResult.height,
+              );
+              nativeImages.add(img);
+              canvas.save();
+              canvas.scale(1.0 / previewScale);
+              canvas.drawImage(
+                img,
+                Offset.zero,
+                Paint()
+                  ..color = Colors.white.withValues(
+                    alpha: (layer.opacity * stroke.opacity).clamp(0.0, 1.0),
+                  )
+                  ..blendMode = stroke.isEraser
+                      ? BlendMode.dstOut
+                      : config.blendMode,
+              );
+              canvas.restore();
+              continue;
+            }
+          }
+          _paintVectorStroke(canvas, stroke, layer.opacity, payload);
+        }
       }
-      for (final stroke in layer.strokes) {
-        _paintVectorStroke(canvas, stroke, layer.opacity, payload);
-      }
+    } finally {
+      // Picture records hold references until endRecording/toImage complete.
     }
     final picture = recorder.endRecording();
     final ui.Image image;
@@ -517,6 +626,9 @@ class DrawingPaperRenderer {
       image = await picture.toImage(width, height);
     } finally {
       picture.dispose();
+      for (final img in nativeImages) {
+        img.dispose();
+      }
     }
     final ByteData? pixels;
     try {

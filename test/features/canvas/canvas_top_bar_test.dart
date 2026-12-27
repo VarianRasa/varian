@@ -3111,7 +3111,7 @@ void main() {
       await tester.pump();
       expect(container.read(activeBrushConfigProvider).smoothCurves, isFalse);
 
-      final markerTab = find.text('Marker & Air');
+      final markerTab = find.textContaining('Marker & Air');
       await tester.ensureVisible(markerTab);
       await tester.tap(markerTab);
       await tester.pumpAndSettle();
@@ -3125,6 +3125,20 @@ void main() {
         BrushType.marker,
       );
 
+      expect(
+        find.byKey(const ValueKey('canvas-brush-engine-select')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('canvas-brush-engine-preset-select')),
+        findsNothing,
+      );
+      final search = find.byKey(const ValueKey('canvas-brush-library-search'));
+      expect(search, findsOneWidget);
+      final allBrushesTab = find.textContaining('All ');
+      await tester.ensureVisible(allBrushesTab);
+      await tester.tap(allBrushesTab);
+      await tester.pumpAndSettle();
       const canvasEngines = [
         BrushEngineKind.libmypaint,
         BrushEngineKind.hokusai,
@@ -3132,22 +3146,23 @@ void main() {
         BrushEngineKind.capycanvas,
         BrushEngineKind.p5brush,
       ];
-      final engineSelect = find.byKey(
-        const ValueKey('canvas-brush-engine-select'),
-      );
-      await tester.ensureVisible(engineSelect);
       for (final engine in canvasEngines) {
-        await tester.tap(engineSelect);
+        final preset = BrushStudioConfig.presetsForEngine(engine).first;
+        await tester.ensureVisible(search);
+        await tester.enterText(search, preset.name);
         await tester.pumpAndSettle();
-        await tester.tap(find.text(engine.label).last);
+
+        final option = find.byKey(
+          ValueKey('canvas-brush-engine-option-${preset.id}'),
+        );
+        expect(option, findsOneWidget);
+        await tester.ensureVisible(option);
+        await tester.tap(option);
         await tester.pumpAndSettle();
 
         final selectedBrush = container.read(activeBrushConfigProvider);
         expect(selectedBrush.engineConfig?.engine, engine);
-        expect(
-          find.byKey(const ValueKey('canvas-brush-engine-preset-select')),
-          findsOneWidget,
-        );
+        expect(selectedBrush.engineConfig?.id, preset.id);
         expect(
           find.byWidgetPredicate(
             (widget) =>
@@ -3156,27 +3171,35 @@ void main() {
           ),
           findsOneWidget,
         );
-
-        final enginePresets = BrushStudioConfig.presetsForEngine(engine);
-        if (enginePresets.length > 1) {
-          await tester.tap(
-            find.byKey(const ValueKey('canvas-brush-engine-preset-select')),
-          );
-          await tester.pumpAndSettle();
-          final alternatePreset = enginePresets.last;
-          await tester.tap(
-            find.text('${alternatePreset.name} · ${alternatePreset.category}'),
-          );
-          await tester.pumpAndSettle();
-          expect(
-            container.read(activeBrushConfigProvider).engineConfig?.id,
-            alternatePreset.id,
-          );
-        }
       }
-      await tester.tap(engineSelect);
+
+      final brushStudioButton = find.byKey(
+        const ValueKey('canvas-brush-studio-open'),
+      );
+      await tester.ensureVisible(brushStudioButton);
+      await tester.tap(brushStudioButton);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Krita').last);
+      expect(find.byKey(const ValueKey('brush-studio-close')), findsOneWidget);
+      expect(find.text('Brush Studio'), findsNWidgets(2));
+      await tester.tap(find.byKey(const ValueKey('brush-studio-close')));
+      await tester.pumpAndSettle();
+      expect(
+        container.read(activeBrushConfigProvider).engineConfig?.engine,
+        BrushEngineKind.p5brush,
+      );
+
+      await tester.enterText(search, 'Basic-1');
+      await tester.pumpAndSettle();
+      final basicBrush = find.byKey(const ValueKey('canvas-brush-option-ink'));
+      await tester.ensureVisible(basicBrush);
+      await tester.tap(basicBrush);
+      await tester.pumpAndSettle();
+      expect(container.read(activeBrushConfigProvider).engineConfig, isNull);
+
+      await tester.ensureVisible(brushStudioButton);
+      await tester.tap(brushStudioButton);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('brush-studio-close')));
       await tester.pumpAndSettle();
       expect(container.read(activeBrushConfigProvider).engineConfig, isNull);
 

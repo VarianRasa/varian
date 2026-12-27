@@ -38,6 +38,8 @@ abstract final class P5BrushEngine {
       P5VectorFieldType.seabed =>
         math.sin(sx * 0.8 + math.cos(sy * 0.7) * 1.4) * 1.35,
       P5VectorFieldType.spiral => math.atan2(sy - 1.5, sx - 1.5) + math.pi / 2,
+      P5VectorFieldType.columns =>
+        math.sin(sx * 0.78 + math.sin(sy * 0.18) * 0.46) * 0.92,
       P5VectorFieldType.truncated =>
         ((math.sin(sx * 1.2 + sy * 1.2) * 3.0).round() / 3.0) * math.pi * 0.65,
     };
@@ -230,7 +232,7 @@ abstract final class P5BrushEngine {
             p5.tipType == P5TipType.image)) {
       _paintTipBuildup(
         canvas,
-        stroke.points,
+        pts,
         radius: baseRadius,
         color: stroke.color,
         alpha: noisyAlpha,

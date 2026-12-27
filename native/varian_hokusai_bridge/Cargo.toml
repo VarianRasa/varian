@@ -1,0 +1,21 @@
+[package]
+name = "varian_hokusai_bridge"
+version = "0.1.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+description = "C-ABI and raw WebAssembly bridge for the reearth/hokusai libmypaint-compatible Rust brush engine."
+
+[lib]
+name = "varian_hokusai_bridge"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+hokusai-core = { git = "https://github.com/reearth/hokusai.git", rev = "f7e998173c0e7427b95afe0b6947e3103da60f00", features = ["spectral"] }
+hokusai-brush = { git = "https://github.com/reearth/hokusai.git", rev = "f7e998173c0e7427b95afe0b6947e3103da60f00" }
+hokusai-tile-mem = { git = "https://github.com/reearth/hokusai.git", rev = "f7e998173c0e7427b95afe0b6947e3103da60f00" }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

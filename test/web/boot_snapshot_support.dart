@@ -444,6 +444,7 @@ final remoteRefPatterns = <RegExp>[
 /// 13 allowlist): the app shell script, icons, and the manifest.
 const knownSameOriginAssets = {
   'app_shell.js',
+  'engines/brush_engines_runtime.js',
   'favicon.png',
   'favicon.svg',
   'icons/Icon-192.png',

@@ -45,15 +45,27 @@ class StudioLeftToolbar extends ConsumerWidget {
           ),
           _ToolButton(
             icon: shadcn.LucideIcons.brush,
-            label: 'Bucket Fill',
+            label: 'Bucket Fill (Reference-Aware)',
             isActive: state.activeTool == StudioTool.bucketFill,
             onTap: () => notifier.setTool(StudioTool.bucketFill),
+          ),
+          _ToolButton(
+            icon: shadcn.LucideIcons.contrast,
+            label: 'Gradient Fill (G)',
+            isActive: state.activeTool == StudioTool.gradient,
+            onTap: () => notifier.setTool(StudioTool.gradient),
           ),
           _ToolButton(
             icon: shadcn.LucideIcons.grid3x3,
             label: 'Smudge & Blend',
             isActive: state.activeTool == StudioTool.smudge,
             onTap: () => notifier.setTool(StudioTool.smudge),
+          ),
+          _ToolButton(
+            icon: shadcn.LucideIcons.waves,
+            label: 'Liquify Brush (L)',
+            isActive: state.activeTool == StudioTool.liquify,
+            onTap: () => notifier.setTool(StudioTool.liquify),
           ),
           Divider(
             color: tokens.panelBorder,
@@ -108,7 +120,7 @@ class StudioLeftToolbar extends ConsumerWidget {
             onTap: () => notifier.setTool(StudioTool.text),
           ),
           _ToolButton(
-            icon: shadcn.LucideIcons.layoutGrid,
+            icon: shadcn.LucideIcons.shapes,
             label: 'Shapes (Line/Rect/Ellipse/Polygon)',
             isActive: state.activeTool == StudioTool.shapes,
             onTap: () => notifier.setTool(StudioTool.shapes),

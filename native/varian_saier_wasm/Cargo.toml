@@ -1,0 +1,18 @@
+[package]
+name = "saier_wasm"
+version = "0.1.0"
+edition = "2021"
+license = "MPL-2.0"
+description = "Upstream zero-dependency WebAssembly and C-ABI RGBA8 rasterizer kernel from YunYouJun/saier (crates/saier-wasm)."
+
+[lib]
+name = "saier_wasm"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
