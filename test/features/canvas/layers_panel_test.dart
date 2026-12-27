@@ -683,8 +683,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Accent Box'), findsOneWidget);
 
-      // Wide panel inline visibility toggle updates node visibility directly.
-      await tester.tap(find.byTooltip('Hide layer').first);
+      // Inline Move Up / Move Down row buttons are removed in favor of drag +
+      // quick visibility and lock toggles.
+      expect(find.byTooltip('Move Up (Bring Forward)'), findsNothing);
+      expect(find.byTooltip('Move Down (Send Backward)'), findsNothing);
+      expect(find.byTooltip('Drag to reorder'), findsWidgets);
+
+      // Quick inline visibility and lock toggles work directly on the row.
+      await tester.tap(
+        find.byKey(const ValueKey('layer-quick-visibility-frame-1')),
+      );
       await tester.pumpAndSettle();
       expect(
         container
@@ -694,10 +702,23 @@ void main() {
         isFalse,
       );
 
-      // Restore visibility so all nodes remain visible for keyboard traversal.
+      await tester.tap(find.byKey(const ValueKey('layer-quick-lock-shape-1')));
+      await tester.pumpAndSettle();
+      expect(
+        container
+            .read(documentNodesProvider)
+            .firstWhere((n) => n.id == 'shape-1')
+            .locked,
+        isTrue,
+      );
+
+      // Restore visibility & lock so all nodes remain visible for keyboard traversal.
       container.read(documentNodesProvider.notifier).setVisible([
         'frame-1',
       ], true);
+      container.read(documentNodesProvider.notifier).setLocked([
+        'shape-1',
+      ], false);
       await tester.pumpAndSettle();
 
       // Keyboard navigation: focus root -> ArrowLeft collapses -> ArrowRight expands -> ArrowDown selects child.

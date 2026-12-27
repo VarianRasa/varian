@@ -146,6 +146,7 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
   final Map<String, FocusNode> _rowFocusNodes = {};
   final TextEditingController _filterController = TextEditingController();
   String _filterQuery = '';
+  String? _hoveredNodeId;
   _ObjectTreeCategoryFilter _categoryFilter = _ObjectTreeCategoryFilter.all;
   ObjectTreeBranchStyle _branchStyle = ObjectTreeBranchStyle.path;
 
@@ -996,6 +997,7 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
         selectedIds.contains(node.id) ||
         selectedIds.contains(templateOwnerByLayerId[node.id]);
     final isActiveBranch = selectedBranchIds.contains(node.id);
+    final isHovered = _hoveredNodeId == node.id;
     final isHidden = !node.visible;
     final pinCount = node.pins.isNotEmpty
         ? node.pins.length
@@ -1006,19 +1008,25 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
     final isNarrowOrScaled = textScale >= 1.4;
     final rowFocusNode = _focusNodeFor(node.id);
     final indentWidth = widget.width < 280 ? 14.0 : 16.0;
+    final subtleActionOpacity = (isHovered || isSelected) ? 1.0 : 0.62;
 
     final leadingControls = <Widget>[
       if (reorderIndex != null)
         ReorderableDragStartListener(
           index: reorderIndex,
-          child: Tooltip(
-            message: 'Drag to reorder',
-            child: Padding(
-              padding: const EdgeInsets.only(right: AppSpacing.xxs),
-              child: Icon(
-                LucideIcons.gripVertical,
-                size: 13,
-                color: tokens.textMuted.withValues(alpha: 0.7),
+          child: MouseRegion(
+            cursor: SystemMouseCursors.grab,
+            child: Tooltip(
+              message: 'Drag to reorder',
+              child: Padding(
+                padding: const EdgeInsets.only(right: AppSpacing.xxs),
+                child: Icon(
+                  LucideIcons.gripVertical,
+                  size: 13,
+                  color: tokens.textMuted.withValues(
+                    alpha: (isHovered || isSelected) ? 0.92 : 0.45,
+                  ),
+                ),
               ),
             ),
           ),
@@ -1047,8 +1055,8 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
           }),
         ),
       Padding(
-        padding: EdgeInsets.only(
-          left: hasChildren ? AppSpacing.xxs : AppSpacing.xxs,
+        padding: const EdgeInsets.only(
+          left: AppSpacing.xxs,
           right: AppSpacing.xs,
         ),
         child: Icon(
@@ -1056,7 +1064,7 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
           size: 14,
           color: isSelected
               ? tokens.accent
-              : tokens.textMuted.withValues(alpha: isHidden ? 0.5 : 0.9),
+              : tokens.textMuted.withValues(alpha: isHidden ? 0.48 : 0.92),
         ),
       ),
       if (node.layerColor != null) ...[
@@ -1083,6 +1091,24 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
               key == LogicalKeyboardKey.space) {
             _selectLayerNode(node, templateOwnerByLayerId);
             return KeyEventResult.handled;
+          }
+          if (HardwareKeyboard.instance.isAltPressed &&
+              reorderIndex != null &&
+              (key == LogicalKeyboardKey.arrowUp ||
+                  key == LogicalKeyboardKey.arrowDown)) {
+            if (key == LogicalKeyboardKey.arrowUp && reorderIndex > 0) {
+              ref
+                  .read(documentNodesProvider.notifier)
+                  .reorderRootNodes(reorderIndex, reorderIndex - 1);
+              return KeyEventResult.handled;
+            }
+            if (key == LogicalKeyboardKey.arrowDown &&
+                reorderIndex < reorderCount - 1) {
+              ref
+                  .read(documentNodesProvider.notifier)
+                  .reorderRootNodes(reorderIndex, reorderIndex + 1);
+              return KeyEventResult.handled;
+            }
           }
           if (key == LogicalKeyboardKey.arrowRight &&
               hasChildren &&
@@ -1240,132 +1266,147 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
       ),
     );
 
-    List<Widget> buildActionControls({required bool showQuickToggles}) => [
-      if (showQuickToggles && !widget.readOnly && !isTemplateChild) ...[
-        UiIconButton(
-          icon: node.visible ? LucideIcons.eye : LucideIcons.eyeOff,
-          tooltip: node.visible ? 'Hide layer' : 'Show layer',
-          size: UiButtonSize.xs,
-          onPressed: () => ref
-              .read(documentNodesProvider.notifier)
-              .updateNode(node.copyWith(visible: !node.visible)),
+    final actionControls = <Widget>[
+      if (!widget.readOnly && !isTemplateChild) ...[
+        Opacity(
+          opacity: isHidden ? 1.0 : subtleActionOpacity,
+          child: UiIconButton(
+            key: ValueKey('layer-quick-visibility-${node.id}'),
+            icon: node.visible ? LucideIcons.eye : LucideIcons.eyeOff,
+            tooltip: node.visible ? 'Hide layer' : 'Show layer',
+            selected: isHidden,
+            size: UiButtonSize.xs,
+            onPressed: () => ref
+                .read(documentNodesProvider.notifier)
+                .updateNode(node.copyWith(visible: !node.visible)),
+          ),
         ),
-        UiIconButton(
-          icon: node.locked ? LucideIcons.lock : LucideIcons.lockOpen,
-          tooltip: node.locked ? 'Unlock layer' : 'Lock layer',
-          size: UiButtonSize.xs,
-          onPressed: () => ref
-              .read(documentNodesProvider.notifier)
-              .updateNode(node.copyWith(locked: !node.locked)),
+        Opacity(
+          opacity: node.locked ? 1.0 : subtleActionOpacity,
+          child: UiIconButton(
+            key: ValueKey('layer-quick-lock-${node.id}'),
+            icon: node.locked ? LucideIcons.lock : LucideIcons.lockOpen,
+            iconWidget: node.locked
+                ? Icon(LucideIcons.lock, size: 14, color: tokens.warning)
+                : null,
+            tooltip: node.locked ? 'Unlock layer' : 'Lock layer',
+            selected: node.locked,
+            size: UiButtonSize.xs,
+            onPressed: () => ref
+                .read(documentNodesProvider.notifier)
+                .updateNode(node.copyWith(locked: !node.locked)),
+          ),
         ),
       ],
-      UiIconButton(
-        icon: LucideIcons.crosshair,
-        tooltip: 'Focus on canvas',
-        size: UiButtonSize.xs,
-        onPressed: () => _focusNode(node, templateOwnerByLayerId),
+      Opacity(
+        opacity: subtleActionOpacity,
+        child: UiIconButton(
+          icon: LucideIcons.crosshair,
+          tooltip: 'Focus on canvas',
+          size: UiButtonSize.xs,
+          onPressed: () => _focusNode(node, templateOwnerByLayerId),
+        ),
       ),
-      if (reorderIndex != null) ...[
-        UiIconButton(
-          icon: LucideIcons.chevronUp,
-          tooltip: 'Move Up (Bring Forward)',
-          size: UiButtonSize.xs,
-          onPressed: reorderIndex > 0
-              ? () => ref
-                    .read(documentNodesProvider.notifier)
-                    .reorderRootNodes(reorderIndex, reorderIndex - 1)
-              : null,
-        ),
-        UiIconButton(
-          icon: LucideIcons.chevronDown,
-          tooltip: 'Move Down (Send Backward)',
-          size: UiButtonSize.xs,
-          onPressed: reorderIndex < reorderCount - 1
-              ? () => ref
-                    .read(documentNodesProvider.notifier)
-                    .reorderRootNodes(reorderIndex, reorderIndex + 1)
-              : null,
-        ),
-      ],
       if (!widget.readOnly && !isTemplateChild)
-        UiMenuButton<String>(
-          tooltip: 'Object actions',
-          icon: LucideIcons.ellipsis,
-          items: [
-            UiMenuAction(
-              value: 'visibility',
-              icon: node.visible ? LucideIcons.eye : LucideIcons.eyeOff,
-              label: node.visible ? 'Hide' : 'Show',
-              selected: node.visible,
-            ),
-            UiMenuAction(
-              value: 'lock',
-              icon: node.locked ? LucideIcons.lock : LucideIcons.lockOpen,
-              label: node.locked ? 'Unlock' : 'Lock',
-              selected: node.locked,
-            ),
-            UiMenuAction(
-              value: 'isolate',
-              icon: LucideIcons.copy,
-              label: 'Isolate this layer',
-              selected:
-                  ref
-                      .read(
-                        canvasSelectionPreferencesProvider(widget.projectId),
-                      )
-                      .isolateNodeId ==
-                  node.id,
-            ),
-            const UiMenuAction(
-              value: 'rename',
-              icon: LucideIcons.pencil,
-              label: 'Rename',
-            ),
-            const UiMenuAction(
-              value: 'bring_front',
-              icon: LucideIcons.arrowUpToLine,
-              label: 'Bring to front',
-            ),
-            const UiMenuAction(
-              value: 'send_back',
-              icon: LucideIcons.arrowDownToLine,
-              label: 'Send to back',
-            ),
-            if (node.type == NodeType.group)
-              const UiMenuAction(
-                value: 'ungroup',
-                icon: LucideIcons.ungroup,
-                label: 'Ungroup',
-              ),
-            for (final color in CanvasSelectionMath.layerColorPalette)
+        Opacity(
+          opacity: subtleActionOpacity,
+          child: UiMenuButton<String>(
+            tooltip: 'Object actions',
+            icon: LucideIcons.ellipsis,
+            items: [
               UiMenuAction(
-                value: 'color:$color',
-                icon: LucideIcons.circle,
-                label: 'Layer color',
-                suffix: Container(
-                  width: 12,
-                  height: 12,
-                  decoration: BoxDecoration(
-                    color: Color(color),
-                    shape: BoxShape.circle,
-                  ),
-                ),
-                selected: node.layerColor == color,
+                value: 'visibility',
+                icon: node.visible ? LucideIcons.eye : LucideIcons.eyeOff,
+                label: node.visible ? 'Hide' : 'Show',
+                selected: node.visible,
               ),
-            if (node.layerColor != null)
+              UiMenuAction(
+                value: 'lock',
+                icon: node.locked ? LucideIcons.lock : LucideIcons.lockOpen,
+                label: node.locked ? 'Unlock' : 'Lock',
+                selected: node.locked,
+              ),
+              UiMenuAction(
+                value: 'isolate',
+                icon: LucideIcons.copy,
+                label: 'Isolate this layer',
+                selected:
+                    ref
+                        .read(
+                          canvasSelectionPreferencesProvider(widget.projectId),
+                        )
+                        .isolateNodeId ==
+                    node.id,
+              ),
               const UiMenuAction(
-                value: 'color:none',
-                icon: LucideIcons.palette,
-                label: 'Clear layer color',
+                value: 'rename',
+                icon: LucideIcons.pencil,
+                label: 'Rename',
               ),
-            const UiMenuAction(
-              value: 'delete',
-              icon: LucideIcons.trash2,
-              label: 'Delete',
-              destructive: true,
+              if (reorderIndex != null && reorderIndex > 0)
+                const UiMenuAction(
+                  value: 'move_up',
+                  icon: LucideIcons.arrowUp,
+                  label: 'Move up',
+                ),
+              if (reorderIndex != null && reorderIndex < reorderCount - 1)
+                const UiMenuAction(
+                  value: 'move_down',
+                  icon: LucideIcons.arrowDown,
+                  label: 'Move down',
+                ),
+              const UiMenuAction(
+                value: 'bring_front',
+                icon: LucideIcons.arrowUpToLine,
+                label: 'Bring to front',
+              ),
+              const UiMenuAction(
+                value: 'send_back',
+                icon: LucideIcons.arrowDownToLine,
+                label: 'Send to back',
+              ),
+              if (node.type == NodeType.group)
+                const UiMenuAction(
+                  value: 'ungroup',
+                  icon: LucideIcons.ungroup,
+                  label: 'Ungroup',
+                ),
+              for (final color in CanvasSelectionMath.layerColorPalette)
+                UiMenuAction(
+                  value: 'color:$color',
+                  icon: LucideIcons.circle,
+                  label: 'Layer color',
+                  suffix: Container(
+                    width: 12,
+                    height: 12,
+                    decoration: BoxDecoration(
+                      color: Color(color),
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  selected: node.layerColor == color,
+                ),
+              if (node.layerColor != null)
+                const UiMenuAction(
+                  value: 'color:none',
+                  icon: LucideIcons.palette,
+                  label: 'Clear layer color',
+                ),
+              const UiMenuAction(
+                value: 'delete',
+                icon: LucideIcons.trash2,
+                label: 'Delete',
+                destructive: true,
+              ),
+            ],
+            onSelected: (action) => _performAction(
+              action,
+              node,
+              selectedIds,
+              reorderIndex: reorderIndex,
+              reorderCount: reorderCount,
             ),
-          ],
-          onSelected: (action) => _performAction(action, node, selectedIds),
+          ),
         ),
     ];
 
@@ -1391,97 +1432,109 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Padding(
-          padding: const EdgeInsets.only(
-            left: AppSpacing.xs,
-            right: AppSpacing.xs,
-          ),
-          child: Stack(
-            children: [
-              if (showGuideOverlay)
-                Positioned(
-                  left: 0,
-                  top: 0,
-                  bottom: 0,
-                  child: IgnorePointer(
-                    child: ObjectTreeBranchGuide(
-                      nodeId: node.id,
-                      depth: depth,
-                      style: _branchStyle,
-                      ancestorHasNextSibling: ancestorHasNextSibling,
-                      ancestorIsActive: ancestorIsActive,
-                      isLastChild: isLastChild,
-                      isActiveBranch: isActiveBranch,
-                      hasVisibleChildren: showChildren,
-                      indentWidth: indentWidth,
+        MouseRegion(
+          onEnter: (_) {
+            if (_hoveredNodeId != node.id) {
+              setState(() => _hoveredNodeId = node.id);
+            }
+          },
+          onExit: (_) {
+            if (_hoveredNodeId == node.id) {
+              setState(() => _hoveredNodeId = null);
+            }
+          },
+          child: Padding(
+            padding: const EdgeInsets.only(
+              left: AppSpacing.xs,
+              right: AppSpacing.xs,
+            ),
+            child: Stack(
+              children: [
+                if (showGuideOverlay)
+                  Positioned(
+                    left: 0,
+                    top: 0,
+                    bottom: 0,
+                    child: IgnorePointer(
+                      child: ObjectTreeBranchGuide(
+                        nodeId: node.id,
+                        depth: depth,
+                        style: _branchStyle,
+                        ancestorHasNextSibling: ancestorHasNextSibling,
+                        ancestorIsActive: ancestorIsActive,
+                        isLastChild: isLastChild,
+                        isActiveBranch: isActiveBranch,
+                        hasVisibleChildren: showChildren,
+                        indentWidth: indentWidth,
+                      ),
                     ),
                   ),
-                ),
-              Padding(
-                padding: EdgeInsets.only(
-                  left: guideWidth,
-                  top: 1.5,
-                  bottom: 1.5,
-                ),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(AppRadius.control),
-                    border: isSelected
-                        ? Border.all(
-                            color: tokens.accent.withValues(alpha: 0.35),
-                            width: AppBorder.thin,
-                          )
-                        : null,
+                Padding(
+                  padding: EdgeInsets.only(
+                    left: guideWidth,
+                    top: 1.5,
+                    bottom: 1.5,
                   ),
-                  child: AppInteractiveRow(
-                    selected: isSelected,
-                    borderRadius: BorderRadius.circular(AppRadius.control),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.xs + AppSpacing.xxs,
-                      vertical: AppSpacing.xs,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(AppRadius.control),
+                      border: isSelected
+                          ? Border.all(
+                              color: tokens.accent.withValues(alpha: 0.35),
+                              width: AppBorder.thin,
+                            )
+                          : null,
                     ),
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        final compactLayout =
-                            constraints.maxWidth < 300 || isNarrowOrScaled;
-                        final showQuickToggles =
-                            constraints.maxWidth >= 390 && !isNarrowOrScaled;
-                        final actions = buildActionControls(
-                          showQuickToggles: showQuickToggles,
-                        );
-                        if (compactLayout) {
-                          return Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Row(
-                                children: [...leadingControls, selectionLabel],
-                              ),
-                              if (actions.isNotEmpty)
-                                Align(
-                                  alignment: Alignment.centerRight,
-                                  child: Wrap(
-                                    spacing: AppSpacing.xxs,
-                                    children: actions,
-                                  ),
+                    child: AppInteractiveRow(
+                      selected: isSelected,
+                      borderRadius: BorderRadius.circular(AppRadius.control),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.xs + AppSpacing.xxs,
+                        vertical: AppSpacing.xxs + 1,
+                      ),
+                      child: LayoutBuilder(
+                        builder: (context, constraints) {
+                          final compactThreshold = hasChildren ? 340.0 : 300.0;
+                          final compactLayout =
+                              constraints.maxWidth < compactThreshold ||
+                              isNarrowOrScaled;
+                          if (compactLayout) {
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Row(
+                                  children: [
+                                    ...leadingControls,
+                                    selectionLabel,
+                                  ],
                                 ),
+                                if (actionControls.isNotEmpty)
+                                  Align(
+                                    alignment: Alignment.centerRight,
+                                    child: Wrap(
+                                      spacing: AppSpacing.xxs,
+                                      children: actionControls,
+                                    ),
+                                  ),
+                              ],
+                            );
+                          }
+                          return Row(
+                            children: [
+                              ...leadingControls,
+                              selectionLabel,
+                              if (actionControls.isNotEmpty)
+                                const SizedBox(width: AppSpacing.xxs),
+                              ...actionControls,
                             ],
                           );
-                        }
-                        return Row(
-                          children: [
-                            ...leadingControls,
-                            selectionLabel,
-                            if (actions.isNotEmpty)
-                              const SizedBox(width: AppSpacing.xxs),
-                            ...actions,
-                          ],
-                        );
-                      },
+                        },
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
         if (showChildren)
@@ -1503,7 +1556,13 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
     );
   }
 
-  void _performAction(String action, CanvasNode node, Set<String> selectedIds) {
+  void _performAction(
+    String action,
+    CanvasNode node,
+    Set<String> selectedIds, {
+    int? reorderIndex,
+    int reorderCount = 0,
+  }) {
     if (widget.readOnly) return;
     final notifier = ref.read(documentNodesProvider.notifier);
     if (action == 'visibility') {
@@ -1524,6 +1583,14 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
       }
     } else if (action == 'rename') {
       _renameNode(node);
+    } else if (action == 'move_up' &&
+        reorderIndex != null &&
+        reorderIndex > 0) {
+      notifier.reorderRootNodes(reorderIndex, reorderIndex - 1);
+    } else if (action == 'move_down' &&
+        reorderIndex != null &&
+        reorderIndex < reorderCount - 1) {
+      notifier.reorderRootNodes(reorderIndex, reorderIndex + 1);
     } else if (action == 'bring_front') {
       notifier.bringToFront(node.id);
     } else if (action == 'send_back') {
