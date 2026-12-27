@@ -978,6 +978,14 @@ void main() {
         container.read(provider).payload.layers.first.strokes.last.isEraser,
         isTrue,
       );
+      // Drain any zero-duration Web image-decode / SharedPreferences timers
+      // queued by post-frame raster sync before widget teardown.
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 40)),
+      );
+      await tester.pumpAndSettle();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpAndSettle();
     });
 
     testWidgets(
