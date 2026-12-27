@@ -50,6 +50,7 @@ class StudioWorkspacePainter extends CustomPainter {
   final Color gradientSecondaryColor;
   final List<Offset>? transformCagePoints;
   final bool transformCageIsMesh;
+  final Rect? freeTransformBounds;
 
   const StudioWorkspacePainter({
     required this.pages,
@@ -79,6 +80,7 @@ class StudioWorkspacePainter extends CustomPainter {
     this.gradientSecondaryColor = Colors.transparent,
     this.transformCagePoints,
     this.transformCageIsMesh = false,
+    this.freeTransformBounds,
   });
 
   @override
@@ -140,6 +142,7 @@ class StudioWorkspacePainter extends CustomPainter {
         gradientSecondaryColor: gradientSecondaryColor,
         transformCagePoints: isActive ? transformCagePoints : null,
         transformCageIsMesh: transformCageIsMesh,
+        freeTransformBounds: isActive ? freeTransformBounds : null,
       ).paint(canvas, page.payload.pixelSize);
       canvas.restore();
     }
@@ -188,6 +191,7 @@ class StudioWorkspacePainter extends CustomPainter {
       oldDelegate.gradientPreviewRadial != gradientPreviewRadial ||
       oldDelegate.transformCagePoints != transformCagePoints ||
       oldDelegate.transformCageIsMesh != transformCageIsMesh ||
+      oldDelegate.freeTransformBounds != freeTransformBounds ||
       _pagesChanged(oldDelegate.pages, pages);
 
   static bool _pagesChanged(

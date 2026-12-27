@@ -105,6 +105,10 @@ class CanvasRightStylePanel extends ConsumerWidget {
   final VoidCallback? onOpenDrawingStudio;
   final DrawingPaperPayload? activeDrawingPaperPayload;
   final VoidCallback? onExitDrawingStudioToCanvas;
+  final List<InlineDrawingPaperOption> availableDrawingPapers;
+  final String? activeDrawingPaperNodeId;
+  final ValueChanged<String>? onSelectDrawingPaperNode;
+  final VoidCallback? onCreateDrawingPaperNode;
   final VoidCallback? onOpenThemePicker;
   final VoidCallback? onOpenExportCenter;
   final VoidCallback? onToggleFocusMode;
@@ -171,6 +175,10 @@ class CanvasRightStylePanel extends ConsumerWidget {
     this.onOpenDrawingStudio,
     this.activeDrawingPaperPayload,
     this.onExitDrawingStudioToCanvas,
+    this.availableDrawingPapers = const [],
+    this.activeDrawingPaperNodeId,
+    this.onSelectDrawingPaperNode,
+    this.onCreateDrawingPaperNode,
     this.onOpenThemePicker,
     this.onOpenExportCenter,
     this.onToggleFocusMode,
@@ -853,6 +861,10 @@ class CanvasRightStylePanel extends ConsumerWidget {
           DrawingRightInspectorTab.studio => StudioInlineRightStudioTab(
             initialPayload: payload,
             onExitToInfiniteCanvas: onExitDrawingStudioToCanvas,
+            availablePapers: availableDrawingPapers,
+            activePaperNodeId: activeDrawingPaperNodeId,
+            onSelectPaperNode: onSelectDrawingPaperNode,
+            onCreatePaperNode: onCreateDrawingPaperNode,
           ),
         },
       ],

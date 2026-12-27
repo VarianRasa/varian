@@ -6,7 +6,9 @@ import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
+import 'package:varian/features/drawing_paper/domain/services/animation_export_service.dart';
 import 'package:varian/features/drawing_paper/state/drawing_paper_provider.dart';
+import 'package:varian/features/export/data/export_file_saver.dart';
 
 /// Procreate/Krita-style Animation Assist timeline bar treating raster layers
 /// as sequential animation frames with live Onion Skinning and FPS playback.
@@ -155,6 +157,22 @@ class _AnimationAssistBarState extends ConsumerState<AnimationAssistBar> {
           ),
           const SizedBox(width: AppSpacing.sm),
           UiButton(
+            key: const ValueKey('animation-export-gif-btn'),
+            size: UiButtonSize.sm,
+            variant: UiButtonVariant.outline,
+            onPressed: () => _exportAnimation(context, state, asGif: true),
+            child: const Text('GIF'),
+          ),
+          const SizedBox(width: 4),
+          UiButton(
+            key: const ValueKey('animation-export-sprite-btn'),
+            size: UiButtonSize.sm,
+            variant: UiButtonVariant.outline,
+            onPressed: () => _exportAnimation(context, state, asGif: false),
+            child: const Text('Sprite'),
+          ),
+          const SizedBox(width: 4),
+          UiButton(
             key: const ValueKey('animation-add-frame-btn'),
             size: UiButtonSize.sm,
             variant: UiButtonVariant.secondary,
@@ -164,6 +182,45 @@ class _AnimationAssistBarState extends ConsumerState<AnimationAssistBar> {
           ),
         ],
       ),
+    );
+  }
+
+  Future<void> _exportAnimation(
+    BuildContext context,
+    DrawingStudioState state, {
+    required bool asGif,
+  }) async {
+    final saver = ExportFileSaver();
+    final bytes = asGif
+        ? AnimationExportService.exportAnimatedGif(
+            state.payload,
+            fps: state.animationFps,
+          )
+        : AnimationExportService.exportSpriteSheetPng(state.payload);
+    if (!context.mounted) return;
+    if (bytes == null || bytes.isEmpty) {
+      showUiToast(
+        context,
+        'Could not encode animation frames.',
+        variant: UiToastVariant.error,
+      );
+      return;
+    }
+    final outcome = await saver.save(
+      fileName: asGif ? 'drawing-animation.gif' : 'drawing-sprite-sheet.png',
+      bytes: bytes,
+      mimeType: asGif ? 'image/gif' : 'image/png',
+      dialogTitle: asGif ? 'Export Animated GIF' : 'Export PNG Sprite Sheet',
+    );
+    if (!context.mounted) return;
+    showUiToast(
+      context,
+      outcome == ExportSaveOutcome.saved
+          ? 'Saved ${asGif ? 'drawing-animation.gif' : 'drawing-sprite-sheet.png'} (${bytes.length} bytes).'
+          : 'Export ${outcome.name}.',
+      variant: outcome == ExportSaveOutcome.saved
+          ? UiToastVariant.success
+          : UiToastVariant.info,
     );
   }
 }

@@ -296,15 +296,39 @@ class _StudioColorPanelState extends ConsumerState<StudioColorPanel> {
                   Positioned(
                     left: 0,
                     top: 0,
-                    child: Container(
-                      width: 28,
-                      height: 28,
-                      decoration: BoxDecoration(
-                        color: primary,
-                        borderRadius: BorderRadius.circular(AppRadius.control),
-                        border: Border.all(
-                          color: tokens.text,
-                          width: AppBorder.thin,
+                    child: Tooltip(
+                      message: 'Drag onto paper for ColorDrop fill',
+                      child: Draggable<Color>(
+                        data: primary,
+                        feedback: Material(
+                          color: Colors.transparent,
+                          child: Container(
+                            width: 30,
+                            height: 30,
+                            decoration: BoxDecoration(
+                              color: primary,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: Colors.white,
+                                width: 2.5,
+                              ),
+                              boxShadow: AppShadows.dock(tokens),
+                            ),
+                          ),
+                        ),
+                        child: Container(
+                          width: 28,
+                          height: 28,
+                          decoration: BoxDecoration(
+                            color: primary,
+                            borderRadius: BorderRadius.circular(
+                              AppRadius.control,
+                            ),
+                            border: Border.all(
+                              color: tokens.text,
+                              width: AppBorder.thin,
+                            ),
+                          ),
                         ),
                       ),
                     ),

@@ -149,6 +149,7 @@ class DrawingStudioState {
   final bool onionSkinEnabled;
   final int animationFps;
   final bool showSideSliders;
+  final bool quickShapeEnabled;
 
   const DrawingStudioState({
     required this.payload,
@@ -215,6 +216,7 @@ class DrawingStudioState {
     this.onionSkinEnabled = true,
     this.animationFps = 12,
     this.showSideSliders = true,
+    this.quickShapeEnabled = true,
   });
 
   DrawingLayer? get activeLayer {
@@ -288,6 +290,7 @@ class DrawingStudioState {
     bool? onionSkinEnabled,
     int? animationFps,
     bool? showSideSliders,
+    bool? quickShapeEnabled,
   }) {
     return DrawingStudioState(
       payload: payload ?? this.payload,
@@ -364,6 +367,7 @@ class DrawingStudioState {
       onionSkinEnabled: onionSkinEnabled ?? this.onionSkinEnabled,
       animationFps: animationFps ?? this.animationFps,
       showSideSliders: showSideSliders ?? this.showSideSliders,
+      quickShapeEnabled: quickShapeEnabled ?? this.quickShapeEnabled,
     );
   }
 }
@@ -381,6 +385,10 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
   bool _itemGestureChanged = false;
   bool _itemGestureAffectsRaster = false;
   int _itemIdSeed = 0;
+  int _incrementalCompositeCount = 0;
+
+  /// Number of strokes composited via the O(1) incremental raster fast-path.
+  int get incrementalCompositeCount => _incrementalCompositeCount;
 
   /// Returns the sparse 64x64 dirty-tile cache aligned to the current raster
   /// preview surface so edits only re-composite mutated tiles.
@@ -1603,8 +1611,28 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
       state.rulers,
     );
 
-    final raster = state.rasterSurface?.clone();
-    if (raster != null) {
+    final canIncremental = _canIncrementallyCompositeStroke(
+      idx,
+      target,
+      snappedStroke,
+    );
+
+    _recordHistory('Draw Stroke');
+
+    final layers = List<DrawingLayer>.from(state.payload.layers);
+    layers[idx] = target.copyWith(
+      strokes: List<DrawingStroke>.from(target.strokes)
+        ..addAll(committedStrokes),
+    );
+    final nextPayload = state.payload.copyWith(
+      layers: layers,
+      rasterRevision: state.payload.rasterRevision + 1,
+    );
+
+    RasterSurface? raster;
+    double previewScale = state.rasterPreviewScale;
+    if (canIncremental) {
+      raster = state.rasterSurface!.clone();
       for (final committedStroke in committedStrokes) {
         final config = engineConfig;
         if (config != null) {
@@ -1612,12 +1640,12 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
             points: committedStroke.points
                 .map(
                   (point) => point.copyWith(
-                    x: point.x * state.rasterPreviewScale,
-                    y: point.y * state.rasterPreviewScale,
+                    x: point.x * previewScale,
+                    y: point.y * previewScale,
                   ),
                 )
                 .toList(),
-            size: committedStroke.size * state.rasterPreviewScale,
+            size: committedStroke.size * previewScale,
           );
           UnifiedBrushEngine.rasterizeStroke(
             raster,
@@ -1628,13 +1656,13 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
         } else {
           RasterCanvasEngine(raster).drawStroke(
             points: committedStroke.points
-                .map((point) => point.offset * state.rasterPreviewScale)
+                .map((point) => point.offset * previewScale)
                 .toList(),
             pressures: committedStroke.points
                 .map((point) => point.pressure)
                 .toList(),
             color: committedStroke.color,
-            size: committedStroke.size * state.rasterPreviewScale,
+            size: committedStroke.size * previewScale,
             opacity: committedStroke.opacity * target.opacity,
             eraser: committedStroke.isEraser,
             soft: KritaBrushCatalog.isSoftRasterBrush(committedStroke.brush),
@@ -1643,21 +1671,52 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
           );
         }
       }
+      _incrementalCompositeCount++;
+      if (_tiledCache != null &&
+          _tiledCache!.width == raster.width &&
+          _tiledCache!.height == raster.height) {
+        _tiledCache = TiledRasterSurface.fromRasterSurface(raster);
+      }
+    } else {
+      final rebuilt = _buildPreviewRaster(nextPayload);
+      raster = rebuilt.surface;
+      previewScale = rebuilt.scale;
+      _tiledCache = null;
     }
-    _recordHistory('Draw Stroke');
 
-    final layers = List<DrawingLayer>.from(state.payload.layers);
-    layers[idx] = target.copyWith(
-      strokes: List<DrawingStroke>.from(target.strokes)
-        ..addAll(committedStrokes),
-    );
     state = state.copyWith(
-      payload: state.payload.copyWith(
-        layers: layers,
-        rasterRevision: state.payload.rasterRevision + 1,
-      ),
+      payload: nextPayload,
       rasterSurface: raster,
+      rasterPreviewScale: previewScale,
     );
+  }
+
+  bool _canIncrementallyCompositeStroke(
+    int layerIndex,
+    DrawingLayer target,
+    DrawingStroke stroke,
+  ) {
+    if (state.rasterSurface == null) return false;
+    if (target.blendMode != BlendMode.srcOver ||
+        target.alphaLocked ||
+        target.clipToBelow ||
+        (target.hasMask && target.maskEnabled) ||
+        target.effects.isActive) {
+      return false;
+    }
+    // Eraser strokes on a multi-layer stack need layer-aware recomposition so
+    // underlying layers remain intact instead of punching through to paper.
+    if (stroke.isEraser && state.payload.layers.length > 1) {
+      return false;
+    }
+    // Ensure no visible non-folder layer sits above this layer (indices 0..layerIndex-1).
+    for (int i = 0; i < layerIndex; i++) {
+      final above = state.payload.layers[i];
+      if (above.visible && above.type != LayerType.folder) {
+        return false;
+      }
+    }
+    return true;
   }
 
   int applyRasterOperation(RasterEditOperation operation) {
@@ -2331,6 +2390,202 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
   }
 
   void clearSelection() => setSelection(null);
+
+  /// Expands or contracts the active selection bounding box and polygon points
+  /// by [deltaPx] (positive expands, negative contracts) so flat-coloring under
+  /// lineart avoids crisp white halo seams.
+  void expandSelection(double deltaPx) {
+    final current = state.selection;
+    if (current == null || current.isEmpty) return;
+    _recordHistory(deltaPx >= 0 ? 'Expand Selection' : 'Contract Selection');
+    final maxW = state.payload.pixelWidth;
+    final maxH = state.payload.pixelHeight;
+
+    Rect? nextBounds;
+    if (current.boundingBox != null) {
+      final b = current.boundingBox!;
+      final inflated = b.inflate(deltaPx);
+      final left = inflated.left.clamp(0.0, maxW);
+      final top = inflated.top.clamp(0.0, maxH);
+      final right = inflated.right.clamp(left + 1.0, maxW);
+      final bottom = inflated.bottom.clamp(top + 1.0, maxH);
+      nextBounds = Rect.fromLTRB(left, top, right, bottom);
+    }
+
+    var nextPoints = current.outlinePoints;
+    if (nextPoints.length >= 3) {
+      final center = SelectionMask.boundsOf(nextPoints)?.center ?? Offset.zero;
+      nextPoints = nextPoints
+          .map((pt) {
+            final v = pt - center;
+            final dist = v.distance;
+            if (dist < 1e-4) return pt;
+            final nextDist = max(1.0, dist + deltaPx);
+            final moved = center + (v / dist) * nextDist;
+            return Offset(moved.dx.clamp(0.0, maxW), moved.dy.clamp(0.0, maxH));
+          })
+          .toList(growable: false);
+      nextBounds = SelectionMask.boundsOf(nextPoints) ?? nextBounds;
+    }
+
+    setSelection(
+      current.copyWith(outlinePoints: nextPoints, boundingBox: nextBounds),
+    );
+  }
+
+  void contractSelection(double deltaPx) => expandSelection(-deltaPx.abs());
+
+  // --- QuickShape & ColorDrop ---
+  void toggleQuickShape() {
+    state = state.copyWith(quickShapeEnabled: !state.quickShapeEnabled);
+  }
+
+  /// Procreate-style ColorDrop: sets [color] as primary and executes a
+  /// reference-aware flood fill at [paperPos], undoable in one step.
+  bool applyColorDropAt(Offset paperPos, Color color) {
+    if (paperPos.dx < 0 ||
+        paperPos.dy < 0 ||
+        paperPos.dx > state.payload.pixelWidth ||
+        paperPos.dy > state.payload.pixelHeight) {
+      return false;
+    }
+    setPrimaryColor(color);
+    final hasReference = state.payload.layers.any(
+      (l) => l.isReference && l.visible,
+    );
+    if (hasReference) {
+      applyReferenceBucketFill(paperPos);
+    } else {
+      applyRasterOperation(
+        RasterEditOperation.bucketFill(
+          seedPoint: paperPos,
+          color: color,
+          selection: state.selection,
+        ),
+      );
+    }
+    return true;
+  }
+
+  // --- In-Place Crop & Resize Canvas ---
+  /// Resizes or crops the paper artboard in place with full Undo support.
+  ///
+  /// When [resample] is true, existing strokes/shapes/texts/images scale
+  /// proportionally into the new dimensions. When false (Crop / Extend), content
+  /// retains 1:1 scale anchored by [anchor] (e.g. `Alignment.center`).
+  void resizeCanvas({
+    required double width,
+    required double height,
+    double? dpi,
+    String? presetName,
+    bool resample = false,
+    Alignment anchor = Alignment.center,
+  }) {
+    final targetW = width.clamp(64.0, 8192.0);
+    final targetH = height.clamp(64.0, 8192.0);
+    final oldW = state.payload.pixelWidth;
+    final oldH = state.payload.pixelHeight;
+    final sx = resample ? targetW / max(1.0, oldW) : 1.0;
+    final sy = resample ? targetH / max(1.0, oldH) : 1.0;
+    final avgScale = (sx + sy) * 0.5;
+    final dx = resample ? 0.0 : ((targetW - oldW) * ((anchor.x + 1.0) / 2.0));
+    final dy = resample ? 0.0 : ((targetH - oldH) * ((anchor.y + 1.0) / 2.0));
+
+    Offset mapOffset(Offset p) => Offset(p.dx * sx + dx, p.dy * sy + dy);
+    Rect mapRect(Rect r) => Rect.fromLTWH(
+      r.left * sx + dx,
+      r.top * sy + dy,
+      r.width * sx,
+      r.height * sy,
+    );
+    DrawingStroke mapStroke(DrawingStroke s) => s.copyWith(
+      size: max(0.5, s.size * avgScale),
+      points: s.points
+          .map((pt) => pt.copyWith(x: pt.x * sx + dx, y: pt.y * sy + dy))
+          .toList(growable: false),
+    );
+
+    _recordHistory(resample ? 'Resize Canvas' : 'Crop Canvas');
+    final nextLayers = state.payload.layers
+        .map(
+          (layer) => layer.copyWith(
+            strokes: layer.strokes.map(mapStroke).toList(growable: false),
+            maskStrokes: layer.maskStrokes
+                .map(mapStroke)
+                .toList(growable: false),
+            gradients: layer.gradients
+                .map(
+                  (g) => StudioGradientFill(
+                    id: g.id,
+                    start: mapOffset(g.start),
+                    end: mapOffset(g.end),
+                    startColor: g.startColor,
+                    endColor: g.endColor,
+                    isRadial: g.isRadial,
+                    opacity: g.opacity,
+                    blendMode: g.blendMode,
+                  ),
+                )
+                .toList(growable: false),
+            shapes: layer.shapes
+                .map(
+                  (sh) => sh.copyWith(
+                    points: sh.points.map(mapOffset).toList(growable: false),
+                    strokeWidth: max(0.5, sh.strokeWidth * avgScale),
+                  ),
+                )
+                .toList(growable: false),
+            texts: layer.texts
+                .map((t) {
+                  final pos = mapOffset(Offset(t.x, t.y));
+                  return t.copyWith(
+                    x: pos.dx,
+                    y: pos.dy,
+                    width: max(20.0, t.width * sx),
+                    fontSize: max(6.0, t.fontSize * avgScale),
+                  );
+                })
+                .toList(growable: false),
+            imageBounds: layer.imageBounds != null
+                ? mapRect(layer.imageBounds!)
+                : null,
+          ),
+        )
+        .toList(growable: false);
+
+    final nextPayload = state.payload.copyWith(
+      presetName: presetName ?? state.payload.presetName,
+      pixelWidth: targetW,
+      pixelHeight: targetH,
+      dpi: dpi ?? state.payload.dpi,
+      layers: nextLayers,
+      rasterRevision: state.payload.rasterRevision + 1,
+      activeSelection: null,
+    );
+    final preview = _buildPreviewRaster(nextPayload);
+    state = state.copyWith(
+      payload: nextPayload,
+      rasterSurface: preview.surface,
+      rasterPreviewScale: preview.scale,
+      selection: null,
+    );
+  }
+
+  /// Replaces the active document with layers imported from a binary `.psd`.
+  void applyImportedPsdPayload(DrawingPaperPayload imported) {
+    _recordHistory('Import PSD');
+    final nextPayload = imported.copyWith(
+      rasterRevision: state.payload.rasterRevision + 1,
+    );
+    final preview = _buildPreviewRaster(nextPayload);
+    state = state.copyWith(
+      payload: nextPayload,
+      rasterSurface: preview.surface,
+      rasterPreviewScale: preview.scale,
+      activeLayerIndex: 0,
+      selection: null,
+    );
+  }
 }
 
 /// Cached catalog of all 196 MyPaint v2.0.2 `.myb` brushes for both

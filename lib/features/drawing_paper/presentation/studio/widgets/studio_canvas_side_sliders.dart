@@ -36,6 +36,39 @@ class StudioCanvasSideSliders extends ConsumerWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
+            Tooltip(
+              message: 'ColorDrop: Drag swatch onto paper to fill',
+              child: Draggable<Color>(
+                key: const ValueKey('studio-colordrop-swatch'),
+                data: state.primaryColor,
+                feedback: Material(
+                  color: Colors.transparent,
+                  child: Container(
+                    width: 30,
+                    height: 30,
+                    decoration: BoxDecoration(
+                      color: state.primaryColor,
+                      shape: BoxShape.circle,
+                      border: Border.all(color: Colors.white, width: 2.5),
+                      boxShadow: AppShadows.dock(tokens),
+                    ),
+                  ),
+                ),
+                child: Container(
+                  width: 24,
+                  height: 24,
+                  decoration: BoxDecoration(
+                    color: state.primaryColor,
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: tokens.text.withValues(alpha: 0.45),
+                      width: 1.5,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: AppSpacing.sm),
             _VerticalHudSlider(
               key: const ValueKey('studio-side-size-slider'),
               label: 'SIZE',

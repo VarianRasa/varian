@@ -7,6 +7,7 @@ import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/features/drawing_paper/domain/services/adjustment_filter_service.dart';
+import 'package:varian/features/drawing_paper/domain/services/psd_import_service.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/widgets/studio_curves_graph.dart';
 import 'package:varian/features/drawing_paper/state/drawing_paper_provider.dart';
 
@@ -126,6 +127,11 @@ class StudioLayerPanel extends ConsumerWidget {
                           icon: shadcn.LucideIcons.imagePlus,
                           label: 'Import Image as Layer',
                         ),
+                        const UiMenuAction(
+                          value: '__import_psd__',
+                          icon: shadcn.LucideIcons.fileUp,
+                          label: 'Import Photoshop (.psd)',
+                        ),
                         for (final type in AdjustmentFilterType.values)
                           UiMenuAction(
                             value: type.name,
@@ -134,6 +140,36 @@ class StudioLayerPanel extends ConsumerWidget {
                           ),
                       ],
                       onSelected: (selected) async {
+                        if (selected == '__import_psd__') {
+                          final files = await FilePicker.pickFiles(
+                            type: FileType.custom,
+                            allowedExtensions: const ['psd'],
+                          );
+                          if (files.isEmpty) return;
+                          final file = files.first;
+                          final bytes = await file.readAsBytes();
+                          if (bytes.isEmpty) return;
+                          final imported = PsdImportService.importFromPsdBinary(
+                            bytes,
+                            documentName: file.name,
+                          );
+                          if (!context.mounted) return;
+                          if (imported == null) {
+                            showUiToast(
+                              context,
+                              'Could not parse "${file.name}" as an 8-bit RGB PSD.',
+                              variant: UiToastVariant.error,
+                            );
+                            return;
+                          }
+                          notifier.applyImportedPsdPayload(imported);
+                          showUiToast(
+                            context,
+                            'Imported "${file.name}" (${imported.layers.length} layers).',
+                            variant: UiToastVariant.success,
+                          );
+                          return;
+                        }
                         if (selected == '__import_image__') {
                           final files = await FilePicker.pickFiles(
                             type: FileType.custom,
@@ -305,6 +341,18 @@ class StudioLayerPanel extends ConsumerWidget {
                             }
                           },
                         ),
+                        _MiniToggle(
+                          key: const ValueKey('studio-layer-fx-btn'),
+                          label: active.effects.isActive ? 'fx*' : 'fx',
+                          isActive: active.effects.isActive,
+                          onTap: () => _showLayerEffectsDialog(
+                            context,
+                            active,
+                            (nextEffects) => notifier.updateActiveLayer(
+                              (l) => l.copyWith(effects: nextEffects),
+                            ),
+                          ),
+                        ),
                       ],
                     ),
                     if (active.hasMask) ...[
@@ -362,21 +410,49 @@ class StudioLayerPanel extends ConsumerWidget {
               ),
             ],
 
-            // Layers List
+            // Layers List (drag-to-reorder enabled in both standalone and inspector modes)
             if (embeddedInInspector)
-              ListView.builder(
+              ReorderableListView.builder(
+                key: const ValueKey('drawing-layer-reorderable-list'),
                 shrinkWrap: true,
+                buildDefaultDragHandles: false,
                 physics: const NeverScrollableScrollPhysics(),
                 itemCount: state.payload.layers.length,
-                itemBuilder: (context, index) =>
-                    _buildLayerRow(context, state, notifier, tokens, index),
+                onReorderItem: (oldIndex, newIndex) {
+                  notifier.moveLayer(oldIndex, newIndex);
+                },
+                itemBuilder: (context, index) => KeyedSubtree(
+                  key: ValueKey('layer-item-${state.payload.layers[index].id}'),
+                  child: _buildLayerRow(
+                    context,
+                    state,
+                    notifier,
+                    tokens,
+                    index,
+                  ),
+                ),
               )
             else
               Expanded(
-                child: ListView.builder(
+                child: ReorderableListView.builder(
+                  key: const ValueKey('drawing-layer-reorderable-list'),
+                  buildDefaultDragHandles: false,
                   itemCount: state.payload.layers.length,
-                  itemBuilder: (context, index) =>
-                      _buildLayerRow(context, state, notifier, tokens, index),
+                  onReorderItem: (oldIndex, newIndex) {
+                    notifier.moveLayer(oldIndex, newIndex);
+                  },
+                  itemBuilder: (context, index) => KeyedSubtree(
+                    key: ValueKey(
+                      'layer-item-${state.payload.layers[index].id}',
+                    ),
+                    child: _buildLayerRow(
+                      context,
+                      state,
+                      notifier,
+                      tokens,
+                      index,
+                    ),
+                  ),
                 ),
               ),
           ],
@@ -427,6 +503,17 @@ class StudioLayerPanel extends ConsumerWidget {
             onTap: () => notifier.setActiveLayerIndex(index),
             child: Row(
               children: [
+                ReorderableDragStartListener(
+                  index: index,
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 2),
+                    child: Icon(
+                      shadcn.LucideIcons.gripVertical,
+                      size: 13,
+                      color: tokens.textMuted.withValues(alpha: 0.65),
+                    ),
+                  ),
+                ),
                 UiIconButton(
                   icon: layer.visible
                       ? shadcn.LucideIcons.eye
@@ -441,14 +528,11 @@ class StudioLayerPanel extends ConsumerWidget {
                   },
                 ),
                 const SizedBox(width: AppSpacing.xxs),
-                Icon(
-                  switch (layer.type) {
-                    LayerType.folder => shadcn.LucideIcons.folder,
-                    LayerType.adjustment => shadcn.LucideIcons.contrast,
-                    _ => shadcn.LucideIcons.layers,
-                  },
-                  size: 15,
-                  color: isSelected ? tokens.accent : tokens.textMuted,
+                _LayerThumbnailBox(
+                  key: ValueKey('drawing-layer-thumb-${layer.id}'),
+                  layer: layer,
+                  paperSize: state.payload.pixelSize,
+                  isSelected: isSelected,
                 ),
                 const SizedBox(width: AppSpacing.xs),
                 Expanded(
@@ -469,12 +553,14 @@ class StudioLayerPanel extends ConsumerWidget {
                       ),
                       if (layer.isReference ||
                           layer.hasMask ||
-                          layer.clipToBelow)
+                          layer.clipToBelow ||
+                          layer.effects.isActive)
                         Text(
                           [
                             if (layer.isReference) 'Ref',
                             if (layer.hasMask) 'Mask',
                             if (layer.clipToBelow) 'Clip',
+                            if (layer.effects.isActive) 'fx',
                           ].join(' · '),
                           style: Theme.of(context).textTheme.labelSmall!
                               .copyWith(fontSize: 10, color: tokens.accent),
@@ -610,6 +696,526 @@ class StudioLayerPanel extends ConsumerWidget {
     );
     controller.dispose();
   }
+
+  Future<void> _showLayerEffectsDialog(
+    BuildContext context,
+    DrawingLayer layer,
+    ValueChanged<LayerEffects> onApply,
+  ) async {
+    var draft = layer.effects;
+    const swatches = <Color>[
+      Color(0xFF111827),
+      Color(0xFFFFFFFF),
+      Color(0xFF38BDF8),
+      Color(0xFFEF4444),
+      Color(0xFFF59E0B),
+      Color(0xFF8B5CF6),
+    ];
+
+    await showUiDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          final tokens = ctx.appTokens;
+          return UiDialog(
+            key: const ValueKey('studio-layer-effects-dialog'),
+            semanticsLabel: 'Layer effects',
+            constraints: const BoxConstraints(maxWidth: 400),
+            builder: (innerCtx, style) => Padding(
+              padding: const EdgeInsets.all(AppSpacing.lg),
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          shadcn.LucideIcons.sparkles,
+                          size: 16,
+                          color: tokens.accent,
+                        ),
+                        const SizedBox(width: AppSpacing.xs),
+                        Expanded(
+                          child: Text(
+                            'Layer Effects · ${layer.name}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: style.titleTextStyle,
+                          ),
+                        ),
+                        UiIconButton(
+                          icon: shadcn.LucideIcons.x,
+                          tooltip: 'Close effects',
+                          size: UiButtonSize.sm,
+                          onPressed: () => Navigator.pop(dialogContext),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+
+                    // Stroke Outline
+                    _EffectSection(
+                      title: 'Stroke Outline',
+                      enabled: draft.strokeEnabled,
+                      onToggle: (v) => setModalState(
+                        () => draft = draft.copyWith(strokeEnabled: v),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Text(
+                                'Width',
+                                style: Theme.of(ctx).textTheme.labelSmall
+                                    ?.copyWith(color: tokens.textMuted),
+                              ),
+                              Expanded(
+                                child: UiSlider(
+                                  value: ((draft.strokeWidth - 1.0) / 11.0)
+                                      .clamp(0.0, 1.0),
+                                  onChanged: (v) => setModalState(
+                                    () => draft = draft.copyWith(
+                                      strokeWidth: 1.0 + v * 11.0,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '${draft.strokeWidth.round()}px',
+                                style: Theme.of(ctx).textTheme.labelSmall
+                                    ?.copyWith(
+                                      color: tokens.text,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 6,
+                            children: [
+                              for (final c in swatches)
+                                _EffectSwatch(
+                                  color: c,
+                                  selected:
+                                      draft.strokeColor.toARGB32() ==
+                                      c.toARGB32(),
+                                  onTap: () => setModalState(
+                                    () =>
+                                        draft = draft.copyWith(strokeColor: c),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+
+                    // Outer Glow
+                    _EffectSection(
+                      title: 'Outer Glow',
+                      enabled: draft.outerGlowEnabled,
+                      onToggle: (v) => setModalState(
+                        () => draft = draft.copyWith(outerGlowEnabled: v),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Text(
+                                'Radius',
+                                style: Theme.of(ctx).textTheme.labelSmall
+                                    ?.copyWith(color: tokens.textMuted),
+                              ),
+                              Expanded(
+                                child: UiSlider(
+                                  value: ((draft.glowRadius - 2.0) / 18.0)
+                                      .clamp(0.0, 1.0),
+                                  onChanged: (v) => setModalState(
+                                    () => draft = draft.copyWith(
+                                      glowRadius: 2.0 + v * 18.0,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '${draft.glowRadius.round()}px',
+                                style: Theme.of(ctx).textTheme.labelSmall
+                                    ?.copyWith(
+                                      color: tokens.text,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 6,
+                            children: [
+                              for (final c in swatches)
+                                _EffectSwatch(
+                                  color: c,
+                                  selected:
+                                      draft.glowColor.withValues(alpha: 1.0) ==
+                                      c,
+                                  onTap: () => setModalState(
+                                    () => draft = draft.copyWith(
+                                      glowColor: c.withValues(alpha: 0.8),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.sm),
+
+                    // Drop Shadow
+                    _EffectSection(
+                      title: 'Drop Shadow',
+                      enabled: draft.dropShadowEnabled,
+                      onToggle: (v) => setModalState(
+                        () => draft = draft.copyWith(dropShadowEnabled: v),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Text(
+                                'Blur',
+                                style: Theme.of(ctx).textTheme.labelSmall
+                                    ?.copyWith(color: tokens.textMuted),
+                              ),
+                              Expanded(
+                                child: UiSlider(
+                                  value: ((draft.shadowBlur - 1.0) / 17.0)
+                                      .clamp(0.0, 1.0),
+                                  onChanged: (v) => setModalState(
+                                    () => draft = draft.copyWith(
+                                      shadowBlur: 1.0 + v * 17.0,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '${draft.shadowBlur.round()}px',
+                                style: Theme.of(ctx).textTheme.labelSmall
+                                    ?.copyWith(
+                                      color: tokens.text,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
+                                    ),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.md),
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        UiButton(
+                          variant: UiButtonVariant.ghost,
+                          onPressed: () {
+                            onApply(const LayerEffects());
+                            Navigator.pop(dialogContext);
+                          },
+                          child: const Text('Clear All'),
+                        ),
+                        const SizedBox(width: AppSpacing.xs),
+                        UiButton(
+                          key: const ValueKey('studio-layer-effects-apply'),
+                          variant: UiButtonVariant.primary,
+                          onPressed: () {
+                            onApply(draft);
+                            Navigator.pop(dialogContext);
+                          },
+                          child: const Text('Apply'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+class _EffectSection extends StatelessWidget {
+  final String title;
+  final bool enabled;
+  final ValueChanged<bool> onToggle;
+  final Widget child;
+
+  const _EffectSection({
+    required this.title,
+    required this.enabled,
+    required this.onToggle,
+    required this.child,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.sm),
+      decoration: BoxDecoration(
+        color: tokens.panelElevated,
+        borderRadius: BorderRadius.circular(AppRadius.control),
+        border: Border.all(
+          color: enabled ? tokens.accent : tokens.panelBorder,
+          width: AppBorder.thin,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  title,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: tokens.text,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              Switch(
+                value: enabled,
+                onChanged: onToggle,
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+            ],
+          ),
+          if (enabled) ...[const SizedBox(height: AppSpacing.xs), child],
+        ],
+      ),
+    );
+  }
+}
+
+class _EffectSwatch extends StatelessWidget {
+  final Color color;
+  final bool selected;
+  final VoidCallback onTap;
+
+  const _EffectSwatch({
+    required this.color,
+    required this.selected,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: 22,
+        height: 22,
+        decoration: BoxDecoration(
+          color: color,
+          shape: BoxShape.circle,
+          border: Border.all(
+            color: selected ? tokens.accent : tokens.panelBorder,
+            width: selected ? 2.0 : 1.0,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LayerThumbnailBox extends StatelessWidget {
+  final DrawingLayer layer;
+  final Size paperSize;
+  final bool isSelected;
+
+  const _LayerThumbnailBox({
+    super.key,
+    required this.layer,
+    required this.paperSize,
+    required this.isSelected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    if (layer.type == LayerType.folder || layer.type == LayerType.adjustment) {
+      return Container(
+        width: 30,
+        height: 30,
+        decoration: BoxDecoration(
+          color: tokens.panelElevated,
+          borderRadius: BorderRadius.circular(AppRadius.control),
+          border: Border.all(
+            color: isSelected ? tokens.accent : tokens.panelBorder,
+            width: AppBorder.thin,
+          ),
+        ),
+        child: Icon(
+          layer.type == LayerType.folder
+              ? shadcn.LucideIcons.folder
+              : shadcn.LucideIcons.contrast,
+          size: 14,
+          color: isSelected ? tokens.accent : tokens.textMuted,
+        ),
+      );
+    }
+
+    return Container(
+      width: 30,
+      height: 30,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(AppRadius.control),
+        border: Border.all(
+          color: isSelected ? tokens.accent : tokens.panelBorder,
+          width: AppBorder.thin,
+        ),
+      ),
+      child: CustomPaint(
+        painter: _LayerThumbnailPainter(
+          layer: layer,
+          paperSize: paperSize,
+          lightCheck: tokens.panel,
+          darkCheck: tokens.panelBorder.withValues(alpha: 0.45),
+        ),
+        child: (layer.imageDataBase64?.isNotEmpty ?? false)
+            ? Center(
+                child: Icon(
+                  shadcn.LucideIcons.image,
+                  size: 13,
+                  color: tokens.accent,
+                ),
+              )
+            : null,
+      ),
+    );
+  }
+}
+
+class _LayerThumbnailPainter extends CustomPainter {
+  final DrawingLayer layer;
+  final Size paperSize;
+  final Color lightCheck;
+  final Color darkCheck;
+
+  const _LayerThumbnailPainter({
+    required this.layer,
+    required this.paperSize,
+    required this.lightCheck,
+    required this.darkCheck,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // 1. Subtle checkerboard background
+    canvas.drawRect(Offset.zero & size, Paint()..color = lightCheck);
+    const cell = 5.0;
+    final darkPaint = Paint()..color = darkCheck;
+    for (double y = 0; y < size.height; y += cell) {
+      for (double x = 0; x < size.width; x += cell) {
+        if ((((x / cell).floor() + (y / cell).floor()) & 1) == 1) {
+          canvas.drawRect(Rect.fromLTWH(x, y, cell, cell), darkPaint);
+        }
+      }
+    }
+
+    final pw = paperSize.width > 0 ? paperSize.width : 1000.0;
+    final ph = paperSize.height > 0 ? paperSize.height : 1000.0;
+    final scale = (size.width / pw < size.height / ph)
+        ? size.width / pw
+        : size.height / ph;
+    final dx = (size.width - pw * scale) * 0.5;
+    final dy = (size.height - ph * scale) * 0.5;
+
+    canvas.save();
+    canvas.translate(dx, dy);
+    canvas.scale(scale);
+
+    // 2. Gradients
+    for (final grad in layer.gradients) {
+      final paint = Paint()
+        ..shader = LinearGradient(
+          colors: [
+            grad.startColor.withValues(alpha: grad.opacity),
+            grad.endColor.withValues(alpha: grad.opacity),
+          ],
+        ).createShader(Rect.fromLTWH(0, 0, pw, ph));
+      canvas.drawRect(Rect.fromLTWH(0, 0, pw, ph), paint);
+    }
+
+    // 3. Vector shapes
+    for (final shape in layer.shapes) {
+      final path = shape.toPath();
+      if (shape.fill.a > 0) {
+        canvas.drawPath(path, Paint()..color = shape.fill);
+      }
+      if (shape.strokeWidth > 0 && shape.stroke.a > 0) {
+        canvas.drawPath(
+          path,
+          Paint()
+            ..color = shape.stroke
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = (shape.strokeWidth).clamp(1.0 / scale, 24.0),
+        );
+      }
+    }
+
+    // 4. Strokes (fast decimated preview)
+    for (final stroke in layer.strokes) {
+      if (stroke.isEraser || stroke.points.isEmpty) continue;
+      final paint = Paint()
+        ..color = stroke.color.withValues(
+          alpha: (stroke.opacity * layer.opacity).clamp(0.15, 1.0),
+        )
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round
+        ..strokeWidth = (stroke.size).clamp(1.4 / scale, 60.0);
+      if (stroke.points.length == 1) {
+        final p = stroke.points.first.offset;
+        canvas.drawCircle(
+          p,
+          paint.strokeWidth * 0.5,
+          Paint()..color = paint.color,
+        );
+      } else {
+        final path = Path()
+          ..moveTo(stroke.points.first.x, stroke.points.first.y);
+        final step = (stroke.points.length / 24).ceil().clamp(1, 20);
+        for (int i = step; i < stroke.points.length; i += step) {
+          path.lineTo(stroke.points[i].x, stroke.points[i].y);
+        }
+        path.lineTo(stroke.points.last.x, stroke.points.last.y);
+        canvas.drawPath(path, paint);
+      }
+    }
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _LayerThumbnailPainter oldDelegate) =>
+      !identical(oldDelegate.layer, layer) ||
+      oldDelegate.paperSize != paperSize;
 }
 
 class _AdjustmentInspector extends StatelessWidget {
@@ -647,6 +1253,7 @@ class _AdjustmentInspector extends StatelessWidget {
       ],
       AdjustmentFilterType.grayscale => const [('amount', 'Mix', 0.0, 1.0)],
       AdjustmentFilterType.gaussianBlur => const [('sigma', 'Blur', 0.0, 24.0)],
+      AdjustmentFilterType.gradientMap => const [('amount', 'Mix', 0.0, 1.0)],
       AdjustmentFilterType.invert => const <(String, String, double, double)>[],
     };
 
@@ -659,9 +1266,54 @@ class _AdjustmentInspector extends StatelessWidget {
       );
     }
 
+    final selectedGradientPreset = (layer.adjustmentParams['preset'] ?? 0.0)
+        .round()
+        .clamp(0, AdjustmentFilterService.gradientMapPresets.length - 1);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (type == AdjustmentFilterType.gradientMap) ...[
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: [
+              for (
+                int idx = 0;
+                idx < AdjustmentFilterService.gradientMapPresets.length;
+                idx++
+              )
+                GestureDetector(
+                  key: ValueKey('gradient-map-preset-$idx'),
+                  onTap: () => onParamChanged('preset', idx.toDouble()),
+                  child: Tooltip(
+                    message: AdjustmentFilterService.gradientMapPresets[idx].$1,
+                    child: Container(
+                      width: 36,
+                      height: 18,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(AppRadius.control),
+                        border: Border.all(
+                          color: selectedGradientPreset == idx
+                              ? tokens.accent
+                              : tokens.panelBorder,
+                          width: selectedGradientPreset == idx ? 1.8 : 1.0,
+                        ),
+                        gradient: LinearGradient(
+                          colors: [
+                            AdjustmentFilterService.gradientMapPresets[idx].$2,
+                            AdjustmentFilterService.gradientMapPresets[idx].$3,
+                            AdjustmentFilterService.gradientMapPresets[idx].$4,
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+        ],
         if (type == AdjustmentFilterType.curves) ...[
           StudioCurvesGraph(
             shadows: layer.adjustmentParams['shadows'] ?? 0.0,
@@ -719,6 +1371,7 @@ class _MiniToggle extends StatelessWidget {
   final VoidCallback onTap;
 
   const _MiniToggle({
+    super.key,
     required this.label,
     required this.isActive,
     required this.onTap,

@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image/image.dart' as img;
@@ -10,19 +11,37 @@ import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/features/drawing_paper/domain/models/manga_frame.dart';
 import 'package:varian/features/drawing_paper/domain/models/ruler_guide.dart';
 import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart';
+import 'package:varian/features/drawing_paper/domain/services/animation_export_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/color_harmony_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
 import 'package:varian/features/drawing_paper/domain/services/psd_export_service.dart';
+import 'package:varian/features/drawing_paper/domain/services/psd_import_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/transform_warp_service.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/widgets/brush_studio_dialog.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/widgets/community_artwork_gallery.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/widgets/publish_artwork_dialog.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/widgets/studio_canvas_controls_dialog.dart';
+import 'package:varian/features/drawing_paper/presentation/studio/widgets/studio_canvas_resize_dialog.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/widgets/studio_filter_dialog.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/widgets/studio_quick_menu_overlay.dart';
+import 'package:varian/features/drawing_paper/presentation/studio/widgets/studio_shortcuts_dialog.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/widgets/timelapse_playback_dialog.dart';
 import 'package:varian/features/drawing_paper/state/drawing_paper_provider.dart';
 import 'package:varian/features/export/data/export_file_saver.dart';
+
+/// Compact descriptor for switching between multiple [DrawingPaper] nodes
+/// directly from the inline Drawing Studio's `Studio` tab.
+class InlineDrawingPaperOption {
+  final String nodeId;
+  final String label;
+  final String dimensionsLabel;
+
+  const InlineDrawingPaperOption({
+    required this.nodeId,
+    required this.label,
+    required this.dimensionsLabel,
+  });
+}
 
 /// Whether [tool] lives in the bottom-dock Pro Tools popover rather than the
 /// core Select / Hand / Pen / Brush / Eraser dock slots.
@@ -319,12 +338,27 @@ class StudioContextualToolStrip extends ConsumerWidget {
               const SizedBox(height: AppSpacing.xs),
               Wrap(
                 spacing: AppSpacing.xs,
+                runSpacing: AppSpacing.xs,
                 children: [
                   UiButton(
                     size: UiButtonSize.xs,
                     variant: UiButtonVariant.secondary,
                     onPressed: notifier.fillActiveSelection,
                     child: const Text('Fill'),
+                  ),
+                  UiButton(
+                    key: const ValueKey('inline-studio-selection-expand'),
+                    size: UiButtonSize.xs,
+                    variant: UiButtonVariant.outline,
+                    onPressed: () => notifier.expandSelection(4.0),
+                    child: const Text('+4px'),
+                  ),
+                  UiButton(
+                    key: const ValueKey('inline-studio-selection-contract'),
+                    size: UiButtonSize.xs,
+                    variant: UiButtonVariant.outline,
+                    onPressed: () => notifier.contractSelection(4.0),
+                    child: const Text('-4px'),
                   ),
                   UiButton(
                     size: UiButtonSize.xs,
@@ -337,6 +371,46 @@ class StudioContextualToolStrip extends ConsumerWidget {
                     variant: UiButtonVariant.ghost,
                     onPressed: notifier.clearSelection,
                     child: const Text('Clear'),
+                  ),
+                ],
+              ),
+              const SizedBox(height: AppSpacing.xs),
+              Row(
+                children: [
+                  Text(
+                    'Feather',
+                    style: Theme.of(
+                      context,
+                    ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
+                  ),
+                  Expanded(
+                    child: SliderTheme(
+                      data: SliderTheme.of(context).copyWith(
+                        trackHeight: 2,
+                        thumbShape: const RoundSliderThumbShape(
+                          enabledThumbRadius: 5,
+                        ),
+                        overlayShape: SliderComponentShape.noOverlay,
+                      ),
+                      child: Slider(
+                        value: state.selection!.featherRadius.clamp(0.0, 24.0),
+                        min: 0,
+                        max: 24,
+                        activeColor: tokens.accent,
+                        onChanged: notifier.setSelectionFeather,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    '${state.selection!.featherRadius.round()}px',
+                    style:
+                        AppTypography.mono(
+                          context,
+                          fontSize: 11,
+                          color: tokens.textMuted,
+                        ).copyWith(
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
                   ),
                 ],
               ),
@@ -613,12 +687,20 @@ class StudioInlineRightStudioTab extends ConsumerWidget {
   final DrawingPaperPayload initialPayload;
   final VoidCallback? onFitPaper;
   final VoidCallback? onExitToInfiniteCanvas;
+  final List<InlineDrawingPaperOption> availablePapers;
+  final String? activePaperNodeId;
+  final ValueChanged<String>? onSelectPaperNode;
+  final VoidCallback? onCreatePaperNode;
 
   const StudioInlineRightStudioTab({
     super.key,
     required this.initialPayload,
     this.onFitPaper,
     this.onExitToInfiniteCanvas,
+    this.availablePapers = const [],
+    this.activePaperNodeId,
+    this.onSelectPaperNode,
+    this.onCreatePaperNode,
   });
 
   @override
@@ -799,7 +881,18 @@ class StudioInlineRightStudioTab extends ConsumerWidget {
                 builder: (_) =>
                     StudioCanvasControlsDialog(initialPayload: initialPayload),
               ),
-              child: const Text('Grid & View'),
+              child: const Text('Grid & Pressure'),
+            ),
+            UiButton(
+              key: const ValueKey('inline-studio-resize-canvas-btn'),
+              size: UiButtonSize.sm,
+              variant: UiButtonVariant.outline,
+              prefix: const Icon(shadcn.LucideIcons.crop, size: 13),
+              onPressed: () => showStudioCanvasResizeDialog(
+                context,
+                initialPayload: initialPayload,
+              ),
+              child: const Text('Crop & Resize'),
             ),
             UiButton(
               key: const ValueKey('inline-studio-flip-btn'),
@@ -810,6 +903,20 @@ class StudioInlineRightStudioTab extends ConsumerWidget {
               prefix: const Icon(shadcn.LucideIcons.flipHorizontal2, size: 13),
               onPressed: notifier.toggleCanvasFlipH,
               child: const Text('Flip H'),
+            ),
+            UiButton(
+              key: const ValueKey('inline-studio-reference-pip-btn'),
+              size: UiButtonSize.sm,
+              variant: state.payload.referenceConfig.visible
+                  ? UiButtonVariant.primary
+                  : UiButtonVariant.outline,
+              prefix: const Icon(shadcn.LucideIcons.image, size: 13),
+              onPressed: () => notifier.updateReferenceConfig(
+                state.payload.referenceConfig.copyWith(
+                  visible: !state.payload.referenceConfig.visible,
+                ),
+              ),
+              child: const Text('Ref Photo'),
             ),
             UiButton(
               key: const ValueKey('inline-studio-palm-rejection'),
@@ -836,6 +943,44 @@ class StudioInlineRightStudioTab extends ConsumerWidget {
             ),
           ],
         ),
+        if (availablePapers.isNotEmpty || onCreatePaperNode != null) ...[
+          const SizedBox(height: AppSpacing.sm),
+          sectionHeading(
+            'Papers on Canvas',
+            trailing: '${availablePapers.length}',
+          ),
+          Wrap(
+            key: const ValueKey('inline-studio-paper-switcher'),
+            spacing: AppSpacing.xs,
+            runSpacing: AppSpacing.xs,
+            children: [
+              for (int i = 0; i < availablePapers.length; i++)
+                UiButton(
+                  key: ValueKey(
+                    'inline-studio-paper-chip-${availablePapers[i].nodeId}',
+                  ),
+                  size: UiButtonSize.xs,
+                  variant: availablePapers[i].nodeId == activePaperNodeId
+                      ? UiButtonVariant.primary
+                      : UiButtonVariant.outline,
+                  onPressed: availablePapers[i].nodeId == activePaperNodeId
+                      ? null
+                      : () =>
+                            onSelectPaperNode?.call(availablePapers[i].nodeId),
+                  child: Text('${i + 1}. ${availablePapers[i].label}'),
+                ),
+              if (onCreatePaperNode != null)
+                UiButton(
+                  key: const ValueKey('inline-studio-new-paper-btn'),
+                  size: UiButtonSize.xs,
+                  variant: UiButtonVariant.secondary,
+                  prefix: const Icon(shadcn.LucideIcons.plus, size: 12),
+                  onPressed: onCreatePaperNode,
+                  child: const Text('New Paper'),
+                ),
+            ],
+          ),
+        ],
 
         divider(),
 
@@ -1001,7 +1146,35 @@ class StudioInlineRightStudioTab extends ConsumerWidget {
               onPressed: () => _exportArtwork(context, 'export_cmyk', state),
               child: const Text('CMYK'),
             ),
+            UiButton(
+              key: const ValueKey('inline-studio-export-gif-btn'),
+              size: UiButtonSize.xs,
+              variant: UiButtonVariant.outline,
+              onPressed: () => _exportArtwork(context, 'export_gif', state),
+              child: const Text('GIF'),
+            ),
+            UiButton(
+              key: const ValueKey('inline-studio-export-sprite-btn'),
+              size: UiButtonSize.xs,
+              variant: UiButtonVariant.outline,
+              onPressed: () => _exportArtwork(context, 'export_sprite', state),
+              child: const Text('Sprite PNG'),
+            ),
           ],
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        actionRow(
+          key: const ValueKey('inline-studio-import-psd-btn'),
+          icon: shadcn.LucideIcons.fileUp,
+          label: 'Import Photoshop (.psd)',
+          onTap: () => _importPsd(context, notifier),
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        actionRow(
+          key: const ValueKey('inline-studio-shortcuts-btn'),
+          icon: shadcn.LucideIcons.keyboard,
+          label: 'Shortcuts & Touch Gestures (?)',
+          onTap: () => showStudioShortcutsDialog(context),
         ),
         const SizedBox(height: AppSpacing.sm),
         actionRow(
@@ -1075,6 +1248,46 @@ class StudioInlineRightStudioTab extends ConsumerWidget {
           context,
           outcome == ExportSaveOutcome.saved
               ? 'Saved CMYK soft-proof PNG (${cmykBytes.length} bytes).'
+              : 'Export ${outcome.name}.',
+          variant: outcome == ExportSaveOutcome.saved
+              ? UiToastVariant.success
+              : UiToastVariant.info,
+        );
+        return;
+      }
+
+      if (action == 'export_gif' || action == 'export_sprite') {
+        final asGif = action == 'export_gif';
+        final animBytes = asGif
+            ? AnimationExportService.exportAnimatedGif(
+                state.payload,
+                fps: state.animationFps,
+              )
+            : AnimationExportService.exportSpriteSheetPng(state.payload);
+        if (!context.mounted) return;
+        if (animBytes == null || animBytes.isEmpty) {
+          showUiToast(
+            context,
+            'Could not encode animation frames.',
+            variant: UiToastVariant.error,
+          );
+          return;
+        }
+        final outcome = await saver.save(
+          fileName: asGif
+              ? 'drawing-animation.gif'
+              : 'drawing-sprite-sheet.png',
+          bytes: animBytes,
+          mimeType: asGif ? 'image/gif' : 'image/png',
+          dialogTitle: asGif
+              ? 'Export Animated GIF'
+              : 'Export PNG Sprite Sheet',
+        );
+        if (!context.mounted) return;
+        showUiToast(
+          context,
+          outcome == ExportSaveOutcome.saved
+              ? 'Saved ${asGif ? 'drawing-animation.gif' : 'drawing-sprite-sheet.png'} (${animBytes.length} bytes).'
               : 'Export ${outcome.name}.',
           variant: outcome == ExportSaveOutcome.saved
               ? UiToastVariant.success
@@ -1169,5 +1382,38 @@ class StudioInlineRightStudioTab extends ConsumerWidget {
         variant: UiToastVariant.error,
       );
     }
+  }
+
+  Future<void> _importPsd(
+    BuildContext context,
+    DrawingStudioNotifier notifier,
+  ) async {
+    final files = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['psd'],
+    );
+    if (files.isEmpty) return;
+    final file = files.first;
+    final bytes = await file.readAsBytes();
+    if (bytes.isEmpty) return;
+    final imported = PsdImportService.importFromPsdBinary(
+      bytes,
+      documentName: file.name,
+    );
+    if (!context.mounted) return;
+    if (imported == null) {
+      showUiToast(
+        context,
+        'Could not parse "${file.name}" as an 8-bit RGB PSD.',
+        variant: UiToastVariant.error,
+      );
+      return;
+    }
+    notifier.applyImportedPsdPayload(imported);
+    showUiToast(
+      context,
+      'Imported "${file.name}" (${imported.layers.length} layers).',
+      variant: UiToastVariant.success,
+    );
   }
 }

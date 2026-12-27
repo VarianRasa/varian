@@ -5,6 +5,7 @@ import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
+import 'package:varian/features/drawing_paper/presentation/studio/widgets/studio_pressure_curve_editor.dart';
 import 'package:varian/features/drawing_paper/state/drawing_paper_provider.dart';
 
 class StudioCanvasControlsDialog extends ConsumerWidget {
@@ -85,14 +86,33 @@ class StudioCanvasControlsDialog extends ConsumerWidget {
                       context,
                     ).textTheme.bodySmall!.copyWith(color: tokens.textMuted),
                   ),
-                  Text(
-                    '${(state.viewRotation * 180 / 3.14159265).toInt()}°',
-                    style: AppTypography.mono(
-                      context,
-                      fontSize: AppTypography.labelSize,
-                      color: tokens.text,
-                      fontWeight: FontWeight.w500,
-                    ),
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '${(state.viewRotation * 180 / 3.14159265).round()}°',
+                        style:
+                            AppTypography.mono(
+                              context,
+                              fontSize: AppTypography.labelSize,
+                              color: tokens.text,
+                              fontWeight: FontWeight.w500,
+                            ).copyWith(
+                              fontFeatures: const [
+                                FontFeature.tabularFigures(),
+                              ],
+                            ),
+                      ),
+                      if (state.viewRotation.abs() > 0.01) ...[
+                        const SizedBox(width: AppSpacing.xs),
+                        UiButton(
+                          size: UiButtonSize.xs,
+                          variant: UiButtonVariant.ghost,
+                          onPressed: () => notifier.setViewRotation(0.0),
+                          child: const Text('Reset'),
+                        ),
+                      ],
+                    ],
                   ),
                 ],
               ),
@@ -103,6 +123,10 @@ class StudioCanvasControlsDialog extends ConsumerWidget {
                   -3.14159265 + value * (2 * 3.14159265),
                 ),
               ),
+              const SizedBox(height: AppSpacing.md),
+              Container(height: AppBorder.thin, color: tokens.panelBorder),
+              const SizedBox(height: AppSpacing.md),
+              StudioPressureCurveEditor(initialPayload: initialPayload),
             ],
           ),
         ),

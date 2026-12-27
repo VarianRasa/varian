@@ -47,6 +47,7 @@ class StudioCanvasPainter extends CustomPainter {
   final Color gradientSecondaryColor;
   final List<Offset>? transformCagePoints;
   final bool transformCageIsMesh;
+  final Rect? freeTransformBounds;
 
   const StudioCanvasPainter({
     required this.payload,
@@ -80,6 +81,7 @@ class StudioCanvasPainter extends CustomPainter {
     this.gradientSecondaryColor = Colors.transparent,
     this.transformCagePoints,
     this.transformCageIsMesh = false,
+    this.freeTransformBounds,
   });
 
   @override
@@ -127,12 +129,16 @@ class StudioCanvasPainter extends CustomPainter {
     final hasEmbeddedImages = payload.layers.any(
       (l) => l.visible && (l.imageDataBase64?.isNotEmpty ?? false),
     );
+    final hasLayerEffects = payload.layers.any(
+      (l) => l.visible && l.effects.isActive,
+    );
     final useRasterImage =
         !animationAssistEnabled &&
         rasterImage != null &&
         (payload.rasterOperations.isNotEmpty ||
             hasNativeStrokes ||
-            hasEmbeddedImages);
+            hasEmbeddedImages ||
+            hasLayerEffects);
     if (useRasterImage) {
       final sourceRect = Rect.fromLTWH(
         0,
@@ -387,6 +393,8 @@ class StudioCanvasPainter extends CustomPainter {
     // Interactive Transform / Perspective / Mesh Warp Cage overlay
     if (transformCagePoints != null && transformCagePoints!.length >= 4) {
       _paintTransformCage(canvas, transformCagePoints!, transformCageIsMesh);
+    } else if (freeTransformBounds != null && !freeTransformBounds!.isEmpty) {
+      _paintFreeTransformHandles(canvas, freeTransformBounds!);
     }
 
     // 9. Paper Outer Border
@@ -411,6 +419,7 @@ class StudioCanvasPainter extends CustomPainter {
     final needsLayerSave =
         layer.blendMode != BlendMode.srcOver ||
         layer.alphaLocked ||
+        layer.effects.isActive ||
         (layer.hasMask && layer.maskEnabled);
     if (!needsLayerSave) {
       _paintLayerContents(canvas, layer, paperRect);
@@ -418,6 +427,69 @@ class StudioCanvasPainter extends CustomPainter {
     }
 
     canvas.saveLayer(paperRect, Paint()..blendMode = layer.blendMode);
+    if (layer.effects.dropShadowEnabled) {
+      canvas.saveLayer(
+        paperRect,
+        Paint()
+          ..imageFilter = ui.ImageFilter.blur(
+            sigmaX: layer.effects.shadowBlur.clamp(0.5, 24.0),
+            sigmaY: layer.effects.shadowBlur.clamp(0.5, 24.0),
+          )
+          ..colorFilter = ColorFilter.mode(
+            layer.effects.shadowColor,
+            BlendMode.srcIn,
+          ),
+      );
+      canvas.translate(
+        layer.effects.shadowOffset.dx,
+        layer.effects.shadowOffset.dy,
+      );
+      _paintLayerContents(canvas, layer, paperRect);
+      canvas.restore();
+    }
+    if (layer.effects.outerGlowEnabled) {
+      canvas.saveLayer(
+        paperRect,
+        Paint()
+          ..imageFilter = ui.ImageFilter.blur(
+            sigmaX: layer.effects.glowRadius.clamp(1.0, 24.0),
+            sigmaY: layer.effects.glowRadius.clamp(1.0, 24.0),
+          )
+          ..colorFilter = ColorFilter.mode(
+            layer.effects.glowColor,
+            BlendMode.srcIn,
+          ),
+      );
+      _paintLayerContents(canvas, layer, paperRect);
+      canvas.restore();
+    }
+    if (layer.effects.strokeEnabled) {
+      final r = layer.effects.strokeWidth.clamp(1.0, 12.0);
+      canvas.saveLayer(
+        paperRect,
+        Paint()
+          ..colorFilter = ColorFilter.mode(
+            layer.effects.strokeColor,
+            BlendMode.srcIn,
+          ),
+      );
+      for (final offset in [
+        Offset(-r, 0),
+        Offset(r, 0),
+        Offset(0, -r),
+        Offset(0, r),
+        Offset(-r * 0.7, -r * 0.7),
+        Offset(r * 0.7, -r * 0.7),
+        Offset(-r * 0.7, r * 0.7),
+        Offset(r * 0.7, r * 0.7),
+      ]) {
+        canvas.save();
+        canvas.translate(offset.dx, offset.dy);
+        _paintLayerContents(canvas, layer, paperRect);
+        canvas.restore();
+      }
+      canvas.restore();
+    }
     _paintLayerContents(canvas, layer, paperRect);
 
     if (layer.hasMask && layer.maskEnabled) {
@@ -849,6 +921,46 @@ class StudioCanvasPainter extends CustomPainter {
     }
   }
 
+  void _paintFreeTransformHandles(Canvas canvas, Rect bounds) {
+    final strokeW = 1.5 / zoom;
+    final handleSize = 8.0 / zoom;
+    final stemLen = 22.0 / zoom;
+    final linePaint = Paint()
+      ..color = const Color(0xFF2563EB)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeW;
+    final fillPaint = Paint()..color = const Color(0xFFFFFFFF);
+    canvas.drawRect(bounds, linePaint);
+
+    // Top rotation stem + knob
+    final topMid = bounds.topCenter;
+    final rotKnob = Offset(topMid.dx, topMid.dy - stemLen);
+    canvas.drawLine(topMid, rotKnob, linePaint);
+    canvas.drawCircle(rotKnob, handleSize * 0.55, fillPaint);
+    canvas.drawCircle(rotKnob, handleSize * 0.55, linePaint);
+
+    // 4 corner + 4 edge midpoint handles
+    final handles = <Offset>[
+      bounds.topLeft,
+      bounds.topCenter,
+      bounds.topRight,
+      bounds.centerRight,
+      bounds.bottomRight,
+      bounds.bottomCenter,
+      bounds.bottomLeft,
+      bounds.centerLeft,
+    ];
+    for (final h in handles) {
+      final rect = Rect.fromCenter(
+        center: h,
+        width: handleSize,
+        height: handleSize,
+      );
+      canvas.drawRect(rect, fillPaint);
+      canvas.drawRect(rect, linePaint);
+    }
+  }
+
   void _paintSelectionOverlay(
     Canvas canvas,
     SelectionMask mask,
@@ -895,5 +1007,6 @@ class StudioCanvasPainter extends CustomPainter {
       oldDelegate.zoom != zoom ||
       oldDelegate.rotation != rotation ||
       oldDelegate.pan != pan ||
-      oldDelegate.activeLayerIndex != activeLayerIndex;
+      oldDelegate.activeLayerIndex != activeLayerIndex ||
+      oldDelegate.freeTransformBounds != freeTransformBounds;
 }

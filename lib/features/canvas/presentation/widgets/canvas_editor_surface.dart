@@ -206,6 +206,7 @@ import 'package:varian/features/drawing_paper/domain/services/drawing_paper_rend
 import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
 import 'package:varian/features/drawing_paper/domain/services/stylus_input_engine.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/drawing_studio_screen.dart';
+import 'package:varian/features/drawing_paper/presentation/studio/widgets/studio_inline_chrome.dart';
 import 'package:varian/features/drawing_paper/presentation/dialogs/paper_template_dialog.dart';
 import 'package:varian/features/canvas/presentation/widgets/alignment_scale_inline_editor.dart';
 import 'package:varian/features/canvas/presentation/widgets/card_inline_editors.dart';
@@ -10169,6 +10170,83 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         _inlineDrawingStudioInitialPayload = null;
       });
     }
+  }
+
+  List<InlineDrawingPaperOption> _availableInlineDrawingPapers() {
+    final activePageId = _navigationLoaded
+        ? _navigationState.activePageId
+        : null;
+    final pageNodes = CanvasNavigationMath.nodesForPage(
+      ref.read(documentNodesProvider),
+      activePageId,
+    );
+    return [
+      for (final node in pageNodes)
+        if (node.type == NodeType.drawingPaper &&
+            node.payload is DrawingPaperPayload)
+          InlineDrawingPaperOption(
+            nodeId: node.id,
+            label: (node.payload as DrawingPaperPayload).presetName,
+            dimensionsLabel:
+                '${(node.payload as DrawingPaperPayload).pixelWidth.toInt()}×${(node.payload as DrawingPaperPayload).pixelHeight.toInt()}',
+          ),
+    ];
+  }
+
+  void _switchInlineDrawingPaper(String nodeId) {
+    if (!mounted || nodeId == _inlineDrawingStudioNodeId) return;
+    _inlineDrawingStudioFlush?.call();
+    _inlineDrawingStudioFlush = null;
+    final target = ref
+        .read(documentNodesProvider)
+        .where(
+          (n) =>
+              n.id == nodeId &&
+              n.type == NodeType.drawingPaper &&
+              n.payload is DrawingPaperPayload,
+        )
+        .firstOrNull;
+    if (target == null) return;
+    _activateInlineDrawingStudio(preferredNode: target);
+  }
+
+  void _createAndActivateInlineDrawingPaper() {
+    if (!mounted || !_canMutateCanvas) return;
+    _inlineDrawingStudioFlush?.call();
+    _inlineDrawingStudioFlush = null;
+    final activePageId = _navigationLoaded
+        ? _navigationState.activePageId
+        : null;
+    final existing = CanvasNavigationMath.nodesForPage(
+      ref.read(documentNodesProvider),
+      activePageId,
+    ).where((n) => n.type == NodeType.drawingPaper).toList();
+    final preset = ref.read(activeDrawingPaperPresetProvider);
+    final payload = DrawingPaperPayload(
+      presetName: '${preset.name} ${existing.length + 1}',
+      dpi: preset.defaultDpi,
+      pixelWidth: preset.pixelWidth.toDouble(),
+      pixelHeight: preset.pixelHeight.toDouble(),
+      paperColor: Colors.white,
+    );
+    const targetWidth = 400.0;
+    final targetHeight = targetWidth * payload.pixelHeight / payload.pixelWidth;
+    final offsetX = existing.isEmpty
+        ? 0.0
+        : existing.map((n) => n.x + n.width).reduce(math.max) + 48.0;
+    final offsetY = existing.isEmpty ? 0.0 : existing.first.y;
+    final newPaper = CanvasNode(
+      id: const Uuid().v4(),
+      type: NodeType.drawingPaper,
+      x: offsetX,
+      y: offsetY,
+      width: targetWidth,
+      height: targetHeight,
+      pageId: activePageId,
+      payload: payload,
+    );
+    ref.read(documentNodesProvider.notifier).addNode(newPaper);
+    _activateInlineDrawingStudio(preferredNode: newPaper);
   }
 
   void _saveInlineDrawingStudioDraft(
@@ -20927,6 +21005,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   ref.read(workspaceStudioModeProvider) ==
                       WorkspaceStudioMode.drawing
                   ? _inlineDrawingStudioInitialPayload
+                  : null,
+              availableDrawingPapers:
+                  ref.read(workspaceStudioModeProvider) ==
+                      WorkspaceStudioMode.drawing
+                  ? _availableInlineDrawingPapers()
+                  : const [],
+              activeDrawingPaperNodeId: _inlineDrawingStudioNodeId,
+              onSelectDrawingPaperNode: _switchInlineDrawingPaper,
+              onCreateDrawingPaperNode: _canMutateCanvas
+                  ? _createAndActivateInlineDrawingPaper
                   : null,
               onExitDrawingStudioToCanvas: () {
                 ref.read(workspaceStudioModeProvider.notifier).state =
