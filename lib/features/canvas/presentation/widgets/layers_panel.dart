@@ -1,22 +1,38 @@
-import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
+import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
+import 'package:varian/domain/models/component_payload.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/domain/models/model3d_payload.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
-import 'package:varian/domain/models/component_payload.dart';
 import '../../domain/canvas_selection.dart';
 import '../../state/canvas_selection_provider.dart';
 import '../../state/document_nodes_provider.dart';
 import '../../state/selection_provider.dart';
 import '../../state/viewport_provider.dart';
+import 'object_tree_branch_guide.dart';
+
+enum _ObjectTreeCategoryFilter {
+  all('All'),
+  groups('Groups'),
+  shapes('Shapes'),
+  text('Text'),
+  media('Media'),
+  drawing('Drawing'),
+  locked('Locked'),
+  hidden('Hidden');
+
+  final String label;
+  const _ObjectTreeCategoryFilter(this.label);
+}
 
 class _LayerRenameDialog extends StatefulWidget {
   final String title;
@@ -127,29 +143,125 @@ class LayersPanel extends ConsumerStatefulWidget {
 
 class _LayersPanelState extends ConsumerState<LayersPanel> {
   final Set<String> _collapsedIds = {};
+  final Map<String, FocusNode> _rowFocusNodes = {};
   final TextEditingController _filterController = TextEditingController();
   String _filterQuery = '';
+  _ObjectTreeCategoryFilter _categoryFilter = _ObjectTreeCategoryFilter.all;
+  ObjectTreeBranchStyle _branchStyle = ObjectTreeBranchStyle.path;
+
+  bool get _hasActiveFilter =>
+      _filterQuery.trim().isNotEmpty ||
+      _categoryFilter != _ObjectTreeCategoryFilter.all;
 
   @override
   void dispose() {
     _filterController.dispose();
+    for (final focusNode in _rowFocusNodes.values) {
+      focusNode.dispose();
+    }
+    _rowFocusNodes.clear();
     super.dispose();
+  }
+
+  FocusNode _focusNodeFor(String id) =>
+      _rowFocusNodes.putIfAbsent(id, () => FocusNode(debugLabel: 'layer-$id'));
+
+  void _pruneStaleFocusNodes(Set<String> activeIds) {
+    final staleIds = _rowFocusNodes.keys
+        .where((id) => !activeIds.contains(id))
+        .toList(growable: false);
+    for (final id in staleIds) {
+      _rowFocusNodes.remove(id)?.dispose();
+    }
   }
 
   void _clearFilter() {
     _filterController.clear();
-    setState(() => _filterQuery = '');
+    setState(() {
+      _filterQuery = '';
+      _categoryFilter = _ObjectTreeCategoryFilter.all;
+    });
   }
 
   String _templateChildLayerId(String componentId, int index, String childId) =>
       '$componentId::template-child::$index::$childId';
+
+  bool _matchesCategoryFilter(
+    CanvasNode node,
+    _ObjectTreeCategoryFilter filter,
+  ) {
+    return switch (filter) {
+      _ObjectTreeCategoryFilter.all => true,
+      _ObjectTreeCategoryFilter.groups =>
+        node.type == NodeType.group ||
+            node.type == NodeType.frame ||
+            node.type == NodeType.component ||
+            node.type == NodeType.nestedBoard ||
+            node.type == NodeType.columnContainer,
+      _ObjectTreeCategoryFilter.shapes =>
+        node.type == NodeType.rectangle ||
+            node.type == NodeType.ellipse ||
+            node.type == NodeType.diamond ||
+            node.type == NodeType.cylinder ||
+            node.type == NodeType.parallelogram ||
+            node.type == NodeType.line ||
+            node.type == NodeType.arrow ||
+            node.type == NodeType.vectorPath,
+      _ObjectTreeCategoryFilter.text =>
+        node.type == NodeType.text ||
+            node.type == NodeType.stickyNote ||
+            node.type == NodeType.document ||
+            node.type == NodeType.todoList ||
+            node.type == NodeType.tableGrid,
+      _ObjectTreeCategoryFilter.media =>
+        node.type == NodeType.image ||
+            node.type == NodeType.annotatedImage ||
+            node.type == NodeType.videoCard ||
+            node.type == NodeType.audioCard ||
+            node.type == NodeType.model3d ||
+            node.type == NodeType.fileCard ||
+            node.type == NodeType.linkCard ||
+            node.type == NodeType.embed ||
+            node.type == NodeType.mapCard,
+      _ObjectTreeCategoryFilter.drawing =>
+        node.type == NodeType.drawing ||
+            node.type == NodeType.drawingPaper ||
+            node.type == NodeType.sketchCard,
+      _ObjectTreeCategoryFilter.locked => node.locked,
+      _ObjectTreeCategoryFilter.hidden => !node.visible,
+    };
+  }
+
+  List<(_ObjectTreeCategoryFilter, int)> _availableCategoryFilters(
+    List<CanvasNode> nodes,
+  ) {
+    final counts = <_ObjectTreeCategoryFilter, int>{};
+    for (final filter in _ObjectTreeCategoryFilter.values) {
+      if (filter == _ObjectTreeCategoryFilter.all) continue;
+      final count = nodes
+          .where((node) => _matchesCategoryFilter(node, filter))
+          .length;
+      if (count > 0 || _categoryFilter == filter) {
+        counts[filter] = count;
+      }
+    }
+    if (counts.length < 2 && _categoryFilter == _ObjectTreeCategoryFilter.all) {
+      return const [];
+    }
+    return [
+      (_ObjectTreeCategoryFilter.all, nodes.length),
+      for (final entry in counts.entries) (entry.key, entry.value),
+    ];
+  }
 
   Set<String> _visibleNodeIds(
     List<CanvasNode> nodes,
     Map<String, CanvasNode> byId,
   ) {
     final query = _filterQuery.trim().toLowerCase();
-    if (query.isEmpty) return byId.keys.toSet();
+    if (query.isEmpty && _categoryFilter == _ObjectTreeCategoryFilter.all) {
+      return byId.keys.toSet();
+    }
 
     final childrenById = <String, List<CanvasNode>>{};
     for (final node in nodes) {
@@ -162,7 +274,10 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
     final visible = <String>{};
     bool includeNode(CanvasNode node, Set<String> path) {
       if (!path.add(node.id)) return false;
-      final matches = _nodeSearchText(node).contains(query);
+      final matchesText =
+          query.isEmpty || _nodeSearchText(node).contains(query);
+      final matchesCategory = _matchesCategoryFilter(node, _categoryFilter);
+      final matches = matchesText && matchesCategory;
       final descendantMatches = (childrenById[node.id] ?? const <CanvasNode>[])
           .any((child) => includeNode(child, path));
       path.remove(node.id);
@@ -174,6 +289,64 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
       includeNode(node, <String>{});
     }
     return visible;
+  }
+
+  Set<String> _computeSelectedBranchIds(
+    List<CanvasNode> roots,
+    Map<String, List<CanvasNode>> childrenById,
+    Set<String> selectedIds,
+    Map<String, String> templateOwnerByLayerId,
+  ) {
+    final activeIds = <String>{};
+    bool visit(CanvasNode node, Set<String> path) {
+      if (!path.add(node.id)) return false;
+      final isSelected =
+          selectedIds.contains(node.id) ||
+          selectedIds.contains(templateOwnerByLayerId[node.id]);
+      var anyDescendantActive = false;
+      for (final child in childrenById[node.id] ?? const <CanvasNode>[]) {
+        if (visit(child, path)) {
+          anyDescendantActive = true;
+        }
+      }
+      path.remove(node.id);
+      if (isSelected || anyDescendantActive) {
+        activeIds.add(node.id);
+        return true;
+      }
+      return false;
+    }
+
+    for (final root in roots) {
+      visit(root, <String>{});
+    }
+    return activeIds;
+  }
+
+  List<CanvasNode> _flattenedVisibleOrder(
+    List<CanvasNode> roots,
+    Map<String, List<CanvasNode>> childrenById,
+  ) {
+    final result = <CanvasNode>[];
+    void visit(CanvasNode node, Set<String> path) {
+      if (!path.add(node.id)) return;
+      result.add(node);
+      final children = childrenById[node.id] ?? const <CanvasNode>[];
+      final showChildren =
+          children.isNotEmpty &&
+          (!_collapsedIds.contains(node.id) || _hasActiveFilter);
+      if (showChildren) {
+        for (final child in children) {
+          visit(child, path);
+        }
+      }
+      path.remove(node.id);
+    }
+
+    for (final root in roots) {
+      visit(root, <String>{});
+    }
+    return result;
   }
 
   void _selectLayerNode(
@@ -219,13 +392,16 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
       canvasSelectionPreferencesProvider(widget.projectId),
     );
     final tokens = context.appTokens;
+    final colorScheme = shadcn.Theme.of(context).colorScheme;
+    final textScale = MediaQuery.textScalerOf(context).scale(1);
 
     final displayNodes = nodes
         .where(
           (node) =>
               (selectionPreferences.showHidden ||
               node.visible ||
-              selectedIds.contains(node.id)),
+              selectedIds.contains(node.id) ||
+              _categoryFilter == _ObjectTreeCategoryFilter.hidden),
         )
         .toList(growable: false);
     final treeNodes = <CanvasNode>[...displayNodes];
@@ -245,6 +421,8 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
       }
     }
     final byId = {for (final n in treeNodes) n.id: n};
+    _pruneStaleFocusNodes(byId.keys.toSet());
+
     final visibleNodeIds = _visibleNodeIds(treeNodes, byId);
     final childrenById = <String, List<CanvasNode>>{};
     for (final n in treeNodes) {
@@ -264,6 +442,27 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
           ..sort((a, b) => b.zIndex.compareTo(a.zIndex));
     final roots = allRoots.where((n) => visibleNodeIds.contains(n.id)).toList();
 
+    final expandableIds = childrenById.keys.toSet();
+    final hasExpandableNodes = expandableIds.isNotEmpty;
+    final allCollapsed =
+        hasExpandableNodes && expandableIds.every(_collapsedIds.contains);
+    final selectedBranchIds = _computeSelectedBranchIds(
+      roots,
+      childrenById,
+      selectedIds,
+      templateOwnerByLayerId,
+    );
+    final flattenedOrder = _flattenedVisibleOrder(roots, childrenById);
+    final categoryFilters = textScale >= 1.5
+        ? const <(_ObjectTreeCategoryFilter, int)>[]
+        : _availableCategoryFilters(treeNodes);
+
+    final countLabel = selectedIds.length > 1
+        ? '${selectedIds.length} sel'
+        : _hasActiveFilter
+        ? '${visibleNodeIds.length}/${treeNodes.length}'
+        : '${treeNodes.length}';
+
     return Container(
       width: widget.width,
       color: tokens.canvas,
@@ -271,12 +470,66 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.md,
+              vertical: AppSpacing.xxs,
+            ),
             child: Row(
               children: [
                 Icon(LucideIcons.layers, color: tokens.textMuted, size: 15),
                 const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
                 const Expanded(child: UiSectionHeader(title: 'OBJECT TREE')),
+                if (treeNodes.isNotEmpty && textScale < 1.5)
+                  Padding(
+                    padding: const EdgeInsets.only(right: AppSpacing.xxs),
+                    child: Container(
+                      key: const Key('layers-count-badge'),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.xs + AppSpacing.xxs,
+                        vertical: AppSpacing.xxs,
+                      ),
+                      decoration: BoxDecoration(
+                        color: selectedIds.length > 1
+                            ? tokens.accent.withValues(alpha: 0.14)
+                            : colorScheme.muted,
+                        borderRadius: BorderRadius.circular(AppRadius.control),
+                        border: Border.all(
+                          color: selectedIds.length > 1
+                              ? tokens.accent.withValues(alpha: 0.35)
+                              : tokens.panelBorder,
+                          width: AppBorder.thin,
+                        ),
+                      ),
+                      child: Text(
+                        countLabel,
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: selectedIds.length > 1
+                              ? tokens.accent
+                              : tokens.textMuted,
+                          fontWeight: FontWeight.w600,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                  ),
+                if (hasExpandableNodes)
+                  UiIconButton(
+                    key: const Key('layers-expand-collapse-all'),
+                    icon: allCollapsed
+                        ? LucideIcons.chevronsUpDown
+                        : LucideIcons.chevronsDownUp,
+                    tooltip: allCollapsed
+                        ? 'Expand all layers'
+                        : 'Collapse all layers',
+                    size: UiButtonSize.sm,
+                    onPressed: () => setState(() {
+                      if (allCollapsed) {
+                        _collapsedIds.clear();
+                      } else {
+                        _collapsedIds.addAll(expandableIds);
+                      }
+                    }),
+                  ),
                 UiMenuButton<String>(
                   key: const Key('layers-selection-mode-menu'),
                   tooltip: 'Selection mode',
@@ -294,6 +547,24 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
                         selected: mode == selectionPreferences.mode,
                       ),
                     UiMenuAction<String>(
+                      value: 'branch:path',
+                      icon: LucideIcons.gitBranch,
+                      label: 'Tree lines: Connected',
+                      selected: _branchStyle == ObjectTreeBranchStyle.path,
+                    ),
+                    UiMenuAction<String>(
+                      value: 'branch:line',
+                      icon: LucideIcons.alignLeft,
+                      label: 'Tree lines: Vertical guides',
+                      selected: _branchStyle == ObjectTreeBranchStyle.line,
+                    ),
+                    UiMenuAction<String>(
+                      value: 'branch:none',
+                      icon: LucideIcons.minus,
+                      label: 'Tree lines: Hidden',
+                      selected: _branchStyle == ObjectTreeBranchStyle.none,
+                    ),
+                    UiMenuAction<String>(
                       value: 'toggle_locked',
                       icon: LucideIcons.lock,
                       label: selectionPreferences.showLocked
@@ -309,6 +580,16 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
                           : 'Show hidden layers',
                       selected: selectionPreferences.showHidden,
                     ),
+                    if (hasExpandableNodes)
+                      UiMenuAction<String>(
+                        value: allCollapsed ? 'expand_all' : 'collapse_all',
+                        icon: allCollapsed
+                            ? LucideIcons.chevronsUpDown
+                            : LucideIcons.chevronsDownUp,
+                        label: allCollapsed
+                            ? 'Expand all layers'
+                            : 'Collapse all layers',
+                      ),
                     if (selectionPreferences.isolateNodeId != null)
                       const UiMenuAction<String>(
                         value: 'clear_isolate',
@@ -328,10 +609,20 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
                         (candidate) => candidate.name == modeName,
                       );
                       notifier.setMode(mode);
+                    } else if (value.startsWith('branch:')) {
+                      final styleName = value.substring(7);
+                      final style = ObjectTreeBranchStyle.values.firstWhere(
+                        (candidate) => candidate.name == styleName,
+                      );
+                      setState(() => _branchStyle = style);
                     } else if (value == 'toggle_locked') {
                       notifier.setShowLocked(!selectionPreferences.showLocked);
                     } else if (value == 'toggle_hidden') {
                       notifier.setShowHidden(!selectionPreferences.showHidden);
+                    } else if (value == 'expand_all') {
+                      setState(_collapsedIds.clear);
+                    } else if (value == 'collapse_all') {
+                      setState(() => _collapsedIds.addAll(expandableIds));
                     } else if (value == 'clear_isolate') {
                       notifier.clearIsolate();
                     }
@@ -415,51 +706,73 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
               horizontal: AppSpacing.sm,
               vertical: AppSpacing.sm,
             ),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Expanded(
-                  child: UiTextField(
-                    key: const Key('layers-filter-field'),
-                    controller: _filterController,
-                    hint: 'Filter layers...',
-                    prefix: Icon(
-                      LucideIcons.search,
-                      size: 15,
-                      color: tokens.textMuted,
+                Row(
+                  children: [
+                    Expanded(
+                      child: UiTextField(
+                        key: const Key('layers-filter-field'),
+                        controller: _filterController,
+                        hint: 'Filter layers...',
+                        prefix: Icon(
+                          LucideIcons.search,
+                          size: 15,
+                          color: tokens.textMuted,
+                        ),
+                        clearable: true,
+                        onChanged: (value) =>
+                            setState(() => _filterQuery = value),
+                      ),
                     ),
-                    clearable: true,
-                    onChanged: (value) => setState(() => _filterQuery = value),
-                  ),
+                    if (_filterQuery.trim().isNotEmpty)
+                      UiIconButton(
+                        icon: LucideIcons.x,
+                        tooltip: 'Clear layer filter',
+                        onPressed: _clearFilter,
+                      ),
+                  ],
                 ),
-                if (_filterQuery.trim().isNotEmpty)
-                  UiIconButton(
-                    icon: LucideIcons.x,
-                    tooltip: 'Clear layer filter',
-                    onPressed: _clearFilter,
+                if (categoryFilters.isNotEmpty) ...[
+                  const SizedBox(height: AppSpacing.sm),
+                  SingleChildScrollView(
+                    key: const Key('layers-category-filter-strip'),
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (var i = 0; i < categoryFilters.length; i++) ...[
+                          if (i > 0) const SizedBox(width: AppSpacing.xs),
+                          _buildCategoryChip(
+                            context,
+                            filter: categoryFilters[i].$1,
+                            count: categoryFilters[i].$2,
+                            selected: _categoryFilter == categoryFilters[i].$1,
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
+                ],
               ],
             ),
           ),
           Divider(height: AppBorder.thin, color: tokens.panelBorder),
           Expanded(
             child: roots.isEmpty
-                ? Center(
-                    child: Text(
-                      _filterQuery.trim().isEmpty
-                          ? 'No elements on canvas'
-                          : 'No matching elements',
-                      style: Theme.of(
-                        context,
-                      ).textTheme.bodySmall!.copyWith(color: tokens.textMuted),
-                    ),
-                  )
-                : (widget.readOnly || _filterQuery.trim().isNotEmpty
+                ? _buildEmptyState(context)
+                : (widget.readOnly || _hasActiveFilter
                       ? ListView.builder(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: AppSpacing.xs,
+                          ),
                           itemCount: roots.length,
                           itemBuilder: (context, index) => _rootItem(
                             roots[index],
                             childrenById,
                             selectedIds,
+                            selectedBranchIds: selectedBranchIds,
+                            flattenedOrder: flattenedOrder,
                             templateOwnerByLayerId: templateOwnerByLayerId,
                             index: index,
                             rootIndex: null,
@@ -467,6 +780,9 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
                           ),
                         )
                       : ReorderableListView.builder(
+                          padding: const EdgeInsets.symmetric(
+                            vertical: AppSpacing.xs,
+                          ),
                           buildDefaultDragHandles: false,
                           itemCount: roots.length,
                           onReorderItem: (oldIndex, newIndex) {
@@ -478,6 +794,8 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
                             roots[index],
                             childrenById,
                             selectedIds,
+                            selectedBranchIds: selectedBranchIds,
+                            flattenedOrder: flattenedOrder,
                             templateOwnerByLayerId: templateOwnerByLayerId,
                             index: index,
                             rootIndex: index,
@@ -490,10 +808,142 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
     );
   }
 
+  Widget _buildCategoryChip(
+    BuildContext context, {
+    required _ObjectTreeCategoryFilter filter,
+    required int count,
+    required bool selected,
+  }) {
+    final tokens = context.appTokens;
+    final colorScheme = shadcn.Theme.of(context).colorScheme;
+    final foreground = selected
+        ? colorScheme.primaryForeground
+        : tokens.textMuted;
+    final background = selected ? colorScheme.primary : colorScheme.muted;
+    final borderColor = selected ? colorScheme.primary : tokens.panelBorder;
+
+    return Tooltip(
+      message: 'Filter by ${filter.label}',
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: ValueKey('layers-filter-chip-${filter.name}'),
+          borderRadius: BorderRadius.circular(AppRadius.control),
+          onTap: () => setState(() {
+            _categoryFilter =
+                selected && filter != _ObjectTreeCategoryFilter.all
+                ? _ObjectTreeCategoryFilter.all
+                : filter;
+          }),
+          child: AnimatedContainer(
+            duration: MediaQuery.disableAnimationsOf(context)
+                ? Duration.zero
+                : AppMotion.short,
+            curve: AppMotion.smoothCurve,
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.sm,
+              vertical: AppSpacing.xs,
+            ),
+            decoration: BoxDecoration(
+              color: background,
+              borderRadius: BorderRadius.circular(AppRadius.control),
+              border: Border.all(color: borderColor, width: AppBorder.thin),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  filter.label,
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: foreground,
+                    fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                Text(
+                  '$count',
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: foreground.withValues(alpha: selected ? 0.85 : 0.7),
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEmptyState(BuildContext context) {
+    final tokens = context.appTokens;
+    final colorScheme = shadcn.Theme.of(context).colorScheme;
+    final isFiltered = _hasActiveFilter;
+
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(AppSpacing.lg),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: colorScheme.muted,
+                borderRadius: BorderRadius.circular(AppRadius.control),
+                border: Border.all(
+                  color: tokens.panelBorder,
+                  width: AppBorder.thin,
+                ),
+              ),
+              child: Icon(
+                isFiltered ? LucideIcons.searchX : LucideIcons.layers,
+                size: 16,
+                color: tokens.textMuted,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            Text(
+              isFiltered ? 'No matching elements' : 'No elements on canvas',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: tokens.text,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: AppSpacing.xs),
+            Text(
+              isFiltered
+                  ? 'Try another search term or switch the category filter.'
+                  : 'Add shapes, frames, or notes to organize them here.',
+              textAlign: TextAlign.center,
+              style: Theme.of(
+                context,
+              ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
+            ),
+            if (isFiltered) ...[
+              const SizedBox(height: AppSpacing.md),
+              UiButton(
+                key: const Key('layers-reset-filters-button'),
+                variant: UiButtonVariant.outline,
+                size: UiButtonSize.sm,
+                onPressed: _clearFilter,
+                child: const Text('Reset filters'),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _rootItem(
     CanvasNode node,
     Map<String, List<CanvasNode>> childrenById,
     Set<String> selectedIds, {
+    required Set<String> selectedBranchIds,
+    required List<CanvasNode> flattenedOrder,
     required Map<String, String> templateOwnerByLayerId,
     required int index,
     required int? rootIndex,
@@ -506,6 +956,11 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
         childrenById,
         selectedIds,
         0,
+        ancestorHasNextSibling: const [],
+        ancestorIsActive: const [],
+        isLastChild: index == rootCount - 1,
+        selectedBranchIds: selectedBranchIds,
+        flattenedOrder: flattenedOrder,
         templateOwnerByLayerId: templateOwnerByLayerId,
         index: index,
         reorderIndex: rootIndex,
@@ -519,42 +974,68 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
     Map<String, List<CanvasNode>> childrenById,
     Set<String> selectedIds,
     int depth, {
+    required List<bool> ancestorHasNextSibling,
+    required List<bool> ancestorIsActive,
+    required bool isLastChild,
+    required Set<String> selectedBranchIds,
+    required List<CanvasNode> flattenedOrder,
     required Map<String, String> templateOwnerByLayerId,
     int index = 0,
     int? reorderIndex,
     int reorderCount = 0,
   }) {
     final tokens = context.appTokens;
+    final colorScheme = shadcn.Theme.of(context).colorScheme;
+    final disableAnimations = MediaQuery.disableAnimationsOf(context);
     final children = childrenById[node.id] ?? const <CanvasNode>[];
     final hasChildren = children.isNotEmpty;
     final isCollapsed = _collapsedIds.contains(node.id);
-    final showChildren =
-        hasChildren && (!isCollapsed || _filterQuery.trim().isNotEmpty);
+    final showChildren = hasChildren && (!isCollapsed || _hasActiveFilter);
     final isTemplateChild = templateOwnerByLayerId.containsKey(node.id);
     final isSelected =
         selectedIds.contains(node.id) ||
         selectedIds.contains(templateOwnerByLayerId[node.id]);
+    final isActiveBranch = selectedBranchIds.contains(node.id);
+    final isHidden = !node.visible;
     final pinCount = node.pins.isNotEmpty
         ? node.pins.length
         : (node.type == NodeType.annotatedImage
               ? (node.payload as AnnotatedImagePayload).pins.length
               : 0);
+    final textScale = MediaQuery.textScalerOf(context).scale(1);
+    final isNarrowOrScaled = textScale >= 1.4;
+    final rowFocusNode = _focusNodeFor(node.id);
+    final indentWidth = widget.width < 280 ? 14.0 : 16.0;
+
     final leadingControls = <Widget>[
       if (reorderIndex != null)
         ReorderableDragStartListener(
           index: reorderIndex,
-          child: Padding(
-            padding: const EdgeInsets.only(
-              right: AppSpacing.xs + AppSpacing.xxs,
+          child: Tooltip(
+            message: 'Drag to reorder',
+            child: Padding(
+              padding: const EdgeInsets.only(right: AppSpacing.xxs),
+              child: Icon(
+                LucideIcons.gripVertical,
+                size: 13,
+                color: tokens.textMuted.withValues(alpha: 0.7),
+              ),
             ),
-            child: Icon(LucideIcons.menu, size: 14, color: tokens.textMuted),
           ),
         ),
       if (hasChildren)
         UiIconButton(
-          icon: isCollapsed
-              ? LucideIcons.chevronRight
-              : LucideIcons.chevronDown,
+          icon: LucideIcons.chevronRight,
+          iconWidget: AnimatedRotation(
+            turns: showChildren ? 0.25 : 0.0,
+            duration: disableAnimations ? Duration.zero : AppMotion.short,
+            curve: AppMotion.snappyCurve,
+            child: Icon(
+              LucideIcons.chevronRight,
+              size: 14,
+              color: isSelected ? tokens.text : tokens.textMuted,
+            ),
+          ),
           tooltip: isCollapsed ? 'Expand layer' : 'Collapse layer',
           size: UiButtonSize.sm,
           onPressed: () => setState(() {
@@ -564,18 +1045,24 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
               _collapsedIds.add(node.id);
             }
           }),
-        )
-      else
-        Icon(
-          _getNodeIcon(node.type.name),
-          size: 15,
-          color: isSelected ? tokens.accent : tokens.textMuted,
         ),
-      const SizedBox(width: AppSpacing.xs),
+      Padding(
+        padding: EdgeInsets.only(
+          left: hasChildren ? AppSpacing.xxs : AppSpacing.xxs,
+          right: AppSpacing.xs,
+        ),
+        child: Icon(
+          _getNodeIcon(node.type.name),
+          size: 14,
+          color: isSelected
+              ? tokens.accent
+              : tokens.textMuted.withValues(alpha: isHidden ? 0.5 : 0.9),
+        ),
+      ),
       if (node.layerColor != null) ...[
         Container(
-          width: 8,
-          height: 8,
+          width: 7,
+          height: 7,
           decoration: BoxDecoration(
             color: Color(node.layerColor!),
             shape: BoxShape.circle,
@@ -584,17 +1071,46 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
         const SizedBox(width: AppSpacing.xs),
       ],
     ];
-    final textScale = MediaQuery.textScalerOf(context).scale(1);
-    final isNarrowOrScaled = textScale >= 1.4;
+
     final selectionLabel = Expanded(
       child: Focus(
         key: ValueKey('layer-focus-${node.id}'),
+        focusNode: rowFocusNode,
         onKeyEvent: (focusNode, event) {
-          if (event is KeyDownEvent &&
-              (event.logicalKey == LogicalKeyboardKey.enter ||
-                  event.logicalKey == LogicalKeyboardKey.space)) {
+          if (event is! KeyDownEvent) return KeyEventResult.ignored;
+          final key = event.logicalKey;
+          if (key == LogicalKeyboardKey.enter ||
+              key == LogicalKeyboardKey.space) {
             _selectLayerNode(node, templateOwnerByLayerId);
             return KeyEventResult.handled;
+          }
+          if (key == LogicalKeyboardKey.arrowRight &&
+              hasChildren &&
+              isCollapsed) {
+            setState(() => _collapsedIds.remove(node.id));
+            return KeyEventResult.handled;
+          }
+          if (key == LogicalKeyboardKey.arrowLeft &&
+              hasChildren &&
+              !isCollapsed) {
+            setState(() => _collapsedIds.add(node.id));
+            return KeyEventResult.handled;
+          }
+          if (key == LogicalKeyboardKey.arrowDown ||
+              key == LogicalKeyboardKey.arrowUp) {
+            final currentIndex = flattenedOrder.indexWhere(
+              (candidate) => candidate.id == node.id,
+            );
+            if (currentIndex == -1) return KeyEventResult.ignored;
+            final nextIndex = key == LogicalKeyboardKey.arrowDown
+                ? currentIndex + 1
+                : currentIndex - 1;
+            if (nextIndex >= 0 && nextIndex < flattenedOrder.length) {
+              final targetNode = flattenedOrder[nextIndex];
+              _focusNodeFor(targetNode.id).requestFocus();
+              _selectLayerNode(targetNode, templateOwnerByLayerId);
+              return KeyEventResult.handled;
+            }
           }
           return KeyEventResult.ignored;
         },
@@ -618,13 +1134,58 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
                           ? '${_nodeLabel(node)} (${_typeLabel(node.type)}), locked'
                           : '${_nodeLabel(node)} (${_typeLabel(node.type)})',
                       style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: isSelected ? tokens.text : tokens.textMuted,
+                        color: (isSelected ? tokens.text : tokens.textMuted)
+                            .withValues(alpha: isHidden ? 0.55 : 1.0),
                         fontWeight: isSelected
                             ? FontWeight.w600
                             : FontWeight.w400,
                       ),
                     ),
                   ),
+                  if (hasChildren && !isNarrowOrScaled)
+                    Padding(
+                      padding: const EdgeInsets.only(left: AppSpacing.xs),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 5,
+                          vertical: 1,
+                        ),
+                        decoration: BoxDecoration(
+                          color: isSelected
+                              ? tokens.accent.withValues(alpha: 0.14)
+                              : colorScheme.muted,
+                          borderRadius: BorderRadius.circular(
+                            AppRadius.control,
+                          ),
+                        ),
+                        child: Text(
+                          '${children.length}',
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                fontSize: 10.5,
+                                color: isSelected
+                                    ? tokens.accent
+                                    : tokens.textMuted,
+                                fontWeight: FontWeight.w600,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                        ),
+                      ),
+                    ),
+                  if (isHidden)
+                    Padding(
+                      padding: const EdgeInsets.only(left: AppSpacing.xs),
+                      child: Tooltip(
+                        message: 'Hidden layer',
+                        child: Icon(
+                          LucideIcons.eyeOff,
+                          size: 12,
+                          color: tokens.textMuted,
+                        ),
+                      ),
+                    ),
                   if (node.locked)
                     Padding(
                       padding: const EdgeInsets.only(
@@ -661,6 +1222,9 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
                                     .copyWith(
                                       color: tokens.warning,
                                       fontWeight: FontWeight.bold,
+                                      fontFeatures: const [
+                                        FontFeature.tabularFigures(),
+                                      ],
                                     ),
                               ),
                             ],
@@ -675,7 +1239,26 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
         ),
       ),
     );
-    final actionControls = <Widget>[
+
+    List<Widget> buildActionControls({required bool showQuickToggles}) => [
+      if (showQuickToggles && !widget.readOnly && !isTemplateChild) ...[
+        UiIconButton(
+          icon: node.visible ? LucideIcons.eye : LucideIcons.eyeOff,
+          tooltip: node.visible ? 'Hide layer' : 'Show layer',
+          size: UiButtonSize.xs,
+          onPressed: () => ref
+              .read(documentNodesProvider.notifier)
+              .updateNode(node.copyWith(visible: !node.visible)),
+        ),
+        UiIconButton(
+          icon: node.locked ? LucideIcons.lock : LucideIcons.lockOpen,
+          tooltip: node.locked ? 'Unlock layer' : 'Lock layer',
+          size: UiButtonSize.xs,
+          onPressed: () => ref
+              .read(documentNodesProvider.notifier)
+              .updateNode(node.copyWith(locked: !node.locked)),
+        ),
+      ],
       UiIconButton(
         icon: LucideIcons.crosshair,
         tooltip: 'Focus on canvas',
@@ -738,6 +1321,22 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
               icon: LucideIcons.pencil,
               label: 'Rename',
             ),
+            const UiMenuAction(
+              value: 'bring_front',
+              icon: LucideIcons.arrowUpToLine,
+              label: 'Bring to front',
+            ),
+            const UiMenuAction(
+              value: 'send_back',
+              icon: LucideIcons.arrowDownToLine,
+              label: 'Send to back',
+            ),
+            if (node.type == NodeType.group)
+              const UiMenuAction(
+                value: 'ungroup',
+                icon: LucideIcons.ungroup,
+                label: 'Ungroup',
+              ),
             for (final color in CanvasSelectionMath.layerColorPalette)
               UiMenuAction(
                 value: 'color:$color',
@@ -770,64 +1369,136 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
         ),
     ];
 
+    final nextAncestorHasSibling = <bool>[
+      ...ancestorHasNextSibling,
+      if (depth > 0) !isLastChild,
+    ];
+    final nextAncestorIsActive = <bool>[
+      ...ancestorIsActive,
+      if (depth > 0) isActiveBranch,
+    ];
+
+    final renderedGuideDepth = depth > ObjectTreeBranchGuide.maxRenderedDepth
+        ? ObjectTreeBranchGuide.maxRenderedDepth
+        : depth;
+    final guideWidth = renderedGuideDepth * indentWidth;
+    final showGuideOverlay =
+        depth > 0 ||
+        (showChildren &&
+            _branchStyle == ObjectTreeBranchStyle.path &&
+            depth < ObjectTreeBranchGuide.maxRenderedDepth);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Padding(
-          padding: EdgeInsets.only(
-            left: depth * 14.0 + AppSpacing.xs,
+          padding: const EdgeInsets.only(
+            left: AppSpacing.xs,
             right: AppSpacing.xs,
-            top: 1.5,
-            bottom: 1.5,
           ),
-          child: AppInteractiveRow(
-            selected: isSelected,
-            borderRadius: BorderRadius.circular(AppRadius.control),
-            padding: const EdgeInsets.symmetric(
-              horizontal: AppSpacing.xs + AppSpacing.xxs,
-              vertical: AppSpacing.xs,
-            ),
-            child: LayoutBuilder(
-              builder: (context, constraints) {
-                if (constraints.maxWidth < 300 || isNarrowOrScaled) {
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(children: [...leadingControls, selectionLabel]),
-                      if (actionControls.isNotEmpty)
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: Wrap(
-                            spacing: AppSpacing.xxs,
-                            children: actionControls,
-                          ),
-                        ),
-                    ],
-                  );
-                }
-                return Row(
-                  children: [
-                    ...leadingControls,
-                    selectionLabel,
-                    if (actionControls.isNotEmpty)
-                      const SizedBox(width: AppSpacing.xxs),
-                    ...actionControls,
-                  ],
-                );
-              },
-            ),
+          child: Stack(
+            children: [
+              if (showGuideOverlay)
+                Positioned(
+                  left: 0,
+                  top: 0,
+                  bottom: 0,
+                  child: IgnorePointer(
+                    child: ObjectTreeBranchGuide(
+                      nodeId: node.id,
+                      depth: depth,
+                      style: _branchStyle,
+                      ancestorHasNextSibling: ancestorHasNextSibling,
+                      ancestorIsActive: ancestorIsActive,
+                      isLastChild: isLastChild,
+                      isActiveBranch: isActiveBranch,
+                      hasVisibleChildren: showChildren,
+                      indentWidth: indentWidth,
+                    ),
+                  ),
+                ),
+              Padding(
+                padding: EdgeInsets.only(
+                  left: guideWidth,
+                  top: 1.5,
+                  bottom: 1.5,
+                ),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(AppRadius.control),
+                    border: isSelected
+                        ? Border.all(
+                            color: tokens.accent.withValues(alpha: 0.35),
+                            width: AppBorder.thin,
+                          )
+                        : null,
+                  ),
+                  child: AppInteractiveRow(
+                    selected: isSelected,
+                    borderRadius: BorderRadius.circular(AppRadius.control),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.xs + AppSpacing.xxs,
+                      vertical: AppSpacing.xs,
+                    ),
+                    child: LayoutBuilder(
+                      builder: (context, constraints) {
+                        final compactLayout =
+                            constraints.maxWidth < 300 || isNarrowOrScaled;
+                        final showQuickToggles =
+                            constraints.maxWidth >= 390 && !isNarrowOrScaled;
+                        final actions = buildActionControls(
+                          showQuickToggles: showQuickToggles,
+                        );
+                        if (compactLayout) {
+                          return Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Row(
+                                children: [...leadingControls, selectionLabel],
+                              ),
+                              if (actions.isNotEmpty)
+                                Align(
+                                  alignment: Alignment.centerRight,
+                                  child: Wrap(
+                                    spacing: AppSpacing.xxs,
+                                    children: actions,
+                                  ),
+                                ),
+                            ],
+                          );
+                        }
+                        return Row(
+                          children: [
+                            ...leadingControls,
+                            selectionLabel,
+                            if (actions.isNotEmpty)
+                              const SizedBox(width: AppSpacing.xxs),
+                            ...actions,
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
         if (showChildren)
-          ...children.map(
-            (child) => _buildNodeRow(
-              child,
+          for (var childIndex = 0; childIndex < children.length; childIndex++)
+            _buildNodeRow(
+              children[childIndex],
               childrenById,
               selectedIds,
               depth + 1,
+              ancestorHasNextSibling: nextAncestorHasSibling,
+              ancestorIsActive: nextAncestorIsActive,
+              isLastChild: childIndex == children.length - 1,
+              selectedBranchIds: selectedBranchIds,
+              flattenedOrder: flattenedOrder,
               templateOwnerByLayerId: templateOwnerByLayerId,
+              index: childIndex,
             ),
-          ),
       ],
     );
   }
@@ -853,6 +1524,12 @@ class _LayersPanelState extends ConsumerState<LayersPanel> {
       }
     } else if (action == 'rename') {
       _renameNode(node);
+    } else if (action == 'bring_front') {
+      notifier.bringToFront(node.id);
+    } else if (action == 'send_back') {
+      notifier.sendToBack(node.id);
+    } else if (action == 'ungroup') {
+      notifier.ungroupNodes(node.id);
     } else if (action.startsWith('color:')) {
       final value = action.substring(6);
       notifier.setLayerColor([

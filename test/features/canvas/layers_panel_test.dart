@@ -8,6 +8,7 @@ import '../../test_app.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/canvas/presentation/widgets/layers_panel.dart';
+import 'package:varian/features/canvas/presentation/widgets/object_tree_branch_guide.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/selection_provider.dart';
@@ -463,4 +464,260 @@ void main() {
       isTrue,
     );
   });
+
+  testWidgets(
+    'nested hierarchy renders connected branch guides and supports style switching',
+    (tester) async {
+      final nodes = [
+        CanvasNode(
+          id: 'frame-root',
+          type: NodeType.frame,
+          x: 0,
+          y: 0,
+          width: 400,
+          height: 300,
+          zIndex: 3,
+          name: 'Hero Frame',
+          payload: FramePayload(name: 'Hero Frame'),
+        ),
+        CanvasNode(
+          id: 'group-child',
+          type: NodeType.group,
+          x: 20,
+          y: 20,
+          width: 200,
+          height: 120,
+          zIndex: 2,
+          parentId: 'frame-root',
+          name: 'Header Group',
+          payload: GroupPayload(name: 'Header Group'),
+        ),
+        CanvasNode(
+          id: 'title-grandchild',
+          type: NodeType.text,
+          x: 24,
+          y: 24,
+          width: 140,
+          height: 32,
+          zIndex: 1,
+          parentId: 'group-child',
+          name: 'Title Copy',
+          payload: TextPayload(text: 'Title Copy'),
+        ),
+        CanvasNode(
+          id: 'badge-sibling',
+          type: NodeType.rectangle,
+          x: 20,
+          y: 160,
+          width: 80,
+          height: 32,
+          zIndex: 0,
+          parentId: 'frame-root',
+          name: 'Action Pill',
+          payload: ShapePayload(),
+        ),
+      ];
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      container.read(documentNodesProvider.notifier).setNodes(nodes);
+      container.read(selectionProvider.notifier).select('title-grandchild');
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: testApp(
+            const Scaffold(
+              body: SizedBox(width: 320, height: 520, child: LayersPanel()),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Default connected branch lines render for parent stem, child, and grandchild.
+      final childPaint = tester.widget<CustomPaint>(
+        find.byKey(const ValueKey('object-tree-guide-group-child')),
+      );
+      final childPainter = childPaint.painter! as ObjectTreeBranchPainter;
+      expect(childPainter.style, ObjectTreeBranchStyle.path);
+      expect(childPainter.depth, 1);
+      expect(childPainter.isLastChild, isFalse);
+      expect(childPainter.isActiveBranch, isTrue);
+
+      final grandchildPaint = tester.widget<CustomPaint>(
+        find.byKey(const ValueKey('object-tree-guide-title-grandchild')),
+      );
+      final grandchildPainter =
+          grandchildPaint.painter! as ObjectTreeBranchPainter;
+      expect(grandchildPainter.depth, 2);
+      expect(grandchildPainter.ancestorHasNextSibling, [true]);
+      expect(grandchildPainter.isLastChild, isTrue);
+      expect(grandchildPainter.isActiveBranch, isTrue);
+
+      final siblingPaint = tester.widget<CustomPaint>(
+        find.byKey(const ValueKey('object-tree-guide-badge-sibling')),
+      );
+      final siblingPainter = siblingPaint.painter! as ObjectTreeBranchPainter;
+      expect(siblingPainter.depth, 1);
+      expect(siblingPainter.isLastChild, isTrue);
+      expect(siblingPainter.isActiveBranch, isFalse);
+
+      // Switch to vertical indent guides via header menu.
+      await tester.tap(find.byKey(const Key('layers-selection-mode-menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Tree lines: Vertical guides'));
+      await tester.pumpAndSettle();
+
+      final verticalPainter =
+          tester
+                  .widget<CustomPaint>(
+                    find.byKey(
+                      const ValueKey('object-tree-guide-title-grandchild'),
+                    ),
+                  )
+                  .painter!
+              as ObjectTreeBranchPainter;
+      expect(verticalPainter.style, ObjectTreeBranchStyle.line);
+
+      // Switch to hidden lines.
+      await tester.tap(find.byKey(const Key('layers-selection-mode-menu')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Tree lines: Hidden'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('object-tree-guide-title-grandchild')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'expand/collapse all, category filter chips, reset filters, and keyboard tree navigation work',
+    (tester) async {
+      final nodes = [
+        CanvasNode(
+          id: 'frame-1',
+          type: NodeType.frame,
+          x: 0,
+          y: 0,
+          width: 300,
+          height: 200,
+          zIndex: 2,
+          name: 'Card Frame',
+          payload: FramePayload(name: 'Card Frame'),
+        ),
+        CanvasNode(
+          id: 'text-1',
+          type: NodeType.text,
+          x: 16,
+          y: 16,
+          width: 120,
+          height: 30,
+          zIndex: 1,
+          parentId: 'frame-1',
+          name: 'Heading',
+          payload: TextPayload(text: 'Heading'),
+        ),
+        CanvasNode(
+          id: 'shape-1',
+          type: NodeType.rectangle,
+          x: 340,
+          y: 0,
+          width: 100,
+          height: 80,
+          zIndex: 0,
+          name: 'Accent Box',
+          payload: ShapePayload(),
+        ),
+      ];
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      container.read(documentNodesProvider.notifier).setNodes(nodes);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: testApp(
+            const Scaffold(
+              body: SizedBox(width: 420, height: 520, child: LayersPanel()),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Count badge displays total layers.
+      expect(find.byKey(const Key('layers-count-badge')), findsOneWidget);
+      expect(find.text('3'), findsWidgets);
+
+      // Collapse all layers hides nested child; expand all restores it.
+      expect(find.text('Heading'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('layers-expand-collapse-all')));
+      await tester.pumpAndSettle();
+      expect(find.text('Heading'), findsNothing);
+      await tester.tap(find.byKey(const Key('layers-expand-collapse-all')));
+      await tester.pumpAndSettle();
+      expect(find.text('Heading'), findsOneWidget);
+
+      // Category filter strip filters by Text while preserving ancestor path.
+      expect(
+        find.byKey(const Key('layers-category-filter-strip')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('layers-filter-chip-text')));
+      await tester.pumpAndSettle();
+      expect(find.text('Heading'), findsOneWidget);
+      expect(find.text('Card Frame'), findsOneWidget);
+      expect(find.text('Accent Box'), findsNothing);
+
+      // Non-matching search shows empty state with working Reset filters button.
+      await tester.enterText(
+        find.byKey(const Key('layers-filter-field')),
+        'nonexistent-query',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('No matching elements'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('layers-reset-filters-button')));
+      await tester.pumpAndSettle();
+      expect(find.text('Accent Box'), findsOneWidget);
+
+      // Wide panel inline visibility toggle updates node visibility directly.
+      await tester.tap(find.byTooltip('Hide layer').first);
+      await tester.pumpAndSettle();
+      expect(
+        container
+            .read(documentNodesProvider)
+            .firstWhere((n) => n.id == 'frame-1')
+            .visible,
+        isFalse,
+      );
+
+      // Restore visibility so all nodes remain visible for keyboard traversal.
+      container.read(documentNodesProvider.notifier).setVisible([
+        'frame-1',
+      ], true);
+      await tester.pumpAndSettle();
+
+      // Keyboard navigation: focus root -> ArrowLeft collapses -> ArrowRight expands -> ArrowDown selects child.
+      final rootFocus = Focus.of(
+        tester.element(find.byType(MergeSemantics).first),
+      );
+      rootFocus.requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pumpAndSettle();
+      expect(find.text('Heading'), findsNothing);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+      expect(find.text('Heading'), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      expect(container.read(selectionProvider), {'text-1'});
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
