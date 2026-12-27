@@ -47,8 +47,13 @@ const Map<String, BlendMode> _studioBlendModes = {
 
 class StudioLayerPanel extends ConsumerWidget {
   final DrawingPaperPayload initialPayload;
+  final bool embeddedInInspector;
 
-  const StudioLayerPanel({super.key, required this.initialPayload});
+  const StudioLayerPanel({
+    super.key,
+    required this.initialPayload,
+    this.embeddedInInspector = false,
+  });
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -61,14 +66,17 @@ class StudioLayerPanel extends ConsumerWidget {
 
     return Container(
       key: const ValueKey('drawing-studio-layer-panel-frame'),
-      width: 248,
-      color: tokens.canvas,
+      width: embeddedInInspector ? double.infinity : 248,
+      color: embeddedInInspector ? Colors.transparent : tokens.canvas,
       child: UiSurface(
-        color: tokens.canvas,
+        color: embeddedInInspector ? Colors.transparent : tokens.canvas,
         padding: EdgeInsets.zero,
         borderRadius: BorderRadius.zero,
         bordered: false,
         child: Column(
+          mainAxisSize: embeddedInInspector
+              ? MainAxisSize.min
+              : MainAxisSize.max,
           children: [
             // Header
             DecoratedBox(
@@ -355,204 +363,201 @@ class StudioLayerPanel extends ConsumerWidget {
             ],
 
             // Layers List
-            Expanded(
-              child: ListView.builder(
+            if (embeddedInInspector)
+              ListView.builder(
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
                 itemCount: state.payload.layers.length,
-                itemBuilder: (context, index) {
-                  final layer = state.payload.layers[index];
-                  final isSelected = index == state.activeLayerIndex;
-                  final depth = _layerDepth(state.payload.layers, layer);
+                itemBuilder: (context, index) =>
+                    _buildLayerRow(context, state, notifier, tokens, index),
+              )
+            else
+              Expanded(
+                child: ListView.builder(
+                  itemCount: state.payload.layers.length,
+                  itemBuilder: (context, index) =>
+                      _buildLayerRow(context, state, notifier, tokens, index),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 
-                  return UiSurface(
-                    padding: EdgeInsets.only(
-                      left: AppSpacing.sm + depth * AppSpacing.lg,
-                      right: AppSpacing.xs,
-                      top: AppSpacing.xs,
-                      bottom: AppSpacing.xs,
-                    ),
-                    color: isSelected
-                        ? tokens.panelElevated
-                        : Colors.transparent,
-                    bordered: false,
-                    child: Semantics(
-                      container: true,
-                      button: true,
-                      selected: isSelected,
-                      label: 'Layer ${layer.name}',
-                      onTap: () => notifier.setActiveLayerIndex(index),
-                      child: FocusableActionDetector(
-                        autofocus: isSelected,
-                        shortcuts: const <ShortcutActivator, Intent>{
-                          SingleActivator(LogicalKeyboardKey.enter):
-                              ActivateIntent(),
-                          SingleActivator(LogicalKeyboardKey.space):
-                              ActivateIntent(),
-                        },
-                        actions: <Type, Action<Intent>>{
-                          ActivateIntent: CallbackAction<ActivateIntent>(
-                            onInvoke: (_) =>
-                                notifier.setActiveLayerIndex(index),
-                          ),
-                        },
-                        child: GestureDetector(
-                          key: ValueKey('drawing-layer-row-${layer.id}'),
-                          onTap: () => notifier.setActiveLayerIndex(index),
-                          child: Row(
-                            children: [
-                              UiIconButton(
-                                icon: layer.visible
-                                    ? shadcn.LucideIcons.eye
-                                    : shadcn.LucideIcons.eyeOff,
-                                tooltip: layer.visible
-                                    ? 'Hide layer'
-                                    : 'Show layer',
-                                size: UiButtonSize.sm,
-                                onPressed: () {
-                                  notifier.updateLayerAt(
-                                    index,
-                                    (l) => l.copyWith(visible: !l.visible),
-                                  );
-                                },
-                              ),
-                              const SizedBox(width: AppSpacing.xxs),
-                              Icon(
-                                switch (layer.type) {
-                                  LayerType.folder => shadcn.LucideIcons.folder,
-                                  LayerType.adjustment =>
-                                    shadcn.LucideIcons.contrast,
-                                  _ => shadcn.LucideIcons.layers,
-                                },
-                                size: 15,
-                                color: isSelected
-                                    ? tokens.accent
-                                    : tokens.textMuted,
-                              ),
-                              const SizedBox(width: AppSpacing.xs),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      layer.name,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .labelSmall
-                                          ?.copyWith(
-                                            color: isSelected
-                                                ? tokens.text
-                                                : tokens.textMuted,
-                                            fontWeight: isSelected
-                                                ? FontWeight.w600
-                                                : FontWeight.normal,
-                                          ),
-                                    ),
-                                    if (layer.isReference ||
-                                        layer.hasMask ||
-                                        layer.clipToBelow)
-                                      Text(
-                                        [
-                                          if (layer.isReference) 'Ref',
-                                          if (layer.hasMask) 'Mask',
-                                          if (layer.clipToBelow) 'Clip',
-                                        ].join(' · '),
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .labelSmall!
-                                            .copyWith(
-                                              fontSize: 10,
-                                              color: tokens.accent,
-                                            ),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                              UiMenuButton<String>(
-                                tooltip: 'Layer actions',
-                                icon: shadcn.LucideIcons.ellipsisVertical,
-                                items: [
-                                  const UiMenuAction(
-                                    value: 'rename',
-                                    icon: shadcn.LucideIcons.pencil,
-                                    label: 'Rename Layer',
-                                  ),
-                                  if (index > 0)
-                                    const UiMenuAction(
-                                      value: 'move_up',
-                                      icon: shadcn.LucideIcons.arrowUp,
-                                      label: 'Move Up',
-                                    ),
-                                  if (index < state.payload.layers.length - 1)
-                                    const UiMenuAction(
-                                      value: 'move_down',
-                                      icon: shadcn.LucideIcons.arrowDown,
-                                      label: 'Move Down',
-                                    ),
-                                  const UiMenuAction(
-                                    value: 'duplicate',
-                                    icon: shadcn.LucideIcons.copy,
-                                    label: 'Duplicate Layer',
-                                  ),
-                                  const UiMenuAction(
-                                    value: 'merge',
-                                    icon: shadcn.LucideIcons.gitMerge,
-                                    label: 'Merge Down',
-                                  ),
-                                  const UiMenuAction(
-                                    value: 'flatten',
-                                    icon: shadcn.LucideIcons.layers,
-                                    label: 'Flatten Visible',
-                                  ),
-                                  const UiMenuAction(
-                                    value: 'clear',
-                                    icon: shadcn.LucideIcons.eraser,
-                                    label: 'Clear Contents',
-                                  ),
-                                  const UiMenuAction(
-                                    value: 'delete',
-                                    icon: shadcn.LucideIcons.trash2,
-                                    label: 'Delete Layer',
-                                    destructive: true,
-                                  ),
-                                ],
-                                onSelected: (val) {
-                                  switch (val) {
-                                    case 'rename':
-                                      _promptRename(
-                                        context,
-                                        layer.name,
-                                        (name) =>
-                                            notifier.renameLayer(index, name),
-                                      );
-                                    case 'move_up':
-                                      notifier.moveLayer(index, index - 1);
-                                    case 'move_down':
-                                      notifier.moveLayer(index, index + 1);
-                                    case 'duplicate':
-                                      notifier.duplicateLayer(index);
-                                    case 'merge':
-                                      notifier.mergeLayerDown(index);
-                                    case 'flatten':
-                                      notifier.flattenVisibleLayers();
-                                    case 'clear':
-                                      notifier.clearLayerAt(index);
-                                    case 'delete':
-                                      notifier.removeLayer(index);
-                                  }
-                                },
-                              ),
-                            ],
-                          ),
+  Widget _buildLayerRow(
+    BuildContext context,
+    DrawingStudioState state,
+    DrawingStudioNotifier notifier,
+    AppTokens tokens,
+    int index,
+  ) {
+    final layer = state.payload.layers[index];
+    final isSelected = index == state.activeLayerIndex;
+    final depth = _layerDepth(state.payload.layers, layer);
+
+    return UiSurface(
+      padding: EdgeInsets.only(
+        left: AppSpacing.sm + depth * AppSpacing.lg,
+        right: AppSpacing.xs,
+        top: AppSpacing.xs,
+        bottom: AppSpacing.xs,
+      ),
+      color: isSelected ? tokens.panelElevated : Colors.transparent,
+      bordered: false,
+      child: Semantics(
+        container: true,
+        button: true,
+        selected: isSelected,
+        label: 'Layer ${layer.name}',
+        onTap: () => notifier.setActiveLayerIndex(index),
+        child: FocusableActionDetector(
+          autofocus: isSelected,
+          shortcuts: const <ShortcutActivator, Intent>{
+            SingleActivator(LogicalKeyboardKey.enter): ActivateIntent(),
+            SingleActivator(LogicalKeyboardKey.space): ActivateIntent(),
+          },
+          actions: <Type, Action<Intent>>{
+            ActivateIntent: CallbackAction<ActivateIntent>(
+              onInvoke: (_) => notifier.setActiveLayerIndex(index),
+            ),
+          },
+          child: GestureDetector(
+            key: ValueKey('drawing-layer-row-${layer.id}'),
+            onTap: () => notifier.setActiveLayerIndex(index),
+            child: Row(
+              children: [
+                UiIconButton(
+                  icon: layer.visible
+                      ? shadcn.LucideIcons.eye
+                      : shadcn.LucideIcons.eyeOff,
+                  tooltip: layer.visible ? 'Hide layer' : 'Show layer',
+                  size: UiButtonSize.sm,
+                  onPressed: () {
+                    notifier.updateLayerAt(
+                      index,
+                      (l) => l.copyWith(visible: !l.visible),
+                    );
+                  },
+                ),
+                const SizedBox(width: AppSpacing.xxs),
+                Icon(
+                  switch (layer.type) {
+                    LayerType.folder => shadcn.LucideIcons.folder,
+                    LayerType.adjustment => shadcn.LucideIcons.contrast,
+                    _ => shadcn.LucideIcons.layers,
+                  },
+                  size: 15,
+                  color: isSelected ? tokens.accent : tokens.textMuted,
+                ),
+                const SizedBox(width: AppSpacing.xs),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        layer.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: isSelected ? tokens.text : tokens.textMuted,
+                          fontWeight: isSelected
+                              ? FontWeight.w600
+                              : FontWeight.normal,
                         ),
                       ),
+                      if (layer.isReference ||
+                          layer.hasMask ||
+                          layer.clipToBelow)
+                        Text(
+                          [
+                            if (layer.isReference) 'Ref',
+                            if (layer.hasMask) 'Mask',
+                            if (layer.clipToBelow) 'Clip',
+                          ].join(' · '),
+                          style: Theme.of(context).textTheme.labelSmall!
+                              .copyWith(fontSize: 10, color: tokens.accent),
+                        ),
+                    ],
+                  ),
+                ),
+                UiMenuButton<String>(
+                  tooltip: 'Layer actions',
+                  icon: shadcn.LucideIcons.ellipsisVertical,
+                  items: [
+                    const UiMenuAction(
+                      value: 'rename',
+                      icon: shadcn.LucideIcons.pencil,
+                      label: 'Rename Layer',
                     ),
-                  );
-                },
-              ),
+                    if (index > 0)
+                      const UiMenuAction(
+                        value: 'move_up',
+                        icon: shadcn.LucideIcons.arrowUp,
+                        label: 'Move Up',
+                      ),
+                    if (index < state.payload.layers.length - 1)
+                      const UiMenuAction(
+                        value: 'move_down',
+                        icon: shadcn.LucideIcons.arrowDown,
+                        label: 'Move Down',
+                      ),
+                    const UiMenuAction(
+                      value: 'duplicate',
+                      icon: shadcn.LucideIcons.copy,
+                      label: 'Duplicate Layer',
+                    ),
+                    const UiMenuAction(
+                      value: 'merge',
+                      icon: shadcn.LucideIcons.gitMerge,
+                      label: 'Merge Down',
+                    ),
+                    const UiMenuAction(
+                      value: 'flatten',
+                      icon: shadcn.LucideIcons.layers,
+                      label: 'Flatten Visible',
+                    ),
+                    const UiMenuAction(
+                      value: 'clear',
+                      icon: shadcn.LucideIcons.eraser,
+                      label: 'Clear Contents',
+                    ),
+                    const UiMenuAction(
+                      value: 'delete',
+                      icon: shadcn.LucideIcons.trash2,
+                      label: 'Delete Layer',
+                      destructive: true,
+                    ),
+                  ],
+                  onSelected: (val) {
+                    switch (val) {
+                      case 'rename':
+                        _promptRename(
+                          context,
+                          layer.name,
+                          (name) => notifier.renameLayer(index, name),
+                        );
+                      case 'move_up':
+                        notifier.moveLayer(index, index - 1);
+                      case 'move_down':
+                        notifier.moveLayer(index, index + 1);
+                      case 'duplicate':
+                        notifier.duplicateLayer(index);
+                      case 'merge':
+                        notifier.mergeLayerDown(index);
+                      case 'flatten':
+                        notifier.flattenVisibleLayers();
+                      case 'clear':
+                        notifier.clearLayerAt(index);
+                      case 'delete':
+                        notifier.removeLayer(index);
+                    }
+                  },
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );

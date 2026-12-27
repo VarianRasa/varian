@@ -178,6 +178,21 @@ final workspaceStudioModeProvider = StateProvider<WorkspaceStudioMode>(
 /// Optional DrawingPaper node ID targeted when entering [WorkspaceStudioMode.drawing].
 final activeDrawingStudioNodeIdProvider = StateProvider<String?>((ref) => null);
 
+/// Active tab inside the right inspector when the integrated Drawing Studio is active.
+enum DrawingRightInspectorTab {
+  brush('Brush'),
+  layers('Layers'),
+  color('Color');
+
+  final String label;
+  const DrawingRightInspectorTab(this.label);
+}
+
+final drawingRightInspectorTabProvider =
+    StateProvider<DrawingRightInspectorTab>(
+      (ref) => DrawingRightInspectorTab.brush,
+    );
+
 /// Selected target framework inside [WorkspaceStudioMode.dev].
 final workspaceDevFrameworkProvider = StateProvider<WorkspaceDevFramework>(
   (ref) => WorkspaceDevFramework.flutter,

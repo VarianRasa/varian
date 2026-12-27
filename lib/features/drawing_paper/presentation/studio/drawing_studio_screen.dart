@@ -12,7 +12,9 @@ import 'package:varian/app/responsive.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
+import 'package:varian/domain/models/drawing_payload.dart';
 import 'package:varian/features/canvas/presentation/widgets/workspace_studio_switcher.dart';
+import 'package:varian/features/canvas/state/tool_provider.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
 import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
 import 'package:varian/features/drawing_paper/domain/models/manga_frame.dart';
@@ -38,6 +40,7 @@ import 'widgets/studio_brush_settings_bar.dart';
 import 'widgets/studio_canvas_side_sliders.dart';
 import 'widgets/studio_color_panel.dart';
 import 'widgets/studio_filter_dialog.dart';
+import 'widgets/studio_inline_chrome.dart';
 import 'widgets/studio_layer_panel.dart';
 import 'widgets/studio_left_toolbar.dart';
 import 'widgets/studio_quick_menu_overlay.dart';
@@ -59,7 +62,13 @@ class DrawingStudioScreen extends ConsumerStatefulWidget {
   final DrawingPaperPayload initialPayload;
   final Function(DrawingPaperPayload updatedPayload) onSaveAndExit;
   final ValueChanged<VoidCallback?>? onRegisterDraftFlush;
+  final ValueChanged<DrawingPaperPayload>? onLiveDraftChanged;
   final bool embeddedInWorkspace;
+  final bool inlineCanvasMode;
+  final double topContentInset;
+  final double bottomContentInset;
+  final double rightContentInset;
+  final VoidCallback? onExitToInfiniteCanvas;
   final ValueChanged<WorkspaceStudioMode>? onStudioModeChanged;
 
   const DrawingStudioScreen({
@@ -67,7 +76,13 @@ class DrawingStudioScreen extends ConsumerStatefulWidget {
     required this.initialPayload,
     required this.onSaveAndExit,
     this.onRegisterDraftFlush,
+    this.onLiveDraftChanged,
     this.embeddedInWorkspace = false,
+    this.inlineCanvasMode = false,
+    this.topContentInset = 0.0,
+    this.bottomContentInset = 0.0,
+    this.rightContentInset = 0.0,
+    this.onExitToInfiniteCanvas,
     this.onStudioModeChanged,
   });
 
@@ -141,6 +156,8 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
   Offset? _pointerDownScreenPosition;
 
   bool _initializedFit = false;
+  Timer? _liveDraftTimer;
+  bool _syncingFromCanvasBrush = false;
   final FocusNode _studioKeyboardFocusNode = FocusNode(
     debugLabel: 'Drawing studio shortcuts',
   );
@@ -151,6 +168,103 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
     _pages = DrawingPaperRenderer.workspacePages(widget.initialPayload);
     _activePageId = _pages.first.id;
     widget.onRegisterDraftFlush?.call(_flushDraft);
+    if (widget.inlineCanvasMode) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        _syncCanvasBrushToStudio(ref.read(activeBrushConfigProvider));
+        _syncCanvasToolToStudio(ref.read(activeToolProvider));
+      });
+    }
+  }
+
+  StudioBrushCategory _studioBrushForCanvasType(BrushType type) {
+    final directMatch = StudioBrushCategory.values
+        .where((candidate) => candidate.name == type.name)
+        .firstOrNull;
+    if (directMatch != null) return directMatch;
+    return switch (type) {
+      BrushType.ink => StudioBrushCategory.inkPen,
+      BrushType.pencil => StudioBrushCategory.pencilRough,
+      BrushType.highlighter => StudioBrushCategory.marker,
+      BrushType.calligraphy => StudioBrushCategory.fudeBrush,
+      BrushType.screentone => StudioBrushCategory.screentoneBrush,
+      BrushType.eraser => StudioBrushCategory.eraserHard,
+      _ => StudioBrushCategory.gPen,
+    };
+  }
+
+  void _syncCanvasBrushToStudio(BrushConfig config) {
+    final notifier = ref.read(
+      drawingStudioProviderFamily(widget.initialPayload).notifier,
+    );
+    final current = ref.read(
+      drawingStudioProviderFamily(widget.initialPayload),
+    );
+    _syncingFromCanvasBrush = true;
+    try {
+      if (current.primaryColor.toARGB32() != config.color.toARGB32()) {
+        notifier.setPrimaryColor(config.color);
+      }
+      if ((current.brushSize - config.strokeWidth).abs() > 0.05) {
+        notifier.setBrushSize(config.strokeWidth.clamp(1.0, 200.0));
+      }
+      if ((current.brushOpacity - config.opacity).abs() > 0.005) {
+        notifier.setBrushOpacity(config.opacity.clamp(0.05, 1.0));
+      }
+      if (config.engineConfig != null) {
+        if (current.activeEngineConfig != config.engineConfig) {
+          notifier.setEngineConfig(config.engineConfig!);
+        }
+      } else {
+        final mapped = _studioBrushForCanvasType(config.brushType);
+        if (current.activeEngineConfig != null ||
+            current.activeBrush != mapped) {
+          notifier.setBrush(mapped);
+        }
+      }
+    } finally {
+      _syncingFromCanvasBrush = false;
+    }
+  }
+
+  void _syncCanvasToolToStudio(CanvasTool tool) {
+    final notifier = ref.read(
+      drawingStudioProviderFamily(widget.initialPayload).notifier,
+    );
+    final StudioTool? mapped = switch (tool) {
+      CanvasTool.brush ||
+      CanvasTool.pen ||
+      CanvasTool.highlight => StudioTool.brush,
+      CanvasTool.eraser => StudioTool.eraser,
+      CanvasTool.hand => StudioTool.hand,
+      CanvasTool.select => StudioTool.itemSelection,
+      _ => null,
+    };
+    if (mapped != null) {
+      notifier.setTool(mapped);
+    }
+  }
+
+  void _scheduleLiveDraftEmit(DrawingStudioState state) {
+    if (widget.onLiveDraftChanged == null) return;
+    _liveDraftTimer?.cancel();
+    _liveDraftTimer = Timer(const Duration(milliseconds: 550), () {
+      if (!mounted) return;
+      final latest = ref.read(
+        drawingStudioProviderFamily(widget.initialPayload),
+      );
+      _commitActivePage(latest);
+      final pages = _pages
+          .skip(1)
+          .map(
+            (page) => page.copyWith(
+              payload: page.payload.copyWith(studioPages: const []),
+            ),
+          )
+          .toList();
+      final rootPayload = _pages.first.payload.copyWith(studioPages: pages);
+      widget.onLiveDraftChanged?.call(rootPayload);
+    });
   }
 
   @override
@@ -164,6 +278,7 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
 
   void _flushDraft() {
     if (!mounted) return;
+    _liveDraftTimer?.cancel();
     _saveWorkspace(
       ref.read(drawingStudioProviderFamily(widget.initialPayload)),
     );
@@ -171,6 +286,7 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
 
   @override
   void dispose() {
+    _liveDraftTimer?.cancel();
     widget.onRegisterDraftFlush?.call(null);
     for (final image in _rasterImages.values) {
       image.dispose();
@@ -1512,1145 +1628,1040 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
   @override
   Widget build(BuildContext context) {
     final provider = drawingStudioProviderFamily(widget.initialPayload);
+    if (widget.inlineCanvasMode) {
+      ref.listen<BrushConfig>(activeBrushConfigProvider, (prev, next) {
+        if (prev == next) return;
+        _syncCanvasBrushToStudio(next);
+      });
+      ref.listen<CanvasTool>(activeToolProvider, (prev, next) {
+        if (prev == next) return;
+        _syncCanvasToolToStudio(next);
+      });
+      ref.listen<DrawingStudioState>(provider, (prev, next) {
+        if (!_syncingFromCanvasBrush &&
+            prev?.primaryColor.toARGB32() != next.primaryColor.toARGB32()) {
+          final canvasColor = ref.read(activeBrushConfigProvider).color;
+          if (canvasColor.toARGB32() != next.primaryColor.toARGB32()) {
+            ref
+                .read(activeBrushConfigProvider.notifier)
+                .setColor(next.primaryColor);
+          }
+        }
+        if (prev != null && !identical(prev.payload, next.payload)) {
+          _scheduleLiveDraftEmit(next);
+        }
+      });
+    }
     final state = ref.watch(provider);
     final notifier = ref.read(provider.notifier);
     _syncRasterImages(state);
 
     final tokens = context.appTokens;
-    final studioContent = SafeArea(
-      child: Stack(
-        children: [
-          Column(
-            children: [
-              // Top Bar
-              StudioTopBar(
-                initialPayload: widget.initialPayload,
-                onExit: () {
-                  _saveWorkspace(state);
-                  if (widget.embeddedInWorkspace) {
-                    widget.onStudioModeChanged?.call(
-                      WorkspaceStudioMode.canvas,
-                    );
-                  } else {
-                    Navigator.of(context).pop();
+    final colorScheme = shadcn.Theme.of(context).colorScheme;
+    final inlineMode = widget.inlineCanvasMode;
+    final inlineBackdrop = Color.lerp(colorScheme.muted, tokens.canvas, 0.35)!;
+
+    final interactiveCanvasViewport = LayoutBuilder(
+      builder: (ctx, constraints) {
+        final viewportSize = Size(constraints.maxWidth, constraints.maxHeight);
+
+        if (!_initializedFit &&
+            viewportSize.width > 0 &&
+            viewportSize.height > 0) {
+          _initializedFit = true;
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            notifier.resetView(
+              viewportSize: viewportSize,
+              workspaceSize: _workspaceBounds().size,
+            );
+          });
+        }
+
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            Listener(
+              onPointerDown: (event) {
+                if (_brushPointer != null) {
+                  if (_activePointerKind != PointerDeviceKind.touch ||
+                      event.kind != PointerDeviceKind.touch) {
+                    return;
                   }
-                },
-              ),
+                  _finishBrushStroke(notifier, cancel: true);
+                }
+                _handleMultiTouchDown(event);
+                if (_multiTouchActive) return;
+                _pointerDownScreenPosition = event.localPosition;
+                final previousFocus = FocusManager.instance.primaryFocus;
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (!mounted || _hasEditableFocus()) {
+                    return;
+                  }
+                  final currentFocus = FocusManager.instance.primaryFocus;
+                  if (currentFocus != null &&
+                      currentFocus != previousFocus &&
+                      currentFocus != _studioKeyboardFocusNode) {
+                    return;
+                  }
+                  _studioKeyboardFocusNode.requestFocus();
+                });
+                _capturePointer(event, resetStroke: true);
+                _startBrushStroke(
+                  event,
+                  viewportSize,
+                  ref.read(provider),
+                  notifier,
+                );
+                _updateBrushCursor(event.localPosition, state);
+              },
+              onPointerMove: (event) {
+                _handleMultiTouchMove(event, notifier, viewportSize);
+                if (_multiTouchActive ||
+                    (_brushPointer != null && _brushPointer != event.pointer)) {
+                  return;
+                }
+                _capturePointer(event);
+                if (_brushPointer == event.pointer) {
+                  final workspacePos = _screenToWorkspaceCoord(
+                    event.localPosition,
+                    viewportSize,
+                    ref.read(provider),
+                  );
+                  final point = _buildStrokePoint(
+                    workspacePos - _activePage.position,
+                  );
+                  setState(
+                    () => _activePoints.add(_stabilizer.addPoint(point)),
+                  );
+                }
+                _updateBrushCursor(event.localPosition, state);
+              },
+              onPointerUp: (event) {
+                if (_brushPointer == event.pointer) {
+                  _finishBrushStroke(notifier);
+                }
+                _handleMultiTouchUp(event, notifier, ref.read(provider));
+              },
+              onPointerCancel: (event) {
+                if (_brushPointer == event.pointer) {
+                  _finishBrushStroke(notifier, cancel: true);
+                }
+                _handleMultiTouchUp(event, notifier, ref.read(provider));
+                if (_isDrawing) {
+                  _isDrawing = false;
+                  setState(() => _activePoints.clear());
+                }
+              },
+              onPointerSignal: (pointerSignal) {
+                if (pointerSignal is PointerScrollEvent) {
+                  final zoomDelta = pointerSignal.scrollDelta.dy < 0
+                      ? 1.1
+                      : 0.9;
+                  notifier.zoomBy(
+                    zoomDelta,
+                    pointerSignal.localPosition,
+                    viewportSize,
+                    _workspaceBounds().size,
+                  );
+                }
+              },
+              child: GestureDetector(
+                key: const ValueKey('drawing-studio-canvas'),
+                behavior: HitTestBehavior.opaque,
+                onPanStart: (details) {
+                  if (_brushPointer != null ||
+                      (details.kind == PointerDeviceKind.touch &&
+                          _multiTouchMaxCount > 1)) {
+                    return;
+                  }
+                  if (_spacePressed || state.activeTool == StudioTool.hand) {
+                    _isPanning = true;
+                    return;
+                  }
+                  if (_isInkTool(state.activeTool)) return;
 
-              // Brush Settings Sub-bar
-              StudioBrushSettingsBar(initialPayload: widget.initialPayload),
+                  final workspacePos = _screenToWorkspaceCoord(
+                    _pointerDownScreenPosition ?? details.localPosition,
+                    viewportSize,
+                    state,
+                  );
+                  final page = _pageAt(workspacePos);
+                  if (page == null) return;
+                  var gestureState = ref.read(provider);
+                  if (page.id != _activePageId) {
+                    _focusPage(page, state, notifier);
+                    gestureState = ref.read(provider);
+                  }
+                  _gesturePageId = page.id;
+                  final paperPos = workspacePos - page.position;
 
-              // Center Workspace with Left Toolbar & Right Panels
-              Expanded(
-                child: Row(
-                  children: [
-                    // Left Tools
-                    StudioLeftToolbar(initialPayload: widget.initialPayload),
+                  if (gestureState.activeTool == StudioTool.itemSelection) {
+                    _beginItemGesture(paperPos, gestureState, notifier);
+                    return;
+                  }
 
-                    // Interactive Drawing Canvas Area
-                    Expanded(
-                      child: LayoutBuilder(
-                        builder: (ctx, constraints) {
-                          final viewportSize = Size(
-                            constraints.maxWidth,
-                            constraints.maxHeight,
-                          );
+                  if (gestureState.activeTool == StudioTool.selection) {
+                    if (gestureState.activeSelectionTool ==
+                        SelectionToolType.magicWand) {
+                      notifier.applyMagicWandAt(paperPos);
+                      return;
+                    }
+                    _isSelecting = true;
+                    _selectionPoints = [paperPos];
+                    return;
+                  }
 
-                          if (!_initializedFit &&
-                              viewportSize.width > 0 &&
-                              viewportSize.height > 0) {
-                            _initializedFit = true;
-                            WidgetsBinding.instance.addPostFrameCallback((_) {
-                              notifier.resetView(
-                                viewportSize: viewportSize,
-                                workspaceSize: _workspaceBounds().size,
-                              );
-                            });
+                  if (gestureState.activeTool == StudioTool.gradient) {
+                    setState(() {
+                      _gradientStartPos = paperPos;
+                      _gradientEndPos = paperPos;
+                    });
+                    return;
+                  }
+
+                  if (gestureState.activeTool == StudioTool.liquify) {
+                    _isLiquifying = true;
+                    _liquifyLastPos = paperPos;
+                    notifier.beginLiquifyStroke();
+                    return;
+                  }
+
+                  if (gestureState.activeTool == StudioTool.transform) {
+                    final bounds =
+                        gestureState.selection?.boundingBox ??
+                        notifier.activeLayerBounds;
+                    if (bounds != null) {
+                      final isWarpMode =
+                          gestureState.transformMode ==
+                              StudioTransformMode.perspective ||
+                          gestureState.transformMode ==
+                              StudioTransformMode.meshWarp;
+                      if (isWarpMode) {
+                        final isMesh =
+                            gestureState.transformMode ==
+                            StudioTransformMode.meshWarp;
+                        final cage =
+                            (_transformCagePoints != null &&
+                                _transformCagePoints!.length ==
+                                    (isMesh ? 9 : 4))
+                            ? _transformCagePoints!
+                            : (isMesh
+                                  ? TransformWarpService.mesh3x3For(bounds)
+                                  : TransformWarpService.quadCageFor(bounds));
+                        var nearestIdx = 0;
+                        var bestDist = double.infinity;
+                        for (int i = 0; i < cage.length; i++) {
+                          final d = (paperPos - cage[i]).distance;
+                          if (d < bestDist) {
+                            bestDist = d;
+                            nearestIdx = i;
                           }
+                        }
+                        setState(() {
+                          _transformBounds = bounds;
+                          _transformCagePoints = List.of(cage);
+                          _activeCageHandleIndex = nearestIdx;
+                          _isTransforming = true;
+                        });
+                        return;
+                      }
+                      if (bounds.contains(paperPos)) {
+                        _isTransforming = true;
+                        _transformStartPos = paperPos;
+                        _transformCurrentPos = paperPos;
+                        _transformBounds = bounds;
+                      }
+                    }
+                    return;
+                  }
 
-                          return Stack(
-                            fit: StackFit.expand,
-                            children: [
-                              Listener(
-                                onPointerDown: (event) {
-                                  if (_brushPointer != null) {
-                                    if (_activePointerKind !=
-                                            PointerDeviceKind.touch ||
-                                        event.kind != PointerDeviceKind.touch) {
-                                      return;
-                                    }
-                                    _finishBrushStroke(notifier, cancel: true);
-                                  }
-                                  _handleMultiTouchDown(event);
-                                  if (_multiTouchActive) return;
-                                  _pointerDownScreenPosition =
-                                      event.localPosition;
-                                  final previousFocus =
-                                      FocusManager.instance.primaryFocus;
-                                  WidgetsBinding.instance.addPostFrameCallback((
-                                    _,
-                                  ) {
-                                    if (!mounted || _hasEditableFocus()) {
-                                      return;
-                                    }
-                                    final currentFocus =
-                                        FocusManager.instance.primaryFocus;
-                                    if (currentFocus != null &&
-                                        currentFocus != previousFocus &&
-                                        currentFocus !=
-                                            _studioKeyboardFocusNode) {
-                                      return;
-                                    }
-                                    _studioKeyboardFocusNode.requestFocus();
-                                  });
-                                  _capturePointer(event, resetStroke: true);
-                                  _startBrushStroke(
-                                    event,
-                                    viewportSize,
-                                    ref.read(provider),
-                                    notifier,
-                                  );
-                                  _updateBrushCursor(
-                                    event.localPosition,
-                                    state,
-                                  );
-                                },
-                                onPointerMove: (event) {
-                                  _handleMultiTouchMove(
-                                    event,
-                                    notifier,
-                                    viewportSize,
-                                  );
-                                  if (_multiTouchActive ||
-                                      (_brushPointer != null &&
-                                          _brushPointer != event.pointer)) {
-                                    return;
-                                  }
-                                  _capturePointer(event);
-                                  if (_brushPointer == event.pointer) {
-                                    final workspacePos =
-                                        _screenToWorkspaceCoord(
-                                          event.localPosition,
-                                          viewportSize,
-                                          ref.read(provider),
-                                        );
-                                    final point = _buildStrokePoint(
-                                      workspacePos - _activePage.position,
-                                    );
-                                    setState(
-                                      () => _activePoints.add(
-                                        _stabilizer.addPoint(point),
+                  if (gestureState.activeTool == StudioTool.ruler ||
+                      gestureState.activeTool == StudioTool.mangaPanel ||
+                      gestureState.activeTool == StudioTool.speechBalloon ||
+                      gestureState.activeTool == StudioTool.shapes) {
+                    _shapeStartPos = paperPos;
+                    return;
+                  }
+
+                  if (gestureState.activeTool == StudioTool.text ||
+                      gestureState.activeTool == StudioTool.bucketFill ||
+                      gestureState.activeTool == StudioTool.eyedropper) {
+                    return;
+                  }
+
+                  if (_multiTouchActive ||
+                      !StylusInputEngine.canDrawWithDevice(
+                        _activePointerKind,
+                        gestureState.stylusSettings,
+                      )) {
+                    return;
+                  }
+
+                  _isDrawing = true;
+                  _stabilizer.reset();
+                  _activePoints.clear();
+
+                  final rawPt = _buildStrokePoint(paperPos);
+                  final stabilized = _stabilizer.addPoint(rawPt);
+                  setState(() => _activePoints.add(stabilized));
+                },
+                onPanUpdate: (details) {
+                  if (_brushPointer != null || _multiTouchActive) {
+                    return;
+                  }
+                  if (_spacePressed ||
+                      state.activeTool == StudioTool.hand ||
+                      _isPanning) {
+                    notifier.panBy(
+                      details.delta.dx,
+                      details.delta.dy,
+                      viewportSize: viewportSize,
+                      workspaceSize: _workspaceBounds().size,
+                    );
+                    return;
+                  }
+                  if (_isInkTool(state.activeTool)) return;
+
+                  final workspacePos = _screenToWorkspaceCoord(
+                    details.localPosition,
+                    viewportSize,
+                    state,
+                  );
+                  final gesturePage = _pageById(_gesturePageId) ?? _activePage;
+                  final paperPos = workspacePos - gesturePage.position;
+                  final paperDelta = _screenDeltaToPaperDelta(
+                    details.delta,
+                    state,
+                  );
+                  _itemDragDelta += paperDelta;
+
+                  if (_isItemMarquee) {
+                    setState(() => _itemMarqueeCurrent = paperPos);
+                    return;
+                  }
+                  if (_isItemMoving) {
+                    notifier.moveSelectedItems(paperDelta);
+                    return;
+                  }
+                  if (_isItemResizing) {
+                    final bounds = _itemInitialBounds;
+                    final handle = _itemTransformHandle;
+                    if (bounds != null && handle != null) {
+                      notifier.resizeSelectedItemsFromGesture(
+                        _resizeItemBounds(bounds, handle, _itemDragDelta),
+                      );
+                    }
+                    return;
+                  }
+                  if (_isItemRotating) {
+                    final bounds = _itemInitialBounds;
+                    final previous = _itemLastRotationAngle;
+                    if (bounds != null &&
+                        previous != null &&
+                        _itemDragStart != null) {
+                      final current = _angleFromCenter(
+                        _itemDragStart! + _itemDragDelta,
+                        bounds.center,
+                      );
+                      notifier.rotateSelectedItems(
+                        _normalizedAngleDelta(current - previous),
+                        pivot: bounds.center,
+                      );
+                      _itemLastRotationAngle = current;
+                    }
+                    return;
+                  }
+
+                  if (_gradientStartPos != null) {
+                    setState(() => _gradientEndPos = paperPos);
+                    return;
+                  }
+
+                  if (_isLiquifying) {
+                    final delta = _liquifyLastPos == null
+                        ? Offset.zero
+                        : paperPos - _liquifyLastPos!;
+                    _liquifyLastPos = paperPos;
+                    notifier.applyLiquifyStep(paperPos, delta);
+                    return;
+                  }
+
+                  if (_isTransforming) {
+                    if (_transformCagePoints != null &&
+                        _activeCageHandleIndex != null) {
+                      setState(() {
+                        _transformCagePoints![_activeCageHandleIndex!] =
+                            paperPos;
+                      });
+                      return;
+                    }
+                    setState(() => _transformCurrentPos = paperPos);
+                    return;
+                  }
+
+                  if (_isSelecting) {
+                    setState(() {
+                      _selectionPoints.add(paperPos);
+                    });
+                    return;
+                  }
+
+                  if (!_isDrawing || _multiTouchActive) {
+                    return;
+                  }
+
+                  final rawPt = _buildStrokePoint(paperPos);
+                  final stabilized = _stabilizer.addPoint(rawPt);
+                  setState(() => _activePoints.add(stabilized));
+                },
+                onPanEnd: (details) {
+                  _isPanning = false;
+                  final currentState = ref.read(provider);
+
+                  if (currentState.activeTool == StudioTool.itemSelection) {
+                    if (_isItemMarquee &&
+                        _itemMarqueeStart != null &&
+                        _itemMarqueeCurrent != null) {
+                      final marquee = Rect.fromPoints(
+                        _itemMarqueeStart!,
+                        _itemMarqueeCurrent!,
+                      );
+                      if (marquee.width > 2 && marquee.height > 2) {
+                        final references =
+                            FocusStudioItemCatalog.editable(
+                                  currentState.payload,
+                                )
+                                .where(
+                                  (entry) =>
+                                      FocusStudioItemGeometry.intersectsMarquee(
+                                        entry.item,
+                                        marquee,
                                       ),
-                                    );
-                                  }
-                                  _updateBrushCursor(
-                                    event.localPosition,
-                                    state,
-                                  );
-                                },
-                                onPointerUp: (event) {
-                                  if (_brushPointer == event.pointer) {
-                                    _finishBrushStroke(notifier);
-                                  }
-                                  _handleMultiTouchUp(
-                                    event,
-                                    notifier,
-                                    ref.read(provider),
-                                  );
-                                },
-                                onPointerCancel: (event) {
-                                  if (_brushPointer == event.pointer) {
-                                    _finishBrushStroke(notifier, cancel: true);
-                                  }
-                                  _handleMultiTouchUp(
-                                    event,
-                                    notifier,
-                                    ref.read(provider),
-                                  );
-                                  if (_isDrawing) {
-                                    _isDrawing = false;
-                                    setState(() => _activePoints.clear());
-                                  }
-                                },
-                                onPointerSignal: (pointerSignal) {
-                                  if (pointerSignal is PointerScrollEvent) {
-                                    final zoomDelta =
-                                        pointerSignal.scrollDelta.dy < 0
-                                        ? 1.1
-                                        : 0.9;
-                                    notifier.zoomBy(
-                                      zoomDelta,
-                                      pointerSignal.localPosition,
-                                      viewportSize,
-                                      _workspaceBounds().size,
-                                    );
-                                  }
-                                },
-                                child: GestureDetector(
-                                  key: const ValueKey('drawing-studio-canvas'),
-                                  behavior: HitTestBehavior.opaque,
-                                  onPanStart: (details) {
-                                    if (_brushPointer != null ||
-                                        (details.kind ==
-                                                PointerDeviceKind.touch &&
-                                            _multiTouchMaxCount > 1)) {
-                                      return;
-                                    }
-                                    if (_spacePressed ||
-                                        state.activeTool == StudioTool.hand) {
-                                      _isPanning = true;
-                                      return;
-                                    }
-                                    if (_isInkTool(state.activeTool)) return;
+                                )
+                                .map((entry) => entry.reference);
+                        notifier.selectItems(
+                          references,
+                          additive: _itemGestureAdditive,
+                        );
+                      }
+                    }
+                    _finishItemGesture(notifier);
+                    setState(() {});
+                    return;
+                  }
 
-                                    final workspacePos =
-                                        _screenToWorkspaceCoord(
-                                          _pointerDownScreenPosition ??
-                                              details.localPosition,
-                                          viewportSize,
-                                          state,
-                                        );
-                                    final page = _pageAt(workspacePos);
-                                    if (page == null) return;
-                                    var gestureState = ref.read(provider);
-                                    if (page.id != _activePageId) {
-                                      _focusPage(page, state, notifier);
-                                      gestureState = ref.read(provider);
-                                    }
-                                    _gesturePageId = page.id;
-                                    final paperPos =
-                                        workspacePos - page.position;
+                  if (_gradientStartPos != null && _gradientEndPos != null) {
+                    final start = _gradientStartPos!;
+                    final end = _gradientEndPos!;
+                    setState(() {
+                      _gradientStartPos = null;
+                      _gradientEndPos = null;
+                    });
+                    if ((end - start).distance >= 4.0) {
+                      notifier.addGradientToActiveLayer(
+                        StudioGradientFill(
+                          id: 'grad_${DateTime.now().microsecondsSinceEpoch}',
+                          start: start,
+                          end: end,
+                          startColor: currentState.primaryColor,
+                          endColor: currentState.gradientToTransparent
+                              ? currentState.primaryColor.withValues(alpha: 0.0)
+                              : currentState.secondaryColor,
+                          isRadial: currentState.gradientRadial,
+                          opacity: currentState.brushOpacity,
+                        ),
+                      );
+                    }
+                    return;
+                  }
 
-                                    if (gestureState.activeTool ==
-                                        StudioTool.itemSelection) {
-                                      _beginItemGesture(
-                                        paperPos,
-                                        gestureState,
-                                        notifier,
-                                      );
-                                      return;
-                                    }
+                  if (_isLiquifying) {
+                    _isLiquifying = false;
+                    _liquifyLastPos = null;
+                    notifier.commitLiquifyStroke();
+                    return;
+                  }
 
-                                    if (gestureState.activeTool ==
-                                        StudioTool.selection) {
-                                      if (gestureState.activeSelectionTool ==
-                                          SelectionToolType.magicWand) {
-                                        notifier.applyMagicWandAt(paperPos);
-                                        return;
-                                      }
-                                      _isSelecting = true;
-                                      _selectionPoints = [paperPos];
-                                      return;
-                                    }
-
-                                    if (gestureState.activeTool ==
-                                        StudioTool.gradient) {
-                                      setState(() {
-                                        _gradientStartPos = paperPos;
-                                        _gradientEndPos = paperPos;
-                                      });
-                                      return;
-                                    }
-
-                                    if (gestureState.activeTool ==
-                                        StudioTool.liquify) {
-                                      _isLiquifying = true;
-                                      _liquifyLastPos = paperPos;
-                                      notifier.beginLiquifyStroke();
-                                      return;
-                                    }
-
-                                    if (gestureState.activeTool ==
-                                        StudioTool.transform) {
-                                      final bounds =
-                                          gestureState.selection?.boundingBox ??
-                                          notifier.activeLayerBounds;
-                                      if (bounds != null) {
-                                        final isWarpMode =
-                                            gestureState.transformMode ==
-                                                StudioTransformMode
-                                                    .perspective ||
-                                            gestureState.transformMode ==
-                                                StudioTransformMode.meshWarp;
-                                        if (isWarpMode) {
-                                          final isMesh =
-                                              gestureState.transformMode ==
-                                              StudioTransformMode.meshWarp;
-                                          final cage =
-                                              (_transformCagePoints != null &&
-                                                  _transformCagePoints!
-                                                          .length ==
-                                                      (isMesh ? 9 : 4))
-                                              ? _transformCagePoints!
-                                              : (isMesh
-                                                    ? TransformWarpService.mesh3x3For(
-                                                        bounds,
-                                                      )
-                                                    : TransformWarpService.quadCageFor(
-                                                        bounds,
-                                                      ));
-                                          var nearestIdx = 0;
-                                          var bestDist = double.infinity;
-                                          for (
-                                            int i = 0;
-                                            i < cage.length;
-                                            i++
-                                          ) {
-                                            final d =
-                                                (paperPos - cage[i]).distance;
-                                            if (d < bestDist) {
-                                              bestDist = d;
-                                              nearestIdx = i;
-                                            }
-                                          }
-                                          setState(() {
-                                            _transformBounds = bounds;
-                                            _transformCagePoints = List.of(
-                                              cage,
-                                            );
-                                            _activeCageHandleIndex = nearestIdx;
-                                            _isTransforming = true;
-                                          });
-                                          return;
-                                        }
-                                        if (bounds.contains(paperPos)) {
-                                          _isTransforming = true;
-                                          _transformStartPos = paperPos;
-                                          _transformCurrentPos = paperPos;
-                                          _transformBounds = bounds;
-                                        }
-                                      }
-                                      return;
-                                    }
-
-                                    if (gestureState.activeTool ==
-                                            StudioTool.ruler ||
-                                        gestureState.activeTool ==
-                                            StudioTool.mangaPanel ||
-                                        gestureState.activeTool ==
-                                            StudioTool.speechBalloon ||
-                                        gestureState.activeTool ==
-                                            StudioTool.shapes) {
-                                      _shapeStartPos = paperPos;
-                                      return;
-                                    }
-
-                                    if (gestureState.activeTool ==
-                                            StudioTool.text ||
-                                        gestureState.activeTool ==
-                                            StudioTool.bucketFill ||
-                                        gestureState.activeTool ==
-                                            StudioTool.eyedropper) {
-                                      return;
-                                    }
-
-                                    if (_multiTouchActive ||
-                                        !StylusInputEngine.canDrawWithDevice(
-                                          _activePointerKind,
-                                          gestureState.stylusSettings,
-                                        )) {
-                                      return;
-                                    }
-
-                                    _isDrawing = true;
-                                    _stabilizer.reset();
-                                    _activePoints.clear();
-
-                                    final rawPt = _buildStrokePoint(paperPos);
-                                    final stabilized = _stabilizer.addPoint(
-                                      rawPt,
-                                    );
-                                    setState(
-                                      () => _activePoints.add(stabilized),
-                                    );
-                                  },
-                                  onPanUpdate: (details) {
-                                    if (_brushPointer != null ||
-                                        _multiTouchActive) {
-                                      return;
-                                    }
-                                    if (_spacePressed ||
-                                        state.activeTool == StudioTool.hand ||
-                                        _isPanning) {
-                                      notifier.panBy(
-                                        details.delta.dx,
-                                        details.delta.dy,
-                                        viewportSize: viewportSize,
-                                        workspaceSize: _workspaceBounds().size,
-                                      );
-                                      return;
-                                    }
-                                    if (_isInkTool(state.activeTool)) return;
-
-                                    final workspacePos =
-                                        _screenToWorkspaceCoord(
-                                          details.localPosition,
-                                          viewportSize,
-                                          state,
-                                        );
-                                    final gesturePage =
-                                        _pageById(_gesturePageId) ??
-                                        _activePage;
-                                    final paperPos =
-                                        workspacePos - gesturePage.position;
-                                    final paperDelta = _screenDeltaToPaperDelta(
-                                      details.delta,
-                                      state,
-                                    );
-                                    _itemDragDelta += paperDelta;
-
-                                    if (_isItemMarquee) {
-                                      setState(
-                                        () => _itemMarqueeCurrent = paperPos,
-                                      );
-                                      return;
-                                    }
-                                    if (_isItemMoving) {
-                                      notifier.moveSelectedItems(paperDelta);
-                                      return;
-                                    }
-                                    if (_isItemResizing) {
-                                      final bounds = _itemInitialBounds;
-                                      final handle = _itemTransformHandle;
-                                      if (bounds != null && handle != null) {
-                                        notifier.resizeSelectedItemsFromGesture(
-                                          _resizeItemBounds(
-                                            bounds,
-                                            handle,
-                                            _itemDragDelta,
-                                          ),
-                                        );
-                                      }
-                                      return;
-                                    }
-                                    if (_isItemRotating) {
-                                      final bounds = _itemInitialBounds;
-                                      final previous = _itemLastRotationAngle;
-                                      if (bounds != null &&
-                                          previous != null &&
-                                          _itemDragStart != null) {
-                                        final current = _angleFromCenter(
-                                          _itemDragStart! + _itemDragDelta,
-                                          bounds.center,
-                                        );
-                                        notifier.rotateSelectedItems(
-                                          _normalizedAngleDelta(
-                                            current - previous,
-                                          ),
-                                          pivot: bounds.center,
-                                        );
-                                        _itemLastRotationAngle = current;
-                                      }
-                                      return;
-                                    }
-
-                                    if (_gradientStartPos != null) {
-                                      setState(
-                                        () => _gradientEndPos = paperPos,
-                                      );
-                                      return;
-                                    }
-
-                                    if (_isLiquifying) {
-                                      final delta = _liquifyLastPos == null
-                                          ? Offset.zero
-                                          : paperPos - _liquifyLastPos!;
-                                      _liquifyLastPos = paperPos;
-                                      notifier.applyLiquifyStep(
-                                        paperPos,
-                                        delta,
-                                      );
-                                      return;
-                                    }
-
-                                    if (_isTransforming) {
-                                      if (_transformCagePoints != null &&
-                                          _activeCageHandleIndex != null) {
-                                        setState(() {
-                                          _transformCagePoints![_activeCageHandleIndex!] =
-                                              paperPos;
-                                        });
-                                        return;
-                                      }
-                                      setState(
-                                        () => _transformCurrentPos = paperPos,
-                                      );
-                                      return;
-                                    }
-
-                                    if (_isSelecting) {
-                                      setState(() {
-                                        _selectionPoints.add(paperPos);
-                                      });
-                                      return;
-                                    }
-
-                                    if (!_isDrawing || _multiTouchActive) {
-                                      return;
-                                    }
-
-                                    final rawPt = _buildStrokePoint(paperPos);
-                                    final stabilized = _stabilizer.addPoint(
-                                      rawPt,
-                                    );
-                                    setState(
-                                      () => _activePoints.add(stabilized),
-                                    );
-                                  },
-                                  onPanEnd: (details) {
-                                    _isPanning = false;
-                                    final currentState = ref.read(provider);
-
-                                    if (currentState.activeTool ==
-                                        StudioTool.itemSelection) {
-                                      if (_isItemMarquee &&
-                                          _itemMarqueeStart != null &&
-                                          _itemMarqueeCurrent != null) {
-                                        final marquee = Rect.fromPoints(
-                                          _itemMarqueeStart!,
-                                          _itemMarqueeCurrent!,
-                                        );
-                                        if (marquee.width > 2 &&
-                                            marquee.height > 2) {
-                                          final references =
-                                              FocusStudioItemCatalog.editable(
-                                                    currentState.payload,
-                                                  )
-                                                  .where(
-                                                    (entry) =>
-                                                        FocusStudioItemGeometry.intersectsMarquee(
-                                                          entry.item,
-                                                          marquee,
-                                                        ),
-                                                  )
-                                                  .map(
-                                                    (entry) => entry.reference,
-                                                  );
-                                          notifier.selectItems(
-                                            references,
-                                            additive: _itemGestureAdditive,
-                                          );
-                                        }
-                                      }
-                                      _finishItemGesture(notifier);
-                                      setState(() {});
-                                      return;
-                                    }
-
-                                    if (_gradientStartPos != null &&
-                                        _gradientEndPos != null) {
-                                      final start = _gradientStartPos!;
-                                      final end = _gradientEndPos!;
-                                      setState(() {
-                                        _gradientStartPos = null;
-                                        _gradientEndPos = null;
-                                      });
-                                      if ((end - start).distance >= 4.0) {
-                                        notifier.addGradientToActiveLayer(
-                                          StudioGradientFill(
-                                            id: 'grad_${DateTime.now().microsecondsSinceEpoch}',
-                                            start: start,
-                                            end: end,
-                                            startColor:
-                                                currentState.primaryColor,
-                                            endColor:
-                                                currentState
-                                                    .gradientToTransparent
-                                                ? currentState.primaryColor
-                                                      .withValues(alpha: 0.0)
-                                                : currentState.secondaryColor,
-                                            isRadial:
-                                                currentState.gradientRadial,
-                                            opacity: currentState.brushOpacity,
-                                          ),
-                                        );
-                                      }
-                                      return;
-                                    }
-
-                                    if (_isLiquifying) {
-                                      _isLiquifying = false;
-                                      _liquifyLastPos = null;
-                                      notifier.commitLiquifyStroke();
-                                      return;
-                                    }
-
-                                    if (_isTransforming) {
-                                      if (_transformCagePoints != null &&
-                                          _transformBounds != null) {
-                                        final isMesh =
-                                            _transformCagePoints!.length == 9;
-                                        notifier.applyTransformWarp(
-                                          sourceBounds: _transformBounds!,
-                                          cagePoints: List.of(
-                                            _transformCagePoints!,
-                                          ),
-                                          isMesh: isMesh,
-                                        );
-                                        _isTransforming = false;
-                                        _transformCagePoints = null;
-                                        _activeCageHandleIndex = null;
-                                        _transformBounds = null;
-                                        setState(() {});
-                                        return;
-                                      }
-                                      final bounds = _transformBounds;
-                                      final start = _transformStartPos;
-                                      final end = _transformCurrentPos;
-                                      if (bounds != null &&
-                                          start != null &&
-                                          end != null) {
-                                        final translation = end - start;
-                                        final current =
-                                            currentState.selection ??
-                                            SelectionMask(
-                                              toolType:
-                                                  SelectionToolType.rectangle,
-                                              boundingBox: bounds,
-                                            );
-                                        final changed = notifier
-                                            .applyRasterOperation(
-                                              RasterEditOperation.transform(
-                                                bounds: bounds,
-                                                translation: translation,
-                                                selection: current,
-                                              ),
-                                            );
-                                        if (changed > 0) {
-                                          notifier.setSelection(
-                                            current.copyWith(
-                                              outlinePoints: current
-                                                  .outlinePoints
-                                                  .map(
-                                                    (point) =>
-                                                        point + translation,
-                                                  )
-                                                  .toList(),
-                                              boundingBox: current.boundingBox
-                                                  ?.shift(translation),
-                                            ),
-                                          );
-                                        }
-                                      }
-                                      _isTransforming = false;
-                                      _transformStartPos = null;
-                                      _transformCurrentPos = null;
-                                      _transformBounds = null;
-                                      setState(() {});
-                                      return;
-                                    }
-
-                                    if (_isSelecting &&
-                                        _selectionPoints.length >= 2) {
-                                      _isSelecting = false;
-                                      final selectionTool =
-                                          currentState.activeSelectionTool;
-                                      final selectionPoints =
-                                          selectionTool ==
-                                                  SelectionToolType.rectangle ||
-                                              selectionTool ==
-                                                  SelectionToolType.ellipse
-                                          ? const <Offset>[]
-                                          : List.of(_selectionPoints);
-                                      notifier.setSelection(
-                                        SelectionMask(
-                                          toolType: selectionTool,
-                                          outlinePoints: selectionPoints,
-                                          boundingBox: SelectionMask.boundsOf(
-                                            _selectionPoints,
-                                          ),
-                                        ),
-                                      );
-                                      setState(() => _selectionPoints.clear());
-                                      return;
-                                    }
-
-                                    if (_shapeStartPos != null) {
-                                      final rawWorkspacePos =
-                                          _screenToWorkspaceCoord(
-                                            details.localPosition,
-                                            viewportSize,
-                                            currentState,
-                                          );
-                                      final gesturePage =
-                                          _pageById(_gesturePageId) ??
-                                          _activePage;
-                                      final rawPaperPos =
-                                          rawWorkspacePos -
-                                          gesturePage.position;
-                                      final paperPos = Offset(
-                                        rawPaperPos.dx
-                                            .clamp(
-                                              0.0,
-                                              currentState.payload.pixelWidth,
-                                            )
-                                            .toDouble(),
-                                        rawPaperPos.dy
-                                            .clamp(
-                                              0.0,
-                                              currentState.payload.pixelHeight,
-                                            )
-                                            .toDouble(),
-                                      );
-                                      final start = _shapeStartPos!;
-                                      final bounds = Rect.fromPoints(
-                                        start,
-                                        paperPos,
-                                      );
-                                      switch (currentState.activeTool) {
-                                        case StudioTool.shapes:
-                                          notifier.addShapeToActiveLayer(
-                                            VectorShapeObject(
-                                              id: 'shape_${DateTime.now().microsecondsSinceEpoch}',
-                                              kind:
-                                                  currentState.activeShapeKind,
-                                              points: [start, paperPos],
-                                              fill: currentState.shapeFillColor,
-                                              stroke:
-                                                  currentState.shapeStrokeColor,
-                                              strokeWidth:
-                                                  currentState.shapeStrokeWidth,
-                                              toneType:
-                                                  currentState.activeScreenTone,
-                                              toneFrequency: currentState
-                                                  .screenToneFrequency,
-                                              toneAngle:
-                                                  currentState.screenToneAngle,
-                                            ),
-                                          );
-                                          break;
-                                        case StudioTool.ruler:
-                                          final ruler = switch (currentState
-                                              .activeRulerType) {
-                                            RulerType.straight => RulerGuide(
-                                              id: 'ruler_${DateTime.now().microsecondsSinceEpoch}',
-                                              type: RulerType.straight,
-                                              origin: start,
-                                              target: paperPos,
-                                            ),
-                                            RulerType.circular => RulerGuide(
-                                              id: 'ruler_${DateTime.now().microsecondsSinceEpoch}',
-                                              type: RulerType.circular,
-                                              origin: start,
-                                              radius:
-                                                  (paperPos - start).distance,
-                                            ),
-                                            RulerType.radialFocus => RulerGuide(
-                                              id: 'ruler_${DateTime.now().microsecondsSinceEpoch}',
-                                              type: RulerType.radialFocus,
-                                              origin: start,
-                                              target: paperPos,
-                                            ),
-                                            RulerType.symmetryMirror =>
-                                              RulerGuide(
-                                                id: 'ruler_${DateTime.now().microsecondsSinceEpoch}',
-                                                type: RulerType.symmetryMirror,
-                                                origin: start,
-                                                target: paperPos,
-                                                symmetrySlices:
-                                                    currentState.symmetrySlices,
-                                              ),
-                                            RulerType.perspective1Point =>
-                                              RulerGuide(
-                                                id: 'ruler_${DateTime.now().microsecondsSinceEpoch}',
-                                                type:
-                                                    RulerType.perspective1Point,
-                                                origin: start,
-                                                target: paperPos,
-                                                vanishingPoints: [start],
-                                              ),
-                                            RulerType.perspective2Point =>
-                                              RulerGuide(
-                                                id: 'ruler_${DateTime.now().microsecondsSinceEpoch}',
-                                                type:
-                                                    RulerType.perspective2Point,
-                                                origin: start,
-                                                target: paperPos,
-                                                vanishingPoints: [
-                                                  start,
-                                                  paperPos,
-                                                ],
-                                              ),
-                                            RulerType.perspective3Point =>
-                                              RulerGuide(
-                                                id: 'ruler_${DateTime.now().microsecondsSinceEpoch}',
-                                                type:
-                                                    RulerType.perspective3Point,
-                                                origin: start,
-                                                target: paperPos,
-                                                vanishingPoints: [
-                                                  start,
-                                                  paperPos,
-                                                  bounds.center,
-                                                ],
-                                              ),
-                                          };
-                                          notifier.addRuler(ruler);
-                                          break;
-                                        case StudioTool.mangaPanel:
-                                          if (bounds.width >= 8 &&
-                                              bounds.height >= 8) {
-                                            notifier.addMangaPanel(
-                                              MangaPanelCut(
-                                                id: 'panel_${DateTime.now().microsecondsSinceEpoch}',
-                                                rect: bounds,
-                                                borderWidth: currentState
-                                                    .shapeStrokeWidth,
-                                                borderColor: currentState
-                                                    .shapeStrokeColor,
-                                              ),
-                                            );
-                                          }
-                                          break;
-                                        case StudioTool.speechBalloon:
-                                          if (bounds.width >= 8 &&
-                                              bounds.height >= 8) {
-                                            notifier.addSpeechBalloon(
-                                              SpeechBalloon(
-                                                id: 'balloon_${DateTime.now().microsecondsSinceEpoch}',
-                                                position: bounds.topLeft,
-                                                size: bounds.size,
-                                                tailTarget: Offset(
-                                                  bounds.center.dx,
-                                                  min(
-                                                    currentState
-                                                        .payload
-                                                        .pixelHeight,
-                                                    bounds.bottom + 32,
-                                                  ),
-                                                ),
-                                                type: currentState
-                                                    .activeBalloonType,
-                                                fontSize:
-                                                    currentState.activeFontSize,
-                                                textColor:
-                                                    currentState.primaryColor,
-                                                borderColor: currentState
-                                                    .shapeStrokeColor,
-                                              ),
-                                            );
-                                          }
-                                          break;
-                                        default:
-                                          break;
-                                      }
-                                      _shapeStartPos = null;
-                                      return;
-                                    }
-
-                                    if (!_isDrawing) return;
-                                    _isDrawing = false;
-
-                                    if (currentState.activeTool ==
-                                            StudioTool.smudge ||
-                                        currentState.activeTool ==
-                                            StudioTool.blur) {
-                                      if (_activePoints.isNotEmpty) {
-                                        final effectPoints = _activePoints
-                                            .map((point) => point.offset)
-                                            .toList();
-                                        final operation =
-                                            currentState.activeTool ==
-                                                StudioTool.smudge
-                                            ? RasterEditOperation.smudge(
-                                                points: effectPoints,
-                                                radius: currentState.brushSize,
-                                                strength:
-                                                    currentState.brushOpacity,
-                                                selection:
-                                                    currentState.selection,
-                                              )
-                                            : RasterEditOperation.blur(
-                                                points: effectPoints,
-                                                radius: currentState.brushSize,
-                                                strength:
-                                                    currentState.brushOpacity,
-                                                selection:
-                                                    currentState.selection,
-                                              );
-                                        notifier.applyRasterOperation(
-                                          operation,
-                                        );
-                                      }
-                                      setState(() => _activePoints.clear());
-                                      return;
-                                    }
-
-                                    setState(() => _activePoints.clear());
-                                  },
-                                  onTapUp: (details) => _handleTapUp(
-                                    details,
-                                    viewportSize,
-                                    state,
-                                    notifier,
-                                  ),
-                                  child: MouseRegion(
-                                    key: const ValueKey(
-                                      'drawing-studio-pointer-surface',
-                                    ),
-                                    cursor:
-                                        _usesCustomBrushCursor(state.activeTool)
-                                        ? SystemMouseCursors.none
-                                        : MouseCursor.defer,
-                                    onHover: (event) {
-                                      if (_brushPointer != null) return;
-                                      if (event.kind ==
-                                              PointerDeviceKind.mouse ||
-                                          state
-                                              .stylusSettings
-                                              .hoverCursorEnabled) {
-                                        _capturePointer(event);
-                                        _updateBrushCursor(
-                                          event.localPosition,
-                                          state,
-                                        );
-                                      }
-                                    },
-                                    onExit: (_) => _clearBrushCursor(),
-                                    child: ClipRect(
-                                      child: Transform.flip(
-                                        flipX: state.canvasFlippedH,
-                                        child: ColorFiltered(
-                                          colorFilter: state.valueCheckEnabled
-                                              ? ColorHarmonyService
-                                                    .grayscaleValueCheckFilter
-                                              : (state.cmykSoftProof
-                                                    ? const ColorFilter.matrix(
-                                                        <double>[
-                                                          0.90,
-                                                          0.04,
-                                                          0.03,
-                                                          0,
-                                                          8,
-                                                          0.03,
-                                                          0.89,
-                                                          0.04,
-                                                          0,
-                                                          8,
-                                                          0.02,
-                                                          0.05,
-                                                          0.87,
-                                                          0,
-                                                          10,
-                                                          0,
-                                                          0,
-                                                          0,
-                                                          1,
-                                                          0,
-                                                        ],
-                                                      )
-                                                    : const ColorFilter.mode(
-                                                        Colors.transparent,
-                                                        BlendMode.dst,
-                                                      )),
-                                          child: CustomPaint(
-                                            size: Size.infinite,
-                                            painter: StudioWorkspacePainter(
-                                              pages: _pages
-                                                  .map(
-                                                    (
-                                                      page,
-                                                    ) => StudioPageRenderData(
-                                                      page:
-                                                          page.id ==
-                                                              _activePageId
-                                                          ? page.copyWith(
-                                                              payload:
-                                                                  state.payload,
-                                                            )
-                                                          : page,
-                                                      rasterImage:
-                                                          _rasterImages[page
-                                                              .id],
-                                                      rasterImageScale:
-                                                          _rasterImageScales[page
-                                                              .id] ??
-                                                          1.0,
-                                                    ),
-                                                  )
-                                                  .toList(),
-                                              activePageId: _activePageId,
-                                              workspaceCenter:
-                                                  _workspaceBounds().center,
-                                              activePoints: _activePoints,
-                                              activeStrokeId: _brushStrokeId,
-                                              activeBrush:
-                                                  (_brushStrokeState ?? state)
-                                                      .activeBrush,
-                                              activeEngineConfig:
-                                                  (_brushStrokeState ?? state)
-                                                      .activeEngineConfig,
-                                              activeColor:
-                                                  (_brushStrokeState ?? state)
-                                                      .primaryColor,
-                                              activeSize:
-                                                  (_brushStrokeState ?? state)
-                                                      .brushSize,
-                                              activeOpacity:
-                                                  (_brushStrokeState ?? state)
-                                                      .brushOpacity,
-                                              isEraser: _brushIsEraser,
-                                              selection: state.selection,
-                                              selectedItems:
-                                                  notifier.selectedItemEntries,
-                                              itemMarquee:
-                                                  _itemMarqueeStart != null &&
-                                                      _itemMarqueeCurrent !=
-                                                          null
-                                                  ? Rect.fromPoints(
-                                                      _itemMarqueeStart!,
-                                                      _itemMarqueeCurrent!,
-                                                    )
-                                                  : null,
-                                              rulers: state.rulers,
-                                              zoom: state.viewZoom,
-                                              rotation: state.viewRotation,
-                                              pan: state.viewPan,
-                                              activeLayerIndex:
-                                                  state.activeLayerIndex,
-                                              animationAssistEnabled:
-                                                  state.animationAssistEnabled,
-                                              onionSkinEnabled:
-                                                  state.onionSkinEnabled,
-                                              gradientPreviewStart:
-                                                  _gradientStartPos,
-                                              gradientPreviewEnd:
-                                                  _gradientEndPos,
-                                              gradientPreviewRadial:
-                                                  state.gradientRadial,
-                                              gradientSecondaryColor:
-                                                  state.gradientToTransparent
-                                                  ? state.primaryColor
-                                                        .withValues(alpha: 0.0)
-                                                  : state.secondaryColor,
-                                              transformCagePoints:
-                                                  _transformCagePoints,
-                                              transformCageIsMesh:
-                                                  state.transformMode ==
-                                                  StudioTransformMode.meshWarp,
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              IgnorePointer(
-                                child: CustomPaint(
-                                  size: Size.infinite,
-                                  painter: StudioBrushCursorPainter(
-                                    position:
-                                        _usesCustomBrushCursor(state.activeTool)
-                                        ? (_brushCursorPosition ??
-                                              _lastPointerPosition)
-                                        : null,
-                                    brush: state.activeBrush,
-                                    tool: state.activeTool,
-                                    color: state.primaryColor,
-                                    brushSize: state.brushSize,
-                                    zoom: state.viewZoom,
-                                  ),
-                                ),
-                              ),
-                              ..._buildPageControls(
-                                viewportSize,
-                                state,
-                                notifier,
-                              ),
-                              if (_editingTextObject != null)
-                                _buildInlineTextEditor(
-                                  _editingTextObject!,
-                                  viewportSize,
-                                  state,
-                                  notifier,
-                                ),
-                              if (_editingBalloon != null)
-                                _buildInlineBalloonEditor(
-                                  _editingBalloon!,
-                                  viewportSize,
-                                  state,
-                                  notifier,
-                                ),
-                              if (MediaQuery.sizeOf(context).width >=
-                                  AppBreakpoints.medium)
-                                Positioned(
-                                  left: AppSpacing.md,
-                                  top: 0,
-                                  bottom: 0,
-                                  child: Center(
-                                    child: StudioCanvasSideSliders(
-                                      initialPayload: widget.initialPayload,
-                                    ),
-                                  ),
-                                ),
-                            ],
+                  if (_isTransforming) {
+                    if (_transformCagePoints != null &&
+                        _transformBounds != null) {
+                      final isMesh = _transformCagePoints!.length == 9;
+                      notifier.applyTransformWarp(
+                        sourceBounds: _transformBounds!,
+                        cagePoints: List.of(_transformCagePoints!),
+                        isMesh: isMesh,
+                      );
+                      _isTransforming = false;
+                      _transformCagePoints = null;
+                      _activeCageHandleIndex = null;
+                      _transformBounds = null;
+                      setState(() {});
+                      return;
+                    }
+                    final bounds = _transformBounds;
+                    final start = _transformStartPos;
+                    final end = _transformCurrentPos;
+                    if (bounds != null && start != null && end != null) {
+                      final translation = end - start;
+                      final current =
+                          currentState.selection ??
+                          SelectionMask(
+                            toolType: SelectionToolType.rectangle,
+                            boundingBox: bounds,
                           );
-                        },
+                      final changed = notifier.applyRasterOperation(
+                        RasterEditOperation.transform(
+                          bounds: bounds,
+                          translation: translation,
+                          selection: current,
+                        ),
+                      );
+                      if (changed > 0) {
+                        notifier.setSelection(
+                          current.copyWith(
+                            outlinePoints: current.outlinePoints
+                                .map((point) => point + translation)
+                                .toList(),
+                            boundingBox: current.boundingBox?.shift(
+                              translation,
+                            ),
+                          ),
+                        );
+                      }
+                    }
+                    _isTransforming = false;
+                    _transformStartPos = null;
+                    _transformCurrentPos = null;
+                    _transformBounds = null;
+                    setState(() {});
+                    return;
+                  }
+
+                  if (_isSelecting && _selectionPoints.length >= 2) {
+                    _isSelecting = false;
+                    final selectionTool = currentState.activeSelectionTool;
+                    final selectionPoints =
+                        selectionTool == SelectionToolType.rectangle ||
+                            selectionTool == SelectionToolType.ellipse
+                        ? const <Offset>[]
+                        : List.of(_selectionPoints);
+                    notifier.setSelection(
+                      SelectionMask(
+                        toolType: selectionTool,
+                        outlinePoints: selectionPoints,
+                        boundingBox: SelectionMask.boundsOf(_selectionPoints),
+                      ),
+                    );
+                    setState(() => _selectionPoints.clear());
+                    return;
+                  }
+
+                  if (_shapeStartPos != null) {
+                    final rawWorkspacePos = _screenToWorkspaceCoord(
+                      details.localPosition,
+                      viewportSize,
+                      currentState,
+                    );
+                    final gesturePage =
+                        _pageById(_gesturePageId) ?? _activePage;
+                    final rawPaperPos = rawWorkspacePos - gesturePage.position;
+                    final paperPos = Offset(
+                      rawPaperPos.dx
+                          .clamp(0.0, currentState.payload.pixelWidth)
+                          .toDouble(),
+                      rawPaperPos.dy
+                          .clamp(0.0, currentState.payload.pixelHeight)
+                          .toDouble(),
+                    );
+                    final start = _shapeStartPos!;
+                    final bounds = Rect.fromPoints(start, paperPos);
+                    switch (currentState.activeTool) {
+                      case StudioTool.shapes:
+                        notifier.addShapeToActiveLayer(
+                          VectorShapeObject(
+                            id: 'shape_${DateTime.now().microsecondsSinceEpoch}',
+                            kind: currentState.activeShapeKind,
+                            points: [start, paperPos],
+                            fill: currentState.shapeFillColor,
+                            stroke: currentState.shapeStrokeColor,
+                            strokeWidth: currentState.shapeStrokeWidth,
+                            toneType: currentState.activeScreenTone,
+                            toneFrequency: currentState.screenToneFrequency,
+                            toneAngle: currentState.screenToneAngle,
+                          ),
+                        );
+                        break;
+                      case StudioTool.ruler:
+                        final ruler = switch (currentState.activeRulerType) {
+                          RulerType.straight => RulerGuide(
+                            id: 'ruler_${DateTime.now().microsecondsSinceEpoch}',
+                            type: RulerType.straight,
+                            origin: start,
+                            target: paperPos,
+                          ),
+                          RulerType.circular => RulerGuide(
+                            id: 'ruler_${DateTime.now().microsecondsSinceEpoch}',
+                            type: RulerType.circular,
+                            origin: start,
+                            radius: (paperPos - start).distance,
+                          ),
+                          RulerType.radialFocus => RulerGuide(
+                            id: 'ruler_${DateTime.now().microsecondsSinceEpoch}',
+                            type: RulerType.radialFocus,
+                            origin: start,
+                            target: paperPos,
+                          ),
+                          RulerType.symmetryMirror => RulerGuide(
+                            id: 'ruler_${DateTime.now().microsecondsSinceEpoch}',
+                            type: RulerType.symmetryMirror,
+                            origin: start,
+                            target: paperPos,
+                            symmetrySlices: currentState.symmetrySlices,
+                          ),
+                          RulerType.perspective1Point => RulerGuide(
+                            id: 'ruler_${DateTime.now().microsecondsSinceEpoch}',
+                            type: RulerType.perspective1Point,
+                            origin: start,
+                            target: paperPos,
+                            vanishingPoints: [start],
+                          ),
+                          RulerType.perspective2Point => RulerGuide(
+                            id: 'ruler_${DateTime.now().microsecondsSinceEpoch}',
+                            type: RulerType.perspective2Point,
+                            origin: start,
+                            target: paperPos,
+                            vanishingPoints: [start, paperPos],
+                          ),
+                          RulerType.perspective3Point => RulerGuide(
+                            id: 'ruler_${DateTime.now().microsecondsSinceEpoch}',
+                            type: RulerType.perspective3Point,
+                            origin: start,
+                            target: paperPos,
+                            vanishingPoints: [start, paperPos, bounds.center],
+                          ),
+                        };
+                        notifier.addRuler(ruler);
+                        break;
+                      case StudioTool.mangaPanel:
+                        if (bounds.width >= 8 && bounds.height >= 8) {
+                          notifier.addMangaPanel(
+                            MangaPanelCut(
+                              id: 'panel_${DateTime.now().microsecondsSinceEpoch}',
+                              rect: bounds,
+                              borderWidth: currentState.shapeStrokeWidth,
+                              borderColor: currentState.shapeStrokeColor,
+                            ),
+                          );
+                        }
+                        break;
+                      case StudioTool.speechBalloon:
+                        if (bounds.width >= 8 && bounds.height >= 8) {
+                          notifier.addSpeechBalloon(
+                            SpeechBalloon(
+                              id: 'balloon_${DateTime.now().microsecondsSinceEpoch}',
+                              position: bounds.topLeft,
+                              size: bounds.size,
+                              tailTarget: Offset(
+                                bounds.center.dx,
+                                min(
+                                  currentState.payload.pixelHeight,
+                                  bounds.bottom + 32,
+                                ),
+                              ),
+                              type: currentState.activeBalloonType,
+                              fontSize: currentState.activeFontSize,
+                              textColor: currentState.primaryColor,
+                              borderColor: currentState.shapeStrokeColor,
+                            ),
+                          );
+                        }
+                        break;
+                      default:
+                        break;
+                    }
+                    _shapeStartPos = null;
+                    return;
+                  }
+
+                  if (!_isDrawing) return;
+                  _isDrawing = false;
+
+                  if (currentState.activeTool == StudioTool.smudge ||
+                      currentState.activeTool == StudioTool.blur) {
+                    if (_activePoints.isNotEmpty) {
+                      final effectPoints = _activePoints
+                          .map((point) => point.offset)
+                          .toList();
+                      final operation =
+                          currentState.activeTool == StudioTool.smudge
+                          ? RasterEditOperation.smudge(
+                              points: effectPoints,
+                              radius: currentState.brushSize,
+                              strength: currentState.brushOpacity,
+                              selection: currentState.selection,
+                            )
+                          : RasterEditOperation.blur(
+                              points: effectPoints,
+                              radius: currentState.brushSize,
+                              strength: currentState.brushOpacity,
+                              selection: currentState.selection,
+                            );
+                      notifier.applyRasterOperation(operation);
+                    }
+                    setState(() => _activePoints.clear());
+                    return;
+                  }
+
+                  setState(() => _activePoints.clear());
+                },
+                onTapUp: (details) =>
+                    _handleTapUp(details, viewportSize, state, notifier),
+                child: MouseRegion(
+                  key: const ValueKey('drawing-studio-pointer-surface'),
+                  cursor: _usesCustomBrushCursor(state.activeTool)
+                      ? SystemMouseCursors.none
+                      : MouseCursor.defer,
+                  onHover: (event) {
+                    if (_brushPointer != null) return;
+                    if (event.kind == PointerDeviceKind.mouse ||
+                        state.stylusSettings.hoverCursorEnabled) {
+                      _capturePointer(event);
+                      _updateBrushCursor(event.localPosition, state);
+                    }
+                  },
+                  onExit: (_) => _clearBrushCursor(),
+                  child: ClipRect(
+                    child: Transform.flip(
+                      flipX: state.canvasFlippedH,
+                      child: ColorFiltered(
+                        colorFilter: state.valueCheckEnabled
+                            ? ColorHarmonyService.grayscaleValueCheckFilter
+                            : (state.cmykSoftProof
+                                  ? const ColorFilter.matrix(<double>[
+                                      0.90,
+                                      0.04,
+                                      0.03,
+                                      0,
+                                      8,
+                                      0.03,
+                                      0.89,
+                                      0.04,
+                                      0,
+                                      8,
+                                      0.02,
+                                      0.05,
+                                      0.87,
+                                      0,
+                                      10,
+                                      0,
+                                      0,
+                                      0,
+                                      1,
+                                      0,
+                                    ])
+                                  : const ColorFilter.mode(
+                                      Colors.transparent,
+                                      BlendMode.dst,
+                                    )),
+                        child: CustomPaint(
+                          size: Size.infinite,
+                          painter: StudioWorkspacePainter(
+                            pages: _pages
+                                .map(
+                                  (page) => StudioPageRenderData(
+                                    page: page.id == _activePageId
+                                        ? page.copyWith(payload: state.payload)
+                                        : page,
+                                    rasterImage: _rasterImages[page.id],
+                                    rasterImageScale:
+                                        _rasterImageScales[page.id] ?? 1.0,
+                                  ),
+                                )
+                                .toList(),
+                            activePageId: _activePageId,
+                            workspaceCenter: _workspaceBounds().center,
+                            activePoints: _activePoints,
+                            activeStrokeId: _brushStrokeId,
+                            activeBrush:
+                                (_brushStrokeState ?? state).activeBrush,
+                            activeEngineConfig:
+                                (_brushStrokeState ?? state).activeEngineConfig,
+                            activeColor:
+                                (_brushStrokeState ?? state).primaryColor,
+                            activeSize: (_brushStrokeState ?? state).brushSize,
+                            activeOpacity:
+                                (_brushStrokeState ?? state).brushOpacity,
+                            isEraser: _brushIsEraser,
+                            selection: state.selection,
+                            selectedItems: notifier.selectedItemEntries,
+                            itemMarquee:
+                                _itemMarqueeStart != null &&
+                                    _itemMarqueeCurrent != null
+                                ? Rect.fromPoints(
+                                    _itemMarqueeStart!,
+                                    _itemMarqueeCurrent!,
+                                  )
+                                : null,
+                            rulers: state.rulers,
+                            zoom: state.viewZoom,
+                            rotation: state.viewRotation,
+                            pan: state.viewPan,
+                            activeLayerIndex: state.activeLayerIndex,
+                            animationAssistEnabled:
+                                state.animationAssistEnabled,
+                            onionSkinEnabled: state.onionSkinEnabled,
+                            gradientPreviewStart: _gradientStartPos,
+                            gradientPreviewEnd: _gradientEndPos,
+                            gradientPreviewRadial: state.gradientRadial,
+                            gradientSecondaryColor: state.gradientToTransparent
+                                ? state.primaryColor.withValues(alpha: 0.0)
+                                : state.secondaryColor,
+                            transformCagePoints: _transformCagePoints,
+                            transformCageIsMesh:
+                                state.transformMode ==
+                                StudioTransformMode.meshWarp,
+                          ),
+                        ),
                       ),
                     ),
-
-                    // Right Panel: Color Studio + Layers
-                    if (MediaQuery.sizeOf(context).width >=
-                        AppBreakpoints.medium) ...[
-                      StudioColorPanel(initialPayload: widget.initialPayload),
-                      StudioLayerPanel(initialPayload: widget.initialPayload),
-                    ],
-                  ],
-                ),
-              ),
-              AnimationAssistBar(initialPayload: widget.initialPayload),
-            ],
-          ),
-
-          // Reference PiP floating overlay on top of the canvas
-          ReferenceWindowView(initialPayload: widget.initialPayload),
-          if (widget.embeddedInWorkspace)
-            Positioned(
-              left: 0,
-              right: 0,
-              bottom: AppSpacing.md,
-              child: Center(
-                child: AppFloatingBar(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.xs,
-                    vertical: AppSpacing.xxs,
-                  ),
-                  child: WorkspaceStudioSwitcher(
-                    modes: const [
-                      WorkspaceStudioMode.canvas,
-                      WorkspaceStudioMode.drawing,
-                      WorkspaceStudioMode.motion,
-                      WorkspaceStudioMode.dev,
-                      WorkspaceStudioMode.decks,
-                    ],
-                    selectedMode: WorkspaceStudioMode.drawing,
-                    compact:
-                        MediaQuery.sizeOf(context).width <
-                        AppBreakpoints.medium,
-                    onSelected: (nextMode) {
-                      if (nextMode == WorkspaceStudioMode.drawing) return;
-                      _saveWorkspace(state);
-                      if (widget.onStudioModeChanged != null) {
-                        widget.onStudioModeChanged!(nextMode);
-                      } else {
-                        ref.read(workspaceStudioModeProvider.notifier).state =
-                            nextMode;
-                      }
-                    },
                   ),
                 ),
               ),
             ),
-        ],
-      ),
+            IgnorePointer(
+              child: CustomPaint(
+                size: Size.infinite,
+                painter: StudioBrushCursorPainter(
+                  position: _usesCustomBrushCursor(state.activeTool)
+                      ? (_brushCursorPosition ?? _lastPointerPosition)
+                      : null,
+                  brush: state.activeBrush,
+                  tool: state.activeTool,
+                  color: state.primaryColor,
+                  brushSize: state.brushSize,
+                  zoom: state.viewZoom,
+                ),
+              ),
+            ),
+            ..._buildPageControls(viewportSize, state, notifier),
+            if (_editingTextObject != null)
+              _buildInlineTextEditor(
+                _editingTextObject!,
+                viewportSize,
+                state,
+                notifier,
+              ),
+            if (_editingBalloon != null)
+              _buildInlineBalloonEditor(
+                _editingBalloon!,
+                viewportSize,
+                state,
+                notifier,
+              ),
+            if (MediaQuery.sizeOf(context).width >= AppBreakpoints.medium &&
+                !inlineMode)
+              Positioned(
+                left: AppSpacing.md,
+                top: 0,
+                bottom: 0,
+                child: Center(
+                  child: StudioCanvasSideSliders(
+                    initialPayload: widget.initialPayload,
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
     );
+
+    final Widget studioContent;
+    if (inlineMode) {
+      final showInlineSideSliders = MediaQuery.sizeOf(context).width >= 900;
+      studioContent = ColoredBox(
+        key: const ValueKey('drawing-studio-inline-canvas-workspace'),
+        color: inlineBackdrop,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            interactiveCanvasViewport,
+
+            // Top Contextual Studio Header Pill (aligned beneath Canvas top bar)
+            Positioned(
+              top: widget.topContentInset + AppSpacing.sm,
+              left: AppSpacing.md + 56,
+              right: AppSpacing.md + widget.rightContentInset,
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: StudioInlineHeaderBar(
+                  initialPayload: widget.initialPayload,
+                  onExitToInfiniteCanvas: () {
+                    _flushDraft();
+                    if (widget.onExitToInfiniteCanvas != null) {
+                      widget.onExitToInfiniteCanvas!();
+                    } else if (widget.onStudioModeChanged != null) {
+                      widget.onStudioModeChanged!(WorkspaceStudioMode.canvas);
+                    } else {
+                      ref.read(workspaceStudioModeProvider.notifier).state =
+                          WorkspaceStudioMode.canvas;
+                    }
+                  },
+                ),
+              ),
+            ),
+
+            // Floating Left Pro Tool Rail
+            Positioned(
+              left: AppSpacing.md,
+              top: widget.topContentInset + AppSpacing.sm,
+              bottom: widget.bottomContentInset + AppSpacing.md,
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: StudioInlineToolRail(
+                  initialPayload: widget.initialPayload,
+                ),
+              ),
+            ),
+
+            // Procreate-style Vertical Size & Opacity HUD beside the tool rail
+            if (showInlineSideSliders)
+              Positioned(
+                left: AppSpacing.md + 56,
+                top: widget.topContentInset + 56,
+                bottom: widget.bottomContentInset + AppSpacing.md,
+                child: Center(
+                  child: StudioCanvasSideSliders(
+                    initialPayload: widget.initialPayload,
+                  ),
+                ),
+              ),
+
+            // Animation Assist & Onion Skinning strip docked cleanly above bottom dock
+            if (state.animationAssistEnabled)
+              Positioned(
+                left: AppSpacing.md + 56,
+                right: AppSpacing.md + widget.rightContentInset,
+                bottom: widget.bottomContentInset + AppSpacing.xs,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(AppRadius.panel),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      border: Border.all(
+                        color: tokens.panelBorder,
+                        width: AppBorder.thin,
+                      ),
+                      borderRadius: BorderRadius.circular(AppRadius.panel),
+                    ),
+                    child: AnimationAssistBar(
+                      initialPayload: widget.initialPayload,
+                    ),
+                  ),
+                ),
+              ),
+
+            // Reference PiP floating overlay
+            ReferenceWindowView(initialPayload: widget.initialPayload),
+          ],
+        ),
+      );
+    } else {
+      studioContent = SafeArea(
+        child: Stack(
+          children: [
+            Column(
+              children: [
+                // Top Bar
+                StudioTopBar(
+                  initialPayload: widget.initialPayload,
+                  onExit: () {
+                    _saveWorkspace(state);
+                    if (widget.embeddedInWorkspace) {
+                      widget.onStudioModeChanged?.call(
+                        WorkspaceStudioMode.canvas,
+                      );
+                    } else {
+                      Navigator.of(context).pop();
+                    }
+                  },
+                ),
+
+                // Brush Settings Sub-bar
+                StudioBrushSettingsBar(initialPayload: widget.initialPayload),
+
+                // Center Workspace with Left Toolbar & Right Panels
+                Expanded(
+                  child: Row(
+                    children: [
+                      // Left Tools
+                      StudioLeftToolbar(initialPayload: widget.initialPayload),
+
+                      // Interactive Drawing Canvas Area
+                      Expanded(child: interactiveCanvasViewport),
+
+                      // Right Panel: Color Studio + Layers
+                      if (MediaQuery.sizeOf(context).width >=
+                          AppBreakpoints.medium) ...[
+                        StudioColorPanel(initialPayload: widget.initialPayload),
+                        StudioLayerPanel(initialPayload: widget.initialPayload),
+                      ],
+                    ],
+                  ),
+                ),
+                AnimationAssistBar(initialPayload: widget.initialPayload),
+              ],
+            ),
+
+            // Reference PiP floating overlay on top of the canvas
+            ReferenceWindowView(initialPayload: widget.initialPayload),
+            if (widget.embeddedInWorkspace)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: AppSpacing.md,
+                child: Center(
+                  child: AppFloatingBar(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.xs,
+                      vertical: AppSpacing.xxs,
+                    ),
+                    child: WorkspaceStudioSwitcher(
+                      modes: const [
+                        WorkspaceStudioMode.canvas,
+                        WorkspaceStudioMode.drawing,
+                        WorkspaceStudioMode.motion,
+                        WorkspaceStudioMode.dev,
+                        WorkspaceStudioMode.decks,
+                      ],
+                      selectedMode: WorkspaceStudioMode.drawing,
+                      compact:
+                          MediaQuery.sizeOf(context).width <
+                          AppBreakpoints.medium,
+                      onSelected: (nextMode) {
+                        if (nextMode == WorkspaceStudioMode.drawing) return;
+                        _saveWorkspace(state);
+                        if (widget.onStudioModeChanged != null) {
+                          widget.onStudioModeChanged!(nextMode);
+                        } else {
+                          ref.read(workspaceStudioModeProvider.notifier).state =
+                              nextMode;
+                        }
+                      },
+                    ),
+                  ),
+                ),
+              ),
+          ],
+        ),
+      );
+    }
 
     return Focus(
       focusNode: _studioKeyboardFocusNode,
-      autofocus: true,
+      autofocus: !inlineMode,
       onKeyEvent: _handleFocusedKeyEvent,
-      child: widget.embeddedInWorkspace
+      child: inlineMode
+          ? studioContent
+          : widget.embeddedInWorkspace
           ? ColoredBox(
               key: const ValueKey('drawing-studio-embedded-workspace'),
               color: tokens.canvas,
