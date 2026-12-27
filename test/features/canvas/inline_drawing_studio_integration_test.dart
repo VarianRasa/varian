@@ -16,8 +16,9 @@ void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
   });
+
   testWidgets(
-    'Drawing Studio mounts full Paper Studio inline on main Canvas Page, syncs layers to DrawingPaper on mode exit, and resumes seamlessly on return',
+    'Drawing Studio integrates cleanly into main Canvas Page (bottom dock Pro Tools, clean top, 4-tab Right Panel, left HUD, auto-sync to DrawingPaper)',
     (tester) async {
       tester.view.physicalSize = const Size(1440, 900);
       tester.view.devicePixelRatio = 1.0;
@@ -46,7 +47,7 @@ void main() {
       );
 
       // Switch to Drawing Studio category -> auto-creates a DrawingPaper node
-      // and mounts the unified inline Pro Drawing Studio directly on the Canvas Page.
+      // and mounts the integrated Pro Drawing Studio directly on the Canvas Page.
       await selectWorkspaceStudio(tester, WorkspaceStudioMode.drawing);
       await tester.pumpAndSettle();
 
@@ -54,16 +55,37 @@ void main() {
         find.byKey(const ValueKey('drawing-studio-inline-canvas-workspace')),
         findsOneWidget,
       );
+      // Clean canvas layout: no floating top bar, no left vertical tool rail,
+      // and no redundant Fullscreen Paper Studio button.
       expect(
         find.byKey(const ValueKey('inline-drawing-studio-header-bar')),
-        findsOneWidget,
+        findsNothing,
       );
       expect(
         find.byKey(const ValueKey('inline-drawing-studio-tool-rail')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('draw-open-paper-studio')),
+        findsNothing,
+      );
+
+      // Left slim Size & Opacity HUD stays visible, bottom dock Pro Tools
+      // trigger is available, and Right Panel exposes all 4 studio tabs.
+      expect(
+        find.byKey(const ValueKey('studio-procreate-side-sliders')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('drawing-studio-pro-tools-button')),
         findsOneWidget,
       );
       expect(
         find.byKey(const ValueKey('right-drawing-studio-tabs')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('right-studio-tab-studio')),
         findsOneWidget,
       );
 
@@ -75,23 +97,37 @@ void main() {
       final paperId = initialPapers.single.id;
       expect(container.read(activeDrawingStudioNodeIdProvider), paperId);
 
-      // Progressive-disclosure contextual header adapts when switching tools
-      // from the floating Pro Tool Rail.
+      // Open Bottom Dock Pro Tools popover -> pick Liquify -> contextual
+      // controls appear cleanly inside the Right Panel.
+      await tester.tap(
+        find.byKey(const ValueKey('drawing-studio-pro-tools-button')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('drawing-studio-pro-tools-popover')),
+        findsOneWidget,
+      );
       await tester.tap(
         find.byKey(const ValueKey('inline-studio-tool-liquify')),
       );
       await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('inline-studio-contextual-tool-strip')),
+        findsOneWidget,
+      );
       expect(find.text('Push'), findsOneWidget);
 
+      // Pick Gradient via the bottom dock Pro Tools popover.
+      await tester.tap(
+        find.byKey(const ValueKey('drawing-studio-pro-tools-button')),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(
         find.byKey(const ValueKey('inline-studio-tool-gradient')),
       );
       await tester.pumpAndSettle();
       expect(find.text('Linear'), findsOneWidget);
       expect(find.text('Radial'), findsOneWidget);
-
-      await tester.tap(find.byKey(const ValueKey('inline-studio-tool-brush')));
-      await tester.pumpAndSettle();
 
       // Right inspector unified tabs: switch to Layers tab and add a new layer.
       await tester.tap(find.byKey(const ValueKey('right-studio-tab-layers')));
@@ -103,8 +139,7 @@ void main() {
       await tester.tap(find.byTooltip('Add New Layer'));
       await tester.pumpAndSettle();
 
-      // Switch to Color tab and verify Pro Color Studio renders cleanly inside
-      // the unified right panel with zero overflow.
+      // Switch to Color tab and verify Pro Color Studio renders cleanly.
       await tester.tap(find.byKey(const ValueKey('right-studio-tab-color')));
       await tester.pumpAndSettle();
       expect(
@@ -112,16 +147,26 @@ void main() {
         findsOneWidget,
       );
 
-      // Switch back to Brush tab.
-      await tester.tap(find.byKey(const ValueKey('right-studio-tab-brush')));
+      // Switch to Studio tab -> Paper info, Flip H, Filters, Symmetry, Export,
+      // and View as Paper on Infinite Canvas all live here cleanly.
+      await tester.tap(find.byKey(const ValueKey('right-studio-tab-studio')));
       await tester.pumpAndSettle();
-      expect(find.text('Brush library'), findsOneWidget);
-
-      // Leaving Drawing Studio (via the Canvas Paper pill) automatically saves
-      // the 2 layers back to the DrawingPaper node on the infinite canvas.
-      await tester.tap(
-        find.byKey(const ValueKey('inline-studio-view-on-canvas')),
+      expect(
+        find.byKey(const ValueKey('inline-drawing-studio-right-tab')),
+        findsOneWidget,
       );
+      expect(
+        find.byKey(const ValueKey('inline-studio-symmetry-toggle')),
+        findsOneWidget,
+      );
+      expect(find.text('PSD Layers'), findsOneWidget);
+
+      final exitBtn = find.byKey(
+        const ValueKey('inline-studio-view-on-canvas'),
+      );
+      await tester.ensureVisible(exitBtn);
+      await tester.pumpAndSettle();
+      await tester.tap(exitBtn);
       await tester.pumpAndSettle();
 
       expect(

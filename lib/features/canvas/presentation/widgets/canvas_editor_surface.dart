@@ -10151,6 +10151,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final resolvedPayload = resolvedPaper.payload as DrawingPaperPayload;
     ref.read(activeDrawingStudioNodeIdProvider.notifier).state =
         resolvedPaper.id;
+    ref.read(activeInlineDrawingPaperPayloadProvider.notifier).state =
+        resolvedPayload;
     setState(() {
       _inlineDrawingStudioNodeId = resolvedPaper.id;
       _inlineDrawingStudioInitialPayload = resolvedPayload;
@@ -10160,6 +10162,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   void _deactivateInlineDrawingStudio() {
     _inlineDrawingStudioFlush?.call();
     _inlineDrawingStudioFlush = null;
+    ref.read(activeInlineDrawingPaperPayloadProvider.notifier).state = null;
     if (!mounted) return;
     if (_inlineDrawingStudioInitialPayload != null) {
       setState(() {
@@ -17093,12 +17096,21 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                     _inlineDrawingStudioInitialPayload!,
                                                                 inlineCanvasMode:
                                                                     true,
+                                                                leftContentInset:
+                                                                    (bezelActive &&
+                                                                        (!studioVisible ||
+                                                                            compactPanels))
+                                                                    ? bezelSidePocket +
+                                                                          AppSpacing
+                                                                              .xs
+                                                                    : AppSpacing
+                                                                          .xs,
                                                                 topContentInset:
                                                                     leftPanelContentTopInset +
                                                                     compactBootstrapNoticeReserve,
                                                                 bottomContentInset:
                                                                     safeBottomInset +
-                                                                    72.0,
+                                                                    92.0,
                                                                 rightContentInset:
                                                                     (!_collaborationReadOnly &&
                                                                         !_rightStylePanelCollapsed)
@@ -20916,6 +20928,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                       WorkspaceStudioMode.drawing
                   ? _inlineDrawingStudioInitialPayload
                   : null,
+              onExitDrawingStudioToCanvas: () {
+                ref.read(workspaceStudioModeProvider.notifier).state =
+                    WorkspaceStudioMode.canvas;
+              },
               readOnly:
                   _collaborationReadOnly ||
                   (singleNode?.payload is TodoListPayload &&

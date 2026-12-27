@@ -24,19 +24,600 @@ import 'package:varian/features/drawing_paper/presentation/studio/widgets/timela
 import 'package:varian/features/drawing_paper/state/drawing_paper_provider.dart';
 import 'package:varian/features/export/data/export_file_saver.dart';
 
-/// Unified floating contextual header bar rendered inside the main Canvas Page
-/// when [WorkspaceStudioMode.drawing] is active.
-///
-/// Follows Varian's `shadcn_flutter` "Neutral Precision Studio" tokens with
-/// progressive disclosure: beginners see clean essentials immediately, while
-/// context-sensitive controls surface pro tools only when relevant.
-class StudioInlineHeaderBar extends ConsumerWidget {
-  final DrawingPaperPayload initialPayload;
-  final VoidCallback? onExitToInfiniteCanvas;
+/// Whether [tool] lives in the bottom-dock Pro Tools popover rather than the
+/// core Select / Hand / Pen / Brush / Eraser dock slots.
+bool isAdvancedDrawingStudioTool(StudioTool tool) => switch (tool) {
+  StudioTool.bucketFill ||
+  StudioTool.gradient ||
+  StudioTool.smudge ||
+  StudioTool.blur ||
+  StudioTool.liquify ||
+  StudioTool.selection ||
+  StudioTool.transform ||
+  StudioTool.ruler ||
+  StudioTool.shapes ||
+  StudioTool.text ||
+  StudioTool.mangaPanel ||
+  StudioTool.speechBalloon ||
+  StudioTool.eyedropper => true,
+  _ => false,
+};
 
-  const StudioInlineHeaderBar({
+/// Crisp `LucideIcons` glyph representing each Drawing Studio tool.
+IconData iconForDrawingStudioTool(StudioTool tool) => switch (tool) {
+  StudioTool.brush => shadcn.LucideIcons.pen,
+  StudioTool.eraser => shadcn.LucideIcons.eraser,
+  StudioTool.bucketFill => shadcn.LucideIcons.paintBucket,
+  StudioTool.gradient => shadcn.LucideIcons.contrast,
+  StudioTool.smudge => shadcn.LucideIcons.droplets,
+  StudioTool.blur => shadcn.LucideIcons.droplet,
+  StudioTool.liquify => shadcn.LucideIcons.waves,
+  StudioTool.selection => shadcn.LucideIcons.scan,
+  StudioTool.itemSelection => shadcn.LucideIcons.mousePointer,
+  StudioTool.transform => shadcn.LucideIcons.crop,
+  StudioTool.ruler => shadcn.LucideIcons.ruler,
+  StudioTool.shapes => shadcn.LucideIcons.shapes,
+  StudioTool.text => shadcn.LucideIcons.type,
+  StudioTool.mangaPanel => shadcn.LucideIcons.layoutGrid,
+  StudioTool.speechBalloon => shadcn.LucideIcons.messageSquare,
+  StudioTool.eyedropper => shadcn.LucideIcons.pipette,
+  StudioTool.hand => shadcn.LucideIcons.hand,
+  StudioTool.lassoFill => shadcn.LucideIcons.paintBucket,
+};
+
+String labelForDrawingStudioTool(StudioTool tool) => switch (tool) {
+  StudioTool.brush => 'Brush',
+  StudioTool.eraser => 'Eraser',
+  StudioTool.bucketFill => 'Bucket Fill',
+  StudioTool.gradient => 'Gradient',
+  StudioTool.smudge => 'Smudge',
+  StudioTool.blur => 'Blur',
+  StudioTool.liquify => 'Liquify',
+  StudioTool.selection => 'Selection',
+  StudioTool.itemSelection => 'Select Items',
+  StudioTool.transform => 'Warp',
+  StudioTool.ruler => 'Guides',
+  StudioTool.shapes => 'Shapes',
+  StudioTool.text => 'Text',
+  StudioTool.mangaPanel => 'Panels',
+  StudioTool.speechBalloon => 'Balloons',
+  StudioTool.eyedropper => 'Eyedropper',
+  StudioTool.hand => 'Hand',
+  StudioTool.lassoFill => 'Lasso Fill',
+};
+
+/// Categorized Pro Drawing tools popover anchored directly above Varian's
+/// bottom Canvas dock (eliminating the separate left vertical tool rail).
+class StudioProToolsPopover extends ConsumerWidget {
+  final DrawingPaperPayload initialPayload;
+  final VoidCallback onClose;
+
+  const StudioProToolsPopover({
     super.key,
     required this.initialPayload,
+    required this.onClose,
+  });
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(drawingStudioProviderFamily(initialPayload));
+    final notifier = ref.read(
+      drawingStudioProviderFamily(initialPayload).notifier,
+    );
+    final tokens = context.appTokens;
+    final colorScheme = shadcn.Theme.of(context).colorScheme;
+
+    Widget buildGroup(String title, List<(StudioTool, String, String)> tools) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            title,
+            style: Theme.of(context).textTheme.labelSmall?.copyWith(
+              color: tokens.textMuted,
+              fontWeight: FontWeight.w600,
+              letterSpacing: AppTypography.sectionHeaderTracking,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          Wrap(
+            spacing: AppSpacing.xs,
+            runSpacing: AppSpacing.xs,
+            children: [
+              for (final entry in tools)
+                Tooltip(
+                  message: entry.$3,
+                  child: Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      key: ValueKey('inline-studio-tool-${entry.$1.name}'),
+                      borderRadius: BorderRadius.circular(AppRadius.control),
+                      onTap: () {
+                        notifier.setTool(entry.$1);
+                        onClose();
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.sm,
+                          vertical: AppSpacing.xs + 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: state.activeTool == entry.$1
+                              ? tokens.accent.withValues(alpha: 0.14)
+                              : colorScheme.muted,
+                          borderRadius: BorderRadius.circular(
+                            AppRadius.control,
+                          ),
+                          border: Border.all(
+                            color: state.activeTool == entry.$1
+                                ? tokens.accent
+                                : tokens.panelBorder,
+                            width: AppBorder.thin,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              iconForDrawingStudioTool(entry.$1),
+                              size: 14,
+                              color: state.activeTool == entry.$1
+                                  ? tokens.accent
+                                  : tokens.text,
+                            ),
+                            const SizedBox(width: AppSpacing.xs),
+                            Text(
+                              entry.$2,
+                              style: Theme.of(context).textTheme.labelSmall
+                                  ?.copyWith(
+                                    color: state.activeTool == entry.$1
+                                        ? tokens.accent
+                                        : tokens.text,
+                                    fontWeight: state.activeTool == entry.$1
+                                        ? FontWeight.w600
+                                        : FontWeight.w500,
+                                  ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      );
+    }
+
+    return Column(
+      key: const ValueKey('drawing-studio-pro-tools-popover'),
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Icon(shadcn.LucideIcons.penTool, size: 14, color: tokens.accent),
+            const SizedBox(width: AppSpacing.xs),
+            Expanded(
+              child: Text(
+                'Drawing Studio Tools',
+                style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                  color: tokens.text,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            UiIconButton(
+              icon: shadcn.LucideIcons.x,
+              tooltip: 'Close tools',
+              size: UiButtonSize.xs,
+              onPressed: onClose,
+            ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        buildGroup('FILL & BLEND', const [
+          (StudioTool.bucketFill, 'Bucket Fill', 'Reference-aware flood fill'),
+          (StudioTool.gradient, 'Gradient', 'Linear & radial gradient (G)'),
+          (StudioTool.smudge, 'Smudge', 'Soft paint smudge & blend'),
+          (StudioTool.liquify, 'Liquify', 'Push, twirl, pinch & expand (L)'),
+        ]),
+        const SizedBox(height: AppSpacing.sm),
+        buildGroup('SELECT & GUIDES', const [
+          (
+            StudioTool.selection,
+            'Selection',
+            'Rect, Ellipse, Lasso & Magic Wand (S)',
+          ),
+          (
+            StudioTool.transform,
+            'Transform & Warp',
+            'Free, Perspective & 3×3 Mesh Warp',
+          ),
+          (
+            StudioTool.ruler,
+            'Guides & Symmetry',
+            'Symmetry, Mandala & 1P/2P/3P Perspective',
+          ),
+          (StudioTool.eyedropper, 'Eyedropper', 'Sample color from paper (I)'),
+        ]),
+        const SizedBox(height: AppSpacing.sm),
+        buildGroup('CREATE', const [
+          (StudioTool.shapes, 'Shapes', 'Vector line, rect, ellipse & star'),
+          (StudioTool.text, 'Text', 'Place typography on paper (T)'),
+          (StudioTool.mangaPanel, 'Comic Panels', 'Cut manga & comic frames'),
+          (
+            StudioTool.speechBalloon,
+            'Speech Balloons',
+            'Add dialogue & caption balloons',
+          ),
+        ]),
+      ],
+    );
+  }
+}
+
+/// Compact context-sensitive active tool options embedded cleanly inside the
+/// Right Panel whenever a Pro Drawing tool (Liquify, Gradient, Selection,
+/// Bucket Fill, Transform/Warp, Guides, Shapes, Balloons) is active.
+class StudioContextualToolStrip extends ConsumerWidget {
+  final DrawingPaperPayload initialPayload;
+
+  const StudioContextualToolStrip({super.key, required this.initialPayload});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(drawingStudioProviderFamily(initialPayload));
+    final notifier = ref.read(
+      drawingStudioProviderFamily(initialPayload).notifier,
+    );
+    final tokens = context.appTokens;
+    final colorScheme = shadcn.Theme.of(context).colorScheme;
+
+    if (!isAdvancedDrawingStudioTool(state.activeTool)) {
+      return const SizedBox.shrink();
+    }
+
+    final hasReferenceLayer = state.payload.layers.any(
+      (l) => l.isReference && l.visible,
+    );
+
+    Widget? content;
+    switch (state.activeTool) {
+      case StudioTool.selection:
+        content = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Wrap(
+              spacing: AppSpacing.xs,
+              runSpacing: AppSpacing.xs,
+              children: [
+                for (final entry in const [
+                  (SelectionToolType.rectangle, 'Rect'),
+                  (SelectionToolType.ellipse, 'Ellipse'),
+                  (SelectionToolType.lasso, 'Lasso'),
+                  (SelectionToolType.magicWand, 'Wand'),
+                ])
+                  UiButton(
+                    size: UiButtonSize.xs,
+                    variant: state.activeSelectionTool == entry.$1
+                        ? UiButtonVariant.primary
+                        : UiButtonVariant.outline,
+                    onPressed: () => notifier.setSelectionTool(entry.$1),
+                    child: Text(entry.$2),
+                  ),
+              ],
+            ),
+            if (state.activeSelectionTool == SelectionToolType.magicWand) ...[
+              const SizedBox(height: AppSpacing.xs),
+              _toleranceSlider(context, tokens, state, notifier),
+            ],
+            if (state.selection != null && state.selection!.isNotEmpty) ...[
+              const SizedBox(height: AppSpacing.xs),
+              Wrap(
+                spacing: AppSpacing.xs,
+                children: [
+                  UiButton(
+                    size: UiButtonSize.xs,
+                    variant: UiButtonVariant.secondary,
+                    onPressed: notifier.fillActiveSelection,
+                    child: const Text('Fill'),
+                  ),
+                  UiButton(
+                    size: UiButtonSize.xs,
+                    variant: UiButtonVariant.ghost,
+                    onPressed: notifier.invertSelection,
+                    child: const Text('Invert'),
+                  ),
+                  UiButton(
+                    size: UiButtonSize.xs,
+                    variant: UiButtonVariant.ghost,
+                    onPressed: notifier.clearSelection,
+                    child: const Text('Clear'),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        );
+      case StudioTool.bucketFill:
+        content = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _toleranceSlider(context, tokens, state, notifier),
+            if (hasReferenceLayer)
+              Padding(
+                padding: const EdgeInsets.only(top: AppSpacing.xs),
+                child: Text(
+                  'Reference layer active for flood fill boundaries.',
+                  style: Theme.of(
+                    context,
+                  ).textTheme.labelSmall?.copyWith(color: tokens.accent),
+                ),
+              ),
+          ],
+        );
+      case StudioTool.gradient:
+        content = Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            UiButton(
+              size: UiButtonSize.xs,
+              variant: !state.gradientRadial
+                  ? UiButtonVariant.primary
+                  : UiButtonVariant.outline,
+              onPressed: () => notifier.setGradientRadial(false),
+              child: const Text('Linear'),
+            ),
+            UiButton(
+              size: UiButtonSize.xs,
+              variant: state.gradientRadial
+                  ? UiButtonVariant.primary
+                  : UiButtonVariant.outline,
+              onPressed: () => notifier.setGradientRadial(true),
+              child: const Text('Radial'),
+            ),
+            UiButton(
+              size: UiButtonSize.xs,
+              variant: state.gradientToTransparent
+                  ? UiButtonVariant.primary
+                  : UiButtonVariant.outline,
+              onPressed: () => notifier.setGradientToTransparent(
+                !state.gradientToTransparent,
+              ),
+              child: Text(state.gradientToTransparent ? 'To Clear' : '2-Color'),
+            ),
+          ],
+        );
+      case StudioTool.liquify:
+        content = Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            for (final mode in LiquifyBrushMode.values)
+              UiButton(
+                size: UiButtonSize.xs,
+                variant: state.liquifyMode == mode
+                    ? UiButtonVariant.primary
+                    : UiButtonVariant.outline,
+                onPressed: () => notifier.setLiquifyMode(mode),
+                child: Text(mode.label),
+              ),
+          ],
+        );
+      case StudioTool.transform:
+        content = Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            for (final entry in const [
+              (StudioTransformMode.free, 'Free'),
+              (StudioTransformMode.perspective, 'Perspective'),
+              (StudioTransformMode.meshWarp, 'Mesh Warp'),
+            ])
+              UiButton(
+                size: UiButtonSize.xs,
+                variant: state.transformMode == entry.$1
+                    ? UiButtonVariant.primary
+                    : UiButtonVariant.outline,
+                onPressed: () => notifier.setTransformMode(entry.$1),
+                child: Text(entry.$2),
+              ),
+          ],
+        );
+      case StudioTool.ruler:
+        content = Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            for (final entry in const [
+              (RulerType.straight, 'Line'),
+              (RulerType.symmetryMirror, 'Symmetry'),
+              (RulerType.perspective1Point, '1P'),
+              (RulerType.perspective2Point, '2P'),
+              (RulerType.perspective3Point, '3P'),
+            ])
+              UiButton(
+                size: UiButtonSize.xs,
+                variant: state.activeRulerType == entry.$1
+                    ? UiButtonVariant.primary
+                    : UiButtonVariant.outline,
+                onPressed: () => notifier.setRulerType(entry.$1),
+                child: Text(entry.$2),
+              ),
+            if (state.rulers.isNotEmpty)
+              UiButton(
+                size: UiButtonSize.xs,
+                variant: UiButtonVariant.ghost,
+                onPressed: notifier.clearRulers,
+                child: const Text('Clear'),
+              ),
+          ],
+        );
+      case StudioTool.shapes:
+        content = Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            for (final entry in const [
+              (ShapeKind.line, 'Line'),
+              (ShapeKind.rectangle, 'Rect'),
+              (ShapeKind.ellipse, 'Ellipse'),
+              (ShapeKind.polygon, 'Poly'),
+              (ShapeKind.star, 'Star'),
+            ])
+              UiButton(
+                size: UiButtonSize.xs,
+                variant: state.activeShapeKind == entry.$1
+                    ? UiButtonVariant.primary
+                    : UiButtonVariant.outline,
+                onPressed: () => notifier.setShapeKind(entry.$1),
+                child: Text(entry.$2),
+              ),
+          ],
+        );
+      case StudioTool.speechBalloon:
+        content = Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            for (final entry in const [
+              (SpeechBalloonType.speechOval, 'Oval'),
+              (SpeechBalloonType.thoughtCloud, 'Thought'),
+              (SpeechBalloonType.shoutExplosion, 'Shout'),
+              (SpeechBalloonType.squareWhisper, 'Caption'),
+            ])
+              UiButton(
+                size: UiButtonSize.xs,
+                variant: state.activeBalloonType == entry.$1
+                    ? UiButtonVariant.primary
+                    : UiButtonVariant.outline,
+                onPressed: () => notifier.setBalloonType(entry.$1),
+                child: Text(entry.$2),
+              ),
+          ],
+        );
+      default:
+        content = Text(
+          switch (state.activeTool) {
+            StudioTool.smudge => 'Drag over paint to soften and blend strokes.',
+            StudioTool.eyedropper => 'Tap anywhere on paper to sample color.',
+            StudioTool.mangaPanel => 'Drag on paper to cut a comic panel.',
+            StudioTool.text => 'Tap on paper to insert editable text.',
+            _ => 'Active tool ready on paper.',
+          },
+          style: Theme.of(
+            context,
+          ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
+        );
+    }
+
+    return Container(
+      key: const ValueKey('inline-studio-contextual-tool-strip'),
+      margin: const EdgeInsets.only(bottom: AppSpacing.sm),
+      padding: const EdgeInsets.all(AppSpacing.sm),
+      decoration: BoxDecoration(
+        color: colorScheme.muted.withValues(alpha: 0.65),
+        borderRadius: BorderRadius.circular(AppRadius.control),
+        border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              Icon(
+                iconForDrawingStudioTool(state.activeTool),
+                size: 13,
+                color: tokens.accent,
+              ),
+              const SizedBox(width: AppSpacing.xs),
+              Expanded(
+                child: Text(
+                  labelForDrawingStudioTool(state.activeTool),
+                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                    color: tokens.text,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              UiButton(
+                size: UiButtonSize.xs,
+                variant: UiButtonVariant.ghost,
+                onPressed: () => notifier.setTool(StudioTool.brush),
+                child: const Text('Brush'),
+              ),
+            ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          content,
+        ],
+      ),
+    );
+  }
+
+  Widget _toleranceSlider(
+    BuildContext context,
+    AppTokens tokens,
+    DrawingStudioState state,
+    DrawingStudioNotifier notifier,
+  ) {
+    return Row(
+      children: [
+        Text(
+          'Tol',
+          style: Theme.of(
+            context,
+          ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
+        ),
+        Expanded(
+          child: SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              trackHeight: 2,
+              thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
+              overlayShape: SliderComponentShape.noOverlay,
+            ),
+            child: Slider(
+              value: state.selectionTolerance.clamp(1.0, 160.0),
+              min: 1,
+              max: 160,
+              activeColor: tokens.accent,
+              onChanged: notifier.setSelectionTolerance,
+            ),
+          ),
+        ),
+        Text(
+          '${state.selectionTolerance.round()}',
+          style: AppTypography.mono(
+            context,
+            fontSize: 11,
+            color: tokens.textMuted,
+          ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+        ),
+      ],
+    );
+  }
+}
+
+/// Dedicated `Studio` tab embedded directly inside Varian's Right Panel so
+/// Paper settings, Guides/Symmetry, Filters, Animation Assist, Timelapse,
+/// Export (.psd / PNG / JPEG / CMYK), and Community Publishing are 1 tap away
+/// while keeping the top of the canvas 100% open and uncluttered.
+class StudioInlineRightStudioTab extends ConsumerWidget {
+  final DrawingPaperPayload initialPayload;
+  final VoidCallback? onFitPaper;
+  final VoidCallback? onExitToInfiniteCanvas;
+
+  const StudioInlineRightStudioTab({
+    super.key,
+    required this.initialPayload,
+    this.onFitPaper,
     this.onExitToInfiniteCanvas,
   });
 
@@ -48,645 +629,413 @@ class StudioInlineHeaderBar extends ConsumerWidget {
     );
     final tokens = context.appTokens;
     final colorScheme = shadcn.Theme.of(context).colorScheme;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final compact = MediaQuery.sizeOf(context).width < 880;
-    final hasReferenceLayer = state.payload.layers.any(
-      (l) => l.isReference && l.visible,
-    );
     final hasSymmetryGuide = state.rulers.any(
       (r) => r.type == RulerType.symmetryMirror,
     );
 
-    return DecoratedBox(
-      key: const ValueKey('inline-drawing-studio-header-bar'),
-      decoration: BoxDecoration(
-        color: tokens.panelElevated.withValues(alpha: 0.96),
-        borderRadius: BorderRadius.circular(AppRadius.panel),
-        border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
-        boxShadow: AppShadows.dock(tokens, dark: isDark),
+    Widget sectionHeading(String title, {String? trailing}) => Padding(
+      padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              title,
+              style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                color: tokens.textMuted,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          if (trailing != null)
+            Text(
+              trailing,
+              style: AppTypography.mono(
+                context,
+                fontSize: 11,
+                color: tokens.textMuted,
+              ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+            ),
+        ],
       ),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(
-          horizontal: AppSpacing.sm,
-          vertical: AppSpacing.xs,
-        ),
-        child: SingleChildScrollView(
-          scrollDirection: Axis.horizontal,
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // Paper preset + live zoom indicator (click for Paper/Grid/PiP Controls)
-              Tooltip(
-                message:
-                    '${state.payload.presetName} (${state.payload.pixelWidth.toInt()}×${state.payload.pixelHeight.toInt()} px · ${state.payload.dpi.toInt()} DPI) — Click for paper & view settings',
-                child: Material(
-                  color: Colors.transparent,
-                  child: InkWell(
-                    key: const ValueKey('inline-studio-paper-controls-btn'),
-                    borderRadius: BorderRadius.circular(AppRadius.control),
-                    onTap: () => showUiDialog<void>(
-                      context: context,
-                      builder: (_) => StudioCanvasControlsDialog(
-                        initialPayload: initialPayload,
-                      ),
-                    ),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.sm,
-                        vertical: AppSpacing.xs + 1,
-                      ),
-                      decoration: BoxDecoration(
-                        color: colorScheme.muted,
-                        borderRadius: BorderRadius.circular(AppRadius.control),
-                        border: Border.all(
-                          color: tokens.panelBorder,
-                          width: AppBorder.thin,
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            shadcn.LucideIcons.fileText,
-                            size: 13,
-                            color: tokens.accent,
-                          ),
-                          const SizedBox(width: AppSpacing.xs),
-                          Text(
-                            compact
-                                ? '${state.payload.dpi.toInt()} DPI'
-                                : state.payload.presetName,
-                            style: Theme.of(context).textTheme.labelSmall
-                                ?.copyWith(
-                                  color: tokens.text,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                          ),
-                          const SizedBox(width: AppSpacing.xs),
-                          Text(
-                            '${(state.viewZoom * 100).round()}%',
-                            style:
-                                AppTypography.mono(
-                                  context,
-                                  fontSize: 11,
-                                  color: tokens.textMuted,
-                                  fontWeight: FontWeight.w500,
-                                ).copyWith(
-                                  fontFeatures: const [
-                                    FontFeature.tabularFigures(),
-                                  ],
-                                ),
-                          ),
-                        ],
-                      ),
+    );
+
+    Widget divider() => Padding(
+      padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+      child: Divider(
+        height: AppBorder.thin,
+        thickness: AppBorder.thin,
+        color: tokens.panelBorder,
+      ),
+    );
+
+    Widget actionRow({
+      Key? key,
+      required IconData icon,
+      required String label,
+      bool active = false,
+      VoidCallback? onTap,
+    }) {
+      return Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: key,
+          borderRadius: BorderRadius.circular(AppRadius.control),
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.sm,
+              vertical: AppSpacing.xs + 3,
+            ),
+            decoration: BoxDecoration(
+              color: active
+                  ? tokens.accent.withValues(alpha: 0.14)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(AppRadius.control),
+              border: Border.all(
+                color: active ? tokens.accent : tokens.panelBorder,
+                width: AppBorder.thin,
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  icon,
+                  size: 14,
+                  color: active ? tokens.accent : tokens.text,
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: active ? tokens.accent : tokens.text,
+                      fontWeight: active ? FontWeight.w600 : FontWeight.w500,
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(width: AppSpacing.xxs),
-              UiIconButton(
-                icon: shadcn.LucideIcons.scan,
-                tooltip: 'Fit paper to screen',
-                size: UiButtonSize.sm,
-                onPressed: notifier.resetView,
-              ),
-              _barDivider(tokens),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
 
-              // Contextual active-tool quick controls
-              ..._buildContextualToolControls(
-                context,
-                state: state,
-                notifier: notifier,
-                tokens: tokens,
-                compact: compact,
-                hasReferenceLayer: hasReferenceLayer,
-                hasSymmetryGuide: hasSymmetryGuide,
-              ),
-
-              _barDivider(tokens),
-
-              // Studio essentials (Flip, Filters, QuickMenu, Animation Assist)
-              UiIconButton(
-                key: const ValueKey('inline-studio-flip-btn'),
-                icon: shadcn.LucideIcons.flipHorizontal2,
-                tooltip: state.canvasFlippedH
-                    ? 'Reset canvas flip (M)'
-                    : 'Flip canvas horizontally (M)',
-                selected: state.canvasFlippedH,
-                size: UiButtonSize.sm,
-                onPressed: notifier.toggleCanvasFlipH,
-              ),
-              UiIconButton(
-                key: const ValueKey('inline-studio-filters-btn'),
-                icon: shadcn.LucideIcons.slidersHorizontal,
-                tooltip: 'Filters & Adjustments',
-                size: UiButtonSize.sm,
-                onPressed: () => showStudioFilterDialog(
-                  context,
-                  initialPayload: initialPayload,
-                ),
-              ),
-              UiIconButton(
-                key: const ValueKey('inline-studio-quickmenu-btn'),
-                icon: shadcn.LucideIcons.compass,
-                tooltip: 'Radial QuickMenu (Q)',
-                size: UiButtonSize.sm,
-                onPressed: () => showStudioQuickMenu(
-                  context,
-                  actions: [
-                    QuickMenuAction(
-                      label: 'Value',
-                      icon: shadcn.LucideIcons.contrast,
-                      active: state.valueCheckEnabled,
-                      onSelect: notifier.toggleValueCheck,
-                    ),
-                    QuickMenuAction(
-                      label: 'Flip H',
-                      icon: shadcn.LucideIcons.flipHorizontal2,
-                      active: state.canvasFlippedH,
-                      onSelect: notifier.toggleCanvasFlipH,
-                    ),
-                    QuickMenuAction(
-                      label: 'Swap',
-                      icon: shadcn.LucideIcons.arrowLeftRight,
-                      onSelect: notifier.swapColors,
-                    ),
-                    QuickMenuAction(
-                      label: 'Undo',
-                      icon: shadcn.LucideIcons.undo2,
-                      onSelect: notifier.undo,
-                    ),
-                    QuickMenuAction(
-                      label: 'Redo',
-                      icon: shadcn.LucideIcons.redo2,
-                      onSelect: notifier.redo,
-                    ),
-                    QuickMenuAction(
-                      label: 'Brushes',
-                      icon: shadcn.LucideIcons.brush,
-                      onSelect: () => showBrushStudioDialog(
-                        context,
-                        initialPayload: initialPayload,
+    return Column(
+      key: const ValueKey('inline-drawing-studio-right-tab'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        // 1. Paper & View
+        sectionHeading(
+          'Paper & View',
+          trailing: '${(state.viewZoom * 100).round()}%',
+        ),
+        Container(
+          padding: const EdgeInsets.all(AppSpacing.sm),
+          decoration: BoxDecoration(
+            color: colorScheme.muted.withValues(alpha: 0.65),
+            borderRadius: BorderRadius.circular(AppRadius.control),
+            border: Border.all(
+              color: tokens.panelBorder,
+              width: AppBorder.thin,
+            ),
+          ),
+          child: Row(
+            children: [
+              Icon(shadcn.LucideIcons.fileText, size: 15, color: tokens.accent),
+              const SizedBox(width: AppSpacing.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      state.payload.presetName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: tokens.text,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
-                    QuickMenuAction(
-                      label: 'Filters',
-                      icon: shadcn.LucideIcons.slidersHorizontal,
-                      onSelect: () => showStudioFilterDialog(
-                        context,
-                        initialPayload: initialPayload,
-                      ),
-                    ),
-                    QuickMenuAction(
-                      label: 'Publish',
-                      icon: shadcn.LucideIcons.globe,
-                      onSelect: () => showPublishArtworkDialog(
-                        context,
-                        initialPayload: initialPayload,
+                    Text(
+                      '${state.payload.pixelWidth.toInt()}×${state.payload.pixelHeight.toInt()} px · ${state.payload.dpi.toInt()} DPI',
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: tokens.textMuted,
+                        fontSize: 10.5,
+                        fontFeatures: const [FontFeature.tabularFigures()],
                       ),
                     ),
                   ],
                 ),
               ),
               UiIconButton(
-                key: const ValueKey('inline-studio-animation-btn'),
-                icon: shadcn.LucideIcons.film,
-                tooltip: state.animationAssistEnabled
-                    ? 'Disable Animation Assist'
-                    : 'Animation Assist & Onion Skinning',
-                selected: state.animationAssistEnabled,
-                size: UiButtonSize.sm,
-                onPressed: notifier.toggleAnimationAssist,
+                key: const ValueKey('inline-studio-fit-paper-btn'),
+                icon: shadcn.LucideIcons.scan,
+                tooltip: 'Fit paper to screen',
+                size: UiButtonSize.xs,
+                onPressed: onFitPaper ?? notifier.resetView,
               ),
-
-              // Export, Timelapse, & Community menu
-              UiMenuButton<String>(
-                key: const ValueKey('inline-studio-more-menu'),
-                tooltip: 'Export, Timelapse & Community',
-                icon: shadcn.LucideIcons.arrowDownToLine,
-                items: const [
-                  UiMenuAction(
-                    value: 'export_png_opaque',
-                    icon: shadcn.LucideIcons.image,
-                    label: 'Export PNG (White Paper)',
-                  ),
-                  UiMenuAction(
-                    value: 'export_png_transparent',
-                    icon: shadcn.LucideIcons.image,
-                    label: 'Export Transparent PNG',
-                  ),
-                  UiMenuAction(
-                    value: 'export_jpeg',
-                    icon: shadcn.LucideIcons.image,
-                    label: 'Export JPEG (High Quality)',
-                  ),
-                  UiMenuAction(
-                    value: 'export_psd',
-                    icon: shadcn.LucideIcons.layers,
-                    label: 'Export PSD Layers (.psd)',
-                  ),
-                  UiMenuAction(
-                    value: 'export_cmyk',
-                    icon: shadcn.LucideIcons.printer,
-                    label: 'Export CMYK Print Proof',
-                  ),
-                  UiMenuAction(
-                    value: 'timelapse',
-                    icon: shadcn.LucideIcons.video,
-                    label: 'Time-lapse Playback',
-                  ),
-                  UiMenuAction(
-                    value: 'publish',
-                    icon: shadcn.LucideIcons.globe,
-                    label: 'Publish Artwork to Community',
-                  ),
-                  UiMenuAction(
-                    value: 'gallery',
-                    icon: shadcn.LucideIcons.layoutGrid,
-                    label: 'Community Artwork Gallery',
-                  ),
-                  UiMenuAction(
-                    value: 'canvas_controls',
-                    icon: shadcn.LucideIcons.slidersHorizontal,
-                    label: 'Paper Grid, Bleed & Reference PiP',
-                  ),
-                ],
-                onSelected: (action) =>
-                    _handleStudioMenuAction(context, action, state),
-              ),
-
-              if (onExitToInfiniteCanvas != null) ...[
-                _barDivider(tokens),
-                Tooltip(
-                  message:
-                      'Switch to Infinite Canvas (saves artwork to paper object)',
-                  child: UiButton(
-                    key: const ValueKey('inline-studio-view-on-canvas'),
-                    size: UiButtonSize.sm,
-                    variant: UiButtonVariant.outline,
-                    prefix: const Icon(shadcn.LucideIcons.layoutGrid, size: 13),
-                    onPressed: onExitToInfiniteCanvas,
-                    child: Text(compact ? 'Canvas' : 'Canvas Paper'),
-                  ),
-                ),
-              ],
             ],
           ),
         ),
-      ),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            UiButton(
+              key: const ValueKey('inline-studio-paper-controls-btn'),
+              size: UiButtonSize.sm,
+              variant: UiButtonVariant.outline,
+              prefix: const Icon(
+                shadcn.LucideIcons.slidersHorizontal,
+                size: 13,
+              ),
+              onPressed: () => showUiDialog<void>(
+                context: context,
+                builder: (_) =>
+                    StudioCanvasControlsDialog(initialPayload: initialPayload),
+              ),
+              child: const Text('Grid & View'),
+            ),
+            UiButton(
+              key: const ValueKey('inline-studio-flip-btn'),
+              size: UiButtonSize.sm,
+              variant: state.canvasFlippedH
+                  ? UiButtonVariant.primary
+                  : UiButtonVariant.outline,
+              prefix: const Icon(shadcn.LucideIcons.flipHorizontal2, size: 13),
+              onPressed: notifier.toggleCanvasFlipH,
+              child: const Text('Flip H'),
+            ),
+            UiButton(
+              key: const ValueKey('inline-studio-palm-rejection'),
+              size: UiButtonSize.sm,
+              variant: state.stylusSettings.palmRejection
+                  ? UiButtonVariant.primary
+                  : UiButtonVariant.outline,
+              prefix: Icon(
+                state.stylusSettings.palmRejection
+                    ? shadcn.LucideIcons.penTool
+                    : shadcn.LucideIcons.hand,
+                size: 13,
+              ),
+              onPressed: () => notifier.updateStylusSettings(
+                state.stylusSettings.copyWith(
+                  palmRejection: !state.stylusSettings.palmRejection,
+                ),
+              ),
+              child: Text(
+                state.stylusSettings.palmRejection
+                    ? 'Stylus Only'
+                    : 'Touch + Pen',
+              ),
+            ),
+          ],
+        ),
+
+        divider(),
+
+        // 2. Guides, Filters & QuickMenu
+        sectionHeading('Guides & Adjustments'),
+        actionRow(
+          key: const ValueKey('inline-studio-symmetry-toggle'),
+          icon: shadcn.LucideIcons.columns2,
+          label: hasSymmetryGuide
+              ? 'Symmetry Guide (Active)'
+              : 'Enable Vertical Symmetry',
+          active: hasSymmetryGuide,
+          onTap: () {
+            if (hasSymmetryGuide) {
+              notifier.clearRulers();
+            } else {
+              final midX = state.payload.pixelWidth / 2;
+              notifier.addRuler(
+                RulerGuide(
+                  id: 'sym_${DateTime.now().microsecondsSinceEpoch}',
+                  type: RulerType.symmetryMirror,
+                  origin: Offset(midX, 0),
+                  target: Offset(midX, state.payload.pixelHeight),
+                  symmetrySlices: state.symmetrySlices,
+                ),
+              );
+            }
+          },
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        actionRow(
+          key: const ValueKey('inline-studio-filters-btn'),
+          icon: shadcn.LucideIcons.slidersHorizontal,
+          label: 'Filters & Color Adjustments',
+          onTap: () =>
+              showStudioFilterDialog(context, initialPayload: initialPayload),
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        actionRow(
+          key: const ValueKey('inline-studio-quickmenu-btn'),
+          icon: shadcn.LucideIcons.compass,
+          label: 'Radial QuickMenu (Q)',
+          onTap: () => showStudioQuickMenu(
+            context,
+            actions: [
+              QuickMenuAction(
+                label: 'Value',
+                icon: shadcn.LucideIcons.contrast,
+                active: state.valueCheckEnabled,
+                onSelect: notifier.toggleValueCheck,
+              ),
+              QuickMenuAction(
+                label: 'Flip H',
+                icon: shadcn.LucideIcons.flipHorizontal2,
+                active: state.canvasFlippedH,
+                onSelect: notifier.toggleCanvasFlipH,
+              ),
+              QuickMenuAction(
+                label: 'Swap',
+                icon: shadcn.LucideIcons.arrowLeftRight,
+                onSelect: notifier.swapColors,
+              ),
+              QuickMenuAction(
+                label: 'Undo',
+                icon: shadcn.LucideIcons.undo2,
+                onSelect: notifier.undo,
+              ),
+              QuickMenuAction(
+                label: 'Redo',
+                icon: shadcn.LucideIcons.redo2,
+                onSelect: notifier.redo,
+              ),
+              QuickMenuAction(
+                label: 'Brushes',
+                icon: shadcn.LucideIcons.brush,
+                onSelect: () => showBrushStudioDialog(
+                  context,
+                  initialPayload: initialPayload,
+                ),
+              ),
+              QuickMenuAction(
+                label: 'Filters',
+                icon: shadcn.LucideIcons.slidersHorizontal,
+                onSelect: () => showStudioFilterDialog(
+                  context,
+                  initialPayload: initialPayload,
+                ),
+              ),
+              QuickMenuAction(
+                label: 'Publish',
+                icon: shadcn.LucideIcons.globe,
+                onSelect: () => showPublishArtworkDialog(
+                  context,
+                  initialPayload: initialPayload,
+                ),
+              ),
+            ],
+          ),
+        ),
+
+        divider(),
+
+        // 3. Animation & Timelapse
+        sectionHeading('Animation & Replay'),
+        actionRow(
+          key: const ValueKey('inline-studio-animation-btn'),
+          icon: shadcn.LucideIcons.film,
+          label: state.animationAssistEnabled
+              ? 'Animation Assist (Active)'
+              : 'Animation Assist & Onion Skin',
+          active: state.animationAssistEnabled,
+          onTap: notifier.toggleAnimationAssist,
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        actionRow(
+          key: const ValueKey('inline-studio-timelapse-btn'),
+          icon: shadcn.LucideIcons.video,
+          label: 'Time-lapse Playback',
+          onTap: () => showUiDialog<void>(
+            context: context,
+            builder: (_) =>
+                TimelapsePlaybackDialog(initialPayload: initialPayload),
+          ),
+        ),
+
+        divider(),
+
+        // 4. Export & Community
+        sectionHeading('Export & Publish'),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            UiButton(
+              size: UiButtonSize.xs,
+              variant: UiButtonVariant.outline,
+              onPressed: () =>
+                  _exportArtwork(context, 'export_png_opaque', state),
+              child: const Text('PNG'),
+            ),
+            UiButton(
+              size: UiButtonSize.xs,
+              variant: UiButtonVariant.outline,
+              onPressed: () =>
+                  _exportArtwork(context, 'export_png_transparent', state),
+              child: const Text('PNG Alpha'),
+            ),
+            UiButton(
+              size: UiButtonSize.xs,
+              variant: UiButtonVariant.outline,
+              onPressed: () => _exportArtwork(context, 'export_jpeg', state),
+              child: const Text('JPEG'),
+            ),
+            UiButton(
+              size: UiButtonSize.xs,
+              variant: UiButtonVariant.outline,
+              onPressed: () => _exportArtwork(context, 'export_psd', state),
+              child: const Text('PSD Layers'),
+            ),
+            UiButton(
+              size: UiButtonSize.xs,
+              variant: UiButtonVariant.outline,
+              onPressed: () => _exportArtwork(context, 'export_cmyk', state),
+              child: const Text('CMYK'),
+            ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        actionRow(
+          key: const ValueKey('inline-studio-publish-btn'),
+          icon: shadcn.LucideIcons.globe,
+          label: 'Publish Artwork to Community',
+          onTap: () =>
+              showPublishArtworkDialog(context, initialPayload: initialPayload),
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        actionRow(
+          key: const ValueKey('inline-studio-gallery-btn'),
+          icon: shadcn.LucideIcons.layoutGrid,
+          label: 'Community Artwork Gallery',
+          onTap: () => showCommunityArtworkGallery(context),
+        ),
+        if (onExitToInfiniteCanvas != null) ...[
+          divider(),
+          actionRow(
+            key: const ValueKey('inline-studio-view-on-canvas'),
+            icon: shadcn.LucideIcons.layoutGrid,
+            label: 'View as Paper on Infinite Canvas',
+            onTap: onExitToInfiniteCanvas,
+          ),
+        ],
+      ],
     );
   }
 
-  Widget _barDivider(AppTokens tokens) => Container(
-    width: AppBorder.thin,
-    height: 18,
-    margin: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
-    color: tokens.panelBorder,
-  );
-
-  List<Widget> _buildContextualToolControls(
-    BuildContext context, {
-    required DrawingStudioState state,
-    required DrawingStudioNotifier notifier,
-    required AppTokens tokens,
-    required bool compact,
-    required bool hasReferenceLayer,
-    required bool hasSymmetryGuide,
-  }) {
-    switch (state.activeTool) {
-      case StudioTool.brush:
-      case StudioTool.eraser:
-        return [
-          UiButton(
-            key: const ValueKey('inline-studio-brush-studio-btn'),
-            size: UiButtonSize.sm,
-            variant: state.activeEngineConfig != null
-                ? UiButtonVariant.primary
-                : UiButtonVariant.outline,
-            prefix: const Icon(shadcn.LucideIcons.brush, size: 13),
-            onPressed: () =>
-                showBrushStudioDialog(context, initialPayload: initialPayload),
-            child: Text(compact ? 'Studio' : 'Brush Studio'),
-          ),
-          const SizedBox(width: AppSpacing.xs),
-          UiIconButton(
-            key: const ValueKey('inline-studio-symmetry-toggle'),
-            icon: shadcn.LucideIcons.columns2,
-            tooltip: hasSymmetryGuide
-                ? 'Disable Symmetry Guide'
-                : 'Quick Vertical Symmetry Guide',
-            selected: hasSymmetryGuide,
-            size: UiButtonSize.sm,
-            onPressed: () {
-              if (hasSymmetryGuide) {
-                notifier.clearRulers();
-              } else {
-                final midX = state.payload.pixelWidth / 2;
-                notifier.addRuler(
-                  RulerGuide(
-                    id: 'sym_${DateTime.now().microsecondsSinceEpoch}',
-                    type: RulerType.symmetryMirror,
-                    origin: Offset(midX, 0),
-                    target: Offset(midX, state.payload.pixelHeight),
-                    symmetrySlices: state.symmetrySlices,
-                  ),
-                );
-              }
-            },
-          ),
-          UiIconButton(
-            key: const ValueKey('inline-studio-palm-rejection'),
-            icon: state.stylusSettings.palmRejection
-                ? shadcn.LucideIcons.penTool
-                : shadcn.LucideIcons.hand,
-            tooltip: state.stylusSettings.palmRejection
-                ? 'Stylus-only mode (palm rejection ON)'
-                : 'Touch & stylus draw enabled',
-            selected: state.stylusSettings.palmRejection,
-            size: UiButtonSize.sm,
-            onPressed: () => notifier.updateStylusSettings(
-              state.stylusSettings.copyWith(
-                palmRejection: !state.stylusSettings.palmRejection,
-              ),
-            ),
-          ),
-        ];
-
-      case StudioTool.selection:
-        return [
-          for (final entry in const [
-            (SelectionToolType.rectangle, 'Rect'),
-            (SelectionToolType.ellipse, 'Ellipse'),
-            (SelectionToolType.lasso, 'Lasso'),
-            (SelectionToolType.magicWand, 'Wand'),
-          ]) ...[
-            UiButton(
-              size: UiButtonSize.xs,
-              variant: state.activeSelectionTool == entry.$1
-                  ? UiButtonVariant.primary
-                  : UiButtonVariant.ghost,
-              onPressed: () => notifier.setSelectionTool(entry.$1),
-              child: Text(entry.$2),
-            ),
-            const SizedBox(width: 2),
-          ],
-          if (state.selection != null && state.selection!.isNotEmpty) ...[
-            const SizedBox(width: AppSpacing.xs),
-            UiButton(
-              size: UiButtonSize.xs,
-              variant: UiButtonVariant.secondary,
-              onPressed: notifier.fillActiveSelection,
-              child: const Text('Fill'),
-            ),
-            const SizedBox(width: 2),
-            UiButton(
-              size: UiButtonSize.xs,
-              variant: UiButtonVariant.ghost,
-              onPressed: notifier.invertSelection,
-              child: const Text('Invert'),
-            ),
-            const SizedBox(width: 2),
-            UiButton(
-              size: UiButtonSize.xs,
-              variant: UiButtonVariant.ghost,
-              onPressed: notifier.clearSelection,
-              child: const Text('Clear'),
-            ),
-          ],
-        ];
-
-      case StudioTool.bucketFill:
-        return [
-          Text(
-            'Tolerance ${state.selectionTolerance.round()}',
-            style: Theme.of(context).textTheme.labelSmall?.copyWith(
-              color: tokens.textMuted,
-              fontFeatures: const [FontFeature.tabularFigures()],
-            ),
-          ),
-          SizedBox(
-            width: 84,
-            child: SliderTheme(
-              data: SliderTheme.of(context).copyWith(
-                trackHeight: 2,
-                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5),
-                overlayShape: SliderComponentShape.noOverlay,
-              ),
-              child: Slider(
-                value: state.selectionTolerance.clamp(1.0, 160.0),
-                min: 1,
-                max: 160,
-                activeColor: tokens.accent,
-                onChanged: notifier.setSelectionTolerance,
-              ),
-            ),
-          ),
-          if (hasReferenceLayer)
-            Container(
-              padding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.xs + 2,
-                vertical: 2,
-              ),
-              decoration: BoxDecoration(
-                color: tokens.accent.withValues(alpha: 0.14),
-                borderRadius: BorderRadius.circular(AppRadius.control),
-              ),
-              child: Text(
-                'Ref Active',
-                style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                  color: tokens.accent,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-        ];
-
-      case StudioTool.gradient:
-        return [
-          UiButton(
-            size: UiButtonSize.xs,
-            variant: !state.gradientRadial
-                ? UiButtonVariant.primary
-                : UiButtonVariant.outline,
-            onPressed: () => notifier.setGradientRadial(false),
-            child: const Text('Linear'),
-          ),
-          const SizedBox(width: AppSpacing.xs),
-          UiButton(
-            size: UiButtonSize.xs,
-            variant: state.gradientRadial
-                ? UiButtonVariant.primary
-                : UiButtonVariant.outline,
-            onPressed: () => notifier.setGradientRadial(true),
-            child: const Text('Radial'),
-          ),
-          const SizedBox(width: AppSpacing.xs),
-          UiButton(
-            size: UiButtonSize.xs,
-            variant: state.gradientToTransparent
-                ? UiButtonVariant.primary
-                : UiButtonVariant.outline,
-            onPressed: () =>
-                notifier.setGradientToTransparent(!state.gradientToTransparent),
-            child: Text(state.gradientToTransparent ? 'To Clear' : '2-Color'),
-          ),
-        ];
-
-      case StudioTool.liquify:
-        return [
-          for (final mode in LiquifyBrushMode.values) ...[
-            UiButton(
-              size: UiButtonSize.xs,
-              variant: state.liquifyMode == mode
-                  ? UiButtonVariant.primary
-                  : UiButtonVariant.ghost,
-              onPressed: () => notifier.setLiquifyMode(mode),
-              child: Text(mode.label),
-            ),
-            const SizedBox(width: 2),
-          ],
-        ];
-
-      case StudioTool.transform:
-        return [
-          for (final entry in const [
-            (StudioTransformMode.free, 'Free'),
-            (StudioTransformMode.perspective, 'Perspective'),
-            (StudioTransformMode.meshWarp, 'Mesh Warp'),
-          ]) ...[
-            UiButton(
-              size: UiButtonSize.xs,
-              variant: state.transformMode == entry.$1
-                  ? UiButtonVariant.primary
-                  : UiButtonVariant.ghost,
-              onPressed: () => notifier.setTransformMode(entry.$1),
-              child: Text(entry.$2),
-            ),
-            const SizedBox(width: 2),
-          ],
-        ];
-
-      case StudioTool.ruler:
-        return [
-          for (final entry in const [
-            (RulerType.straight, 'Line'),
-            (RulerType.symmetryMirror, 'Symmetry'),
-            (RulerType.perspective1Point, '1P'),
-            (RulerType.perspective2Point, '2P'),
-            (RulerType.perspective3Point, '3P'),
-          ]) ...[
-            UiButton(
-              size: UiButtonSize.xs,
-              variant: state.activeRulerType == entry.$1
-                  ? UiButtonVariant.primary
-                  : UiButtonVariant.ghost,
-              onPressed: () => notifier.setRulerType(entry.$1),
-              child: Text(entry.$2),
-            ),
-            const SizedBox(width: 2),
-          ],
-          if (state.rulers.isNotEmpty)
-            UiButton(
-              size: UiButtonSize.xs,
-              variant: UiButtonVariant.ghost,
-              onPressed: notifier.clearRulers,
-              child: const Text('Clear'),
-            ),
-        ];
-
-      case StudioTool.shapes:
-        return [
-          for (final entry in const [
-            (ShapeKind.line, 'Line'),
-            (ShapeKind.rectangle, 'Rect'),
-            (ShapeKind.ellipse, 'Ellipse'),
-            (ShapeKind.polygon, 'Poly'),
-            (ShapeKind.star, 'Star'),
-          ]) ...[
-            UiButton(
-              size: UiButtonSize.xs,
-              variant: state.activeShapeKind == entry.$1
-                  ? UiButtonVariant.primary
-                  : UiButtonVariant.ghost,
-              onPressed: () => notifier.setShapeKind(entry.$1),
-              child: Text(entry.$2),
-            ),
-            const SizedBox(width: 2),
-          ],
-        ];
-
-      case StudioTool.speechBalloon:
-        return [
-          for (final entry in const [
-            (SpeechBalloonType.speechOval, 'Oval'),
-            (SpeechBalloonType.thoughtCloud, 'Thought'),
-            (SpeechBalloonType.shoutExplosion, 'Shout'),
-            (SpeechBalloonType.squareWhisper, 'Caption'),
-          ]) ...[
-            UiButton(
-              size: UiButtonSize.xs,
-              variant: state.activeBalloonType == entry.$1
-                  ? UiButtonVariant.primary
-                  : UiButtonVariant.ghost,
-              onPressed: () => notifier.setBalloonType(entry.$1),
-              child: Text(entry.$2),
-            ),
-            const SizedBox(width: 2),
-          ],
-        ];
-
-      default:
-        return [
-          Text(
-            _friendlyToolHint(state.activeTool),
-            style: Theme.of(
-              context,
-            ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
-          ),
-        ];
-    }
-  }
-
-  String _friendlyToolHint(StudioTool tool) => switch (tool) {
-    StudioTool.hand => 'Drag to pan · Scroll to zoom',
-    StudioTool.smudge => 'Drag to blend paint softly',
-    StudioTool.blur => 'Drag to soften strokes',
-    StudioTool.itemSelection => 'Click or drag marquee to select items',
-    StudioTool.mangaPanel => 'Drag on paper to cut a comic panel',
-    StudioTool.text => 'Click on paper to place typography',
-    StudioTool.eyedropper => 'Click anywhere on paper to sample color',
-    _ => 'Pro Drawing Studio active',
-  };
-
-  Future<void> _handleStudioMenuAction(
+  Future<void> _exportArtwork(
     BuildContext context,
     String action,
     DrawingStudioState state,
   ) async {
-    if (action == 'timelapse') {
-      await showUiDialog<void>(
-        context: context,
-        builder: (_) => TimelapsePlaybackDialog(initialPayload: initialPayload),
-      );
-      return;
-    }
-    if (action == 'publish') {
-      await showPublishArtworkDialog(context, initialPayload: initialPayload);
-      return;
-    }
-    if (action == 'gallery') {
-      await showCommunityArtworkGallery(context);
-      return;
-    }
-    if (action == 'canvas_controls') {
-      await showUiDialog<void>(
-        context: context,
-        builder: (_) =>
-            StudioCanvasControlsDialog(initialPayload: initialPayload),
-      );
-      return;
-    }
-
     final saver = ExportFileSaver();
     try {
       if (action == 'export_cmyk') {
@@ -820,155 +1169,5 @@ class StudioInlineHeaderBar extends ConsumerWidget {
         variant: UiToastVariant.error,
       );
     }
-  }
-}
-
-/// Slim floating vertical Pro Drawing tool rail harmonized with Varian's
-/// `shadcn_flutter` canvas chrome, organized in 3 clear groups so both
-/// beginners and pro illustrators find every tool immediately.
-class StudioInlineToolRail extends ConsumerWidget {
-  final DrawingPaperPayload initialPayload;
-
-  const StudioInlineToolRail({super.key, required this.initialPayload});
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final state = ref.watch(drawingStudioProviderFamily(initialPayload));
-    final notifier = ref.read(
-      drawingStudioProviderFamily(initialPayload).notifier,
-    );
-    final tokens = context.appTokens;
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-
-    Widget toolBtn({
-      required StudioTool tool,
-      required IconData icon,
-      required String tooltip,
-    }) {
-      final active = state.activeTool == tool;
-      return UiIconButton(
-        key: ValueKey('inline-studio-tool-${tool.name}'),
-        icon: icon,
-        tooltip: tooltip,
-        size: UiButtonSize.sm,
-        selected: active,
-        onPressed: () => notifier.setTool(tool),
-      );
-    }
-
-    final divider = Container(
-      height: AppBorder.thin,
-      margin: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.xs,
-        vertical: AppSpacing.xs,
-      ),
-      color: tokens.panelBorder,
-    );
-
-    return DecoratedBox(
-      key: const ValueKey('inline-drawing-studio-tool-rail'),
-      decoration: BoxDecoration(
-        color: tokens.panelElevated.withValues(alpha: 0.96),
-        borderRadius: BorderRadius.circular(AppRadius.panel),
-        border: Border.all(color: tokens.panelBorder, width: AppBorder.thin),
-        boxShadow: AppShadows.dock(tokens, dark: isDark),
-      ),
-      child: SizedBox(
-        width: 48,
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // Group 1: Paint & Fill
-              toolBtn(
-                tool: StudioTool.brush,
-                icon: shadcn.LucideIcons.pen,
-                tooltip: 'Brush & Pen (B)',
-              ),
-              toolBtn(
-                tool: StudioTool.eraser,
-                icon: shadcn.LucideIcons.eraser,
-                tooltip: 'Eraser (E)',
-              ),
-              toolBtn(
-                tool: StudioTool.bucketFill,
-                icon: shadcn.LucideIcons.paintBucket,
-                tooltip: 'Bucket Fill (Reference-Aware)',
-              ),
-              toolBtn(
-                tool: StudioTool.gradient,
-                icon: shadcn.LucideIcons.contrast,
-                tooltip: 'Gradient Fill (G)',
-              ),
-              toolBtn(
-                tool: StudioTool.smudge,
-                icon: shadcn.LucideIcons.droplets,
-                tooltip: 'Smudge & Blend',
-              ),
-              toolBtn(
-                tool: StudioTool.liquify,
-                icon: shadcn.LucideIcons.waves,
-                tooltip: 'Liquify Brush (L)',
-              ),
-              divider,
-              // Group 2: Select, Transform & Guides
-              toolBtn(
-                tool: StudioTool.selection,
-                icon: shadcn.LucideIcons.scan,
-                tooltip: 'Selection & Magic Wand (S)',
-              ),
-              toolBtn(
-                tool: StudioTool.itemSelection,
-                icon: shadcn.LucideIcons.mousePointer,
-                tooltip: 'Select Items (V)',
-              ),
-              toolBtn(
-                tool: StudioTool.transform,
-                icon: shadcn.LucideIcons.crop,
-                tooltip: 'Transform & Mesh Warp',
-              ),
-              toolBtn(
-                tool: StudioTool.ruler,
-                icon: shadcn.LucideIcons.ruler,
-                tooltip: 'Symmetry & Perspective Guides',
-              ),
-              divider,
-              // Group 3: Create, Sample & Pan
-              toolBtn(
-                tool: StudioTool.shapes,
-                icon: shadcn.LucideIcons.shapes,
-                tooltip: 'Vector Shapes',
-              ),
-              toolBtn(
-                tool: StudioTool.text,
-                icon: shadcn.LucideIcons.type,
-                tooltip: 'Text Object (T)',
-              ),
-              toolBtn(
-                tool: StudioTool.mangaPanel,
-                icon: shadcn.LucideIcons.layoutGrid,
-                tooltip: 'Comic Panels',
-              ),
-              toolBtn(
-                tool: StudioTool.speechBalloon,
-                icon: shadcn.LucideIcons.messageSquare,
-                tooltip: 'Speech Balloons',
-              ),
-              toolBtn(
-                tool: StudioTool.eyedropper,
-                icon: shadcn.LucideIcons.pipette,
-                tooltip: 'Eyedropper Color Picker (I)',
-              ),
-              toolBtn(
-                tool: StudioTool.hand,
-                icon: shadcn.LucideIcons.hand,
-                tooltip: 'Hand / Pan Paper (H / Space)',
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
   }
 }

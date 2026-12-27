@@ -24,6 +24,7 @@ import '../../../drawing_paper/domain/models/brush_engine_config.dart';
 import '../../../drawing_paper/domain/services/brush_engines/unified_brush_engine.dart';
 import '../../../drawing_paper/presentation/studio/widgets/brush_studio_dialog.dart';
 import '../../../drawing_paper/presentation/studio/widgets/studio_color_panel.dart';
+import '../../../drawing_paper/presentation/studio/widgets/studio_inline_chrome.dart';
 import '../../../drawing_paper/presentation/studio/widgets/studio_layer_panel.dart';
 import '../../../drawing_paper/presentation/widgets/krita_brush_picker.dart';
 import '../../../drawing_paper/state/drawing_paper_provider.dart';
@@ -103,6 +104,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
   final ValueChanged<CanvasNode>? onGoToMainComponent;
   final VoidCallback? onOpenDrawingStudio;
   final DrawingPaperPayload? activeDrawingPaperPayload;
+  final VoidCallback? onExitDrawingStudioToCanvas;
   final VoidCallback? onOpenThemePicker;
   final VoidCallback? onOpenExportCenter;
   final VoidCallback? onToggleFocusMode;
@@ -168,6 +170,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
     this.onGoToMainComponent,
     this.onOpenDrawingStudio,
     this.activeDrawingPaperPayload,
+    this.onExitDrawingStudioToCanvas,
     this.onOpenThemePicker,
     this.onOpenExportCenter,
     this.onToggleFocusMode,
@@ -767,7 +770,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
                               : AppMotion.short,
                           curve: AppMotion.smoothCurve,
                           padding: const EdgeInsets.symmetric(
-                            vertical: AppSpacing.xs + 1,
+                            vertical: AppSpacing.xs,
                           ),
                           decoration: BoxDecoration(
                             color: activeTab == tab
@@ -783,7 +786,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
                                   )
                                 : null,
                           ),
-                          child: Row(
+                          child: Column(
                             mainAxisAlignment: MainAxisAlignment.center,
                             mainAxisSize: MainAxisSize.min,
                             children: [
@@ -795,28 +798,29 @@ class CanvasRightStylePanel extends ConsumerWidget {
                                     LucideIcons.layers,
                                   DrawingRightInspectorTab.color =>
                                     LucideIcons.palette,
+                                  DrawingRightInspectorTab.studio =>
+                                    LucideIcons.slidersHorizontal,
                                 },
-                                size: 12,
+                                size: 13,
                                 color: activeTab == tab
                                     ? tokens.text
                                     : tokens.textMuted,
                               ),
-                              const SizedBox(width: 4),
-                              Flexible(
-                                child: Text(
-                                  tab.label,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.labelSmall
-                                      ?.copyWith(
-                                        color: activeTab == tab
-                                            ? tokens.text
-                                            : tokens.textMuted,
-                                        fontWeight: activeTab == tab
-                                            ? FontWeight.w600
-                                            : FontWeight.w500,
-                                      ),
-                                ),
+                              const SizedBox(height: 2),
+                              Text(
+                                tab.label,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: Theme.of(context).textTheme.labelSmall
+                                    ?.copyWith(
+                                      fontSize: 10.5,
+                                      color: activeTab == tab
+                                          ? tokens.text
+                                          : tokens.textMuted,
+                                      fontWeight: activeTab == tab
+                                          ? FontWeight.w600
+                                          : FontWeight.w500,
+                                    ),
                               ),
                             ],
                           ),
@@ -830,7 +834,14 @@ class CanvasRightStylePanel extends ConsumerWidget {
         ),
         const SizedBox(height: AppSpacing.sm),
         switch (activeTab) {
-          DrawingRightInspectorTab.brush => _buildBody(context, ref, tokens),
+          DrawingRightInspectorTab.brush => Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              StudioContextualToolStrip(initialPayload: payload),
+              _buildBody(context, ref, tokens),
+            ],
+          ),
           DrawingRightInspectorTab.layers => StudioLayerPanel(
             initialPayload: payload,
             embeddedInInspector: true,
@@ -838,6 +849,10 @@ class CanvasRightStylePanel extends ConsumerWidget {
           DrawingRightInspectorTab.color => StudioColorPanel(
             initialPayload: payload,
             embeddedInInspector: true,
+          ),
+          DrawingRightInspectorTab.studio => StudioInlineRightStudioTab(
+            initialPayload: payload,
+            onExitToInfiniteCanvas: onExitDrawingStudioToCanvas,
           ),
         },
       ],
@@ -1978,16 +1993,15 @@ class CanvasRightStylePanel extends ConsumerWidget {
               ],
             ),
           ],
-          if (onOpenDrawingStudio != null) ...[
+          if (onOpenDrawingStudio != null &&
+              activeDrawingPaperPayload == null) ...[
             _sectionDivider(tokens),
             _actionTile(
               context,
               tokens,
               key: const ValueKey('draw-open-paper-studio'),
               icon: LucideIcons.paintbrush,
-              label: activeDrawingPaperPayload != null
-                  ? 'Fullscreen Paper Studio'
-                  : 'Open Paper Studio',
+              label: 'Open Paper Studio',
               onTap: onOpenDrawingStudio!,
             ),
             const SizedBox(height: 120),

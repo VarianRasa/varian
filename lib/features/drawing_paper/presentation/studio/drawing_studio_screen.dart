@@ -40,7 +40,6 @@ import 'widgets/studio_brush_settings_bar.dart';
 import 'widgets/studio_canvas_side_sliders.dart';
 import 'widgets/studio_color_panel.dart';
 import 'widgets/studio_filter_dialog.dart';
-import 'widgets/studio_inline_chrome.dart';
 import 'widgets/studio_layer_panel.dart';
 import 'widgets/studio_left_toolbar.dart';
 import 'widgets/studio_quick_menu_overlay.dart';
@@ -65,6 +64,7 @@ class DrawingStudioScreen extends ConsumerStatefulWidget {
   final ValueChanged<DrawingPaperPayload>? onLiveDraftChanged;
   final bool embeddedInWorkspace;
   final bool inlineCanvasMode;
+  final double leftContentInset;
   final double topContentInset;
   final double bottomContentInset;
   final double rightContentInset;
@@ -79,6 +79,7 @@ class DrawingStudioScreen extends ConsumerStatefulWidget {
     this.onLiveDraftChanged,
     this.embeddedInWorkspace = false,
     this.inlineCanvasMode = false,
+    this.leftContentInset = 0.0,
     this.topContentInset = 0.0,
     this.bottomContentInset = 0.0,
     this.rightContentInset = 0.0,
@@ -1669,10 +1670,20 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
             viewportSize.width > 0 &&
             viewportSize.height > 0) {
           _initializedFit = true;
+          final showHud = inlineMode && MediaQuery.sizeOf(context).width >= 820;
+          final fitPadding = inlineMode
+              ? EdgeInsets.fromLTRB(
+                  widget.leftContentInset + (showHud ? 68.0 : 24.0),
+                  widget.topContentInset + 24.0,
+                  widget.rightContentInset + 24.0,
+                  widget.bottomContentInset + 28.0,
+                )
+              : const EdgeInsets.all(40);
           WidgetsBinding.instance.addPostFrameCallback((_) {
             notifier.resetView(
               viewportSize: viewportSize,
               workspaceSize: _workspaceBounds().size,
+              contentPadding: fitPadding,
             );
           });
         }
@@ -2477,7 +2488,7 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
 
     final Widget studioContent;
     if (inlineMode) {
-      final showInlineSideSliders = MediaQuery.sizeOf(context).width >= 900;
+      final showInlineSideSliders = MediaQuery.sizeOf(context).width >= 820;
       studioContent = ColoredBox(
         key: const ValueKey('drawing-studio-inline-canvas-workspace'),
         color: inlineBackdrop,
@@ -2486,48 +2497,12 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
           children: [
             interactiveCanvasViewport,
 
-            // Top Contextual Studio Header Pill (aligned beneath Canvas top bar)
-            Positioned(
-              top: widget.topContentInset + AppSpacing.sm,
-              left: AppSpacing.md + 56,
-              right: AppSpacing.md + widget.rightContentInset,
-              child: Align(
-                alignment: Alignment.topCenter,
-                child: StudioInlineHeaderBar(
-                  initialPayload: widget.initialPayload,
-                  onExitToInfiniteCanvas: () {
-                    _flushDraft();
-                    if (widget.onExitToInfiniteCanvas != null) {
-                      widget.onExitToInfiniteCanvas!();
-                    } else if (widget.onStudioModeChanged != null) {
-                      widget.onStudioModeChanged!(WorkspaceStudioMode.canvas);
-                    } else {
-                      ref.read(workspaceStudioModeProvider.notifier).state =
-                          WorkspaceStudioMode.canvas;
-                    }
-                  },
-                ),
-              ),
-            ),
-
-            // Floating Left Pro Tool Rail
-            Positioned(
-              left: AppSpacing.md,
-              top: widget.topContentInset + AppSpacing.sm,
-              bottom: widget.bottomContentInset + AppSpacing.md,
-              child: Align(
-                alignment: Alignment.centerLeft,
-                child: StudioInlineToolRail(
-                  initialPayload: widget.initialPayload,
-                ),
-              ),
-            ),
-
-            // Procreate-style Vertical Size & Opacity HUD beside the tool rail
+            // Procreate-style slim Vertical Size & Opacity HUD positioned safely
+            // clear of the left canvas bezel pocket.
             if (showInlineSideSliders)
               Positioned(
-                left: AppSpacing.md + 56,
-                top: widget.topContentInset + 56,
+                left: widget.leftContentInset + AppSpacing.sm,
+                top: widget.topContentInset + AppSpacing.md,
                 bottom: widget.bottomContentInset + AppSpacing.md,
                 child: Center(
                   child: StudioCanvasSideSliders(
@@ -2539,7 +2514,9 @@ class _DrawingStudioScreenState extends ConsumerState<DrawingStudioScreen> {
             // Animation Assist & Onion Skinning strip docked cleanly above bottom dock
             if (state.animationAssistEnabled)
               Positioned(
-                left: AppSpacing.md + 56,
+                left:
+                    widget.leftContentInset +
+                    (showInlineSideSliders ? 60.0 : AppSpacing.md),
                 right: AppSpacing.md + widget.rightContentInset,
                 bottom: widget.bottomContentInset + AppSpacing.xs,
                 child: ClipRRect(

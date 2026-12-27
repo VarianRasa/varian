@@ -1409,20 +1409,30 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
       state = state.copyWith(viewZoom: zoom.clamp(0.15, 10.0));
   void setViewRotation(double rot) => state = state.copyWith(viewRotation: rot);
   void setViewPan(Offset pan) => state = state.copyWith(viewPan: pan);
-  void resetView({Size? viewportSize, Size? workspaceSize, Size? paperSize}) {
+  void resetView({
+    Size? viewportSize,
+    Size? workspaceSize,
+    Size? paperSize,
+    EdgeInsets contentPadding = const EdgeInsets.all(40),
+  }) {
     final fitSize = workspaceSize ?? paperSize;
     double initialZoom = 1.0;
+    Offset initialPan = Offset.zero;
     if (viewportSize != null && fitSize != null) {
-      final padW = viewportSize.width - 80;
-      final padH = viewportSize.height - 80;
-      final scaleX = padW / fitSize.width;
-      final scaleY = padH / fitSize.height;
-      initialZoom = (scaleX < scaleY ? scaleX : scaleY).clamp(0.15, 2.0);
+      final availW = max(120.0, viewportSize.width - contentPadding.horizontal);
+      final availH = max(120.0, viewportSize.height - contentPadding.vertical);
+      final scaleX = availW / fitSize.width;
+      final scaleY = availH / fitSize.height;
+      initialZoom = (scaleX < scaleY ? scaleX : scaleY).clamp(0.12, 2.0);
+      initialPan = Offset(
+        (contentPadding.left - contentPadding.right) / 2,
+        (contentPadding.top - contentPadding.bottom) / 2,
+      );
     }
     state = state.copyWith(
       viewZoom: initialZoom,
       viewRotation: 0.0,
-      viewPan: Offset.zero,
+      viewPan: initialPan,
     );
   }
 
