@@ -1,3 +1,4 @@
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,6 +7,7 @@ import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/features/drawing_paper/domain/services/adjustment_filter_service.dart';
+import 'package:varian/features/drawing_paper/presentation/studio/widgets/studio_curves_graph.dart';
 import 'package:varian/features/drawing_paper/state/drawing_paper_provider.dart';
 
 int _layerDepth(List<DrawingLayer> layers, DrawingLayer layer) {
@@ -94,27 +96,72 @@ class StudioLayerPanel extends ConsumerWidget {
                       color: tokens.text,
                     ),
                     const SizedBox(width: AppSpacing.xs),
-                    Text(
-                      'Layers',
-                      style: Theme.of(context).textTheme.labelMedium!.copyWith(
-                        color: tokens.text,
-                        fontWeight: FontWeight.w600,
+                    Expanded(
+                      child: Text(
+                        'Layers',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.labelMedium!
+                            .copyWith(
+                              color: tokens.text,
+                              fontWeight: FontWeight.w600,
+                            ),
                       ),
                     ),
-                    const Spacer(),
-                    UiMenuButton<AdjustmentFilterType>(
+                    UiMenuButton<String>(
                       key: const ValueKey('studio-add-adjustment-layer'),
-                      tooltip: 'Add Adjustment Layer',
+                      tooltip: 'Add Adjustment or Import Layer',
                       icon: shadcn.LucideIcons.slidersHorizontal,
                       items: [
+                        const UiMenuAction(
+                          value: '__import_image__',
+                          icon: shadcn.LucideIcons.imagePlus,
+                          label: 'Import Image as Layer',
+                        ),
                         for (final type in AdjustmentFilterType.values)
                           UiMenuAction(
-                            value: type,
+                            value: type.name,
                             icon: shadcn.LucideIcons.contrast,
                             label: AdjustmentFilterService.labelFor(type),
                           ),
                       ],
-                      onSelected: notifier.addAdjustmentLayer,
+                      onSelected: (selected) async {
+                        if (selected == '__import_image__') {
+                          final files = await FilePicker.pickFiles(
+                            type: FileType.custom,
+                            allowedExtensions: const [
+                              'png',
+                              'jpg',
+                              'jpeg',
+                              'webp',
+                            ],
+                          );
+                          if (files.isEmpty) return;
+                          final file = files.first;
+                          final bytes = await file.readAsBytes();
+                          if (bytes.isEmpty) return;
+                          final ok = notifier.importImageAsLayer(
+                            bytes,
+                            name: file.name,
+                          );
+                          if (!context.mounted) return;
+                          showUiToast(
+                            context,
+                            ok
+                                ? 'Imported "${file.name}" as a new layer.'
+                                : 'Could not decode image "${file.name}".',
+                            variant: ok
+                                ? UiToastVariant.success
+                                : UiToastVariant.error,
+                          );
+                          return;
+                        }
+                        final type = AdjustmentFilterType.values.firstWhere(
+                          (t) => t.name == selected,
+                          orElse: () => AdjustmentFilterType.brightnessContrast,
+                        );
+                        notifier.addAdjustmentLayer(type);
+                      },
                     ),
                     UiIconButton(
                       icon: shadcn.LucideIcons.folderPlus,
@@ -608,7 +655,17 @@ class _AdjustmentInspector extends StatelessWidget {
     }
 
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
       children: [
+        if (type == AdjustmentFilterType.curves) ...[
+          StudioCurvesGraph(
+            shadows: layer.adjustmentParams['shadows'] ?? 0.0,
+            midtones: layer.adjustmentParams['midtones'] ?? 0.0,
+            highlights: layer.adjustmentParams['highlights'] ?? 0.0,
+            onChanged: onParamChanged,
+          ),
+          const SizedBox(height: AppSpacing.xs),
+        ],
         for (final (key, label, min, max) in specs)
           Row(
             children: [

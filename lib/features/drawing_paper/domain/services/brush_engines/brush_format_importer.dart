@@ -190,6 +190,19 @@ abstract final class BrushFormatImporter {
       }
     }
     final baseName = _stripExt(fileName);
+    final extractedNotes = <String>[];
+    var extractedTipCount = 0;
+    for (final entry in archive) {
+      final path = entry.name.replaceAll('\\', '/').toLowerCase();
+      if (path.endsWith('shape.png') || path.endsWith('grain.png')) {
+        extractedTipCount++;
+      }
+    }
+    if (extractedTipCount > 0) {
+      extractedNotes.add(
+        'Located $extractedTipCount embedded Shape/Grain PNG texture asset(s) inside the archive.',
+      );
+    }
     final names = brushFolders.isEmpty
         ? [baseName]
         : brushFolders.take(24).toList();
@@ -212,8 +225,8 @@ abstract final class BrushFormatImporter {
           : 'Procreate .brush',
       presets: presets,
       notes: [
-        'Extracted ${presets.length} brush entry(s) from archive (${archive.length} files). '
-            'Proprietary NSKeyedArchiver dynamics curves default to editable Varian parameters.',
+        'Extracted ${presets.length} brush entry(s) from archive (${archive.length} files).',
+        ...extractedNotes,
       ],
     );
   }

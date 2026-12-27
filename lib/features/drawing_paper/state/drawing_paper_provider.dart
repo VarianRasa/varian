@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image/image.dart' as img;
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
 import 'package:varian/features/drawing_paper/domain/models/krita_brush_catalog.dart';
@@ -21,7 +24,9 @@ import 'package:varian/features/drawing_paper/domain/services/ruler_assist_servi
 import 'package:varian/features/drawing_paper/domain/services/studio_filter_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/studio_item_selection_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/raster_canvas_engine.dart';
+import 'package:varian/features/drawing_paper/domain/services/tiled_raster_surface.dart';
 import 'package:varian/features/drawing_paper/domain/services/timelapse_recorder.dart';
+import 'package:varian/features/drawing_paper/domain/services/transform_warp_service.dart';
 
 /// Per-tool remembered brush configuration (size, opacity, preset) so switching
 /// between Brush, Eraser, Smudge, and Blur preserves artist preferences.
@@ -43,9 +48,11 @@ enum StudioTool {
   brush,
   eraser,
   bucketFill,
+  gradient,
   lassoFill,
   smudge,
   blur,
+  liquify,
   selection,
   itemSelection,
   transform,
@@ -134,6 +141,14 @@ class DrawingStudioState {
   final Map<StudioTool, ToolBrushMemory> toolBrushMemory;
   final List<String> favoriteBrushIds;
   final List<String> recentBrushIds;
+  final bool gradientRadial;
+  final bool gradientToTransparent;
+  final LiquifyBrushMode liquifyMode;
+  final double liquifyStrength;
+  final bool animationAssistEnabled;
+  final bool onionSkinEnabled;
+  final int animationFps;
+  final bool showSideSliders;
 
   const DrawingStudioState({
     required this.payload,
@@ -192,6 +207,14 @@ class DrawingStudioState {
     this.toolBrushMemory = const {},
     this.favoriteBrushIds = const [],
     this.recentBrushIds = const [],
+    this.gradientRadial = false,
+    this.gradientToTransparent = false,
+    this.liquifyMode = LiquifyBrushMode.push,
+    this.liquifyStrength = 0.65,
+    this.animationAssistEnabled = false,
+    this.onionSkinEnabled = true,
+    this.animationFps = 12,
+    this.showSideSliders = true,
   });
 
   DrawingLayer? get activeLayer {
@@ -257,6 +280,14 @@ class DrawingStudioState {
     Map<StudioTool, ToolBrushMemory>? toolBrushMemory,
     List<String>? favoriteBrushIds,
     List<String>? recentBrushIds,
+    bool? gradientRadial,
+    bool? gradientToTransparent,
+    LiquifyBrushMode? liquifyMode,
+    double? liquifyStrength,
+    bool? animationAssistEnabled,
+    bool? onionSkinEnabled,
+    int? animationFps,
+    bool? showSideSliders,
   }) {
     return DrawingStudioState(
       payload: payload ?? this.payload,
@@ -323,6 +354,16 @@ class DrawingStudioState {
       toolBrushMemory: toolBrushMemory ?? this.toolBrushMemory,
       favoriteBrushIds: favoriteBrushIds ?? this.favoriteBrushIds,
       recentBrushIds: recentBrushIds ?? this.recentBrushIds,
+      gradientRadial: gradientRadial ?? this.gradientRadial,
+      gradientToTransparent:
+          gradientToTransparent ?? this.gradientToTransparent,
+      liquifyMode: liquifyMode ?? this.liquifyMode,
+      liquifyStrength: liquifyStrength ?? this.liquifyStrength,
+      animationAssistEnabled:
+          animationAssistEnabled ?? this.animationAssistEnabled,
+      onionSkinEnabled: onionSkinEnabled ?? this.onionSkinEnabled,
+      animationFps: animationFps ?? this.animationFps,
+      showSideSliders: showSideSliders ?? this.showSideSliders,
     );
   }
 }
@@ -335,9 +376,24 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
   final TimelapseRecorder timelapseRecorder = TimelapseRecorder();
   DrawingPaperPayload? _itemGestureInitialPayload;
   RasterSurface? _itemGestureInitialRaster;
+  RasterSurface? _liquifyPreStrokeRaster;
+  TiledRasterSurface? _tiledCache;
   bool _itemGestureChanged = false;
   bool _itemGestureAffectsRaster = false;
   int _itemIdSeed = 0;
+
+  /// Returns the sparse 64x64 dirty-tile cache aligned to the current raster
+  /// preview surface so edits only re-composite mutated tiles.
+  TiledRasterSurface? get tiledSurfaceCache {
+    final surf = state.rasterSurface;
+    if (surf == null) return null;
+    if (_tiledCache == null ||
+        _tiledCache!.width != surf.width ||
+        _tiledCache!.height != surf.height) {
+      _tiledCache = TiledRasterSurface.fromRasterSurface(surf);
+    }
+    return _tiledCache;
+  }
 
   DrawingStudioNotifier(DrawingPaperPayload initialPayload)
     : super(
@@ -562,6 +618,263 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
       toolBrushMemory: updatedMemory,
     );
   }
+
+  void adjustBrushSizeBy(double delta) =>
+      setBrushSize((state.brushSize + delta).clamp(1.0, 200.0));
+
+  void setGradientRadial(bool radial) =>
+      state = state.copyWith(gradientRadial: radial);
+
+  void setGradientToTransparent(bool toTransparent) =>
+      state = state.copyWith(gradientToTransparent: toTransparent);
+
+  void setLiquifyMode(LiquifyBrushMode mode) =>
+      state = state.copyWith(liquifyMode: mode, activeTool: StudioTool.liquify);
+
+  void setLiquifyStrength(double strength) =>
+      state = state.copyWith(liquifyStrength: strength.clamp(0.05, 1.0));
+
+  void toggleAnimationAssist() => state = state.copyWith(
+    animationAssistEnabled: !state.animationAssistEnabled,
+  );
+
+  void toggleOnionSkin() =>
+      state = state.copyWith(onionSkinEnabled: !state.onionSkinEnabled);
+
+  void setAnimationFps(int fps) =>
+      state = state.copyWith(animationFps: fps.clamp(1, 60));
+
+  void toggleSideSliders() =>
+      state = state.copyWith(showSideSliders: !state.showSideSliders);
+
+  void addAnimationFrame() {
+    final frameNumber =
+        state.payload.layers.where((l) => l.type == LayerType.raster).length +
+        1;
+    _recordHistory('Add Frame $frameNumber');
+    final layer = DrawingLayer(
+      id: 'frame_${DateTime.now().microsecondsSinceEpoch}',
+      name: 'Frame $frameNumber',
+      type: LayerType.raster,
+    );
+    final layers = List<DrawingLayer>.from(state.payload.layers)
+      ..insert(0, layer);
+    state = state.copyWith(
+      payload: state.payload.copyWith(layers: layers),
+      activeLayerIndex: 0,
+    );
+  }
+
+  /// Imports a PNG/JPEG/WebP image directly onto a new movable raster layer,
+  /// fitted cleanly inside the canvas dimensions while preserving aspect ratio.
+  bool importImageAsLayer(Uint8List bytes, {required String name}) {
+    final decoded = img.decodeImage(bytes);
+    if (decoded == null || decoded.width <= 0 || decoded.height <= 0) {
+      return false;
+    }
+    final canvasW = state.payload.pixelWidth;
+    final canvasH = state.payload.pixelHeight;
+    final scale = min(canvasW / decoded.width, canvasH / decoded.height);
+    final drawW = decoded.width * scale;
+    final drawH = decoded.height * scale;
+    final bounds = Rect.fromLTWH(
+      (canvasW - drawW) / 2.0,
+      (canvasH - drawH) / 2.0,
+      drawW,
+      drawH,
+    );
+    _recordHistory('Import Image Layer');
+    final layer = DrawingLayer(
+      id: 'img_${DateTime.now().microsecondsSinceEpoch}',
+      name: name.trim().isEmpty ? 'Imported Image' : name.trim(),
+      type: LayerType.raster,
+      imageDataBase64: base64Encode(bytes),
+      imageBounds: bounds,
+    );
+    final layers = List<DrawingLayer>.from(state.payload.layers)
+      ..insert(0, layer);
+    state = state.copyWith(
+      payload: state.payload.copyWith(
+        layers: layers,
+        rasterRevision: state.payload.rasterRevision + 1,
+      ),
+      activeLayerIndex: 0,
+    );
+    _tiledCache = null;
+    _rebuildRasterPreview();
+    return true;
+  }
+
+  /// Reference-aware flood fill honoring any layer flagged `isReference`.
+  int applyReferenceBucketFill(Offset paperPos) {
+    final sampleSurface = _referenceCompositeSurface() ?? state.rasterSurface;
+    final targetSurface = state.rasterSurface?.clone();
+    if (sampleSurface == null || targetSurface == null) return 0;
+    final scale = state.rasterPreviewScale > 0 ? state.rasterPreviewScale : 1.0;
+    final scaledSeed = Offset(paperPos.dx * scale, paperPos.dy * scale);
+    final filled = FloodFillService.fillRegionPixels(
+      sampleSurface: sampleSurface,
+      targetSurface: targetSurface,
+      seed: scaledSeed,
+      fillColor: state.primaryColor,
+      tolerance: state.selectionTolerance,
+      opacity: state.brushOpacity,
+    );
+    if (filled <= 0) return 0;
+    _recordHistory('Reference Bucket Fill');
+    _tiledCache = TiledRasterSurface.fromRasterSurface(targetSurface);
+    final op = RasterEditOperation.bucketFill(
+      seedPoint: paperPos,
+      color: state.primaryColor,
+      selection: state.selection,
+    );
+    state = state.copyWith(
+      rasterSurface: targetSurface,
+      payload: state.payload.copyWith(
+        rasterOperations: List<RasterEditOperation>.from(
+          state.payload.rasterOperations,
+        )..add(op),
+        rasterRevision: state.payload.rasterRevision + 1,
+      ),
+    );
+    return filled;
+  }
+
+  /// Adds a lossless linear or radial gradient to the active layer.
+  void addGradientToActiveLayer(StudioGradientFill gradient) {
+    if (state.payload.layers.isEmpty) return;
+    final idx = _normalizeLayerIndex(state.payload, state.activeLayerIndex);
+    final target = state.payload.layers[idx];
+    if (target.type == LayerType.folder ||
+        !_isLayerEditable(state.payload, target)) {
+      return;
+    }
+    _recordHistory(gradient.isRadial ? 'Radial Gradient' : 'Linear Gradient');
+    final layers = List<DrawingLayer>.from(state.payload.layers);
+    layers[idx] = target.copyWith(
+      gradients: List<StudioGradientFill>.from(target.gradients)..add(gradient),
+    );
+    state = state.copyWith(
+      payload: state.payload.copyWith(
+        layers: layers,
+        rasterRevision: state.payload.rasterRevision + 1,
+      ),
+    );
+    _tiledCache = null;
+    _rebuildRasterPreview();
+  }
+
+  /// Fills the active selection mask outline cleanly with `primaryColor`.
+  void fillActiveSelection() {
+    final mask = state.selection;
+    if (mask == null || mask.isEmpty) return;
+    final pts = mask.outlinePoints.isNotEmpty
+        ? mask.outlinePoints
+        : (mask.boundingBox != null
+              ? [
+                  mask.boundingBox!.topLeft,
+                  mask.boundingBox!.topRight,
+                  mask.boundingBox!.bottomRight,
+                  mask.boundingBox!.bottomLeft,
+                ]
+              : const <Offset>[]);
+    if (pts.length < 3) return;
+    final stroke = FloodFillService.createLassoFilledStroke(
+      lassoPoints: pts,
+      fillColor: state.primaryColor,
+      opacity: state.brushOpacity,
+    );
+    addStrokeToActiveLayer(stroke);
+  }
+
+  /// Interactive on-canvas Liquify brush lifecycle.
+  void beginLiquifyStroke() {
+    _liquifyPreStrokeRaster = state.rasterSurface?.clone();
+    if (_liquifyPreStrokeRaster != null) {
+      _recordHistory('Liquify: ${state.liquifyMode.label}');
+    }
+  }
+
+  void applyLiquifyStep(Offset paperPos, Offset delta) {
+    final current = state.rasterSurface;
+    if (current == null) return;
+    final scale = state.rasterPreviewScale > 0 ? state.rasterPreviewScale : 1.0;
+    final updated = TransformWarpService.applyLiquifyDab(
+      current,
+      mode: state.liquifyMode,
+      center: paperPos * scale,
+      delta: delta * scale,
+      radius: max(10.0, state.brushSize * 2.2 * scale),
+      strength: state.liquifyStrength,
+      originalSnapshot: _liquifyPreStrokeRaster,
+    );
+    _tiledCache = TiledRasterSurface.fromRasterSurface(updated);
+    state = state.copyWith(
+      rasterSurface: updated,
+      payload: state.payload.copyWith(
+        rasterRevision: state.payload.rasterRevision + 1,
+      ),
+    );
+  }
+
+  void commitLiquifyStroke() {
+    _liquifyPreStrokeRaster = null;
+  }
+
+  /// Commits a Perspective 4-corner or 3x3 Mesh Warp transform onto the active layer.
+  void applyTransformWarp({
+    required Rect sourceBounds,
+    required List<Offset> cagePoints,
+    required bool isMesh,
+  }) {
+    if (state.payload.layers.isEmpty) return;
+    final idx = _normalizeLayerIndex(state.payload, state.activeLayerIndex);
+    final target = state.payload.layers[idx];
+    if (target.type == LayerType.folder ||
+        !_isLayerEditable(state.payload, target)) {
+      return;
+    }
+    _recordHistory(isMesh ? 'Mesh Warp Layer' : 'Perspective Transform');
+    final layers = List<DrawingLayer>.from(state.payload.layers);
+    layers[idx] = TransformWarpService.warpLayer(
+      target,
+      sourceBounds: sourceBounds,
+      cagePoints: cagePoints,
+      isMesh: isMesh,
+    );
+    state = state.copyWith(
+      payload: state.payload.copyWith(
+        layers: layers,
+        rasterRevision: state.payload.rasterRevision + 1,
+      ),
+    );
+    _tiledCache = null;
+    _rebuildRasterPreview();
+  }
+
+  void flipActiveLayer({required bool horizontal}) {
+    final bounds = activeLayerBounds;
+    if (bounds == null || bounds.isEmpty) return;
+    final quad = horizontal
+        ? [
+            bounds.topRight,
+            bounds.topLeft,
+            bounds.bottomLeft,
+            bounds.bottomRight,
+          ]
+        : [
+            bounds.bottomLeft,
+            bounds.bottomRight,
+            bounds.topRight,
+            bounds.topLeft,
+          ];
+    applyTransformWarp(sourceBounds: bounds, cagePoints: quad, isMesh: false);
+  }
+
+  void setTransformMode(StudioTransformMode mode) => state = state.copyWith(
+    transformMode: mode,
+    activeTool: StudioTool.transform,
+  );
 
   void toggleValueCheck() =>
       state = state.copyWith(valueCheckEnabled: !state.valueCheckEnabled);

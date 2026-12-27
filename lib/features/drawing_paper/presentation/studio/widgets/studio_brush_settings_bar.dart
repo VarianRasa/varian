@@ -16,6 +16,7 @@ import 'package:varian/features/drawing_paper/domain/models/ruler_guide.dart';
 import 'package:varian/features/drawing_paper/domain/models/selection_mask.dart';
 import 'package:varian/features/drawing_paper/domain/services/brush_engines/native_bridge/native_engine_runtime.dart';
 import 'package:varian/features/drawing_paper/domain/services/brush_engines/unified_brush_engine.dart';
+import 'package:varian/features/drawing_paper/domain/services/transform_warp_service.dart';
 import 'package:varian/features/drawing_paper/presentation/studio/widgets/brush_studio_dialog.dart';
 import 'package:varian/features/drawing_paper/presentation/widgets/krita_brush_picker.dart';
 import 'package:varian/features/drawing_paper/state/drawing_paper_provider.dart';
@@ -164,6 +165,13 @@ class StudioBrushSettingsBar extends ConsumerWidget {
                   if (state.selection != null &&
                       state.selection!.isNotEmpty) ...[
                     UiButton(
+                      key: const ValueKey('studio-fill-selection-btn'),
+                      size: UiButtonSize.sm,
+                      variant: UiButtonVariant.secondary,
+                      onPressed: notifier.fillActiveSelection,
+                      child: const Text('Fill'),
+                    ),
+                    UiButton(
                       size: UiButtonSize.sm,
                       variant: UiButtonVariant.ghost,
                       onPressed: notifier.invertSelection,
@@ -176,6 +184,111 @@ class StudioBrushSettingsBar extends ConsumerWidget {
                       child: const Text('Clear'),
                     ),
                   ],
+                  _StudioDivider(color: tokens.panelBorder),
+                ],
+                if (state.activeTool == StudioTool.bucketFill) ...[
+                  _StudioSlider(
+                    label: 'Tol',
+                    valueLabel: '${state.selectionTolerance.round()}',
+                    value: state.selectionTolerance,
+                    min: 1,
+                    max: 160,
+                    color: tokens.accent,
+                    width: 72,
+                    onChanged: notifier.setSelectionTolerance,
+                  ),
+                  _StudioDivider(color: tokens.panelBorder),
+                ],
+                if (state.activeTool == StudioTool.gradient) ...[
+                  UiButton(
+                    size: UiButtonSize.sm,
+                    variant: !state.gradientRadial
+                        ? UiButtonVariant.primary
+                        : UiButtonVariant.outline,
+                    onPressed: () => notifier.setGradientRadial(false),
+                    child: const Text('Linear'),
+                  ),
+                  const SizedBox(width: 4),
+                  UiButton(
+                    size: UiButtonSize.sm,
+                    variant: state.gradientRadial
+                        ? UiButtonVariant.primary
+                        : UiButtonVariant.outline,
+                    onPressed: () => notifier.setGradientRadial(true),
+                    child: const Text('Radial'),
+                  ),
+                  const SizedBox(width: 4),
+                  UiButton(
+                    size: UiButtonSize.sm,
+                    variant: state.gradientToTransparent
+                        ? UiButtonVariant.primary
+                        : UiButtonVariant.outline,
+                    onPressed: () => notifier.setGradientToTransparent(
+                      !state.gradientToTransparent,
+                    ),
+                    child: Text(
+                      state.gradientToTransparent ? 'To Clear' : '2-Color',
+                    ),
+                  ),
+                  _StudioDivider(color: tokens.panelBorder),
+                ],
+                if (state.activeTool == StudioTool.liquify) ...[
+                  for (final mode in LiquifyBrushMode.values)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 4),
+                      child: UiButton(
+                        key: ValueKey('liquify-mode-${mode.name}'),
+                        size: UiButtonSize.sm,
+                        variant: state.liquifyMode == mode
+                            ? UiButtonVariant.primary
+                            : UiButtonVariant.outline,
+                        onPressed: () => notifier.setLiquifyMode(mode),
+                        child: Text(mode.label),
+                      ),
+                    ),
+                  _StudioSlider(
+                    label: 'Power',
+                    valueLabel: '${(state.liquifyStrength * 100).round()}%',
+                    value: state.liquifyStrength,
+                    min: 0.1,
+                    max: 1.0,
+                    color: tokens.accent,
+                    width: 72,
+                    onChanged: notifier.setLiquifyStrength,
+                  ),
+                  _StudioDivider(color: tokens.panelBorder),
+                ],
+                if (state.activeTool == StudioTool.transform) ...[
+                  for (final (mode, label) in const [
+                    (StudioTransformMode.free, 'Free'),
+                    (StudioTransformMode.perspective, 'Perspective'),
+                    (StudioTransformMode.meshWarp, 'Mesh Warp'),
+                  ])
+                    Padding(
+                      padding: const EdgeInsets.only(right: 4),
+                      child: UiButton(
+                        key: ValueKey('transform-mode-${mode.name}'),
+                        size: UiButtonSize.sm,
+                        variant: state.transformMode == mode
+                            ? UiButtonVariant.primary
+                            : UiButtonVariant.outline,
+                        onPressed: () => notifier.setTransformMode(mode),
+                        child: Text(label),
+                      ),
+                    ),
+                  UiIconButton(
+                    icon: shadcn.LucideIcons.flipHorizontal2,
+                    tooltip: 'Flip active layer horizontally',
+                    size: UiButtonSize.sm,
+                    onPressed: () => notifier.flipActiveLayer(horizontal: true),
+                  ),
+                  UiIconButton(
+                    icon: shadcn.LucideIcons.flipVertical2,
+                    tooltip: 'Flip active layer vertically',
+                    size: UiButtonSize.sm,
+                    onPressed: () =>
+                        notifier.flipActiveLayer(horizontal: false),
+                  ),
                   _StudioDivider(color: tokens.panelBorder),
                 ],
                 if (state.activeTool == StudioTool.itemSelection) ...[

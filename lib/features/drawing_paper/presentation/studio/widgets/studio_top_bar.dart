@@ -258,6 +258,17 @@ class StudioTopBar extends ConsumerWidget {
               ),
             ),
             UiIconButton(
+              key: const ValueKey('studio-animation-assist-toggle'),
+              icon: shadcn.LucideIcons.film,
+              tooltip: state.animationAssistEnabled
+                  ? 'Disable Animation Assist'
+                  : 'Animation Assist & Onion Skinning',
+              variant: state.animationAssistEnabled
+                  ? UiButtonVariant.primary
+                  : UiButtonVariant.ghost,
+              onPressed: notifier.toggleAnimationAssist,
+            ),
+            UiIconButton(
               icon: shadcn.LucideIcons.video,
               tooltip: 'Time-lapse Playback',
               variant: UiButtonVariant.ghost,
@@ -378,21 +389,21 @@ class StudioTopBar extends ConsumerWidget {
                     return;
                   }
                   if (val == 'psd') {
-                    final manifest = PsdExportService.exportToPsdManifest(
+                    final psdBytes = PsdExportService.exportToPsdBinary(
                       state.payload,
                     );
                     final outcome = await saver.save(
-                      fileName: 'drawing-paper-manifest.json',
-                      bytes: manifest,
-                      mimeType: 'application/json',
-                      dialogTitle: 'Save PSD Layer Manifest',
+                      fileName: 'drawing-paper.psd',
+                      bytes: psdBytes,
+                      mimeType: 'application/vnd.adobe.photoshop',
+                      dialogTitle: 'Export Adobe Photoshop (.psd)',
                     );
                     if (!context.mounted) return;
                     showUiToast(
                       context,
                       switch (outcome) {
                         ExportSaveOutcome.saved =>
-                          'Saved drawing-paper-manifest.json (${manifest.length} bytes)',
+                          'Saved drawing-paper.psd (${psdBytes.length} bytes)',
                         ExportSaveOutcome.canceled => 'Export canceled.',
                         ExportSaveOutcome.failed => 'Export failed.',
                       },

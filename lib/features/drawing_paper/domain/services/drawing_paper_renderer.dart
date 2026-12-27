@@ -15,6 +15,7 @@ import 'adjustment_filter_service.dart';
 import 'brush_engines/native_bridge/native_engine_renderer.dart';
 import 'brush_engines/unified_brush_engine.dart';
 import 'krita_brush_engine.dart';
+import 'layer_compositor_service.dart';
 import 'raster_canvas_engine.dart';
 import 'studio_filter_service.dart';
 
@@ -423,6 +424,10 @@ class DrawingPaperRenderer {
     );
     final engine = RasterCanvasEngine(surface);
 
+    // Track the most recent non-clipped base layer alpha buffer so any
+    // consecutive `clipToBelow` layers clip strictly to their base layer.
+    RasterSurface? clipBaseSurface;
+
     for (int i = payload.layers.length - 1; i >= 0; i--) {
       final layer = payload.layers[i];
       if (!_isLayerVisible(payload, layer) || layer.type == LayerType.folder) {
@@ -455,6 +460,38 @@ class DrawingPaperRenderer {
         }
         continue;
       }
+
+      final needsDedicatedLayer =
+          layer.blendMode != BlendMode.srcOver ||
+          layer.clipToBelow ||
+          layer.alphaLocked ||
+          (layer.hasMask && layer.maskEnabled) ||
+          layer.gradients.isNotEmpty ||
+          (layer.imageDataBase64?.isNotEmpty ?? false) ||
+          // Keep base layer alpha buffer ready if the layer above clips to it.
+          (i > 0 && payload.layers[i - 1].clipToBelow);
+
+      if (needsDedicatedLayer) {
+        final layerSurface = LayerCompositorService.renderLayerToSurface(
+          layer,
+          width: surface.width,
+          height: surface.height,
+          scale: previewScale,
+        );
+        LayerCompositorService.compositeSurface(
+          source: layerSurface,
+          destination: surface,
+          blendMode: layer.blendMode,
+          opacity: layer.opacity,
+          clipAlphaMask: layer.clipToBelow ? clipBaseSurface?.pixels : null,
+        );
+        if (!layer.clipToBelow) {
+          clipBaseSurface = layerSurface;
+        }
+        continue;
+      }
+
+      clipBaseSurface = null;
       for (final stroke in layer.strokes) {
         final config = BrushStudioConfig.fromStoredStroke(
           stroke.engineConfigJson,

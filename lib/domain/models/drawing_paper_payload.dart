@@ -766,7 +766,67 @@ class DrawingStroke {
   }
 }
 
+class StudioGradientFill {
+  final String id;
+  final Offset start;
+  final Offset end;
+  final Color startColor;
+  final Color endColor;
+  final bool isRadial;
+  final double opacity;
+  final BlendMode blendMode;
+
+  const StudioGradientFill({
+    required this.id,
+    required this.start,
+    required this.end,
+    required this.startColor,
+    required this.endColor,
+    this.isRadial = false,
+    this.opacity = 1.0,
+    this.blendMode = BlendMode.srcOver,
+  });
+
+  Map<String, dynamic> toJson() => {
+    'id': id,
+    'sx': start.dx,
+    'sy': start.dy,
+    'ex': end.dx,
+    'ey': end.dy,
+    'sc': startColor.toARGB32(),
+    'ec': endColor.toARGB32(),
+    'radial': isRadial,
+    'opacity': opacity,
+    'blendMode': blendMode.name,
+  };
+
+  factory StudioGradientFill.fromJson(Map<String, dynamic> json) =>
+      StudioGradientFill(
+        id:
+            json['id'] as String? ??
+            'grad_${DateTime.now().microsecondsSinceEpoch}',
+        start: Offset(
+          (json['sx'] as num?)?.toDouble() ?? 0.0,
+          (json['sy'] as num?)?.toDouble() ?? 0.0,
+        ),
+        end: Offset(
+          (json['ex'] as num?)?.toDouble() ?? 100.0,
+          (json['ey'] as num?)?.toDouble() ?? 100.0,
+        ),
+        startColor: Color((json['sc'] as num?)?.toInt() ?? 0xFF000000),
+        endColor: Color((json['ec'] as num?)?.toInt() ?? 0x00000000),
+        isRadial: json['radial'] as bool? ?? false,
+        opacity: ((json['opacity'] as num?)?.toDouble() ?? 1.0).clamp(0.0, 1.0),
+        blendMode: BlendMode.values.firstWhere(
+          (m) => m.name == json['blendMode'],
+          orElse: () => BlendMode.srcOver,
+        ),
+      );
+}
+
 class DrawingLayer {
+  static const Object _unset = Object();
+
   final String id;
   final String name;
   final LayerType type;
@@ -783,10 +843,13 @@ class DrawingLayer {
   final String? parentFolderId;
   final List<DrawingStroke> strokes;
   final List<DrawingStroke> maskStrokes;
+  final List<StudioGradientFill> gradients;
   final List<VectorShapeObject> shapes;
   final List<TextObjectData> texts;
   final AdjustmentFilterType? adjustmentFilter;
   final Map<String, double> adjustmentParams;
+  final String? imageDataBase64;
+  final Rect? imageBounds;
 
   const DrawingLayer({
     required this.id,
@@ -805,10 +868,13 @@ class DrawingLayer {
     this.parentFolderId,
     this.strokes = const [],
     this.maskStrokes = const [],
+    this.gradients = const [],
     this.shapes = const [],
     this.texts = const [],
     this.adjustmentFilter,
     this.adjustmentParams = const {},
+    this.imageDataBase64,
+    this.imageBounds,
   });
 
   Map<String, dynamic> toJson() => {
@@ -829,10 +895,20 @@ class DrawingLayer {
     'strokes': strokes.map((s) => s.toJson()).toList(),
     if (maskStrokes.isNotEmpty)
       'maskStrokes': maskStrokes.map((s) => s.toJson()).toList(),
+    if (gradients.isNotEmpty)
+      'gradients': gradients.map((g) => g.toJson()).toList(),
     'shapes': shapes.map((s) => s.toJson()).toList(),
     'texts': texts.map((s) => s.toJson()).toList(),
     'adjustmentFilter': adjustmentFilter?.name,
     'adjustmentParams': adjustmentParams,
+    if (imageDataBase64 != null) 'imageDataBase64': imageDataBase64,
+    if (imageBounds != null)
+      'imageBounds': {
+        'l': imageBounds!.left,
+        't': imageBounds!.top,
+        'w': imageBounds!.width,
+        'h': imageBounds!.height,
+      },
   };
 
   factory DrawingLayer.fromJson(Map<String, dynamic> json) => DrawingLayer(
@@ -866,6 +942,11 @@ class DrawingLayer {
             ?.map((s) => DrawingStroke.fromJson(s as Map<String, dynamic>))
             .toList() ??
         const [],
+    gradients:
+        (json['gradients'] as List<dynamic>?)
+            ?.map((g) => StudioGradientFill.fromJson(g as Map<String, dynamic>))
+            .toList() ??
+        const [],
     shapes:
         (json['shapes'] as List<dynamic>?)
             ?.map((s) => VectorShapeObject.fromJson(s as Map<String, dynamic>))
@@ -887,6 +968,15 @@ class DrawingLayer {
           (k, v) => MapEntry(k, (v as num).toDouble()),
         ) ??
         const {},
+    imageDataBase64: json['imageDataBase64'] as String?,
+    imageBounds: json['imageBounds'] is Map
+        ? Rect.fromLTWH(
+            ((json['imageBounds'] as Map)['l'] as num?)?.toDouble() ?? 0.0,
+            ((json['imageBounds'] as Map)['t'] as num?)?.toDouble() ?? 0.0,
+            ((json['imageBounds'] as Map)['w'] as num?)?.toDouble() ?? 100.0,
+            ((json['imageBounds'] as Map)['h'] as num?)?.toDouble() ?? 100.0,
+          )
+        : null,
   );
 
   DrawingLayer clone() => DrawingLayer(
@@ -910,12 +1000,15 @@ class DrawingLayer {
     maskStrokes: maskStrokes
         .map((stroke) => stroke.copyWith(points: List.of(stroke.points)))
         .toList(),
+    gradients: List.of(gradients),
     shapes: shapes
         .map((shape) => shape.copyWith(points: List.of(shape.points)))
         .toList(),
     texts: texts.toList(),
     adjustmentFilter: adjustmentFilter,
     adjustmentParams: Map.of(adjustmentParams),
+    imageDataBase64: imageDataBase64,
+    imageBounds: imageBounds,
   );
 
   DrawingLayer copyWith({
@@ -935,10 +1028,13 @@ class DrawingLayer {
     String? parentFolderId,
     List<DrawingStroke>? strokes,
     List<DrawingStroke>? maskStrokes,
+    List<StudioGradientFill>? gradients,
     List<VectorShapeObject>? shapes,
     List<TextObjectData>? texts,
     AdjustmentFilterType? adjustmentFilter,
     Map<String, double>? adjustmentParams,
+    Object? imageDataBase64 = _unset,
+    Object? imageBounds = _unset,
   }) => DrawingLayer(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -956,10 +1052,17 @@ class DrawingLayer {
     parentFolderId: parentFolderId ?? this.parentFolderId,
     strokes: strokes ?? this.strokes,
     maskStrokes: maskStrokes ?? this.maskStrokes,
+    gradients: gradients ?? this.gradients,
     shapes: shapes ?? this.shapes,
     texts: texts ?? this.texts,
     adjustmentFilter: adjustmentFilter ?? this.adjustmentFilter,
     adjustmentParams: adjustmentParams ?? this.adjustmentParams,
+    imageDataBase64: imageDataBase64 == _unset
+        ? this.imageDataBase64
+        : imageDataBase64 as String?,
+    imageBounds: imageBounds == _unset
+        ? this.imageBounds
+        : imageBounds as Rect?,
   );
 }
 

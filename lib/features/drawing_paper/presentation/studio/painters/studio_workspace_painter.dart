@@ -42,6 +42,14 @@ class StudioWorkspacePainter extends CustomPainter {
   final double rotation;
   final Offset pan;
   final int activeLayerIndex;
+  final bool animationAssistEnabled;
+  final bool onionSkinEnabled;
+  final Offset? gradientPreviewStart;
+  final Offset? gradientPreviewEnd;
+  final bool gradientPreviewRadial;
+  final Color gradientSecondaryColor;
+  final List<Offset>? transformCagePoints;
+  final bool transformCageIsMesh;
 
   const StudioWorkspacePainter({
     required this.pages,
@@ -63,6 +71,14 @@ class StudioWorkspacePainter extends CustomPainter {
     this.rotation = 0.0,
     this.pan = Offset.zero,
     this.activeLayerIndex = 0,
+    this.animationAssistEnabled = false,
+    this.onionSkinEnabled = true,
+    this.gradientPreviewStart,
+    this.gradientPreviewEnd,
+    this.gradientPreviewRadial = false,
+    this.gradientSecondaryColor = Colors.transparent,
+    this.transformCagePoints,
+    this.transformCageIsMesh = false,
   });
 
   @override
@@ -116,6 +132,14 @@ class StudioWorkspacePainter extends CustomPainter {
         activeLayerIndex: isActive ? activeLayerIndex : 0,
         applyTransform: false,
         paintPaperChrome: false,
+        animationAssistEnabled: isActive && animationAssistEnabled,
+        onionSkinEnabled: onionSkinEnabled,
+        gradientPreviewStart: isActive ? gradientPreviewStart : null,
+        gradientPreviewEnd: isActive ? gradientPreviewEnd : null,
+        gradientPreviewRadial: gradientPreviewRadial,
+        gradientSecondaryColor: gradientSecondaryColor,
+        transformCagePoints: isActive ? transformCagePoints : null,
+        transformCageIsMesh: transformCageIsMesh,
       ).paint(canvas, page.payload.pixelSize);
       canvas.restore();
     }
@@ -157,6 +181,13 @@ class StudioWorkspacePainter extends CustomPainter {
       oldDelegate.rotation != rotation ||
       oldDelegate.pan != pan ||
       oldDelegate.activeLayerIndex != activeLayerIndex ||
+      oldDelegate.animationAssistEnabled != animationAssistEnabled ||
+      oldDelegate.onionSkinEnabled != onionSkinEnabled ||
+      oldDelegate.gradientPreviewStart != gradientPreviewStart ||
+      oldDelegate.gradientPreviewEnd != gradientPreviewEnd ||
+      oldDelegate.gradientPreviewRadial != gradientPreviewRadial ||
+      oldDelegate.transformCagePoints != transformCagePoints ||
+      oldDelegate.transformCageIsMesh != transformCageIsMesh ||
       _pagesChanged(oldDelegate.pages, pages);
 
   static bool _pagesChanged(
