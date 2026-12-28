@@ -31,7 +31,7 @@ try {
 
     if (-not $SkipBuild) {
         Write-Host "[2/4] Building Flutter web release -> $hostingPublicPath" -ForegroundColor Cyan
-        flutter build web --release -o $hostingPublicPath
+        flutter build web --release
         if ($LASTEXITCODE -ne 0) {
             throw "flutter build web gagal dengan exit code $LASTEXITCODE."
         }
