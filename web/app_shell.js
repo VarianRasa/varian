@@ -432,11 +432,10 @@
       var isPlusHost = host.indexOf('plus.') === 0 ||
         host === 'plus-varian.web.app' ||
         host === 'plus-varian.pages.dev';
-      var landingOrigin = isPlusHost
-        ? origin
-        : (host === 'varian.pages.dev'
-            ? 'https://plus-varian.pages.dev'
-            : 'https://plus-varian.web.app');
+      var landingOrigin = host === 'plus-varian.web.app' ||
+        host === 'plus.varian.web.app'
+        ? 'https://plus-varian.pages.dev'
+        : (isPlusHost ? origin : 'https://plus-varian.pages.dev');
       var canonical = document.querySelector('link[rel="canonical"]');
       if (!canonical) {
         canonical = document.createElement('link');

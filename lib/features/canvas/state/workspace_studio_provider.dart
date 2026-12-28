@@ -134,6 +134,27 @@ enum WorkspaceDevFramework {
     'Sources/Views/CanvasSelectionView.swift',
     'iOS / Desktop',
     'swift',
+  ),
+  compose(
+    'Compose',
+    'Kotlin Jetpack Compose',
+    'app/src/main/java/ui/CanvasSelection.kt',
+    'Android',
+    'kotlin',
+  ),
+  svelte(
+    'Svelte 5',
+    'Runes SFC',
+    'src/lib/components/CanvasSelection.svelte',
+    'Web SFC',
+    'html',
+  ),
+  reactNative(
+    'React Native',
+    'RN StyleSheet / Expo',
+    'src/components/CanvasSelection.tsx',
+    'iOS / Android',
+    'tsx',
   );
 
   final String label;

@@ -1,0 +1,282 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:path/path.dart' as p;
+
+import '../../canvas/state/workspace_studio_provider.dart';
+import '../../terminal/data/terminal_spawn.dart';
+import '../../terminal/domain/terminal_session.dart';
+import '../domain/dev_layout_ir.dart';
+import 'dev_local_workspace_bridge.dart';
+
+bool get isLocalWorkspaceSupported => true;
+
+Future<DevLocalWorkspaceProfile> inspectLocalWorkspace(String rootPath) async {
+  final dir = Directory(rootPath);
+  if (!await dir.exists()) {
+    throw FileSystemException('Workspace directory does not exist.', rootPath);
+  }
+  final canonicalRoot = await dir.resolveSymbolicLinks();
+  final entries = await dir.list(followLinks: false).toList();
+  final names = {for (final e in entries) p.basename(e.path).toLowerCase()};
+
+  final signals = <String>[];
+  WorkspaceDevFramework? detected;
+  var exportDir = 'src/components';
+
+  if (names.contains('pubspec.yaml')) {
+    signals.add('pubspec.yaml (Flutter/Dart)');
+    detected = WorkspaceDevFramework.flutter;
+    exportDir = 'lib/widgets';
+  }
+
+  if (names.contains('package.json')) {
+    signals.add('package.json');
+    try {
+      final pkgText = await File(
+        p.join(canonicalRoot, 'package.json'),
+      ).readAsString();
+      final pkg = jsonDecode(pkgText);
+      if (pkg is Map) {
+        final deps = <String, dynamic>{
+          if (pkg['dependencies'] is Map)
+            ...Map<String, dynamic>.from(pkg['dependencies'] as Map),
+          if (pkg['devDependencies'] is Map)
+            ...Map<String, dynamic>.from(pkg['devDependencies'] as Map),
+        };
+        if (deps.containsKey('next')) {
+          signals.add('Next.js');
+          detected ??= WorkspaceDevFramework.nextjs;
+          exportDir = 'app/components';
+        } else if (deps.containsKey('react-native') ||
+            deps.containsKey('expo')) {
+          signals.add('React Native');
+          detected ??= WorkspaceDevFramework.reactNative;
+          exportDir = 'src/components';
+        } else if (deps.containsKey('svelte')) {
+          signals.add('Svelte');
+          detected ??= WorkspaceDevFramework.svelte;
+          exportDir = 'src/lib/components';
+        } else if (deps.containsKey('vue') || deps.containsKey('nuxt')) {
+          signals.add('Vue 3');
+          detected ??= WorkspaceDevFramework.vue;
+          exportDir = 'src/components';
+        } else if (deps.containsKey('react')) {
+          signals.add('React');
+          detected ??= WorkspaceDevFramework.react;
+          exportDir = 'src/components';
+        }
+        if (deps.containsKey('tailwindcss')) {
+          signals.add('Tailwind CSS');
+          detected ??= WorkspaceDevFramework.tailwind;
+        }
+      }
+    } catch (_) {
+      // Malformed package.json still leaves directory inspection valid.
+    }
+  }
+
+  if (names.contains('package.swift')) {
+    signals.add('Package.swift (SwiftUI)');
+    detected ??= WorkspaceDevFramework.swiftui;
+    exportDir = 'Sources/Views';
+  }
+
+  if (names.contains('build.gradle.kts') ||
+      names.contains('settings.gradle.kts')) {
+    signals.add('Gradle Kotlin (Compose)');
+    detected ??= WorkspaceDevFramework.compose;
+    exportDir = 'app/src/main/java/ui';
+  }
+
+  if (names.any((n) => n.startsWith('tailwind.config'))) {
+    if (!signals.contains('Tailwind CSS')) signals.add('Tailwind CSS');
+  }
+
+  return DevLocalWorkspaceProfile(
+    rootPath: canonicalRoot,
+    detectedFramework: detected,
+    detectedSignals: List.unmodifiable(signals),
+    suggestedExportDir: exportDir,
+    scannedTopLevelEntries: entries.length,
+  );
+}
+
+Future<DevFileWritePlan> planLocalFileWrite({
+  required String rootPath,
+  required String relativePath,
+  required String content,
+}) async {
+  final validationError = DevCommandPolicy.validateRelativePath(relativePath);
+  if (validationError != null) {
+    throw ArgumentError(validationError);
+  }
+  final rootDir = Directory(rootPath);
+  if (!await rootDir.exists()) {
+    throw FileSystemException('Workspace directory does not exist.', rootPath);
+  }
+  final canonicalRoot = await rootDir.resolveSymbolicLinks();
+  final normRel = relativePath.trim().replaceAll('\\', '/');
+  final candidate = p.normalize(p.join(canonicalRoot, normRel));
+  if (!p.isWithin(canonicalRoot, candidate)) {
+    throw ArgumentError('Resolved target path escapes the workspace root.');
+  }
+
+  final file = File(candidate);
+  final existed = await file.exists();
+  final previous = existed ? await file.readAsString() : '';
+  final diff = DevLayoutIrBuilder.diffCode(previous, content);
+
+  return DevFileWritePlan(
+    rootPath: canonicalRoot,
+    relativePath: normRel,
+    resolvedPath: candidate,
+    existedBefore: existed,
+    previousContent: previous,
+    nextContent: content,
+    diffLines: List.unmodifiable(diff),
+  );
+}
+
+Future<void> applyLocalFileWrite(DevFileWritePlan plan) async {
+  final validationError = DevCommandPolicy.validateRelativePath(
+    plan.relativePath,
+  );
+  if (validationError != null) {
+    throw ArgumentError(validationError);
+  }
+  final rootDir = Directory(plan.rootPath);
+  final canonicalRoot = await rootDir.resolveSymbolicLinks();
+  final candidate = p.normalize(p.join(canonicalRoot, plan.relativePath));
+  if (!p.isWithin(canonicalRoot, candidate)) {
+    throw ArgumentError('Target path escapes workspace root.');
+  }
+  final file = File(candidate);
+  await file.parent.create(recursive: true);
+  // Atomic temp-file write + rename inside the same directory.
+  final tmp = File('$candidate.varian.tmp');
+  await tmp.writeAsString(plan.nextContent, flush: true);
+  await tmp.rename(candidate);
+}
+
+Future<DevCommandRunResult> runLocalDevCommand({
+  required String workingDirectory,
+  required String rawCommand,
+  Duration timeout = const Duration(seconds: 30),
+}) async {
+  final parsed = DevCommandPolicy.parseCommand(rawCommand);
+  if (parsed.error != null || parsed.executable == null) {
+    return DevCommandRunResult(
+      commandLine: rawCommand,
+      exitCode: 2,
+      stdout: '',
+      stderr: parsed.error ?? 'Invalid command.',
+      durationMs: 0,
+    );
+  }
+
+  final dir = Directory(workingDirectory);
+  if (!await dir.exists()) {
+    return DevCommandRunResult(
+      commandLine: rawCommand,
+      exitCode: 2,
+      stdout: '',
+      stderr: 'Working directory does not exist: $workingDirectory',
+      durationMs: 0,
+    );
+  }
+
+  // Build allowlisted child environment via Varian's security contract
+  // (includeParentEnvironment: false inside startTerminalProcess).
+  final hostEnv = Platform.environment;
+  final passThrough = <String, String>{};
+  final hostOnly = <String, String>{};
+  for (final entry in hostEnv.entries) {
+    final upper = entry.key.trim().toUpperCase();
+    if (TerminalEnvironmentAllowlist.hostOnlyNames.contains(upper)) {
+      hostOnly[upper] = entry.value;
+    } else if (TerminalEnvironmentAllowlist.allowedNames.contains(upper)) {
+      passThrough[upper] = entry.value;
+    }
+  }
+  final envReport = TerminalEnvironmentAllowlist.sanitize(
+    passThrough,
+    trustedHostEnvironment: hostOnly,
+  );
+
+  final sw = Stopwatch()..start();
+  try {
+    final exe = _resolveWindowsExecutable(parsed.executable!);
+    final process = await startTerminalProcess<Process>(
+      executable: exe,
+      arguments: parsed.args,
+      environment: envReport.environment,
+      workingDirectory: workingDirectory,
+    );
+
+    final stdoutBuf = StringBuffer();
+    final stderrBuf = StringBuffer();
+    final outDone = process.stdout
+        .transform(utf8.decoder)
+        .listen(stdoutBuf.write)
+        .asFuture<void>();
+    final errDone = process.stderr
+        .transform(utf8.decoder)
+        .listen(stderrBuf.write)
+        .asFuture<void>();
+
+    final exitCode = await process.exitCode.timeout(
+      timeout,
+      onTimeout: () {
+        process.kill();
+        stderrBuf.writeln('\n[Timed out after ${timeout.inSeconds}s]');
+        return 124;
+      },
+    );
+    await Future.wait([outDone, errDone]);
+    sw.stop();
+
+    return DevCommandRunResult(
+      commandLine: rawCommand,
+      exitCode: exitCode,
+      stdout: _clipOutput(stdoutBuf.toString()),
+      stderr: _clipOutput(stderrBuf.toString()),
+      durationMs: sw.elapsedMilliseconds,
+    );
+  } catch (e) {
+    sw.stop();
+    return DevCommandRunResult(
+      commandLine: rawCommand,
+      exitCode: 1,
+      stdout: '',
+      stderr: 'Failed to launch "${parsed.executable}": $e',
+      durationMs: sw.elapsedMilliseconds,
+    );
+  }
+}
+
+String _resolveWindowsExecutable(String raw) {
+  if (!Platform.isWindows) return raw;
+  final lower = raw.toLowerCase();
+  if (lower.endsWith('.exe') ||
+      lower.endsWith('.bat') ||
+      lower.endsWith('.cmd')) {
+    return raw;
+  }
+  return switch (lower) {
+    'flutter' => 'flutter.bat',
+    'dart' => 'dart.bat',
+    'npm' => 'npm.cmd',
+    'npx' => 'npx.cmd',
+    'pnpm' => 'pnpm.cmd',
+    'yarn' => 'yarn.cmd',
+    _ => raw,
+  };
+}
+
+String _clipOutput(String raw) {
+  const maxChars = 16000;
+  if (raw.length <= maxChars) return raw;
+  return '${raw.substring(0, maxChars)}\n... [truncated ${raw.length - maxChars} chars]';
+}

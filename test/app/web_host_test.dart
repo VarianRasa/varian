@@ -38,24 +38,24 @@ void main() {
       );
     });
 
-    test('firebase subdomain maps to its apex', () {
+    test('legacy firebase subdomain maps to the Cloudflare canvas', () {
       final target = canvasEntryFor(Uri.parse('https://plus.varian.web.app/'));
       expect(
         (target as ExternalUrlTarget).uri,
-        Uri.parse('https://varian.web.app/'),
+        Uri.parse('https://varian.pages.dev/'),
       );
     });
 
-    test('firebase plus site maps to the firebase apex', () {
+    test('legacy firebase plus site maps to Cloudflare Pages', () {
       final target = canvasEntryFor(Uri.parse('https://plus-varian.web.app/'));
       expect(target, isA<ExternalUrlTarget>());
       expect(
         (target as ExternalUrlTarget).uri,
-        Uri.parse('https://varian.web.app/'),
+        Uri.parse('https://varian.pages.dev/'),
       );
       expect(
         landingUriForHost(Uri.parse('https://plus-varian.web.app/studio')),
-        Uri.parse('https://plus-varian.web.app/'),
+        Uri.parse('https://plus-varian.pages.dev/'),
       );
     });
 

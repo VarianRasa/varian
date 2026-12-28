@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 // Flutter-managed asset), which headless Chromium then refuses to execute
 // under strict MIME checking — Flutter never booted and the journey timed
 // out waiting for the accessibility toggle. The release artifact also
-// matches what actually ships to Firebase Hosting.
+// matches what actually ships to Cloudflare Pages.
 
 const e2eRoot = path.dirname(fileURLToPath(import.meta.url));
 const repositoryRoot =

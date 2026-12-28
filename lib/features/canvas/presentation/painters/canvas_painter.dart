@@ -34,6 +34,8 @@ import 'package:varian/features/canvas/utils/snap_engine.dart';
 import 'package:varian/features/canvas/utils/canvas_image_cache.dart';
 import 'package:varian/features/collaboration/domain/facilitation_session.dart';
 import 'package:varian/features/collaboration/presentation/painters/cursor_painter.dart';
+import 'package:varian/features/dev_studio/domain/dev_studio_models.dart';
+import 'package:varian/features/dev_studio/presentation/dev_canvas_redline_painter.dart';
 import 'edge_painter.dart';
 import 'node_painter.dart';
 import 'skeuomorphic_card_painter.dart';
@@ -143,6 +145,16 @@ class CanvasPainter extends CustomPainter {
   final bool atelierShowSpacingOverlay;
   final double atelierTextZoomScale;
 
+  /// Dev Studio on-canvas inspection overlays (active only in Dev Studio mode).
+  final bool devStudioActive;
+  final bool devShowRedlines;
+  final bool devShowBoxModel;
+  final bool devShowFocusOrder;
+  final bool devShowStatusBadges;
+  final bool devRtlPreview;
+  final DevStudioDocumentMeta? devStudioMeta;
+  final DevCodegenOptions? devCodegenOptions;
+
   /// Pre-resolved effective styles keyed by node id (e.g., breakpoint,
   /// hover/active pseudo-state, token bindings).
   final Map<String, StackiStyle>? styleOverrides;
@@ -209,6 +221,14 @@ class CanvasPainter extends CustomPainter {
     this.atelierXrayMode = false,
     this.atelierShowSpacingOverlay = false,
     this.atelierTextZoomScale = 1.0,
+    this.devStudioActive = false,
+    this.devShowRedlines = true,
+    this.devShowBoxModel = true,
+    this.devShowFocusOrder = false,
+    this.devShowStatusBadges = true,
+    this.devRtlPreview = false,
+    this.devStudioMeta,
+    this.devCodegenOptions,
     this.styleOverrides,
     this.moodboardPeekState,
     this.liveInteraction,
@@ -2562,6 +2582,23 @@ class CanvasPainter extends CustomPainter {
         );
       }
     }
+
+    if (devStudioActive) {
+      DevCanvasRedlinePainter.paint(
+        canvas: canvas,
+        nodes: nodes,
+        selectedNodeIds: selectedNodeIds,
+        hoveredNodeId: hoveredNodeId,
+        zoom: zoom,
+        meta: devStudioMeta ?? DevStudioDocumentMeta.empty,
+        codegenOptions: devCodegenOptions ?? const DevCodegenOptions(),
+        showRedlines: devShowRedlines,
+        showBoxModel: devShowBoxModel,
+        showFocusOrder: devShowFocusOrder,
+        showStatusBadges: devShowStatusBadges,
+        rtl: devRtlPreview,
+      );
+    }
   }
 
   void _paintNodeSpacingDiagram(
@@ -3068,6 +3105,14 @@ class CanvasPainter extends CustomPainter {
         oldDelegate.atelierXrayMode != atelierXrayMode ||
         oldDelegate.atelierShowSpacingOverlay != atelierShowSpacingOverlay ||
         oldDelegate.atelierTextZoomScale != atelierTextZoomScale ||
+        oldDelegate.devStudioActive != devStudioActive ||
+        oldDelegate.devShowRedlines != devShowRedlines ||
+        oldDelegate.devShowBoxModel != devShowBoxModel ||
+        oldDelegate.devShowFocusOrder != devShowFocusOrder ||
+        oldDelegate.devShowStatusBadges != devShowStatusBadges ||
+        oldDelegate.devRtlPreview != devRtlPreview ||
+        oldDelegate.devStudioMeta != devStudioMeta ||
+        oldDelegate.devCodegenOptions != devCodegenOptions ||
         !mapEquals(oldDelegate.styleOverrides, styleOverrides) ||
         oldDelegate.moodboardPeekState != moodboardPeekState ||
         oldDelegate.liveInteraction != liveInteraction ||

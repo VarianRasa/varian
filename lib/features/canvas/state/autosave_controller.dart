@@ -20,6 +20,7 @@ import 'package:varian/features/canvas/state/document_assets_provider.dart';
 import 'package:varian/features/canvas/state/design_token_provider.dart';
 import 'package:varian/features/canvas/state/motion_timeline_provider.dart';
 import 'package:varian/features/canvas/state/viewport_provider.dart';
+import 'package:varian/features/dev_studio/state/dev_studio_provider.dart';
 import 'package:varian/features/canvas/domain/canvas_navigation.dart';
 import 'package:varian/features/collaboration/state/collaboration_session_provider.dart';
 import 'package:varian/features/history/history_provider.dart';
@@ -175,6 +176,11 @@ class AutosaveController {
           }
         },
       );
+      _ref.listen(devStudioMetaProvider, (previous, next) {
+        if (previous != null && previous != next) {
+          _markChanged();
+        }
+      });
     }
     _setStatus(SyncStatus.localOnly);
   }
@@ -198,14 +204,18 @@ class AutosaveController {
       throw StateError('Autosave controller is not initialized.');
     }
     final motionState = _ref.read(motionTimelineProvider);
+    final devMetaJson = _ref.read(devStudioMetaProvider).toJson();
+    final docMetadata = <String, dynamic>{
+      if (motionState.hasPersistedContent)
+        'motionTimeline': motionState.toJson(),
+      if (devMetaJson.isNotEmpty) 'devStudio': devMetaJson,
+    };
     return CanvasDocument(
       projectId: projectId,
       nodes: _ref.read(documentNodesProvider),
       edges: _ref.read(documentEdgesProvider),
       viewport: _ref.read(viewportProvider),
-      metadata: motionState.hasPersistedContent
-          ? {'motionTimeline': motionState.toJson()}
-          : const {},
+      metadata: docMetadata,
       navigation: _navigationState?.toJson() ?? const {},
       assets: _ref.read(documentAssetsProvider),
       tokens: _ref.read(designTokenSetProvider),
@@ -222,6 +232,9 @@ class AutosaveController {
     _ref
         .read(motionTimelineProvider.notifier)
         .loadFromJson(document.metadata['motionTimeline']);
+    _ref
+        .read(devStudioMetaProvider.notifier)
+        .loadFromDocumentMetadata(document.metadata);
     _ref
         .read(viewportProvider.notifier)
         .setPosition(document.viewport.x, document.viewport.y);

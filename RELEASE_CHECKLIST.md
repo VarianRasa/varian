@@ -10,6 +10,12 @@ Release identity (fill in before starting):
 - Date: `2026-12-10`
 - Platform scope: **Web + Windows + Android** (owner-approved). iOS/macOS/Linux explicitly out of scope for this release.
 
+## Hosting transition (2026-12-23)
+
+- The repository's web deployment now targets Cloudflare Pages projects `varian` and `plus-varian`. Firebase deploy configuration and the Firebase deploy workflow action are removed.
+- The Firebase sites `varian.web.app` and `plus-varian.web.app` are still live. This repository change does not delete or unpublish them.
+- Before taking those sites offline, publish the Cloudflare build, verify sign-up/sign-in and email/OAuth return flows, and confirm the Supabase Auth redirect allowlist plus hosted Edge Function `ALLOWED_ORIGINS` include `https://varian.pages.dev` and `https://plus-varian.pages.dev`.
+
 ## Progress log (2026-12-10)
 
 - [x] Candidate commit `7146f242` created (199 files: Phase 4.1 + security + performance + UI/UX + E2E sources + audit reports). `.gitignore` extended: `qa-evidence/`, `.playwright-mcp/`, `build-agent-ui-check-*/`, `build-*-validation-*/`, `.impeccable/`, `.github/copilot/`, auth/home golden failure diffs, `android/key.properties`, `*.jks`/`*.keystore`. NOT pushed. Remaining dirty entries are generated-only (9 tracked canvas failure PNGs, `.coverage`, 25 untracked `docs/research/stacki-*` captures, `e2e/node_modules`, `e2e/test-results`).
@@ -23,7 +29,7 @@ Release identity (fill in before starting):
 - [x] Android artifacts rebuilt and verified: AAB 172.7 MB and universal APK 216.9 MB; `apksigner` DN = CN=Varian… (not Android Debug), SHA-256 matches keystore; `aapt` package `com.varian.canvas` v1.0.0 (1).
 - [x] Android install smoke (emulator Pixel_8_Pro_API_34): universal APK installed, `com.varian.canvas/.MainActivity` top/resumed, process alive, no FATAL logcat lines, landing renders (screenshot evidence in session). Emulator shut down after.
 - [x] Windows launch smoke: release `varian.exe` launched, window titled `varian`, responding after 12s, then stopped. (Interactive sign-in journey inside the binary not exercised.)
-- [ ] Still open (owner-gated): web publish to Firebase Hosting + post-deploy smoke; Edge Function redeploys (hosted versions predate current source — e.g. ai-video helpers/limiter fix is NOT deployed yet); crash reporting account/setup; backup/PITR posture + restore drill; rollback rehearsal; billing/meeting/AI feature-gate evidence; release tag + GitHub Release record; CI green confirmation on the pushed candidate; `pubspec.yaml` version bump; LibreOffice/Windows installer decision; Play Console listing assets.
+- [ ] Still open (owner-gated): Cloudflare Pages repository secrets + web publish and post-deploy smoke; Edge Function redeploys (hosted versions predate current source — e.g. ai-video helpers/limiter fix is NOT deployed yet); crash reporting account/setup; backup/PITR posture + restore drill; rollback rehearsal; billing/meeting/AI feature-gate evidence; release tag + GitHub Release record; CI green confirmation on the pushed candidate; `pubspec.yaml` version bump; LibreOffice/Windows installer decision; Play Console listing assets.
 
 ## Progress log — final pass (2026-12-10, cleanup + deploy)
 
@@ -71,12 +77,12 @@ Release identity (fill in before starting):
 
 ## 3. Platform artifacts (BLOCKER for Android; scope-gated for others)
 
-### Web (Firebase Hosting)
+### Web (Cloudflare Pages)
 
 - [ ] Build: `flutter build web --release --no-pub --dart-define=SUPABASE_URL=<prod-url> --dart-define=SUPABASE_PUBLISHABLE_KEY=<prod-publishable-key>` (explicit defines; do not rely on checked-in defaults for a release)
 - [ ] Feature defines OFF: no `VIDEO_MEETING_ENABLED=true`, no `LIVEKIT_URL` unless meeting gate (section 5) is signed off
 - [ ] Verify `build/web/index.html` shell, `main.dart.js` present, `version.json` written
-- [ ] Publish: `firebase deploy --only hosting` (or documented equivalent) by release owner
+- [ ] Confirm GitHub `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` secrets, then publish to both Pages projects with the manual `Deploy` workflow (`target: web`)
 - [ ] Post-deploy smoke in a fresh browser profile: landing loads, sign-up/sign-in works, studio opens, no console CSP violations beyond already-triaged report-only entries
 - [ ] CSP: keep `Content-Security-Policy-Report-Only` for one full release cycle; promote to enforcing only after a violation-free window; update `frame-ancestors` to real production domains
 

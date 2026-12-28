@@ -935,7 +935,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                 key: const ValueKey('auth-privacy-link'),
                 onPressed: () => unawaited(
                   launchUrl(
-                    Uri.parse('https://varian.web.app/privacy'),
+                    Uri.parse('https://varian.pages.dev/privacy'),
                     mode: LaunchMode.externalApplication,
                   ),
                 ),
@@ -953,7 +953,7 @@ class _AuthScreenState extends ConsumerState<AuthScreen> {
                 key: const ValueKey('auth-terms-link'),
                 onPressed: () => unawaited(
                   launchUrl(
-                    Uri.parse('https://varian.web.app/terms'),
+                    Uri.parse('https://varian.pages.dev/terms'),
                     mode: LaunchMode.externalApplication,
                   ),
                 ),
