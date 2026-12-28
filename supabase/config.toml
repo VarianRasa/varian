@@ -30,6 +30,15 @@ verify_jwt = false
 [functions.meeting-remove-participant]
 verify_jwt = false
 
+[functions.form-submit]
+verify_jwt = false
+# Public Atelier form intake endpoint (service-role DB insert only; no client
+# INSERT grant). Reads deployment-only environment names:
+# ALLOWED_ORIGINS (required for browser CORS)
+# FORM_IP_HASH_SALT (optional)
+# FORM_WEBHOOK_URL (optional, HTTPS + DNS SSRF checked)
+# FORM_WEBHOOK_SECRET (optional, >= 16 chars for HMAC-SHA256 signing)
+
 [db]
 port = 54329
 
