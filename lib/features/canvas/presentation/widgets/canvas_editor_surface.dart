@@ -126,6 +126,7 @@ import 'package:varian/features/canvas/domain/rich_text_editing.dart';
 import 'package:varian/features/canvas/domain/math_node_engine.dart';
 import 'package:varian/features/canvas/presentation/widgets/canvas_rulers_overlay.dart';
 import 'package:varian/features/canvas/presentation/widgets/math_node_overlay.dart';
+import 'package:varian/features/canvas/presentation/studio_host/studio_host_delegate.dart';
 import 'package:varian/features/canvas/presentation/widgets/upcoming_studio_views.dart';
 import 'package:varian/features/canvas/presentation/widgets/deck_present_overlay.dart';
 import 'package:varian/features/export/deck_export_service.dart';
@@ -13013,89 +13014,72 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         }
       }
     });
+    StudioHostContext buildStudioHostContext() {
+      return StudioHostContext(
+        getActiveTool: () => ref.read(activeToolProvider),
+        setActiveTool: (tool) =>
+            ref.read(activeToolProvider.notifier).setTool(tool),
+        pauseMotionPlayback: () =>
+            ref.read(motionTimelineProvider.notifier).pause(),
+        registerMotionNodeAtPlayhead: (nodeId) => ref
+            .read(motionTimelineProvider.notifier)
+            .registerNewNodeAtPlayhead(nodeId),
+        closeDeckPresentation: () =>
+            ref.read(activeDeckPresentationIndexProvider.notifier).state = null,
+        activateInlineDrawingStudio: _activateInlineDrawingStudio,
+        deactivateInlineDrawingStudio: _deactivateInlineDrawingStudio,
+        blocksCreation: _stackiBlocksCreation,
+        navigationLoaded: _navigationLoaded,
+        canMutateCanvas: _canMutateCanvas,
+        inspectBlocksMutation: _stackiInspectBlocksMutation,
+        isActivePageEmpty: () => CanvasNavigationMath.nodesForPage(
+          ref.read(documentNodesProvider),
+          _navigationState.activePageId,
+        ).isEmpty,
+        scheduleEmptyAtelierPageSkeleton: () {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (!mounted ||
+                ref.read(workspaceStudioModeProvider) !=
+                    WorkspaceStudioMode.atelier ||
+                !_navigationLoaded ||
+                !_canMutateCanvas ||
+                _stackiInspectBlocksMutation) {
+              return;
+            }
+            final activePageId = _navigationState.activePageId;
+            if (CanvasNavigationMath.nodesForPage(
+              ref.read(documentNodesProvider),
+              activePageId,
+            ).isNotEmpty) {
+              return;
+            }
+            if (activePageId != null) {
+              ref
+                  .read(documentNodesProvider.notifier)
+                  .setActivePageId(activePageId);
+            }
+            final viewportSize = _canvasKey.currentContext?.size;
+            final center = viewportSize == null || viewportSize.isEmpty
+                ? const Offset(720, 408)
+                : ref
+                      .read(viewportProvider.notifier)
+                      .toWorld(
+                        Offset(viewportSize.width / 2, viewportSize.height / 2),
+                      );
+            _insertPageStructure(center);
+          });
+        },
+      );
+    }
+
     ref.listen<WorkspaceStudioMode>(workspaceStudioModeProvider, (prev, next) {
       if (prev == next) return;
-      if (prev == WorkspaceStudioMode.motion &&
-          next != WorkspaceStudioMode.motion) {
-        ref.read(motionTimelineProvider.notifier).pause();
+      final ctx = buildStudioHostContext();
+      final registry = StudioHostRegistry.defaultRegistry();
+      if (prev != null) {
+        registry.forMode(prev).onExit(ctx, next);
       }
-      if (prev == WorkspaceStudioMode.decks &&
-          next != WorkspaceStudioMode.decks) {
-        ref.read(activeDeckPresentationIndexProvider.notifier).state = null;
-      }
-      if (next == WorkspaceStudioMode.motion &&
-          ref.read(activeToolProvider) != CanvasTool.select &&
-          ref.read(activeToolProvider) != CanvasTool.hand &&
-          ref.read(activeToolProvider) != CanvasTool.brush &&
-          ref.read(activeToolProvider) != CanvasTool.pen) {
-        ref.read(activeToolProvider.notifier).setTool(CanvasTool.select);
-      }
-      if (next == WorkspaceStudioMode.drawing) {
-        final currentTool = ref.read(activeToolProvider);
-        if (currentTool != CanvasTool.brush &&
-            currentTool != CanvasTool.highlight &&
-            currentTool != CanvasTool.pen &&
-            currentTool != CanvasTool.eraser &&
-            // Security review (batch 9, round 2): never smuggle the
-            // brush in while the interact gate would veto it.
-            !_stackiBlocksCreation(CanvasTool.brush)) {
-          ref.read(activeToolProvider.notifier).setTool(CanvasTool.brush);
-        }
-        _activateInlineDrawingStudio();
-      } else if (prev == WorkspaceStudioMode.drawing &&
-          next != WorkspaceStudioMode.drawing) {
-        _deactivateInlineDrawingStudio();
-        final currentTool = ref.read(activeToolProvider);
-        if (currentTool == CanvasTool.brush ||
-            currentTool == CanvasTool.pen ||
-            currentTool == CanvasTool.highlight ||
-            currentTool == CanvasTool.eraser ||
-            currentTool == CanvasTool.drawingPaper ||
-            currentTool == CanvasTool.sketchCard ||
-            currentTool == CanvasTool.annotate) {
-          ref.read(activeToolProvider.notifier).setTool(CanvasTool.select);
-        }
-      }
-      if (next == WorkspaceStudioMode.atelier &&
-          _navigationLoaded &&
-          _canMutateCanvas &&
-          !_stackiInspectBlocksMutation &&
-          CanvasNavigationMath.nodesForPage(
-            ref.read(documentNodesProvider),
-            _navigationState.activePageId,
-          ).isEmpty) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted ||
-              ref.read(workspaceStudioModeProvider) !=
-                  WorkspaceStudioMode.atelier ||
-              !_navigationLoaded ||
-              !_canMutateCanvas ||
-              _stackiInspectBlocksMutation) {
-            return;
-          }
-          final activePageId = _navigationState.activePageId;
-          if (CanvasNavigationMath.nodesForPage(
-            ref.read(documentNodesProvider),
-            activePageId,
-          ).isNotEmpty) {
-            return;
-          }
-          if (activePageId != null) {
-            ref
-                .read(documentNodesProvider.notifier)
-                .setActivePageId(activePageId);
-          }
-          final viewportSize = _canvasKey.currentContext?.size;
-          final center = viewportSize == null || viewportSize.isEmpty
-              ? const Offset(720, 408)
-              : ref
-                    .read(viewportProvider.notifier)
-                    .toWorld(
-                      Offset(viewportSize.width / 2, viewportSize.height / 2),
-                    );
-          _insertPageStructure(center);
-        });
-      }
+      registry.forMode(next).onEnter(ctx, prev ?? WorkspaceStudioMode.canvas);
     });
     if (widget.services.enableCollaboration) {
       ref.watch(collaborationSessionProvider(widget.projectId));
@@ -13105,14 +13089,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
     ref.listen<List<CanvasNode>>(documentNodesProvider, (previous, next) {
       if (previous == null || next.length <= previous.length) return;
-      if (ref.read(workspaceStudioModeProvider) != WorkspaceStudioMode.motion) {
-        return;
-      }
+      final activeMode = ref.read(workspaceStudioModeProvider);
+      final delegate = StudioHostRegistry.defaultRegistry().forMode(activeMode);
       final prevIds = {for (final n in previous) n.id};
-      final motionNotifier = ref.read(motionTimelineProvider.notifier);
+      StudioHostContext? ctx;
       for (final node in next) {
         if (!prevIds.contains(node.id)) {
-          motionNotifier.registerNewNodeAtPlayhead(node.id);
+          ctx ??= buildStudioHostContext();
+          delegate.onNodeInserted(node, ctx);
         }
       }
     });

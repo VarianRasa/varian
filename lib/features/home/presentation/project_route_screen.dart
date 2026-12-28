@@ -21,6 +21,7 @@ import '../../../domain/models/collaboration.dart';
 import '../../../domain/models/document.dart';
 import '../../../domain/models/design_tokens.dart';
 import '../../auth/state/auth_provider.dart';
+import '../../canvas/domain/studio_document_preferences.dart';
 import '../../canvas/presentation/canvas_screen.dart';
 import '../../capture/domain/capture_canvas_handoff.dart';
 import '../../canvas/state/autosave_controller.dart';
@@ -31,6 +32,8 @@ import '../../canvas/state/document_nodes_provider.dart';
 import '../../canvas/state/motion_timeline_provider.dart';
 import '../../canvas/state/open_document_tabs_provider.dart';
 import '../../canvas/state/viewport_provider.dart';
+import '../../canvas/state/workspace_studio_provider.dart';
+import '../../dev_studio/state/dev_studio_provider.dart';
 import '../../collaboration/state/collaboration_session_provider.dart';
 import '../state/home_provider.dart';
 
@@ -45,6 +48,7 @@ class ProjectRouteScreen extends ConsumerStatefulWidget {
     required this.projectId,
     this.collaborationRole,
     this.captureHandoff,
+    this.initialStudioMode,
     this.editorBuilder,
     super.key,
   });
@@ -52,6 +56,7 @@ class ProjectRouteScreen extends ConsumerStatefulWidget {
   final String projectId;
   final CollaborationRole? collaborationRole;
   final CaptureCanvasHandoff? captureHandoff;
+  final WorkspaceStudioMode? initialStudioMode;
   final Widget Function(
     String projectId,
     String projectName,
@@ -459,6 +464,19 @@ class _ProjectRouteScreenState extends ConsumerState<ProjectRouteScreen> {
         jsonEncode(canonicalize(withoutClientTimestamp(right)));
   }
 
+  WorkspaceStudioMode? _resolveStudioOverride() {
+    if (widget.initialStudioMode != null) return widget.initialStudioMode;
+    GoRouterState? routerState;
+    try {
+      routerState = GoRouterState.of(context);
+    } on GoError {
+      routerState = null;
+    }
+    return StudioDocumentPreferences.parseExplicitStudioMode(
+      routerState?.uri.queryParameters['studio'],
+    );
+  }
+
   void _applyDocument(CanvasDocument? document) {
     final nodes = ref.read(documentNodesProvider.notifier);
     final edges = ref.read(documentEdgesProvider.notifier);
@@ -466,20 +484,57 @@ class _ProjectRouteScreenState extends ConsumerState<ProjectRouteScreen> {
     final tokens = ref.read(designTokenSetProvider.notifier);
     final viewport = ref.read(viewportProvider.notifier);
     final motion = ref.read(motionTimelineProvider.notifier);
+    final devStudioMeta = ref.read(devStudioMetaProvider.notifier);
+    final autosave = ref.read(autosaveControllerProvider);
+    final studioOverride = _resolveStudioOverride();
     if (document == null) {
       nodes.setNodes(const []);
       edges.setEdges(const []);
       assets.clear();
       tokens.setSet(const DesignTokenSet());
       motion.resetAll();
+      devStudioMeta.reset();
       viewport.reset();
+      ref.read(workspaceStudioModeProvider.notifier).state =
+          studioOverride ?? WorkspaceStudioMode.canvas;
+      ref.read(workspaceDevFrameworkProvider.notifier).state =
+          WorkspaceDevFramework.flutter;
+      ref.read(workspaceDeckFormatProvider.notifier).state =
+          WorkspaceDeckFormat.slide16x9;
+      ref.read(workspaceDeckThemeProvider.notifier).state =
+          WorkspaceDeckTheme.midnight;
+      autosave.seedDocumentMetadata(
+        widget.projectId.trim(),
+        const {},
+        preservedDocumentActiveMode: studioOverride != null
+            ? WorkspaceStudioMode.canvas
+            : null,
+      );
       return;
     }
+    final studioPrefs = StudioDocumentPreferences.fromDocumentMetadata(
+      document.metadata,
+    );
     nodes.setNodes(document.nodes);
     edges.setEdges(document.edges);
     assets.setManifest(document.assets);
     tokens.setSet(document.tokens);
     motion.loadFromJson(document.metadata['motionTimeline']);
+    devStudioMeta.loadFromDocumentMetadata(document.metadata);
+    ref.read(workspaceStudioModeProvider.notifier).state =
+        studioOverride ?? studioPrefs.activeMode;
+    ref.read(workspaceDevFrameworkProvider.notifier).state =
+        studioPrefs.devFramework;
+    ref.read(workspaceDeckFormatProvider.notifier).state =
+        studioPrefs.deckFormat;
+    ref.read(workspaceDeckThemeProvider.notifier).state = studioPrefs.deckTheme;
+    autosave.seedDocumentMetadata(
+      document.projectId,
+      document.metadata,
+      preservedDocumentActiveMode: studioOverride != null
+          ? studioPrefs.activeMode
+          : null,
+    );
     viewport.setPosition(document.viewport.x, document.viewport.y);
     viewport.setZoom(document.viewport.zoom);
   }
