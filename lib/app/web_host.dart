@@ -105,11 +105,7 @@ UriOrString canvasEntryFor(Uri current) {
       host == 'plus.varian.web.app' ||
       host == 'plus-varian.pages.dev') {
     return ExternalUrlTarget(
-      Uri(
-        scheme: 'https',
-        host: 'varian.pages.dev',
-        path: '/',
-      ),
+      Uri(scheme: 'https', host: 'varian.pages.dev', path: '/'),
     );
   }
   if (!host.startsWith('plus.')) {
