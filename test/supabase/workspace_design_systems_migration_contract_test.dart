@@ -106,6 +106,13 @@ void main() {
     expect(migration, contains("errcode = '40001'"));
     expect(migration, contains('version = v_existing.version + 1'));
     expect(migration, contains('pg_column_size(p_payload_json) > 2097152'));
+    expect(migration, contains('before update of owner_id, source_project_id'));
+    expect(
+      migration,
+      contains(
+        'only the design system owner can reassign or detach source_project_id',
+      ),
+    );
     expect(
       migration,
       contains('revoke all on function public.upsert_workspace_design_system('),

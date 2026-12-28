@@ -3492,16 +3492,12 @@ class CrdtDocumentSession {
     Object? value,
   ) {
     if (value is String) {
-      var chunkIndex = 0;
-      var offset = 0;
-      while (offset < value.length) {
-        final end = (offset + _subkeyChunkTargetBytes).clamp(0, value.length);
+      final chunks = _sliceUtf8JsonChunks(value, _subkeyChunkTargetBytes);
+      for (var chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
         out['$path.__chunk__.${chunkIndex.toString().padLeft(4, '0')}'] = {
           '__kind': 'string',
-          'data': value.substring(offset, end),
+          'data': chunks[chunkIndex],
         };
-        offset = end;
-        chunkIndex++;
       }
       return;
     }
@@ -3558,17 +3554,49 @@ class CrdtDocumentSession {
     final prefix = '$path.__chunk__.';
     out.removeWhere((key, _) => key.startsWith(prefix));
     final encoded = jsonEncode(value);
-    var chunkIndex = 0;
-    var offset = 0;
-    while (offset < encoded.length) {
-      final end = (offset + _subkeyChunkTargetBytes).clamp(0, encoded.length);
+    final chunks = _sliceUtf8JsonChunks(encoded, _subkeyChunkTargetBytes);
+    for (var chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
       out['$prefix${chunkIndex.toString().padLeft(4, '0')}'] = {
         '__kind': 'json',
-        'data': encoded.substring(offset, end),
+        'data': chunks[chunkIndex],
       };
-      offset = end;
-      chunkIndex++;
     }
+  }
+
+  /// Splits [text] into contiguous slices without breaking UTF-16 surrogate
+  /// pairs, guaranteeing each slice's UTF-8 JSON-encoded representation stays
+  /// at or below [maxJsonBytes] (except if a single scalar exceeds it).
+  static List<String> _sliceUtf8JsonChunks(String text, int maxJsonBytes) {
+    if (text.isEmpty) return const [''];
+    final chunks = <String>[];
+    final buf = StringBuffer();
+    var currentBytes = 2; // surrounding JSON quotes
+    var i = 0;
+    while (i < text.length) {
+      var next = i + 1;
+      final unit = text.codeUnitAt(i);
+      if (unit >= 0xD800 &&
+          unit <= 0xDBFF &&
+          next < text.length &&
+          text.codeUnitAt(next) >= 0xDC00 &&
+          text.codeUnitAt(next) <= 0xDFFF) {
+        next++;
+      }
+      final char = text.substring(i, next);
+      final encodedCharBytes = utf8.encode(jsonEncode(char)).length - 2;
+      if (buf.isNotEmpty && currentBytes + encodedCharBytes > maxJsonBytes) {
+        chunks.add(buf.toString());
+        buf.clear();
+        currentBytes = 2;
+      }
+      buf.write(char);
+      currentBytes += encodedCharBytes;
+      i = next;
+    }
+    if (buf.isNotEmpty) {
+      chunks.add(buf.toString());
+    }
+    return chunks;
   }
 
   static String _escapeSubkeySegment(String segment) =>

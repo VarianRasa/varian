@@ -471,6 +471,8 @@ class DesignSystemRepository {
       rethrow;
     } on DesignSystemAccessException {
       rethrow;
+    } on PostgrestException {
+      rethrow;
     } on ArgumentError {
       rethrow;
     } on FormatException {

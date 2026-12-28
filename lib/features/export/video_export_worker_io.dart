@@ -389,10 +389,10 @@ class IoVideoExportWorker extends VideoExportWorker {
 
   Future<void> _terminateProcess(Process process) async {
     try {
-      await process.stdin.close();
+      process.kill(ProcessSignal.sigterm);
     } catch (_) {}
     try {
-      process.kill(ProcessSignal.sigterm);
+      await process.stdin.close().timeout(const Duration(milliseconds: 250));
     } catch (_) {}
     try {
       await process.exitCode.timeout(const Duration(seconds: 2));

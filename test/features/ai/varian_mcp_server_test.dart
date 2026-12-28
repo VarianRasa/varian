@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:varian/domain/models/design_tokens.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
@@ -110,6 +111,13 @@ DesignTokenSet _sampleTokens() {
 }
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  // Restore real loopback HttpClient for local 127.0.0.1 MCP server tests.
+  HttpOverrides.global = null;
+  setUp(() {
+    SharedPreferences.setMockInitialValues(<String, Object>{});
+  });
+
   group('McpToolRegistry & VarianMcpServer loopback bridge', () {
     test(
       'lists real Dev Studio tools, omits projectFileMcpTools externally, and executes inspect/export/audit/tokens',
@@ -534,6 +542,106 @@ void main() {
         await notifier.start();
         expect(notifier.state.status, McpServerSessionStatus.unsupportedOnWeb);
         expect(notifier.state.endpointUrl, isNull);
+      },
+    );
+
+    test(
+      'default external canvas handler executes live canvas writes when toggle is enabled and resolves Dev Studio short aliases',
+      () async {
+        final container = ProviderContainer();
+        addTearDown(container.dispose);
+
+        container.read(documentNodesProvider.notifier).setNodes(_sampleNodes());
+        container.read(selectionProvider.notifier).select('hero-card');
+        container.read(designTokenSetProvider.notifier).setSet(_sampleTokens());
+
+        final notifier = container.read(varianMcpServerProvider.notifier);
+        await notifier.start();
+        notifier.setAllowExternalCanvasWrites(true);
+
+        final cfg =
+            jsonDecode(notifier.buildClientConfig(DevMcpClientPreset.cursor))
+                as Map<String, dynamic>;
+        final serverCfg =
+            cfg['mcpServers']['varian_canvas'] as Map<String, dynamic>;
+        final url = serverCfg['url'] as String;
+        final token =
+            ((serverCfg['headers'] as Map<String, dynamic>)['Authorization']
+                    as String)
+                .replaceFirst('Bearer ', '');
+
+        final createResp = await _postMcp(
+          url: url,
+          bearerToken: token,
+          body: {
+            'jsonrpc': '2.0',
+            'id': 30,
+            'method': 'tools/call',
+            'params': {
+              'name': 'create_canvas_objects',
+              'arguments': {
+                'objects': [
+                  {
+                    'type': 'sticky_note',
+                    'text': 'Created by External MCP',
+                    'x': 40,
+                    'y': 60,
+                  },
+                ],
+              },
+            },
+          },
+        );
+        expect(createResp.statusCode, HttpStatus.ok);
+        final createPayload =
+            jsonDecode(
+                  createResp.jsonBody!['result']['content'][0]['text']
+                      as String,
+                )
+                as Map<String, dynamic>;
+        expect(createPayload['ok'], isTrue);
+        expect(
+          container.read(documentNodesProvider).length,
+          greaterThan(_sampleNodes().length),
+        );
+
+        final auditAliasResp = await _postMcp(
+          url: url,
+          bearerToken: token,
+          body: {
+            'jsonrpc': '2.0',
+            'id': 31,
+            'method': 'tools/call',
+            'params': {'name': 'audit_selection', 'arguments': {}},
+          },
+        );
+        expect(auditAliasResp.statusCode, HttpStatus.ok);
+        final auditAliasPayload =
+            jsonDecode(
+                  auditAliasResp.jsonBody!['result']['content'][0]['text']
+                      as String,
+                )
+                as Map<String, dynamic>;
+        expect(auditAliasPayload['ok'], isTrue);
+
+        final tokensAliasResp = await _postMcp(
+          url: url,
+          bearerToken: token,
+          body: {
+            'jsonrpc': '2.0',
+            'id': 32,
+            'method': 'tools/call',
+            'params': {'name': 'export_tokens', 'arguments': {}},
+          },
+        );
+        expect(tokensAliasResp.statusCode, HttpStatus.ok);
+        final tokensAliasPayload =
+            jsonDecode(
+                  tokensAliasResp.jsonBody!['result']['content'][0]['text']
+                      as String,
+                )
+                as Map<String, dynamic>;
+        expect(tokensAliasPayload['ok'], isTrue);
       },
     );
   });

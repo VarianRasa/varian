@@ -2,10 +2,10 @@ import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../data/local/local_storage_service.dart';
 import '../../../data/remote/supabase_service.dart';
 import '../../../domain/models/workspace_design_system.dart';
 import '../../auth/state/auth_provider.dart';
+import '../../canvas/state/autosave_controller.dart';
 import '../../canvas/state/workspace_studio_provider.dart';
 import '../data/design_system_repository.dart';
 
@@ -17,7 +17,7 @@ final designSystemRepositoryProvider = Provider<DesignSystemRepository>((ref) {
   ref.watch(authUserProvider);
   return DesignSystemRepository(
     remoteGateway: SupabaseDesignSystemRemoteGateway(client),
-    localStorageService: LocalStorageService(),
+    localStorageService: ref.watch(localStorageServiceProvider),
   );
 });
 

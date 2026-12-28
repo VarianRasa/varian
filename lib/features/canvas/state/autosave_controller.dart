@@ -448,6 +448,7 @@ class AutosaveController {
         _cancelCloudRetry(clearPending: true);
         _lifecycleGeneration++;
         _activeProjectId = null;
+        _clearRetainedMetadata();
         _changeRevision = 0;
         _savedRevision = 0;
         _lastDurableSaveSucceeded = true;

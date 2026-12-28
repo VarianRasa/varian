@@ -552,14 +552,30 @@ class _DesktopVideoEncoderSectionState
     });
     final configuredPath = _pathController.text.trim();
     final worker = ref.read(videoExportWorkerProvider);
-    final result = await worker.probeCapability(
-      configuredFfmpegPath: configuredPath.isEmpty ? null : configuredPath,
-    );
-    if (!mounted) return;
-    setState(() {
-      _probeResult = result;
-      _probing = false;
-    });
+    try {
+      final result = await worker.probeCapability(
+        configuredFfmpegPath: configuredPath.isEmpty ? null : configuredPath,
+      );
+      if (!mounted) return;
+      setState(() {
+        _probeResult = result;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _probeResult = VideoExportCapability(
+          supportedFormats: const <VideoExportFormat>{},
+          reason: 'Encoder check failed: $error',
+          recommendedFallback: 'gif',
+        );
+      });
+    } finally {
+      if (mounted) {
+        setState(() {
+          _probing = false;
+        });
+      }
+    }
   }
 
   @override

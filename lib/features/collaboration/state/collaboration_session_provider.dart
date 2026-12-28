@@ -773,6 +773,8 @@ class CollaborationSessionController
   Iterable<int> get peerProtocolVersions => _peerProtocolVersions.values;
   bool get canEmitV2DocumentOps =>
       CrdtDocumentSession.canEmitV2DocumentOps(_peerProtocolVersions.values);
+  bool get hasActiveCrdtSession =>
+      _started && _canEditCanvas && _session != null;
   bool get canUndoLocalCrdt =>
       _started && _canEditCanvas && (_session?.canUndoLocal ?? false);
   bool get canRedoLocalCrdt =>

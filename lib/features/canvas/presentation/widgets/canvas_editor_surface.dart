@@ -2135,7 +2135,79 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     if (!mounted) return;
     setState(() => _navigationState = next);
     _autosaveController?.updateNavigation(next);
+    if (widget.services.enableCollaboration && !_collaborationReadOnly) {
+      ref
+          .read(collaborationSessionProvider(widget.projectId).notifier)
+          .syncCanvasNavigation(next);
+    }
     unawaited(_persistCanvasNavigation());
+  }
+
+  bool _useCollaborativeCrdtUndo() {
+    if (!widget.services.enableCollaboration || _collaborationReadOnly) {
+      return false;
+    }
+    return ref
+        .read(collaborationSessionProvider(widget.projectId).notifier)
+        .hasActiveCrdtSession;
+  }
+
+  bool _canCanvasUndo() {
+    if (_useCollaborativeCrdtUndo()) {
+      return ref
+          .read(collaborationSessionProvider(widget.projectId).notifier)
+          .canUndoLocalCrdt;
+    }
+    return ref.read(historyProvider).canUndo;
+  }
+
+  bool _canCanvasRedo() {
+    if (_useCollaborativeCrdtUndo()) {
+      return ref
+          .read(collaborationSessionProvider(widget.projectId).notifier)
+          .canRedoLocalCrdt;
+    }
+    return ref.read(historyProvider).canRedo;
+  }
+
+  void _performCanvasUndo() {
+    if (_useCollaborativeCrdtUndo()) {
+      final controller = ref.read(
+        collaborationSessionProvider(widget.projectId).notifier,
+      );
+      final result = controller.undoLocalCrdt();
+      if (result.hadConflicts && mounted) {
+        showUiToast(
+          context,
+          result.conflictNotice ??
+              'Some fields were kept because a collaborator edited them more recently.',
+          variant: UiToastVariant.warning,
+        );
+        controller.clearUndoConflictNotice();
+      }
+      return;
+    }
+    ref.read(documentNodesProvider.notifier).undo();
+  }
+
+  void _performCanvasRedo() {
+    if (_useCollaborativeCrdtUndo()) {
+      final controller = ref.read(
+        collaborationSessionProvider(widget.projectId).notifier,
+      );
+      final result = controller.redoLocalCrdt();
+      if (result.hadConflicts && mounted) {
+        showUiToast(
+          context,
+          result.conflictNotice ??
+              'Some fields were kept because a collaborator edited them more recently.',
+          variant: UiToastVariant.warning,
+        );
+        controller.clearUndoConflictNotice();
+      }
+      return;
+    }
+    ref.read(documentNodesProvider.notifier).redo();
   }
 
   CanvasPage? get _activeCanvasPage {
@@ -6727,14 +6799,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
     if (primaryModifier && key == LogicalKeyboardKey.keyZ) {
       if (shift) {
-        ref.read(documentNodesProvider.notifier).redo();
+        _performCanvasRedo();
       } else {
-        ref.read(documentNodesProvider.notifier).undo();
+        _performCanvasUndo();
       }
       return true;
     }
     if (primaryModifier && key == LogicalKeyboardKey.keyY) {
-      ref.read(documentNodesProvider.notifier).redo();
+      _performCanvasRedo();
       return true;
     }
     if (primaryModifier && !shift && !alt && key == LogicalKeyboardKey.keyA) {
@@ -13151,6 +13223,23 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     });
     if (widget.services.enableCollaboration) {
       ref.watch(collaborationSessionProvider(widget.projectId));
+      ref.listen<Map<String, dynamic>>(
+        collaborationSessionProvider(
+          widget.projectId,
+        ).select((s) => s.sharedNavigation),
+        (previous, next) {
+          if (next.isEmpty || !_navigationLoaded || !mounted) return;
+          final controller = ref.read(
+            collaborationSessionProvider(widget.projectId).notifier,
+          );
+          final merged = controller.mergeRemoteNavigation(_navigationState);
+          if (jsonEncode(merged.toJson()) !=
+              jsonEncode(_navigationState.toJson())) {
+            setState(() => _navigationState = merged);
+            _autosaveController?.updateNavigation(merged);
+          }
+        },
+      );
     }
     if (!_collaborationReadOnly && widget.services.enableAutosave) {
       _autosaveController = ref.watch(autosaveControllerProvider);
@@ -13221,9 +13310,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         : null;
     final canHeaderUndo = inlineDrawingState != null
         ? inlineDrawingState.undoCount > 0
+        : _useCollaborativeCrdtUndo()
+        ? ref
+              .read(collaborationSessionProvider(widget.projectId).notifier)
+              .canUndoLocalCrdt
         : history.canUndo;
     final canHeaderRedo = inlineDrawingState != null
         ? inlineDrawingState.redoCount > 0
+        : _useCollaborativeCrdtUndo()
+        ? ref
+              .read(collaborationSessionProvider(widget.projectId).notifier)
+              .canRedoLocalCrdt
         : history.canRedo;
     void performHeaderUndo() {
       if (inlineDrawingPayload != null) {
@@ -13231,7 +13328,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             .read(drawingStudioProviderFamily(inlineDrawingPayload).notifier)
             .undo();
       } else {
-        ref.read(documentNodesProvider.notifier).undo();
+        _performCanvasUndo();
       }
     }
 
@@ -13241,7 +13338,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             .read(drawingStudioProviderFamily(inlineDrawingPayload).notifier)
             .redo();
       } else {
-        ref.read(documentNodesProvider.notifier).redo();
+        _performCanvasRedo();
       }
     }
 
@@ -26633,11 +26730,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         break;
       case CanvasEmptyContextAction.undo:
         if (_collaborationReadOnly) break;
-        ref.read(documentNodesProvider.notifier).undo();
+        _performCanvasUndo();
         break;
       case CanvasEmptyContextAction.redo:
         if (_collaborationReadOnly) break;
-        ref.read(documentNodesProvider.notifier).redo();
+        _performCanvasRedo();
         break;
       case CanvasEmptyContextAction.selectAll:
         _selectAllOnActivePage();
@@ -28303,12 +28400,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         return;
       case 'history.undo':
         if (!_collaborationReadOnly) {
-          ref.read(documentNodesProvider.notifier).undo();
+          _performCanvasUndo();
         }
         return;
       case 'history.redo':
         if (!_collaborationReadOnly) {
-          ref.read(documentNodesProvider.notifier).redo();
+          _performCanvasRedo();
         }
         return;
       case 'selection.duplicate':
@@ -29435,7 +29532,6 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     SearchDialogMode initialMode = SearchDialogMode.canvas,
   }) {
     if (!mounted) return;
-    final history = ref.read(historyProvider);
     final selectedIds = ref.read(selectionProvider);
     final toolHistory = ref.read(canvasToolHistoryProvider);
     showUiDialog(
@@ -29444,8 +29540,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       builder: (ctx) => SearchDialog(
         initialMode: initialMode,
         commands: _canvasCommandDescriptors(
-          canUndo: history.canUndo,
-          canRedo: history.canRedo,
+          canUndo: _canCanvasUndo(),
+          canRedo: _canCanvasRedo(),
           hasSelection: selectedIds.isNotEmpty,
         ),
         recentToolIds: toolHistory

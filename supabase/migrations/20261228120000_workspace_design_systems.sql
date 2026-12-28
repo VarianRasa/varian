@@ -114,7 +114,8 @@ $$;
 revoke all on function public.can_edit_design_system(uuid) from public, anon;
 grant execute on function public.can_edit_design_system(uuid) to authenticated;
 
--- Prevent owner_id hijacking by source-project editors on direct updates.
+-- Prevent owner_id or source_project_id hijacking by source-project editors
+-- on direct updates.
 create or replace function public.prevent_design_system_owner_reassign()
 returns trigger
 language plpgsql
@@ -128,6 +129,12 @@ begin
     raise exception using errcode = '42501', message =
       'Only the design system owner can transfer ownership';
   end if;
+  if TG_OP = 'UPDATE'
+      and new.source_project_id is distinct from old.source_project_id
+      and old.owner_id <> (select auth.uid()) then
+    raise exception using errcode = '42501', message =
+      'Only the design system owner can reassign or detach source_project_id';
+  end if;
   return new;
 end;
 $$;
@@ -136,7 +143,7 @@ drop trigger if exists workspace_design_systems_owner_immutable
   on public.workspace_design_systems;
 
 create trigger workspace_design_systems_owner_immutable
-  before update of owner_id on public.workspace_design_systems
+  before update of owner_id, source_project_id on public.workspace_design_systems
   for each row
   execute function public.prevent_design_system_owner_reassign();
 
@@ -296,6 +303,12 @@ begin
     if not public.can_edit_design_system(v_existing.id) then
       raise exception using errcode = '42501', message =
         'Insufficient permissions to edit this design system.';
+    end if;
+
+    if p_source_project_id is distinct from v_existing.source_project_id
+        and v_existing.owner_id <> v_user_id then
+      raise exception using errcode = '42501', message =
+        'Only the design system owner can reassign or detach source_project_id.';
     end if;
 
     if p_expected_version is null or v_existing.version <> p_expected_version then

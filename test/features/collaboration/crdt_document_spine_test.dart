@@ -660,5 +660,29 @@ void main() {
         );
       },
     );
+
+    test(
+      'large >64KB multi-byte UTF-8 and emoji metadata chunks safely without splitting surrogates or exceeding 256KB',
+      () {
+        final doc = _baseDocument();
+        final peerA = CrdtDocumentSession.fromDocument(doc, actorId: 'actor-a');
+        final peerB = CrdtDocumentSession.fromDocument(doc, actorId: 'actor-b');
+
+        // 4-byte UTF-8 emoji (UTF-16 surrogate pairs) + JSON escapes ("\\\"").
+        final unicodePayload = List.filled(20000, '🎨🚀"\\').join();
+        final ops = peerA.setMetadataEntry('devStudio', {
+          'unicodeBlob': unicodePayload,
+        });
+        expect(ops.length, greaterThan(1));
+        for (final op in ops) {
+          expect(op.encode().length, lessThan(CrdtOperation.maxEncodedBytes));
+          expect(peerB.applyRemote(op), CrdtApplyStatus.applied);
+        }
+        expect(
+          (peerB.document.metadata['devStudio'] as Map)['unicodeBlob'],
+          equals(unicodePayload),
+        );
+      },
+    );
   });
 }

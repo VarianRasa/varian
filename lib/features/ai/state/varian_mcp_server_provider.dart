@@ -6,15 +6,18 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../domain/models/node.dart';
 import '../../../domain/models/node_payload.dart';
 import '../../canvas/state/design_token_provider.dart';
+import '../../canvas/state/document_edges_provider.dart';
 import '../../canvas/state/document_nodes_provider.dart';
 import '../../canvas/state/motion_timeline_provider.dart';
 import '../../canvas/state/selection_provider.dart';
 import '../../canvas/state/workspace_studio_provider.dart';
 import '../../dev_studio/domain/dev_assets_and_schemas.dart';
 import '../../dev_studio/state/dev_studio_provider.dart';
+import '../data/ai_canvas_actions.dart';
 import '../data/varian_mcp_server.dart';
 import '../domain/ai_canvas_agent_tools.dart';
 import '../domain/mcp_tool_registry.dart';
+import 'ai_agent_provider.dart';
 
 /// Lifecycle status of the external IDE loopback MCP bridge.
 enum McpServerSessionStatus { stopped, running, unsupportedOnWeb }
@@ -171,8 +174,19 @@ class VarianMcpServerNotifier extends StateNotifier<McpServerSessionState> {
     onRequestHandled: onRequestHandled,
   );
 
+  Future<void> _lifecycleQueue = Future<void>.value();
+
+  Future<void> _enqueueLifecycle(Future<void> Function() action) {
+    final next = _lifecycleQueue.then((_) => action());
+    _lifecycleQueue = next.catchError((_) {});
+    return next;
+  }
+
   /// Starts the loopback MCP server with a fresh ephemeral URL path and token.
-  Future<void> start() async {
+  Future<void> start() => _enqueueLifecycle(_startUnlocked);
+
+  Future<void> _startUnlocked() async {
+    if (_disposed) return;
     if (!_isSupportedOnPlatform) {
       state = state.copyWith(
         status: McpServerSessionStatus.unsupportedOnWeb,
@@ -194,7 +208,11 @@ class VarianMcpServerNotifier extends StateNotifier<McpServerSessionState> {
         await server.close();
         return;
       }
+      final stale = _server;
       _server = server;
+      if (stale != null && !identical(stale, server)) {
+        await stale.close();
+      }
       state = state.copyWith(
         status: McpServerSessionStatus.running,
         endpointUrl: server.endpointUrl,
@@ -227,7 +245,9 @@ class VarianMcpServerNotifier extends StateNotifier<McpServerSessionState> {
   }
 
   /// Stops the active loopback MCP server and clears ephemeral credentials.
-  Future<void> stop() async {
+  Future<void> stop() => _enqueueLifecycle(_stopUnlocked);
+
+  Future<void> _stopUnlocked() async {
     final server = _server;
     _server = null;
     if (server != null) {
@@ -247,16 +267,16 @@ class VarianMcpServerNotifier extends StateNotifier<McpServerSessionState> {
 
   /// Restarts the listener with a brand new random path and Bearer token,
   /// immediately invalidating previous credentials.
-  Future<void> rotateToken() async {
-    if (!_isSupportedOnPlatform) return;
+  Future<void> rotateToken() => _enqueueLifecycle(() async {
+    if (_disposed || !_isSupportedOnPlatform) return;
     final previous = _server;
     _server = null;
     if (previous != null) {
       await previous.close();
     }
     if (_disposed) return;
-    await start();
-  }
+    await _startUnlocked();
+  });
 
   /// Toggles whether external IDE clients may invoke canvas write tools.
   ///
@@ -385,6 +405,58 @@ Future<Map<String, dynamic>> _defaultExternalCanvasHandler(
         'totalMatches': matches.length,
         'nodes': matches.skip(offset).take(limit).toList(growable: false),
       };
+    case 'get_ai_settings':
+      final agentState = ref.read(aiAgentSettingsProvider);
+      return {
+        'ok': true,
+        'settings': {
+          'providerId': agentState.selectedProviderId,
+          'connected': agentState.isConnected,
+          'canvasTools': agentState.supportsCanvasTools,
+          'toolAccessMode': agentState.toolAccessMode.name,
+          'designMode': agentState.designMode.name,
+        },
+      };
+    case 'search_canvas_connectors':
+      final query = arguments['query']?.toString().trim().toLowerCase() ?? '';
+      final nodeId = arguments['nodeId']?.toString().trim();
+      final edges = ref.read(documentEdgesProvider);
+      final matches = <Map<String, dynamic>>[];
+      for (final edge in edges) {
+        if (nodeId != null &&
+            nodeId.isNotEmpty &&
+            edge.sourceNodeId != nodeId &&
+            edge.targetNodeId != nodeId) {
+          continue;
+        }
+        if (query.isNotEmpty) {
+          final hay =
+              '${edge.id} ${edge.label ?? ''} ${edge.sourceNodeId ?? ''} ${edge.targetNodeId ?? ''}'
+                  .toLowerCase();
+          if (!hay.contains(query)) continue;
+        }
+        matches.add({
+          'id': edge.id,
+          'sourceNodeId': edge.sourceNodeId,
+          'targetNodeId': edge.targetNodeId,
+          'label': edge.label,
+          'routing': edge.routing.name,
+          'strokeStyle': edge.strokeStyle.name,
+          'strokeWidth': edge.strokeWidth,
+        });
+      }
+      final offset =
+          (arguments['offset'] is int ? arguments['offset'] as int : 0).clamp(
+            0,
+            matches.length,
+          );
+      final limit = (arguments['limit'] is int ? arguments['limit'] as int : 50)
+          .clamp(1, 100);
+      return {
+        'ok': true,
+        'totalMatches': matches.length,
+        'connectors': matches.skip(offset).take(limit).toList(growable: false),
+      };
     case 'read_notes':
       final filterIds = arguments['nodeIds'] is List
           ? {
@@ -405,14 +477,62 @@ Future<Map<String, dynamic>> _defaultExternalCanvasHandler(
       }
       return {'ok': true, 'notes': notes};
     default:
+      final actionWireType = _externalCanvasToolToActionWireType[toolName];
+      if (actionWireType != null) {
+        try {
+          final action = AICanvasAction.fromJson({
+            'actionType': actionWireType,
+            'payload': Map<String, dynamic>.from(arguments),
+            if (arguments['description'] is String)
+              'description': arguments['description'],
+          });
+          final result = await ref
+              .read(aiCanvasActionsProvider.notifier)
+              .execute(action, confirmed: true);
+          return {
+            'ok': result.status == AICanvasActionStatus.completed,
+            'status': result.status.name,
+            if (result.message != null) 'message': result.message,
+            'affectedNodeIds': result.affectedNodeIds,
+            if (result.text != null) 'text': result.text,
+            if (result.suggestedTitle != null)
+              'suggestedTitle': result.suggestedTitle,
+          };
+        } on AICanvasActionValidationException catch (error) {
+          return {
+            'ok': false,
+            'error': 'invalid_arguments',
+            'message': error.message,
+          };
+        }
+      }
       return {
         'ok': false,
         'error': 'canvas_handler_unavailable',
         'message':
-            'Open a canvas editor session to run "$toolName" from external MCP.',
+            'Tool "$toolName" requires an in-app AI creative session and is not available via standalone external MCP.',
       };
   }
 }
+
+const Map<String, String> _externalCanvasToolToActionWireType = {
+  'generate_diagram': 'generateDiagram',
+  'connect_canvas_nodes': 'connectCanvasNodes',
+  'create_canvas_objects': 'createCanvasObjects',
+  'move_canvas_objects': 'moveCanvasObjects',
+  'update_canvas_text': 'updateCanvasText',
+  'group_nodes': 'groupNodes',
+  'delete_canvas_objects': 'deleteNodes',
+  'duplicate_canvas_objects': 'duplicateNodes',
+  'ungroup_canvas_objects': 'ungroupNodes',
+  'transform_canvas_objects': 'transformCanvasObjects',
+  'update_canvas_objects': 'updateCanvasObjects',
+  'reorder_canvas_layers': 'reorderCanvasLayers',
+  'update_canvas_connectors': 'updateCanvasConnectors',
+  'delete_canvas_connectors': 'deleteCanvasConnectors',
+  'tidy_nodes': 'tidyNodes',
+  'suggest_title': 'suggestTitle',
+};
 
 Map<String, dynamic> _summarizeNode(CanvasNode node) => {
   'id': node.id,

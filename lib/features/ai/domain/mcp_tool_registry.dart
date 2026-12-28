@@ -236,15 +236,15 @@ class McpToolRegistry {
       return const {'ok': false, 'error': 'Unknown canvas tool.'};
     }
 
-    if (externalIde &&
-        !allowWrites &&
-        matchedModule.isWriteTool(canonicalName)) {
+    if (!allowWrites && matchedModule.isWriteTool(canonicalName)) {
       throw McpJsonRpcException(
         -32001,
-        'External MCP server is in read-only mode. Enable "Allow canvas edits" '
-        'in Dev Studio -> Audit & MCP to run "$canonicalName".',
+        externalIde
+            ? 'External MCP server is in read-only mode. Enable "Allow canvas edits" '
+                  'in Dev Studio -> Audit & MCP to run "$canonicalName".'
+            : 'MCP tool "$canonicalName" is blocked in read-only mode.',
         data: <String, Object?>{
-          'code': 'external_mcp_read_only',
+          'code': externalIde ? 'external_mcp_read_only' : 'mcp_read_only',
           'tool': canonicalName,
           'module': matchedModule.id,
         },
@@ -371,6 +371,8 @@ class McpToolRegistry {
     aliases: const <String, String>{
       'inspect_ir': 'varian_canvas_inspect',
       'export_code': 'varian_canvas_export_code',
+      'audit_selection': 'varian_canvas_audit_selection',
+      'export_tokens': 'varian_canvas_export_tokens',
     },
     handler: (toolName, arguments) async =>
         _handleDevStudioTool(toolName, arguments, readContext()),
