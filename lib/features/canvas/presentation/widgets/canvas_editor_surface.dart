@@ -86,6 +86,7 @@ import 'package:varian/features/canvas/domain/canva_template_catalog.dart';
 import 'package:varian/features/canvas/domain/deck_template_composer.dart';
 import 'package:varian/features/canvas/domain/atelier_html_importer.dart';
 import 'package:varian/features/canvas/domain/dev_framework_codegen.dart';
+import 'package:varian/features/dev_studio/state/dev_studio_provider.dart';
 import 'package:varian/features/canvas/domain/motion_clip_exporter.dart';
 import 'package:varian/features/canvas/domain/motion_timeline_engine.dart';
 import 'package:varian/features/canvas/presentation/widgets/motion_export_dialog.dart';
@@ -952,7 +953,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   /// mutation entries and TOCTOU re-vetoes so no sibling path relies
   /// on the fail-open pre-session getter alone.
   bool get _canMutateCanvas =>
-      !_collaborationReadOnly && _declaredRoleCanEditCanvas;
+      !_collaborationReadOnly &&
+      _declaredRoleCanEditCanvas &&
+      !(ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.dev &&
+          ref.read(devReadSafeLockProvider));
 
   bool get _collaborationCanComment {
     if (widget.readOnly) return false;
@@ -1777,6 +1781,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         ref.read(documentAssetsProvider.notifier).setManifest(doc.assets);
         ref.read(designTokenSetProvider.notifier).setSet(doc.tokens);
         ref
+            .read(devStudioMetaProvider.notifier)
+            .loadFromDocumentMetadata(doc.metadata);
+        ref
             .read(viewportProvider.notifier)
             .setPosition(doc.viewport.x, doc.viewport.y);
         ref.read(viewportProvider.notifier).setZoom(doc.viewport.zoom);
@@ -1794,6 +1801,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             ref.read(documentEdgesProvider.notifier).setEdges(doc.edges);
             ref.read(documentAssetsProvider.notifier).setManifest(doc.assets);
             ref.read(designTokenSetProvider.notifier).setSet(doc.tokens);
+            ref
+                .read(devStudioMetaProvider.notifier)
+                .loadFromDocumentMetadata(doc.metadata);
             ref
                 .read(viewportProvider.notifier)
                 .setPosition(doc.viewport.x, doc.viewport.y);
@@ -6374,6 +6384,62 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       selected: open,
       onPressed: () =>
           ref.read(stackiPanelSheetOpenProvider.notifier).state = !open,
+    );
+  }
+
+  /// Narrow-screen Dev Studio sheet toggle: below 720px the right Dev rail
+  /// collapses into a modal bottom sheet launched from the header action row.
+  Widget _devNarrowSheetToggle() {
+    return UiIconButton(
+      key: const ValueKey('dev-narrow-sheet-open'),
+      icon: LucideIcons.code,
+      tooltip: 'Open Dev Studio',
+      onPressed: () {
+        final currentNodes = ref.read(documentNodesProvider);
+        final currentSelected = ref.read(selectionProvider);
+        showModalBottomSheet<void>(
+          context: context,
+          isScrollControlled: true,
+          backgroundColor: Colors.transparent,
+          builder: (sheetContext) => FractionallySizedBox(
+            heightFactor: 0.84,
+            child: ClipRRect(
+              borderRadius: const BorderRadius.vertical(
+                top: Radius.circular(AppRadius.dialog),
+              ),
+              child: DevInspectorRailPanel(
+                nodes: currentNodes,
+                selectedNodeIds: currentSelected,
+                width: MediaQuery.sizeOf(sheetContext).width,
+                resizable: false,
+                onInsertBlueprint: _collaborationReadOnly
+                    ? null
+                    : (fw, bp) {
+                        Navigator.of(sheetContext).pop();
+                        _insertDevBlueprintToCanvas(fw, bp);
+                      },
+                onRenderCodeToCanvas: _collaborationReadOnly
+                    ? null
+                    : (fw, code) {
+                        Navigator.of(sheetContext).pop();
+                        _renderDevCodeToCanvas(fw, code);
+                      },
+                onExportCode: (fw, code) =>
+                    unawaited(_exportDevCodeFile(fw, code)),
+                onFocusNode: (node) {
+                  Navigator.of(sheetContext).pop();
+                  ref.read(selectionProvider.notifier).select(node.id);
+                  _focusCreatedAiNode(node);
+                },
+                onSelectNodes: (ids) {
+                  ref.read(selectionProvider.notifier).selectAll(ids.toList());
+                },
+                onOpenInspectHandoff: _openInspectHandoff,
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -13591,7 +13657,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                           ? 260.0
                           : 220.0;
                       const navigatorWidth = 260.0;
-                      const devRailWidth = 280.0;
+                      final devRailWidth = ref
+                          .watch(devStudioRailWidthProvider)
+                          .clamp(280.0, 560.0);
                       const stackiRailWidth = 322.0;
                       final otherRailWidth =
                           (stackiNavigatorVisible ? navigatorWidth : 0.0) +
@@ -14884,9 +14952,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                               )
                                                             : const {},
                                                         hoveredNodeId:
-                                                            studioMode ==
-                                                                WorkspaceStudioMode
-                                                                    .atelier
+                                                            (studioMode ==
+                                                                    WorkspaceStudioMode
+                                                                        .atelier ||
+                                                                studioMode ==
+                                                                    WorkspaceStudioMode
+                                                                        .dev)
                                                             ? _hoveredNodeId
                                                             : null,
                                                         atelierHoveredContainerId:
@@ -14905,6 +14976,61 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                             atelierShowSpacingOverlay,
                                                         atelierTextZoomScale:
                                                             atelierTextZoomScale,
+                                                        devStudioActive:
+                                                            studioMode ==
+                                                            WorkspaceStudioMode
+                                                                .dev,
+                                                        devShowRedlines:
+                                                            studioMode ==
+                                                                WorkspaceStudioMode
+                                                                    .dev &&
+                                                            ref.watch(
+                                                              devRedlinesEnabledProvider,
+                                                            ),
+                                                        devShowBoxModel:
+                                                            studioMode ==
+                                                                WorkspaceStudioMode
+                                                                    .dev &&
+                                                            ref.watch(
+                                                              devBoxModelOverlayProvider,
+                                                            ),
+                                                        devShowFocusOrder:
+                                                            studioMode ==
+                                                                WorkspaceStudioMode
+                                                                    .dev &&
+                                                            ref.watch(
+                                                              devFocusOrderOverlayProvider,
+                                                            ),
+                                                        devShowStatusBadges:
+                                                            studioMode ==
+                                                                WorkspaceStudioMode
+                                                                    .dev &&
+                                                            ref.watch(
+                                                              devStatusBadgesOverlayProvider,
+                                                            ),
+                                                        devRtlPreview:
+                                                            studioMode ==
+                                                                WorkspaceStudioMode
+                                                                    .dev &&
+                                                            ref.watch(
+                                                              devRtlPreviewProvider,
+                                                            ),
+                                                        devStudioMeta:
+                                                            studioMode ==
+                                                                WorkspaceStudioMode
+                                                                    .dev
+                                                            ? ref.watch(
+                                                                devStudioMetaProvider,
+                                                              )
+                                                            : null,
+                                                        devCodegenOptions:
+                                                            studioMode ==
+                                                                WorkspaceStudioMode
+                                                                    .dev
+                                                            ? ref.watch(
+                                                                devCodegenOptionsProvider,
+                                                              )
+                                                            : null,
                                                         styleOverrides:
                                                             atelierStyleOverrides,
                                                         moodboardPeekState:
@@ -15106,9 +15232,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                     documentNodesProvider,
                                                                   );
                                                               final nextStackiHover =
-                                                                  studioMode ==
-                                                                          WorkspaceStudioMode
-                                                                              .atelier &&
+                                                                  (studioMode ==
+                                                                              WorkspaceStudioMode.atelier ||
+                                                                          studioMode ==
+                                                                              WorkspaceStudioMode.dev) &&
                                                                       _stackiGatedTool(
                                                                             activeTool,
                                                                           ) ==
@@ -17633,6 +17760,16 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                             child: DevInspectorRailPanel(
                                               nodes: nodes,
                                               selectedNodeIds: selectedIds,
+                                              width: devRailWidth,
+                                              onWidthChanged: (nextWidth) {
+                                                ref
+                                                        .read(
+                                                          devStudioRailWidthProvider
+                                                              .notifier,
+                                                        )
+                                                        .state =
+                                                    nextWidth;
+                                              },
                                               onInsertBlueprint:
                                                   _collaborationReadOnly
                                                   ? null
@@ -17648,6 +17785,46 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                       code,
                                                     ),
                                                   ),
+                                              onFocusNode: (node) {
+                                                ref
+                                                    .read(
+                                                      selectionProvider
+                                                          .notifier,
+                                                    )
+                                                    .select(node.id);
+                                                _focusCreatedAiNode(node);
+                                              },
+                                              onSelectNodes: (ids) {
+                                                ref
+                                                    .read(
+                                                      selectionProvider
+                                                          .notifier,
+                                                    )
+                                                    .selectAll(ids.toList());
+                                              },
+                                              onUpdateNode:
+                                                  _collaborationReadOnly
+                                                  ? null
+                                                  : (updated) {
+                                                      if (!_canMutateCanvas) {
+                                                        return;
+                                                      }
+                                                      final notifier = ref.read(
+                                                        documentNodesProvider
+                                                            .notifier,
+                                                      );
+                                                      notifier.beginTransaction(
+                                                        name:
+                                                            'Dev Studio node update',
+                                                      );
+                                                      notifier.updateNode(
+                                                        updated,
+                                                      );
+                                                      notifier
+                                                          .commitTransaction();
+                                                    },
+                                              onOpenInspectHandoff:
+                                                  _openInspectHandoff,
                                             ),
                                           ),
                                         ),
@@ -18282,6 +18459,20 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                     },
                   ),
                 ),
+                if (studioMode == WorkspaceStudioMode.dev &&
+                    !focusMode &&
+                    presentSlideIndex == null &&
+                    MediaQuery.sizeOf(context).width < 720)
+                  Positioned(
+                    right: AppSpacing.md,
+                    top:
+                        (widget.services.showProjectHeader ? 56.0 : 12.0) +
+                        AppSpacing.xs,
+                    child: Material(
+                      type: MaterialType.transparency,
+                      child: _devNarrowSheetToggle(),
+                    ),
+                  ),
                 if (presentSlideIndex != null)
                   Builder(
                     builder: (_) {
