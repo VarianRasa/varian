@@ -96,3 +96,49 @@ class SettingsConflictException implements Exception {
   String toString() =>
       'Settings revision conflict (expected $expectedRevision, actual $actualRevision).';
 }
+
+/// Device-scoped video encoder preferences (Desktop FFmpeg override).
+@immutable
+class VideoEncoderSettings {
+  final String? ffmpegExecutablePath;
+
+  const VideoEncoderSettings({this.ffmpegExecutablePath});
+
+  static const defaults = VideoEncoderSettings();
+
+  String? get normalizedFfmpegExecutablePath {
+    final trimmed = ffmpegExecutablePath?.trim();
+    if (trimmed == null || trimmed.isEmpty) return null;
+    return trimmed;
+  }
+
+  VideoEncoderSettings copyWith({
+    String? ffmpegExecutablePath,
+    bool clearFfmpegExecutablePath = false,
+  }) => VideoEncoderSettings(
+    ffmpegExecutablePath: clearFfmpegExecutablePath
+        ? null
+        : (ffmpegExecutablePath ?? this.ffmpegExecutablePath),
+  );
+
+  Map<String, dynamic> toJson() => {
+    if (normalizedFfmpegExecutablePath != null)
+      'ffmpegExecutablePath': normalizedFfmpegExecutablePath,
+  };
+
+  static VideoEncoderSettings fromJson(Object? raw) {
+    if (raw is! Map) return defaults;
+    final rawPath = raw['ffmpegExecutablePath']?.toString().trim();
+    return VideoEncoderSettings(
+      ffmpegExecutablePath: rawPath == null || rawPath.isEmpty ? null : rawPath,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is VideoEncoderSettings &&
+      other.normalizedFfmpegExecutablePath == normalizedFfmpegExecutablePath;
+
+  @override
+  int get hashCode => normalizedFfmpegExecutablePath.hashCode;
+}

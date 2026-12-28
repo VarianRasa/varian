@@ -39,6 +39,16 @@ final class AccessibilitySettingsCodec
       AccessibilitySettings.fromJson(raw);
 }
 
+final class VideoEncoderSettingsCodec
+    extends JsonSettingsCodec<VideoEncoderSettings> {
+  const VideoEncoderSettingsCodec() : super(encode: _encode, decode: _decode);
+
+  static Object? _encode(VideoEncoderSettings value) => value.toJson();
+
+  static VideoEncoderSettings _decode(Object? raw) =>
+      VideoEncoderSettings.fromJson(raw);
+}
+
 /// A small, typed, serialized settings boundary.
 ///
 /// Secret material is intentionally not accepted here. Integrations keep

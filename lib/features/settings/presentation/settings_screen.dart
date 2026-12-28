@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -11,6 +12,7 @@ import 'package:varian/app/widgets/ui_primitives.dart';
 
 import '../../../app/localization/app_localizations.dart';
 import '../../canvas/state/canvas_panel_preferences_provider.dart';
+import '../../export/video_export_worker.dart';
 import '../../governance/state/accessibility_settings_provider.dart';
 import '../../notes/domain/notes_settings.dart';
 import '../../notes/state/notes_preferences_provider.dart';
@@ -482,8 +484,212 @@ class _SettingsOverviewPanel extends StatelessWidget {
             description: copy.settingsNotesDescription,
             onTap: () => context.go('/settings/notes'),
           ),
+          if (_isDesktopPlatform) ...[
+            const AppDivider(
+              padding: EdgeInsets.symmetric(vertical: AppSpacing.lg),
+            ),
+            const _DesktopVideoEncoderSection(),
+          ],
         ],
       ),
+    );
+  }
+}
+
+bool get _isDesktopPlatform =>
+    !kIsWeb &&
+    (defaultTargetPlatform == TargetPlatform.windows ||
+        defaultTargetPlatform == TargetPlatform.macOS ||
+        defaultTargetPlatform == TargetPlatform.linux);
+
+class _DesktopVideoEncoderSection extends ConsumerStatefulWidget {
+  const _DesktopVideoEncoderSection();
+
+  @override
+  ConsumerState<_DesktopVideoEncoderSection> createState() =>
+      _DesktopVideoEncoderSectionState();
+}
+
+class _DesktopVideoEncoderSectionState
+    extends ConsumerState<_DesktopVideoEncoderSection> {
+  late final TextEditingController _pathController;
+  VideoExportCapability? _probeResult;
+  bool _probing = false;
+  bool _dirty = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final initialPath =
+        ref.read(videoEncoderSettingsProvider).normalizedFfmpegExecutablePath ??
+        '';
+    _pathController = TextEditingController(text: initialPath);
+  }
+
+  @override
+  void dispose() {
+    _pathController.dispose();
+    super.dispose();
+  }
+
+  Future<void> _savePath() async {
+    final trimmed = _pathController.text.trim();
+    await ref
+        .read(videoEncoderSettingsProvider.notifier)
+        .setFfmpegExecutablePath(trimmed.isEmpty ? null : trimmed);
+    if (!mounted) return;
+    setState(() {
+      _dirty = false;
+    });
+  }
+
+  Future<void> _testEncoder() async {
+    if (_probing) return;
+    await _savePath();
+    if (!mounted) return;
+    setState(() {
+      _probing = true;
+    });
+    final configuredPath = _pathController.text.trim();
+    final worker = ref.read(videoExportWorkerProvider);
+    final result = await worker.probeCapability(
+      configuredFfmpegPath: configuredPath.isEmpty ? null : configuredPath,
+    );
+    if (!mounted) return;
+    setState(() {
+      _probeResult = result;
+      _probing = false;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = context.appTokens;
+    final persistedPath =
+        ref
+            .watch(videoEncoderSettingsProvider)
+            .normalizedFfmpegExecutablePath ??
+        '';
+    if (!_dirty && _pathController.text != persistedPath) {
+      _pathController.value = TextEditingValue(
+        text: persistedPath,
+        selection: TextSelection.collapsed(offset: persistedPath.length),
+      );
+    }
+
+    final probe = _probeResult;
+    final badgeLabel = _probing
+        ? 'Testing...'
+        : probe == null
+        ? 'Auto-detect'
+        : probe.isAvailable
+        ? 'FFmpeg ready'
+        : 'Unavailable';
+    final badgeVariant = _probing
+        ? UiBadgeVariant.info
+        : probe == null
+        ? UiBadgeVariant.outline
+        : probe.isAvailable
+        ? UiBadgeVariant.success
+        : UiBadgeVariant.warning;
+
+    return Column(
+      key: const ValueKey('settings-desktop-ffmpeg-section'),
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Wrap(
+          spacing: AppSpacing.sm,
+          runSpacing: AppSpacing.xs,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          alignment: WrapAlignment.spaceBetween,
+          children: [
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  shadcn.LucideIcons.film,
+                  size: AppIconSize.regular,
+                  color: tokens.textMuted,
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Text(
+                  'Video encoder (FFmpeg)',
+                  style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                    color: tokens.text,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+            ),
+            UiBadge(
+              badgeLabel,
+              key: const ValueKey('settings-ffmpeg-status-badge'),
+              variant: badgeVariant,
+            ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        Text(
+          'Optional FFmpeg executable path for MP4/WebM export. Leave empty to auto-detect on PATH, or export GIF / PNG ZIP when unavailable.',
+          style: AppTypography.bodySmall(context, color: tokens.textMuted),
+        ),
+        const SizedBox(height: AppSpacing.md),
+        UiTextField(
+          key: const ValueKey('settings-ffmpeg-path-field'),
+          controller: _pathController,
+          label: 'FFmpeg executable path',
+          hint: 'Auto-detect (ffmpeg on PATH)',
+          clearable: true,
+          textStyle: AppTypography.mono(
+            context,
+            fontSize: AppTypography.bodySmallSize,
+            color: tokens.text,
+          ),
+          onChanged: (_) {
+            if (!_dirty) {
+              setState(() => _dirty = true);
+            }
+          },
+          onSubmitted: (_) => _savePath(),
+        ),
+        const SizedBox(height: AppSpacing.sm),
+        Wrap(
+          spacing: AppSpacing.sm,
+          runSpacing: AppSpacing.sm,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            UiButton(
+              key: const ValueKey('settings-ffmpeg-save-button'),
+              variant: UiButtonVariant.secondary,
+              onPressed: _probing ? null : _savePath,
+              child: const Text('Save path'),
+            ),
+            UiButton(
+              key: const ValueKey('settings-ffmpeg-test-button'),
+              variant: UiButtonVariant.primary,
+              onPressed: _probing ? null : _testEncoder,
+              prefix: Icon(
+                shadcn.LucideIcons.activity,
+                size: AppIconSize.compact,
+              ),
+              child: Text(_probing ? 'Testing encoder...' : 'Test encoder'),
+            ),
+          ],
+        ),
+        if (probe != null) ...[
+          const SizedBox(height: AppSpacing.sm),
+          Text(
+            probe.isAvailable
+                ? '${probe.reason}${probe.resolvedExecutable != null ? ' (${probe.resolvedExecutable})' : ''}'
+                : probe.reason,
+            key: const ValueKey('settings-ffmpeg-status-message'),
+            style: AppTypography.bodySmall(
+              context,
+              color: probe.isAvailable ? tokens.success : tokens.warning,
+            ),
+          ),
+        ],
+      ],
     );
   }
 }
