@@ -510,6 +510,64 @@ class AtelierFormsRepository {
     await _upsertLocalCache(submission, scopeKey: _scopeKey);
   }
 
+  /// Exports [submissions] as RFC-4180 CSV with formula-injection protection.
+  static String exportSubmissionsCsv(List<AtelierFormSubmission> submissions) {
+    final payloadKeys = <String>{};
+    for (final sub in submissions) {
+      payloadKeys.addAll(sub.payload.keys);
+    }
+    final sortedKeys = payloadKeys.toList()..sort();
+    final headers = <String>[
+      'id',
+      'created_at',
+      'form_name',
+      'page_id',
+      'status',
+      ...sortedKeys,
+    ];
+    final buf = StringBuffer()..writeln(headers.map(_csvCell).join(','));
+    for (final sub in submissions) {
+      final row = <String>[
+        sub.id,
+        sub.createdAt.toUtc().toIso8601String(),
+        sub.formName,
+        sub.pageId,
+        sub.status.wireName,
+        for (final key in sortedKeys) _stringifyCsvValue(sub.payload[key]),
+      ];
+      buf.writeln(row.map(_csvCell).join(','));
+    }
+    return buf.toString();
+  }
+
+  static String _stringifyCsvValue(dynamic value) {
+    if (value == null) return '';
+    if (value is String) return value;
+    if (value is num || value is bool) return value.toString();
+    return jsonEncode(value);
+  }
+
+  static String _csvCell(String raw) {
+    var safe = raw.replaceAll('\r\n', '\n').replaceAll('\r', '\n');
+    if (safe.isNotEmpty) {
+      final first = safe[0];
+      if (first == '=' ||
+          first == '+' ||
+          first == '-' ||
+          first == '@' ||
+          first == '\t') {
+        safe = "'$safe";
+      }
+    }
+    final escaped = safe.replaceAll('"', '""');
+    if (escaped.contains(',') ||
+        escaped.contains('"') ||
+        escaped.contains('\n')) {
+      return '"$escaped"';
+    }
+    return escaped;
+  }
+
   Future<void> _upsertLocalCache(
     AtelierFormSubmission submission, {
     required String scopeKey,

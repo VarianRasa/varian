@@ -9,6 +9,8 @@ import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 
 import '../../../../app/theme.dart';
 import '../../../../app/widgets/ui_primitives.dart';
+import '../../../../data/remote/supabase_app_config.dart';
+import '../../../../data/remote/supabase_service.dart';
 import 'canvas_wind_drag_preview.dart';
 import '../../../../domain/models/component_payload.dart';
 import '../../../../domain/models/design_tokens.dart';
@@ -4945,11 +4947,15 @@ class _AtelierCmsCollectionsPanelState
 class AtelierFormsInboxPanel extends ConsumerStatefulWidget {
   final String? projectId;
   final bool readOnly;
+  final ExportFileSaver? fileSaver;
+  final String? formSubmitEndpoint;
 
   const AtelierFormsInboxPanel({
     super.key,
     this.projectId,
     this.readOnly = false,
+    this.fileSaver,
+    this.formSubmitEndpoint,
   });
 
   @override
@@ -4963,7 +4969,56 @@ class _AtelierFormsInboxPanelState
   AtelierFormSubmissionStatus? _statusFilter;
   bool _loading = false;
   bool _busy = false;
+  String? _statusMessage;
   String? _error;
+
+  String? get _resolvedFormEndpoint {
+    final explicit = widget.formSubmitEndpoint?.trim();
+    if (explicit != null && explicit.isNotEmpty) return explicit;
+    return SupabaseAppConfig.atelierFormSubmitEndpoint;
+  }
+
+  Future<void> _copyEndpoint() async {
+    final endpoint = _resolvedFormEndpoint;
+    if (endpoint == null || endpoint.isEmpty) return;
+    await Clipboard.setData(ClipboardData(text: endpoint));
+    if (!mounted) return;
+    setState(() {
+      _error = null;
+      _statusMessage = 'Form endpoint copied to clipboard.';
+    });
+  }
+
+  Future<void> _exportCsv(List<AtelierFormSubmission> items) async {
+    if (items.isEmpty || _busy) return;
+    try {
+      final csv = AtelierFormsRepository.exportSubmissionsCsv(items);
+      final bytes = Uint8List.fromList(utf8.encode(csv));
+      final saver = widget.fileSaver ?? ExportFileSaver();
+      final slug = _slugifyAtelierLabel(_currentProjectId());
+      final fileName =
+          '${slug.isEmpty ? 'atelier' : slug}-form-submissions.csv';
+      final outcome = await saver.save(
+        fileName: fileName,
+        bytes: bytes,
+        mimeType: 'text/csv',
+        dialogTitle: 'Export Form Submissions CSV',
+      );
+      if (!mounted) return;
+      setState(() {
+        _error = null;
+        _statusMessage = switch (outcome) {
+          ExportSaveOutcome.saved =>
+            'Exported ${items.length} submission(s) to $fileName.',
+          ExportSaveOutcome.canceled => 'CSV export canceled.',
+          ExportSaveOutcome.failed => 'Could not export CSV.',
+        };
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = 'CSV export failed: $e');
+    }
+  }
 
   @override
   void initState() {
@@ -5089,6 +5144,17 @@ class _AtelierFormsInboxPanelState
               _CountBadge(count: _submissions.length),
               const SizedBox(width: AppSpacing.xs),
               UiButton(
+                key: const ValueKey('atelier-forms-export-csv'),
+                onPressed: filtered.isEmpty || _busy
+                    ? null
+                    : () => unawaited(_exportCsv(filtered)),
+                variant: UiButtonVariant.ghost,
+                size: UiButtonSize.sm,
+                iconOnly: true,
+                semanticsLabel: 'Export submissions CSV',
+                child: const Icon(LucideIcons.download, size: 16),
+              ),
+              UiButton(
                 key: const ValueKey('atelier-forms-refresh'),
                 onPressed: _loading ? null : _loadSubmissions,
                 variant: UiButtonVariant.ghost,
@@ -5099,6 +5165,67 @@ class _AtelierFormsInboxPanelState
               ),
             ],
           ),
+          if (_resolvedFormEndpoint != null) ...[
+            const SizedBox(height: AppSpacing.xs),
+            Container(
+              key: const ValueKey('atelier-forms-endpoint-bar'),
+              padding: const EdgeInsets.symmetric(
+                horizontal: AppSpacing.sm,
+                vertical: AppSpacing.xs,
+              ),
+              decoration: BoxDecoration(
+                color: tokens.panel,
+                borderRadius: BorderRadius.circular(tokens.controlRadius),
+                border: Border.all(
+                  color: tokens.panelBorder,
+                  width: AppBorder.thin,
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    LucideIcons.webhook,
+                    size: AppIconSize.small,
+                    color: tokens.textMuted,
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                  Expanded(
+                    child: Text(
+                      _resolvedFormEndpoint!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: tokens.textMuted,
+                        fontSize: AppTypography.metadataSize,
+                        fontFamily: 'monospace',
+                      ),
+                    ),
+                  ),
+                  UiButton(
+                    key: const ValueKey('atelier-forms-copy-endpoint'),
+                    onPressed: () => unawaited(_copyEndpoint()),
+                    variant: UiButtonVariant.ghost,
+                    size: UiButtonSize.sm,
+                    iconOnly: true,
+                    semanticsLabel: 'Copy form endpoint URL',
+                    child: const Icon(LucideIcons.copy, size: 14),
+                  ),
+                ],
+              ),
+            ),
+          ],
+          if (_statusMessage != null)
+            Padding(
+              padding: const EdgeInsets.only(top: AppSpacing.xs),
+              child: Text(
+                _statusMessage!,
+                key: const ValueKey('atelier-forms-status'),
+                style: TextStyle(
+                  color: tokens.accent,
+                  fontSize: AppTypography.metadataSize,
+                ),
+              ),
+            ),
           const SizedBox(height: AppSpacing.xs),
           Wrap(
             spacing: AppSpacing.xs,
@@ -5324,6 +5451,9 @@ class _AtelierSitePublishPanelState
   final TextEditingController _localeController = TextEditingController(
     text: 'en',
   );
+  final TextEditingController _formEndpointController = TextEditingController(
+    text: SupabaseAppConfig.atelierFormSubmitEndpoint ?? '',
+  );
   final TextEditingController _projectNameController = TextEditingController(
     text: 'atelier-site',
   );
@@ -5347,6 +5477,7 @@ class _AtelierSitePublishPanelState
   void dispose() {
     _baseUrlController.dispose();
     _localeController.dispose();
+    _formEndpointController.dispose();
     _projectNameController.dispose();
     _accountIdController.dispose();
     _teamIdController.dispose();
@@ -5388,6 +5519,7 @@ class _AtelierSitePublishPanelState
       final pages =
           widget.pages ??
           const [CanvasPage(id: 'home', name: 'Home', slug: 'index', order: 0)];
+      final formEndpoint = _formEndpointController.text.trim();
       final site = AtelierSiteCompiler.compileSite(
         pages: pages,
         nodes: nodes,
@@ -5400,6 +5532,7 @@ class _AtelierSitePublishPanelState
           defaultLocale: _localeController.text.trim().isEmpty
               ? 'en'
               : _localeController.text.trim(),
+          formSubmitEndpoint: formEndpoint.isEmpty ? null : formEndpoint,
           projectId: projectId,
         ),
       );
@@ -5513,6 +5646,7 @@ class _AtelierSitePublishPanelState
         files: site.files,
         bearerToken: token,
       );
+      await _registerPublishedDestination(config: config, receipt: receipt);
       if (!mounted) return;
       setState(() {
         _deploying = false;
@@ -5532,6 +5666,38 @@ class _AtelierSitePublishPanelState
         _deploying = false;
         _errorMessage = 'Deployment failed: $e';
       });
+    }
+  }
+
+  Future<void> _registerPublishedDestination({
+    required AtelierHostingConfig config,
+    required AtelierDeployReceipt receipt,
+  }) async {
+    final client = ref.read(supabaseClientProvider);
+    final user = client?.auth.currentUser;
+    if (client == null || user == null || user.isAnonymous) return;
+    final destinationId = _slugifyAtelierLabel(
+      '${config.provider.wireName}-${config.projectName}',
+    );
+    if (destinationId.isEmpty) return;
+    try {
+      await client.rpc<dynamic>(
+        'upsert_atelier_hosting_destination',
+        params: {
+          'p_project_id': _currentProjectId(),
+          'p_destination_id': destinationId.length > 64
+              ? destinationId.substring(0, 64)
+              : destinationId,
+          'p_display_name': config.projectName.trim(),
+          'p_deploy_url': receipt.deployUrl,
+          'p_hosting_provider': config.provider.wireName,
+          if (config.customDomain != null &&
+              config.customDomain!.trim().isNotEmpty)
+            'p_custom_domain': config.customDomain!.trim().toLowerCase(),
+        },
+      );
+    } catch (_) {
+      // Best-effort destination registration; deployment itself succeeded.
     }
   }
 
@@ -5578,6 +5744,13 @@ class _AtelierSitePublishPanelState
                 ),
               ),
             ],
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          UiTextField(
+            key: const ValueKey('atelier-publish-form-endpoint'),
+            controller: _formEndpointController,
+            label: 'Form endpoint (Atelier Forms)',
+            hint: 'https://<project>.supabase.co/functions/v1/form-submit',
           ),
           const SizedBox(height: AppSpacing.sm),
           Wrap(

@@ -74,6 +74,31 @@ class SupabaseAppConfig {
   static bool get isConfigured =>
       url.trim().isNotEmpty && publishableKey.trim().isNotEmpty;
 
+  /// Resolves the hosted `form-submit` Edge Function URI for published Atelier
+  /// forms. Accepts HTTPS URLs (or loopback HTTP for local QA) and rejects
+  /// URLs with control characters or embedded credentials.
+  static Uri? resolveAtelierFormSubmitUri({String supabaseUrl = url}) {
+    final trimmed = supabaseUrl.trim();
+    if (trimmed.isEmpty || _hasUnsafeUrlCharacters(supabaseUrl)) return null;
+    final base = trimmed.replaceFirst(RegExp(r'/+$'), '');
+    final uri = Uri.tryParse('$base/functions/v1/form-submit');
+    if (uri == null || uri.host.isEmpty || uri.userInfo.isNotEmpty) {
+      return null;
+    }
+    final scheme = uri.scheme.toLowerCase();
+    final host = uri.host.toLowerCase();
+    final isLoopback =
+        host == 'localhost' || host == '127.0.0.1' || host == '::1';
+    if (scheme != 'https' && !(scheme == 'http' && isLoopback)) {
+      return null;
+    }
+    if (uri.query.isNotEmpty || uri.fragment.isNotEmpty) return null;
+    return uri;
+  }
+
+  static String? get atelierFormSubmitEndpoint =>
+      resolveAtelierFormSubmitUri()?.toString();
+
   static String? get oauthRedirectUrl => resolveOAuthRedirectUrl(
     configuredOverride: authRedirectUrl,
     isWeb: kIsWeb,

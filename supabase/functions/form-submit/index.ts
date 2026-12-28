@@ -91,27 +91,118 @@ function isLocalDevelopmentOrigin(origin: string): boolean {
   }
 }
 
+function parseHttpsOrigin(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl) return null;
+  const trimmed = rawUrl.trim();
+  if (trimmed.length === 0) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      parsed.protocol !== "https:" ||
+      parsed.username ||
+      parsed.password ||
+      parsed.hostname.length === 0
+    ) {
+      return null;
+    }
+    return parsed.origin.toLowerCase();
+  } catch {
+    return null;
+  }
+}
+
+export async function isRegisteredDestinationOrigin(
+  origin: string,
+  projectId: string | null,
+): Promise<boolean> {
+  const normalizedOrigin = parseHttpsOrigin(origin);
+  if (normalizedOrigin === null || normalizedOrigin !== origin.trim().toLowerCase()) {
+    return false;
+  }
+  const hostname = new URL(normalizedOrigin).hostname.toLowerCase();
+
+  let supabase: SupabaseClient;
+  try {
+    supabase = dependencies.createServiceClient();
+  } catch {
+    return false;
+  }
+
+  // 1. Exact custom_domain match (fast indexed lookup).
+  let domainQuery = supabase
+    .from("project_publishing_destinations")
+    .select("project_id, custom_domain")
+    .ilike("custom_domain", hostname)
+    .limit(1);
+  if (projectId !== null) {
+    domainQuery = domainQuery.eq("project_id", projectId);
+  }
+  const domainRes = await domainQuery;
+  if (
+    domainRes.error === null &&
+    Array.isArray(domainRes.data) &&
+    domainRes.data.length > 0
+  ) {
+    return true;
+  }
+
+  // 2. Registered deploy_url origin match (handles Cloudflare Pages / Vercel URLs).
+  let deployQuery = supabase
+    .from("project_publishing_destinations")
+    .select("project_id, deploy_url")
+    .ilike("deploy_url", `${normalizedOrigin}%`)
+    .limit(20);
+  if (projectId !== null) {
+    deployQuery = deployQuery.eq("project_id", projectId);
+  }
+  const deployRes = await deployQuery;
+  if (deployRes.error === null && Array.isArray(deployRes.data)) {
+    for (const row of deployRes.data) {
+      const candidate = typeof row.deploy_url === "string"
+        ? parseHttpsOrigin(row.deploy_url)
+        : null;
+      if (candidate === normalizedOrigin) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
 export async function handleFormSubmit(request: Request): Promise<Response> {
   const origin = request.headers.get("origin");
-  const allowedOrigin = resolveAllowedCorsOrigin(
+  const staticAllowedOrigin = resolveAllowedCorsOrigin(
     origin,
     Deno.env.get("ALLOWED_ORIGINS"),
   );
+  let allowedOrigin = staticAllowedOrigin;
 
   try {
-    if (origin !== null && allowedOrigin === null) {
-      throw new HttpError(
-        403,
-        "ORIGIN_NOT_ALLOWED",
-        "Origin is not permitted to submit forms to this endpoint.",
-      );
-    }
-
     if (request.method === "OPTIONS") {
+      if (origin !== null && allowedOrigin === null) {
+        const registered = await isRegisteredDestinationOrigin(origin, null);
+        if (registered) {
+          allowedOrigin = origin.trim();
+        }
+      }
+      if (origin !== null && allowedOrigin === null) {
+        throw new HttpError(
+          403,
+          "ORIGIN_NOT_ALLOWED",
+          "Origin is not permitted to submit forms to this endpoint.",
+        );
+      }
       return createJsonResponse(null, 204, allowedOrigin);
     }
 
     if (request.method !== "POST") {
+      if (origin !== null && allowedOrigin === null) {
+        throw new HttpError(
+          403,
+          "ORIGIN_NOT_ALLOWED",
+          "Origin is not permitted to submit forms to this endpoint.",
+        );
+      }
       throw new HttpError(
         405,
         "METHOD_NOT_ALLOWED",
@@ -127,6 +218,25 @@ export async function handleFormSubmit(request: Request): Promise<Response> {
     );
 
     const projectId = normalizeIdentifier(parsed.project_id, 128);
+    if (origin !== null && allowedOrigin === null) {
+      if (projectId !== null) {
+        const registeredForProject = await isRegisteredDestinationOrigin(
+          origin,
+          projectId,
+        );
+        if (registeredForProject) {
+          allowedOrigin = origin.trim();
+        }
+      }
+      if (allowedOrigin === null) {
+        throw new HttpError(
+          403,
+          "ORIGIN_NOT_ALLOWED",
+          "Origin is not permitted to submit forms to this endpoint.",
+        );
+      }
+    }
+
     if (projectId === null) {
       throw new HttpError(
         400,

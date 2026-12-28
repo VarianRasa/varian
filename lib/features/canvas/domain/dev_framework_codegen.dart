@@ -568,6 +568,11 @@ fun ComposeCard() {
       renderedNodes: renderedNodes,
       motionTracks: motionTracks,
     );
+    final formRuntimeMarkup =
+        safeFormEndpoint != null &&
+            bodyBuffer.toString().contains('data-varian-form="true"')
+        ? _buildFormRuntimeMarkup()
+        : '';
 
     final rawTitle =
         localeOverride != null && localeOverride.title.trim().isNotEmpty
@@ -645,6 +650,9 @@ fun ComposeCard() {
       ..write(bodyBuffer.toString());
     if (interactionRuntimeMarkup.isNotEmpty) {
       htmlBuffer.writeln(interactionRuntimeMarkup);
+    }
+    if (formRuntimeMarkup.isNotEmpty) {
+      htmlBuffer.writeln(formRuntimeMarkup);
     }
     if (trimmedFooterCode.isNotEmpty) {
       htmlBuffer.writeln(trimmedFooterCode);
@@ -1242,10 +1250,9 @@ fun ComposeCard() {
     }
 
     if (tag == 'form') {
-      final rawAction =
-          _attrValueOf(attrs, 'data-action') ??
-          _attrValueOf(attrs, 'action') ??
-          formSubmitEndpoint;
+      final explicitAction =
+          _attrValueOf(attrs, 'data-action') ?? _attrValueOf(attrs, 'action');
+      final rawAction = explicitAction ?? formSubmitEndpoint;
       final safeAction = _sanitizeSafeUrl(rawAction);
       if (safeAction != null) {
         parts.add('action="${_escapeAttr(safeAction)}"');
@@ -1258,6 +1265,12 @@ fun ComposeCard() {
       } else if (safeAction != null && formSubmitEndpoint != null) {
         parts.add('method="post"');
         emittedAttrs.add('method');
+      }
+      if (safeAction != null &&
+          formSubmitEndpoint != null &&
+          safeAction == formSubmitEndpoint) {
+        parts.add('data-varian-form="true"');
+        emittedAttrs.add('data-varian-form');
       }
     }
     if ((tag == 'input' || tag == 'textarea' || tag == 'select') &&
@@ -2912,6 +2925,59 @@ $safeJson
       );
     }
     return buf.toString();
+  }
+
+  static String _buildFormRuntimeMarkup() {
+    return '''  <script>
+(function(){
+  var forms=document.querySelectorAll('form[data-varian-form="true"]');
+  if(!forms.length||typeof window.fetch!=='function')return;
+  forms.forEach(function(form){
+    form.addEventListener('submit',function(ev){
+      ev.preventDefault();
+      var action=form.getAttribute('action');
+      if(!action)return;
+      var statusEl=form.querySelector('[data-varian-form-status]');
+      if(!statusEl){
+        statusEl=document.createElement('div');
+        statusEl.setAttribute('data-varian-form-status','');
+        statusEl.setAttribute('role','status');
+        statusEl.setAttribute('aria-live','polite');
+        statusEl.style.marginTop='8px';
+        statusEl.style.fontSize='14px';
+        form.appendChild(statusEl);
+      }
+      var buttons=form.querySelectorAll('button[type="submit"],input[type="submit"],button:not([type])');
+      buttons.forEach(function(b){b.disabled=true;});
+      statusEl.textContent='Sending...';
+      var fd=new FormData(form);
+      var body={};
+      fd.forEach(function(val,key){
+        if(typeof val==='string')body[key]=val;
+      });
+      window.fetch(action,{
+        method:'POST',
+        headers:{'Content-Type':'application/json','Accept':'application/json'},
+        body:JSON.stringify(body)
+      }).then(function(res){
+        return res.json().catch(function(){return {};}).then(function(data){
+          if(res.ok){
+            statusEl.textContent=form.getAttribute('data-success-message')||'Thank you! Your submission has been received.';
+            form.reset();
+          }else{
+            var msg=(data&&data.error&&data.error.message)?data.error.message:'Unable to submit form. Please try again.';
+            statusEl.textContent=msg;
+          }
+        });
+      }).catch(function(){
+        statusEl.textContent='Network error. Please try again.';
+      }).finally(function(){
+        buttons.forEach(function(b){b.disabled=false;});
+      });
+    });
+  });
+})();
+  </script>''';
   }
 
   static String _sanitizeLangTag(String raw) {
