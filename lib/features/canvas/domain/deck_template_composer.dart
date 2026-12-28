@@ -6,6 +6,7 @@ import 'package:uuid/uuid.dart';
 import '../../../app/theme.dart';
 import '../../../domain/models/node.dart';
 import '../../../domain/models/node_payload.dart';
+import '../../../domain/models/workspace_design_system.dart';
 import '../state/workspace_studio_provider.dart';
 
 /// Composes ready-to-edit presentation slides, banners, and posters as a
@@ -410,6 +411,247 @@ class DeckTemplateComposer {
 
     return [frameNode, ...children];
   }
+
+  /// Composes a ready-to-edit slide/artboard styled with [brandKit]'s palette,
+  /// typography ([WorkspaceBrandKit.displayFont] / [WorkspaceBrandKit.bodyFont]),
+  /// optional [masterId], and optional Brand Logo asset.
+  static List<CanvasNode> composeWithBrandKit({
+    required WorkspaceDeckFormat format,
+    required WorkspaceDeckTemplate template,
+    required WorkspaceBrandKit brandKit,
+    required List<CanvasNode> existingFrames,
+    required Offset fallbackCenterWorld,
+    String? pageId,
+    String Function()? generateId,
+    bool includeLogo = true,
+    String? masterId,
+  }) {
+    final nextId = generateId ?? const Uuid().v4;
+    final resolved = _ResolvedBrandPalette.fromBrandKit(brandKit);
+    final baseTheme = inferClosestTheme(resolved.background);
+    final baseNodes = compose(
+      format: format,
+      template: template,
+      theme: baseTheme,
+      existingFrames: existingFrames,
+      fallbackCenterWorld: fallbackCenterWorld,
+      pageId: pageId,
+      generateId: nextId,
+    );
+    if (baseNodes.isEmpty) return baseNodes;
+
+    final styledMoves = buildBrandKitApplyMoves(
+      targetFrames: [baseNodes.first],
+      pageNodes: baseNodes,
+      brandKit: brandKit,
+    );
+    final byId = {for (final n in styledMoves) n.id: n};
+    final result = <CanvasNode>[for (final n in baseNodes) byId[n.id] ?? n];
+
+    if (masterId != null && masterId.trim().isNotEmpty) {
+      final first = result.first;
+      final fp = first.payload as FramePayload;
+      result[0] = first.copyWith(
+        payload: fp.copyWith(masterId: masterId.trim()),
+      );
+    }
+
+    final logoRef = resolved.primaryLogoRef;
+    if (includeLogo && logoRef != null) {
+      final frame = result.first;
+      final padX = math.max(20.0, frame.width * 0.05);
+      final padY = math.max(16.0, frame.height * 0.05);
+      final logoW = (frame.width * 0.12).clamp(48.0, 120.0).toDouble();
+      final logoH = (logoW * 0.42).clamp(24.0, 52.0).toDouble();
+      result.add(
+        CanvasNode(
+          id: nextId(),
+          type: NodeType.image,
+          x: frame.x + frame.width - padX - logoW,
+          y: frame.y + padY,
+          width: logoW,
+          height: logoH,
+          parentId: frame.id,
+          pageId: pageId,
+          name: brandLogoNodeName,
+          payload: ImagePayload(
+            storagePath: logoRef.path,
+            mimeType: logoRef.mimeType,
+            fit: 'contain',
+            aspectRatioLocked: true,
+            caption: '${brandKit.name} Logo',
+          ),
+        ),
+      );
+    }
+
+    return result;
+  }
+
+  /// Standard node name assigned to Brand Kit logo placements inside slides.
+  static const String brandLogoNodeName = 'Brand Logo';
+
+  /// Applies [brandKit]'s palette, typography, logo reference, and chart/table
+  /// styling across [targetFrames] and their descendants while guaranteeing
+  /// WCAG AA contrast.
+  static List<CanvasNode> buildBrandKitApplyMoves({
+    required List<CanvasNode> targetFrames,
+    required List<CanvasNode> pageNodes,
+    required WorkspaceBrandKit brandKit,
+  }) {
+    if (targetFrames.isEmpty) return const [];
+    final childrenByParent = _groupChildrenByParent(pageNodes);
+    final resolved = _ResolvedBrandPalette.fromBrandKit(brandKit);
+    final bgColor = resolved.background;
+    final surfaceColor = resolved.surface;
+    final accentColor = resolved.accent;
+    final inkColor = resolved.ink;
+    final mutedColor = resolved.mutedInk;
+    final displayFont = resolved.displayFont;
+    final bodyFont = resolved.bodyFont;
+    final logoRef = resolved.primaryLogoRef;
+
+    final updates = <CanvasNode>[];
+    for (final frame in targetFrames) {
+      if (frame.locked || frame.payload is! FramePayload) continue;
+      final fp = frame.payload as FramePayload;
+      updates.add(
+        frame.copyWith(
+          payload: fp.copyWith(
+            background: bgColor,
+            clearGradient: true,
+            fills: [FrameFill(color: bgColor)],
+            borderColor: accentColor.withValues(alpha: 0.45),
+            strokes: [
+              FrameStroke(
+                color: accentColor.withValues(alpha: 0.45),
+                weight: fp.borderWidth > 0 ? fp.borderWidth : 1.5,
+              ),
+            ],
+          ),
+        ),
+      );
+
+      final descendants = <CanvasNode>[];
+      void collect(String parentId) {
+        final kids = childrenByParent[parentId];
+        if (kids == null) return;
+        for (final kid in kids) {
+          descendants.add(kid);
+          collect(kid.id);
+        }
+      }
+
+      collect(frame.id);
+
+      for (final node in descendants) {
+        if (node.locked) continue;
+        final payload = node.payload;
+        if (payload is TextPayload) {
+          final isPrimaryText =
+              payload.fontSize >= 20 || payload.fontWeight.value >= 600;
+          updates.add(
+            node.copyWith(
+              payload: payload.copyWith(
+                color: isPrimaryText ? inkColor : mutedColor,
+                fontFamily: isPrimaryText ? displayFont : bodyFont,
+              ),
+            ),
+          );
+        } else if (payload is ShapePayload) {
+          final isPill = payload.cornerRadius >= 100 && node.height <= 48;
+          final isSolidCta =
+              isPill &&
+              payload.fillOpacity >= 0.85 &&
+              payload.label.trim().isNotEmpty;
+          final Color nextFill;
+          final Color nextStroke;
+          final Color nextLabelColor;
+          if (isSolidCta) {
+            nextFill = accentColor;
+            nextStroke = accentColor;
+            nextLabelColor = ensureWcagTextContrast(inkColor, accentColor);
+          } else if (isPill) {
+            nextFill = accentColor.withValues(alpha: 0.16);
+            nextStroke = accentColor;
+            final blended = Color.alphaBlend(nextFill, bgColor);
+            nextLabelColor = ensureWcagTextContrast(accentColor, blended);
+          } else {
+            nextFill = surfaceColor;
+            nextStroke = accentColor.withValues(alpha: 0.35);
+            nextLabelColor = ensureWcagTextContrast(inkColor, surfaceColor);
+          }
+          updates.add(
+            node.copyWith(
+              payload: payload.copyWith(
+                fill: nextFill,
+                stroke: nextStroke,
+                labelColor: nextLabelColor,
+                labelFontFamily: bodyFont,
+              ),
+            ),
+          );
+        } else if (payload is TablePayload) {
+          final zebra = Color.lerp(surfaceColor, bgColor, 0.35) ?? surfaceColor;
+          updates.add(
+            node.copyWith(
+              payload: payload.copyWith(
+                headerBgColor: accentColor,
+                headerTextColor: ensureWcagTextContrast(inkColor, accentColor),
+                backgroundColor: surfaceColor,
+                zebraColor: zebra,
+                borderColor: accentColor.withValues(alpha: 0.35),
+              ),
+            ),
+          );
+        } else if (payload is ChartPayload) {
+          final chartPalette = resolved.chartColors;
+          updates.add(
+            node.copyWith(
+              payload: payload.copyWith(
+                colors: chartPalette,
+                series: [
+                  for (var i = 0; i < payload.series.length; i++)
+                    payload.series[i].copyWith(
+                      color: chartPalette[i % chartPalette.length],
+                    ),
+                ],
+              ),
+            ),
+          );
+        } else if (payload is ImagePayload &&
+            node.name == brandLogoNodeName &&
+            logoRef != null) {
+          updates.add(
+            node.copyWith(
+              payload: payload.copyWith(
+                storagePath: logoRef.path,
+                mimeType: logoRef.mimeType,
+                caption: '${brandKit.name} Logo',
+              ),
+            ),
+          );
+        }
+      }
+    }
+    return updates;
+  }
+
+  /// Cascades header, footer, slide-number, theme, and optional Brand Kit
+  /// updates from [masterFrame] to all linked slides whose
+  /// `FramePayload.masterId == masterFrame.id`, resolving `{{slideNumber}}`
+  /// and `{{slideCount}}` tokens.
+  static List<CanvasNode> buildMasterCascadeMoves({
+    required CanvasNode masterFrame,
+    required List<CanvasNode> pageNodes,
+    WorkspaceBrandKit? brandKit,
+    String Function()? generateId,
+  }) => DeckMasterSyncService.cascadeMaster(
+    masterFrame: masterFrame,
+    pageNodes: pageNodes,
+    brandKit: brandKit,
+    generateId: generateId,
+  ).allUpserts;
 
   /// Aligns all frames on a page cleanly into a horizontal presentation strip
   /// while moving each frame's nested descendants along with it.
@@ -860,6 +1102,11 @@ class DeckTemplateComposer {
     final scaleX = targetWidth / oldW;
     final scaleY = targetHeight / oldH;
     final uniformScale = math.min(scaleX, scaleY);
+    final fontScale = math.sqrt(scaleX * scaleY);
+    final safeMarginX = math.max(16.0, targetWidth * 0.05);
+    final safeMarginY = math.max(16.0, targetHeight * 0.05);
+    final innerW = math.max(48.0, targetWidth - safeMarginX * 2);
+    final innerH = math.max(48.0, targetHeight - safeMarginY * 2);
     final childrenByParent = _groupChildrenByParent(pageNodes);
 
     final updatesById = <String, CanvasNode>{};
@@ -871,34 +1118,135 @@ class DeckTemplateComposer {
     );
     updatesById[targetFrame.id] = resizedFrame;
 
-    void scaleDescendants(String parentId) {
+    final directChildren = List<CanvasNode>.from(
+      childrenByParent[targetFrame.id] ?? const <CanvasNode>[],
+    );
+
+    final wasLandscape = oldW > oldH * 1.15;
+    final nowPortrait = targetHeight > targetWidth * 1.15;
+    final wasPortrait = oldH > oldW * 1.15;
+    final nowLandscape = targetWidth > targetHeight * 1.15;
+
+    final reflowHandledIds = <String>{};
+    if (directChildren.length >= 2 && wasLandscape && nowPortrait) {
+      _reflowLandscapeToPortrait(
+        targetFrame: targetFrame,
+        directChildren: directChildren,
+        childrenByParent: childrenByParent,
+        targetWidth: targetWidth,
+        targetHeight: targetHeight,
+        safeMarginX: safeMarginX,
+        safeMarginY: safeMarginY,
+        innerW: innerW,
+        innerH: innerH,
+        fontScale: fontScale,
+        updatesById: updatesById,
+        handledIds: reflowHandledIds,
+      );
+    } else if (directChildren.length >= 2 && wasPortrait && nowLandscape) {
+      _reflowPortraitToLandscape(
+        targetFrame: targetFrame,
+        directChildren: directChildren,
+        childrenByParent: childrenByParent,
+        targetWidth: targetWidth,
+        targetHeight: targetHeight,
+        safeMarginX: safeMarginX,
+        safeMarginY: safeMarginY,
+        innerW: innerW,
+        innerH: innerH,
+        fontScale: fontScale,
+        updatesById: updatesById,
+        handledIds: reflowHandledIds,
+      );
+    }
+
+    void scaleSubtree(String parentId, {required bool isDirectFrameChild}) {
       final kids = childrenByParent[parentId];
       if (kids == null) return;
       for (final kid in kids) {
+        if (reflowHandledIds.contains(kid.id)) {
+          continue;
+        }
         if (!kid.locked) {
-          final relX = kid.x - targetFrame.x;
-          final relY = kid.y - targetFrame.y;
-          var nextPayload = kid.payload;
-          if (nextPayload is TextPayload) {
-            nextPayload = nextPayload.copyWith(
-              fontSize: (nextPayload.fontSize * uniformScale)
-                  .clamp(11.0, 96.0)
-                  .toDouble(),
-            );
+          final isFullBleed =
+              isDirectFrameChild &&
+              kid.width >= oldW * 0.96 &&
+              kid.height >= oldH * 0.96 &&
+              kid.type != NodeType.text;
+
+          double nextX;
+          double nextY;
+          double nextW;
+          double nextH;
+
+          if (isFullBleed) {
+            nextX = targetFrame.x;
+            nextY = targetFrame.y;
+            nextW = targetWidth;
+            nextH = targetHeight;
+          } else {
+            final relX = kid.x - targetFrame.x;
+            final relY = kid.y - targetFrame.y;
+            final rawX = targetFrame.x + relX * scaleX;
+            final rawY = targetFrame.y + relY * scaleY;
+            final rawW = math.max(16.0, kid.width * scaleX);
+            final rawH = math.max(16.0, kid.height * scaleY);
+
+            if (_shouldPreserveAspectRatio(kid)) {
+              final fitted = _fitPreservingAspect(
+                originalWidth: kid.width,
+                originalHeight: kid.height,
+                boxX: rawX,
+                boxY: rawY,
+                boxWidth: math.min(rawW, innerW),
+                boxHeight: math.min(rawH, innerH),
+              );
+              nextX = fitted.left;
+              nextY = fitted.top;
+              nextW = fitted.width;
+              nextH = fitted.height;
+            } else {
+              nextX = rawX;
+              nextY = rawY;
+              nextW = rawW;
+              nextH = rawH;
+            }
+
+            if (isDirectFrameChild) {
+              final clamped = _clampToSafeMargins(
+                frameX: targetFrame.x,
+                frameY: targetFrame.y,
+                frameWidth: targetWidth,
+                frameHeight: targetHeight,
+                safeMarginX: safeMarginX,
+                safeMarginY: safeMarginY,
+                x: nextX,
+                y: nextY,
+                width: nextW,
+                height: nextH,
+                preserveAspect: _shouldPreserveAspectRatio(kid),
+                originalAspect: kid.width / math.max(1.0, kid.height),
+              );
+              nextX = clamped.left;
+              nextY = clamped.top;
+              nextW = clamped.width;
+              nextH = clamped.height;
+            }
           }
+
           updatesById[kid.id] = kid.copyWith(
-            x: targetFrame.x + relX * scaleX,
-            y: targetFrame.y + relY * scaleY,
-            width: math.max(16.0, kid.width * scaleX),
-            height: math.max(16.0, kid.height * scaleY),
-            payload: nextPayload,
+            x: nextX,
+            y: nextY,
+            width: nextW,
+            height: nextH,
+            payload: _scaleNodeTypography(kid.payload, uniformScale, fontScale),
           );
         }
-        scaleDescendants(kid.id);
+        scaleSubtree(kid.id, isDirectFrameChild: false);
       }
     }
 
-    scaleDescendants(targetFrame.id);
+    scaleSubtree(targetFrame.id, isDirectFrameChild: true);
 
     // Re-flow subsequent horizontal frames if resizing widened/narrowed targetFrame.
     final sorted = sortedSlideFrames(pageNodes);
@@ -929,6 +1277,626 @@ class DeckTemplateComposer {
     }
 
     return updatesById.values.toList(growable: false);
+  }
+
+  /// Generates sibling resized artboard copies of [sourceFrame] (and all its
+  /// recursive descendants) for each target format in [targetFormats].
+  static List<CanvasNode> buildBatchMultiSizeCopies({
+    required CanvasNode sourceFrame,
+    required List<CanvasNode> pageNodes,
+    required List<WorkspaceDeckFormat> targetFormats,
+    String Function()? generateId,
+    double gap = slideGap,
+  }) {
+    if (sourceFrame.payload is! FramePayload || targetFormats.isEmpty) {
+      return const [];
+    }
+    final nextId = generateId ?? const Uuid().v4;
+    final sourceFp = sourceFrame.payload as FramePayload;
+    final workingNodes = List<CanvasNode>.from(pageNodes);
+    final created = <CanvasNode>[];
+
+    for (final format in targetFormats) {
+      final clonedSubtree = buildDuplicateSlide(
+        sourceFrame,
+        workingNodes,
+        generateId: nextId,
+        gap: gap,
+      );
+      if (clonedSubtree.isEmpty) continue;
+      final copyName = '${sourceFp.name} - ${format.label}';
+      final renamedFrame = clonedSubtree.first.copyWith(
+        name: copyName,
+        payload: (clonedSubtree.first.payload as FramePayload).copyWith(
+          name: copyName,
+        ),
+      );
+      final localTree = [renamedFrame, ...clonedSubtree.skip(1)];
+      final resizeUpdates = buildMagicResizeMoves(
+        targetFrame: renamedFrame,
+        pageNodes: localTree,
+        targetFormat: format,
+        gap: gap,
+      );
+      final byId = {for (final n in resizeUpdates) n.id: n};
+      final finalizedTree = [for (final n in localTree) byId[n.id] ?? n];
+      created.addAll(finalizedTree);
+      workingNodes.addAll(finalizedTree);
+    }
+
+    return created;
+  }
+
+  static bool _shouldPreserveAspectRatio(CanvasNode node) {
+    if (node.type == NodeType.image || node.payload is ImagePayload) {
+      return true;
+    }
+    if (node.type == NodeType.ellipse &&
+        (node.width - node.height).abs() <= 2.0) {
+      return true;
+    }
+    return false;
+  }
+
+  static Rect _fitPreservingAspect({
+    required double originalWidth,
+    required double originalHeight,
+    required double boxX,
+    required double boxY,
+    required double boxWidth,
+    required double boxHeight,
+  }) {
+    final safeOrigW = math.max(1.0, originalWidth);
+    final safeOrigH = math.max(1.0, originalHeight);
+    final aspect = safeOrigW / safeOrigH;
+    final availW = math.max(16.0, boxWidth);
+    final availH = math.max(16.0, boxHeight);
+
+    var fittedW = availW;
+    var fittedH = fittedW / aspect;
+    if (fittedH > availH) {
+      fittedH = availH;
+      fittedW = fittedH * aspect;
+    }
+    fittedW = math.max(16.0, fittedW);
+    fittedH = math.max(16.0, fittedH);
+    final left = boxX + (availW - fittedW) * 0.5;
+    final top = boxY + (availH - fittedH) * 0.5;
+    return Rect.fromLTWH(left, top, fittedW, fittedH);
+  }
+
+  static Rect _clampToSafeMargins({
+    required double frameX,
+    required double frameY,
+    required double frameWidth,
+    required double frameHeight,
+    required double safeMarginX,
+    required double safeMarginY,
+    required double x,
+    required double y,
+    required double width,
+    required double height,
+    required bool preserveAspect,
+    required double originalAspect,
+  }) {
+    final maxW = math.max(16.0, frameWidth - safeMarginX * 2);
+    final maxH = math.max(16.0, frameHeight - safeMarginY * 2);
+    var nextW = width.clamp(16.0, maxW).toDouble();
+    var nextH = height.clamp(16.0, maxH).toDouble();
+    if (preserveAspect && originalAspect > 0) {
+      if (nextW / nextH > originalAspect) {
+        nextW = (nextH * originalAspect).clamp(16.0, maxW).toDouble();
+      } else {
+        nextH = (nextW / originalAspect).clamp(16.0, maxH).toDouble();
+      }
+    }
+    final minX = frameX + safeMarginX;
+    final maxX = math.max(minX, frameX + frameWidth - safeMarginX - nextW);
+    final minY = frameY + safeMarginY;
+    final maxY = math.max(minY, frameY + frameHeight - safeMarginY - nextH);
+    final nextX = x.clamp(minX, maxX).toDouble();
+    final nextY = y.clamp(minY, maxY).toDouble();
+    return Rect.fromLTWH(nextX, nextY, nextW, nextH);
+  }
+
+  static NodePayload _scaleNodeTypography(
+    NodePayload payload,
+    double uniformScale,
+    double fontScale,
+  ) {
+    final factor = math.min(uniformScale * 1.1, fontScale);
+    if (payload is TextPayload) {
+      final minLegible = payload.fontSize >= 24.0 ? 16.0 : 12.0;
+      return payload.copyWith(
+        fontSize: (payload.fontSize * factor)
+            .clamp(minLegible, 96.0)
+            .toDouble(),
+      );
+    }
+    if (payload is ShapePayload && payload.label.trim().isNotEmpty) {
+      return payload.copyWith(
+        labelFontSize: (payload.labelFontSize * factor)
+            .clamp(11.0, 64.0)
+            .toDouble(),
+      );
+    }
+    return payload;
+  }
+
+  /// Groups direct children into visual units (attaching enclosed satellite
+  /// text/content nodes to their enclosing card shape) and reflows horizontal
+  /// multi-column bands into a clean vertical stack for portrait artboards.
+  static void _reflowLandscapeToPortrait({
+    required CanvasNode targetFrame,
+    required List<CanvasNode> directChildren,
+    required Map<String, List<CanvasNode>> childrenByParent,
+    required double targetWidth,
+    required double targetHeight,
+    required double safeMarginX,
+    required double safeMarginY,
+    required double innerW,
+    required double innerH,
+    required double fontScale,
+    required Map<String, CanvasNode> updatesById,
+    required Set<String> handledIds,
+  }) {
+    final unlocked = directChildren
+        .where(
+          (n) =>
+              !n.locked &&
+              !(n.width >= targetFrame.width * 0.96 &&
+                  n.height >= targetFrame.height * 0.96 &&
+                  n.type != NodeType.text),
+        )
+        .toList(growable: false);
+    if (unlocked.length < 2) return;
+
+    final units = _clusterDirectVisualUnits(unlocked);
+    final bands = _groupIntoHorizontalBands(units);
+    final hasMultiColumnBand = bands.any((band) => band.length >= 2);
+    if (!hasMultiColumnBand) return;
+
+    // Flatten each horizontal band into stacked vertical slots (left-to-right).
+    final stackedUnits = <_VisualResizeUnit>[];
+    for (final band in bands) {
+      band.sort((a, b) => a.primary.x.compareTo(b.primary.x));
+      stackedUnits.addAll(band);
+    }
+
+    final vGap = math.max(12.0, targetHeight * 0.018);
+    final totalGaps = vGap * math.max(0, stackedUnits.length - 1);
+    final usableH = math.max(64.0, innerH - totalGaps);
+
+    // Assign desired heights proportionally while keeping headers compact and
+    // preserving aspect ratios for image/circle units.
+    final desiredHeights = <double>[];
+    var totalWeight = 0.0;
+    for (final unit in stackedUnits) {
+      final p = unit.primary;
+      double weight;
+      if (p.type == NodeType.text) {
+        weight = math.max(44.0, p.height);
+      } else if (_shouldPreserveAspectRatio(p)) {
+        final aspect = p.width / math.max(1.0, p.height);
+        weight = (innerW / aspect).clamp(64.0, usableH * 0.42).toDouble();
+      } else if (p.height <= 44.0) {
+        weight = math.max(32.0, p.height);
+      } else {
+        weight = math.max(88.0, p.height);
+      }
+      desiredHeights.add(weight);
+      totalWeight += weight;
+    }
+
+    final scaleH = totalWeight > 0 ? math.min(1.0, usableH / totalWeight) : 1.0;
+    // Expand flex units if significant vertical space remains.
+    final totalScaledH = totalWeight * scaleH;
+    final extraSpace = math.max(0.0, usableH - totalScaledH);
+    final flexIndices = <int>[
+      for (var i = 0; i < stackedUnits.length; i++)
+        if (stackedUnits[i].primary.height > 56.0 &&
+            !_shouldPreserveAspectRatio(stackedUnits[i].primary))
+          i,
+    ];
+    final extraPerFlex = flexIndices.isEmpty
+        ? 0.0
+        : (extraSpace / flexIndices.length).clamp(0.0, 140.0).toDouble();
+
+    var cursorY = targetFrame.y + safeMarginY;
+    for (var i = 0; i < stackedUnits.length; i++) {
+      final unit = stackedUnits[i];
+      final p = unit.primary;
+      final baseSlotH = math.max(
+        28.0,
+        desiredHeights[i] * scaleH +
+            (flexIndices.contains(i) ? extraPerFlex : 0.0),
+      );
+      final remainingH = math.max(
+        28.0,
+        targetFrame.y + targetHeight - safeMarginY - cursorY,
+      );
+      final slotH = math.min(baseSlotH, remainingH);
+
+      final double newX;
+      final double newY;
+      final double newW;
+      final double newH;
+      if (_shouldPreserveAspectRatio(p)) {
+        final fitted = _fitPreservingAspect(
+          originalWidth: p.width,
+          originalHeight: p.height,
+          boxX: targetFrame.x + safeMarginX,
+          boxY: cursorY,
+          boxWidth: innerW,
+          boxHeight: slotH,
+        );
+        newX = fitted.left;
+        newY = fitted.top;
+        newW = fitted.width;
+        newH = fitted.height;
+      } else if (p.height <= 44.0 && p.width < targetFrame.width * 0.45) {
+        // Keep compact badges/pills proportional instead of stretching full width.
+        newW = math.min(innerW, math.max(110.0, p.width)).toDouble();
+        newH = math.min(slotH, math.max(28.0, p.height)).toDouble();
+        newX = targetFrame.x + safeMarginX;
+        newY = cursorY;
+      } else {
+        newX = targetFrame.x + safeMarginX;
+        newY = cursorY;
+        newW = innerW;
+        newH = slotH;
+      }
+
+      final clampedPrimary = _clampToSafeMargins(
+        frameX: targetFrame.x,
+        frameY: targetFrame.y,
+        frameWidth: targetWidth,
+        frameHeight: targetHeight,
+        safeMarginX: safeMarginX,
+        safeMarginY: safeMarginY,
+        x: newX,
+        y: newY,
+        width: newW,
+        height: newH,
+        preserveAspect: _shouldPreserveAspectRatio(p),
+        originalAspect: p.width / math.max(1.0, p.height),
+      );
+
+      final localScale = math.min(
+        clampedPrimary.width / math.max(1.0, p.width),
+        clampedPrimary.height / math.max(1.0, p.height),
+      );
+      updatesById[p.id] = p.copyWith(
+        x: clampedPrimary.left,
+        y: clampedPrimary.top,
+        width: clampedPrimary.width,
+        height: clampedPrimary.height,
+        payload: _scaleNodeTypography(p.payload, localScale, fontScale),
+      );
+      handledIds.add(p.id);
+
+      // Position enclosed satellite nodes cleanly inside their parent card.
+      for (final sat in unit.satellites) {
+        final relLeft = (sat.x - p.x) / math.max(1.0, p.width);
+        final relTop = (sat.y - p.y) / math.max(1.0, p.height);
+        final relW = sat.width / math.max(1.0, p.width);
+        final relH = sat.height / math.max(1.0, p.height);
+        final pad = math.min(16.0, clampedPrimary.width * 0.06);
+        final satW = (clampedPrimary.width * relW)
+            .clamp(32.0, math.max(32.0, clampedPrimary.width - pad * 2))
+            .toDouble();
+        final satH = (clampedPrimary.height * relH)
+            .clamp(24.0, math.max(24.0, clampedPrimary.height - pad * 2))
+            .toDouble();
+        final satX = (clampedPrimary.left + clampedPrimary.width * relLeft)
+            .clamp(
+              clampedPrimary.left + pad,
+              math.max(
+                clampedPrimary.left + pad,
+                clampedPrimary.right - pad - satW,
+              ),
+            )
+            .toDouble();
+        final satY = (clampedPrimary.top + clampedPrimary.height * relTop)
+            .clamp(
+              clampedPrimary.top + pad,
+              math.max(
+                clampedPrimary.top + pad,
+                clampedPrimary.bottom - pad - satH,
+              ),
+            )
+            .toDouble();
+        updatesById[sat.id] = sat.copyWith(
+          x: satX,
+          y: satY,
+          width: satW,
+          height: satH,
+          payload: _scaleNodeTypography(sat.payload, localScale, fontScale),
+        );
+        handledIds.add(sat.id);
+        _transformNestedChildren(
+          parentOriginal: sat,
+          parentUpdated: updatesById[sat.id]!,
+          childrenByParent: childrenByParent,
+          fontScale: fontScale,
+          updatesById: updatesById,
+          handledIds: handledIds,
+        );
+      }
+
+      _transformNestedChildren(
+        parentOriginal: p,
+        parentUpdated: updatesById[p.id]!,
+        childrenByParent: childrenByParent,
+        fontScale: fontScale,
+        updatesById: updatesById,
+        handledIds: handledIds,
+      );
+
+      cursorY = clampedPrimary.bottom + vGap;
+    }
+  }
+
+  /// Reflows vertically stacked card/image units from a portrait artboard into
+  /// horizontal columns when resizing to a wide landscape artboard.
+  static void _reflowPortraitToLandscape({
+    required CanvasNode targetFrame,
+    required List<CanvasNode> directChildren,
+    required Map<String, List<CanvasNode>> childrenByParent,
+    required double targetWidth,
+    required double targetHeight,
+    required double safeMarginX,
+    required double safeMarginY,
+    required double innerW,
+    required double innerH,
+    required double fontScale,
+    required Map<String, CanvasNode> updatesById,
+    required Set<String> handledIds,
+  }) {
+    final unlocked = directChildren
+        .where(
+          (n) =>
+              !n.locked &&
+              !(n.width >= targetFrame.width * 0.96 &&
+                  n.height >= targetFrame.height * 0.96 &&
+                  n.type != NodeType.text),
+        )
+        .toList(growable: false);
+    if (unlocked.length < 2) return;
+
+    final units = _clusterDirectVisualUnits(unlocked)
+      ..sort((a, b) => a.primary.y.compareTo(b.primary.y));
+    final headerUnits = <_VisualResizeUnit>[];
+    final bodyUnits = <_VisualResizeUnit>[];
+    for (final unit in units) {
+      if (headerUnits.isEmpty &&
+          bodyUnits.isEmpty &&
+          (unit.primary.type == NodeType.text || unit.primary.height <= 64.0)) {
+        headerUnits.add(unit);
+      } else {
+        bodyUnits.add(unit);
+      }
+    }
+    if (bodyUnits.length < 2 || bodyUnits.length > 4) return;
+
+    var bodyTop = targetFrame.y + safeMarginY;
+    for (final header in headerUnits) {
+      final p = header.primary;
+      final h = math.min(innerH * 0.22, math.max(36.0, p.height));
+      final clamped = _clampToSafeMargins(
+        frameX: targetFrame.x,
+        frameY: targetFrame.y,
+        frameWidth: targetWidth,
+        frameHeight: targetHeight,
+        safeMarginX: safeMarginX,
+        safeMarginY: safeMarginY,
+        x: targetFrame.x + safeMarginX,
+        y: bodyTop,
+        width: innerW,
+        height: h,
+        preserveAspect: false,
+        originalAspect: 1.0,
+      );
+      updatesById[p.id] = p.copyWith(
+        x: clamped.left,
+        y: clamped.top,
+        width: clamped.width,
+        height: clamped.height,
+        payload: _scaleNodeTypography(p.payload, 1.0, fontScale),
+      );
+      handledIds.add(p.id);
+      bodyTop = clamped.bottom + 14.0;
+    }
+
+    final hGap = math.max(14.0, targetWidth * 0.02);
+    final colW = (innerW - hGap * (bodyUnits.length - 1)) / bodyUnits.length;
+    final colH = math.max(
+      48.0,
+      targetFrame.y + targetHeight - safeMarginY - bodyTop,
+    );
+
+    for (var i = 0; i < bodyUnits.length; i++) {
+      final unit = bodyUnits[i];
+      final p = unit.primary;
+      final colX = targetFrame.x + safeMarginX + i * (colW + hGap);
+      final Rect slotRect;
+      if (_shouldPreserveAspectRatio(p)) {
+        slotRect = _fitPreservingAspect(
+          originalWidth: p.width,
+          originalHeight: p.height,
+          boxX: colX,
+          boxY: bodyTop,
+          boxWidth: colW,
+          boxHeight: colH,
+        );
+      } else {
+        slotRect = Rect.fromLTWH(colX, bodyTop, colW, colH);
+      }
+      final clamped = _clampToSafeMargins(
+        frameX: targetFrame.x,
+        frameY: targetFrame.y,
+        frameWidth: targetWidth,
+        frameHeight: targetHeight,
+        safeMarginX: safeMarginX,
+        safeMarginY: safeMarginY,
+        x: slotRect.left,
+        y: slotRect.top,
+        width: slotRect.width,
+        height: slotRect.height,
+        preserveAspect: _shouldPreserveAspectRatio(p),
+        originalAspect: p.width / math.max(1.0, p.height),
+      );
+      final localScale = math.min(
+        clamped.width / math.max(1.0, p.width),
+        clamped.height / math.max(1.0, p.height),
+      );
+      updatesById[p.id] = p.copyWith(
+        x: clamped.left,
+        y: clamped.top,
+        width: clamped.width,
+        height: clamped.height,
+        payload: _scaleNodeTypography(p.payload, localScale, fontScale),
+      );
+      handledIds.add(p.id);
+
+      for (final sat in unit.satellites) {
+        final pad = math.min(14.0, clamped.width * 0.06);
+        final satW = math.max(32.0, clamped.width - pad * 2);
+        final satH = math.max(24.0, clamped.height - pad * 2);
+        updatesById[sat.id] = sat.copyWith(
+          x: clamped.left + pad,
+          y: clamped.top + pad,
+          width: satW,
+          height: satH,
+          payload: _scaleNodeTypography(sat.payload, localScale, fontScale),
+        );
+        handledIds.add(sat.id);
+      }
+      _transformNestedChildren(
+        parentOriginal: p,
+        parentUpdated: updatesById[p.id]!,
+        childrenByParent: childrenByParent,
+        fontScale: fontScale,
+        updatesById: updatesById,
+        handledIds: handledIds,
+      );
+    }
+  }
+
+  static void _transformNestedChildren({
+    required CanvasNode parentOriginal,
+    required CanvasNode parentUpdated,
+    required Map<String, List<CanvasNode>> childrenByParent,
+    required double fontScale,
+    required Map<String, CanvasNode> updatesById,
+    required Set<String> handledIds,
+  }) {
+    final kids = childrenByParent[parentOriginal.id];
+    if (kids == null || kids.isEmpty) return;
+    final sx = parentUpdated.width / math.max(1.0, parentOriginal.width);
+    final sy = parentUpdated.height / math.max(1.0, parentOriginal.height);
+    final u = math.min(sx, sy);
+    for (final kid in kids) {
+      if (!kid.locked) {
+        final next = kid.copyWith(
+          x: parentUpdated.x + (kid.x - parentOriginal.x) * sx,
+          y: parentUpdated.y + (kid.y - parentOriginal.y) * sy,
+          width: math.max(16.0, kid.width * sx),
+          height: math.max(16.0, kid.height * sy),
+          payload: _scaleNodeTypography(kid.payload, u, fontScale),
+        );
+        updatesById[kid.id] = next;
+        handledIds.add(kid.id);
+        _transformNestedChildren(
+          parentOriginal: kid,
+          parentUpdated: next,
+          childrenByParent: childrenByParent,
+          fontScale: fontScale,
+          updatesById: updatesById,
+          handledIds: handledIds,
+        );
+      }
+    }
+  }
+
+  static List<_VisualResizeUnit> _clusterDirectVisualUnits(
+    List<CanvasNode> nodes,
+  ) {
+    final cardCandidates = nodes
+        .where(
+          (n) =>
+              n.payload is ShapePayload &&
+              n.type == NodeType.rectangle &&
+              n.width >= 60.0 &&
+              n.height >= 50.0,
+        )
+        .toList(growable: false);
+    final assignedSatellites = <String, List<CanvasNode>>{};
+    final satelliteIds = <String>{};
+
+    for (final node in nodes) {
+      CanvasNode? enclosing;
+      for (final card in cardCandidates) {
+        if (card.id == node.id) continue;
+        if (card.bounds.contains(node.bounds.center) &&
+            node.width <= card.width + 4.0 &&
+            node.height <= card.height + 4.0 &&
+            (node.width * node.height) < (card.width * card.height) * 0.98) {
+          if (enclosing == null ||
+              (card.width * card.height) <
+                  (enclosing.width * enclosing.height)) {
+            enclosing = card;
+          }
+        }
+      }
+      if (enclosing != null) {
+        assignedSatellites.putIfAbsent(enclosing.id, () => []).add(node);
+        satelliteIds.add(node.id);
+      }
+    }
+
+    final units = <_VisualResizeUnit>[];
+    for (final node in nodes) {
+      if (satelliteIds.contains(node.id)) continue;
+      units.add(
+        _VisualResizeUnit(
+          primary: node,
+          satellites: assignedSatellites[node.id] ?? const [],
+        ),
+      );
+    }
+    return units;
+  }
+
+  static List<List<_VisualResizeUnit>> _groupIntoHorizontalBands(
+    List<_VisualResizeUnit> units,
+  ) {
+    final sorted = List<_VisualResizeUnit>.from(units)
+      ..sort((a, b) => a.primary.y.compareTo(b.primary.y));
+    final bands = <List<_VisualResizeUnit>>[];
+    for (final unit in sorted) {
+      List<_VisualResizeUnit>? targetBand;
+      for (final band in bands) {
+        final ref = band.first.primary;
+        final overlapTop = math.max(ref.y, unit.primary.y);
+        final overlapBottom = math.min(
+          ref.y + ref.height,
+          unit.primary.y + unit.primary.height,
+        );
+        final overlap = overlapBottom - overlapTop;
+        final minH = math.max(1.0, math.min(ref.height, unit.primary.height));
+        if (overlap >= minH * 0.30) {
+          targetBand = band;
+          break;
+        }
+      }
+      if (targetBand != null) {
+        targetBand.add(unit);
+      } else {
+        bands.add([unit]);
+      }
+    }
+    return bands;
   }
 
   /// Whether [frame] currently has a visible Decks safe-zone margin guide.
@@ -1066,5 +2034,416 @@ class DeckTemplateComposer {
       }
     }
     return updates;
+  }
+}
+
+class _VisualResizeUnit {
+  final CanvasNode primary;
+  final List<CanvasNode> satellites;
+
+  const _VisualResizeUnit({required this.primary, required this.satellites});
+}
+
+class _ResolvedBrandPalette {
+  final Color background;
+  final Color surface;
+  final Color accent;
+  final Color ink;
+  final Color mutedInk;
+  final String displayFont;
+  final String bodyFont;
+  final String monoFont;
+  final DurableAssetReference? primaryLogoRef;
+  final List<Color> chartColors;
+
+  const _ResolvedBrandPalette({
+    required this.background,
+    required this.surface,
+    required this.accent,
+    required this.ink,
+    required this.mutedInk,
+    required this.displayFont,
+    required this.bodyFont,
+    required this.monoFont,
+    required this.primaryLogoRef,
+    required this.chartColors,
+  });
+
+  factory _ResolvedBrandPalette.fromBrandKit(WorkspaceBrandKit kit) {
+    final palette = kit.paletteArgb;
+    final bgRaw =
+        palette['background'] ??
+        palette['bg'] ??
+        palette['canvas'] ??
+        WorkspaceDeckTheme.midnight.backgroundArgb;
+    final bg = Color(bgRaw);
+    final isLight = bg.computeLuminance() > 0.5;
+    final surfaceRaw =
+        palette['surface'] ??
+        palette['card'] ??
+        (isLight
+            ? WorkspaceDeckTheme.paper.surfaceArgb
+            : WorkspaceDeckTheme.midnight.surfaceArgb);
+    final surface = Color(surfaceRaw);
+    final accentRaw =
+        palette['accent'] ??
+        palette['primary'] ??
+        palette['brand'] ??
+        (isLight
+            ? WorkspaceDeckTheme.paper.accentArgb
+            : WorkspaceDeckTheme.midnight.accentArgb);
+    final accent = Color(accentRaw);
+    final inkRaw =
+        palette['ink'] ??
+        palette['text'] ??
+        palette['foreground'] ??
+        (isLight
+            ? WorkspaceDeckTheme.paper.inkArgb
+            : WorkspaceDeckTheme.midnight.inkArgb);
+    final mutedRaw =
+        palette['mutedInk'] ??
+        palette['muted'] ??
+        palette['secondaryText'] ??
+        (isLight
+            ? WorkspaceDeckTheme.paper.mutedInkArgb
+            : WorkspaceDeckTheme.midnight.mutedInkArgb);
+
+    final ink = ensureWcagTextContrast(Color(inkRaw), bg);
+    final muted = ensureWcagTextContrast(Color(mutedRaw), bg);
+    final displayFont = kit.displayFont.trim().isNotEmpty
+        ? kit.displayFont.trim()
+        : 'Inter';
+    final bodyFont = kit.bodyFont.trim().isNotEmpty
+        ? kit.bodyFont.trim()
+        : displayFont;
+    final monoFont = kit.monoFont.trim().isNotEmpty
+        ? kit.monoFont.trim()
+        : 'JetBrains Mono';
+    final logoRef =
+        kit.logoAssetRefs['primary'] ??
+        kit.logoAssetRefs['mark'] ??
+        (kit.logoAssetRefs.isEmpty ? null : kit.logoAssetRefs.values.first);
+
+    final secondaryRaw = palette['secondary'] ?? palette['accent2'];
+    final chartColors = <Color>[
+      accent,
+      if (secondaryRaw != null) Color(secondaryRaw),
+      const Color(0xFF10B981),
+      const Color(0xFFF59E0B),
+      const Color(0xFFA78BFA),
+      const Color(0xFFF43F5E),
+    ];
+
+    return _ResolvedBrandPalette(
+      background: bg,
+      surface: surface,
+      accent: accent,
+      ink: ink,
+      mutedInk: muted,
+      displayFont: displayFont,
+      bodyFont: bodyFont,
+      monoFont: monoFont,
+      primaryLogoRef: logoRef,
+      chartColors: chartColors,
+    );
+  }
+}
+
+/// Result of cascading a Slide Master's chrome and theme to linked slides.
+@immutable
+class DeckMasterCascadeResult {
+  final List<CanvasNode> updatedNodes;
+  final List<CanvasNode> createdNodes;
+  final List<String> removedNodeIds;
+
+  const DeckMasterCascadeResult({
+    this.updatedNodes = const [],
+    this.createdNodes = const [],
+    this.removedNodeIds = const [],
+  });
+
+  /// Combined list of existing updated nodes and newly created master chrome
+  /// nodes, suitable for upsert-by-ID workflows.
+  List<CanvasNode> get allUpserts => [...updatedNodes, ...createdNodes];
+}
+
+/// Resolves master tokens (`{{slideNumber}}`, `{{slideCount}}`, `{{slideName}}`)
+/// and cascades header, footer, slide-number, and theme updates from a Slide
+/// Master frame to all linked slides.
+class DeckMasterSyncService {
+  const DeckMasterSyncService._();
+
+  static const String headerSlotName = 'Master Header';
+  static const String footerSlotName = 'Master Footer';
+  static const String slideNumberSlotName = 'Master Slide Number';
+
+  /// Replaces `{{slideNumber}}`, `{{slideCount}}`, and `{{slideName}}` tokens.
+  static String resolveMasterTokens(
+    String template, {
+    required int slideNumber,
+    required int slideCount,
+    String? slideName,
+  }) {
+    if (template.isEmpty) return '';
+    return template
+        .replaceAll('{{slideNumber}}', '$slideNumber')
+        .replaceAll('{{slideCount}}', '$slideCount')
+        .replaceAll('{{slideName}}', slideName ?? '');
+  }
+
+  /// Cascades visual theme, header, footer, slide-number chrome, and token
+  /// substitution from [masterFrame] to all slides with `masterId == masterFrame.id`.
+  static DeckMasterCascadeResult cascadeMaster({
+    required CanvasNode masterFrame,
+    required List<CanvasNode> pageNodes,
+    WorkspaceBrandKit? brandKit,
+    String Function()? generateId,
+  }) {
+    if (masterFrame.payload is! FramePayload) {
+      return const DeckMasterCascadeResult();
+    }
+    final nextId = generateId ?? const Uuid().v4;
+    final masterFp = masterFrame.payload as FramePayload;
+    final allFrames = DeckTemplateComposer.sortedSlideFrames(pageNodes);
+    final contentSlides = allFrames
+        .where((f) => !(f.payload as FramePayload).isSlideMaster)
+        .toList(growable: false);
+    final slideCount = math.max(1, contentSlides.length);
+
+    final childrenByParent = <String, List<CanvasNode>>{};
+    for (final node in pageNodes) {
+      final pid = node.parentId;
+      if (pid != null) {
+        childrenByParent.putIfAbsent(pid, () => []).add(node);
+      }
+    }
+
+    final resolvedBrand = brandKit != null
+        ? _ResolvedBrandPalette.fromBrandKit(brandKit)
+        : null;
+    final effectiveBg = resolvedBrand?.background ?? masterFp.background;
+    final effectiveBorder =
+        resolvedBrand?.accent.withValues(alpha: 0.45) ?? masterFp.borderColor;
+    final chromeColor = ensureWcagTextContrast(
+      resolvedBrand?.mutedInk ??
+          (effectiveBg.computeLuminance() > 0.5
+              ? const Color(0xFF475569)
+              : const Color(0xFF94A3B8)),
+      effectiveBg,
+    );
+    final chromeFont = resolvedBrand?.bodyFont ?? 'Inter';
+
+    final updatedById = <String, CanvasNode>{};
+    final createdNodes = <CanvasNode>[];
+    final removedNodeIds = <String>[];
+
+    for (var i = 0; i < contentSlides.length; i++) {
+      final slide = contentSlides[i];
+      final slideFp = slide.payload as FramePayload;
+      if (slide.locked || slideFp.masterId != masterFrame.id) continue;
+
+      final slideNumber = i + 1;
+      updatedById[slide.id] = slide.copyWith(
+        payload: slideFp.copyWith(
+          background: effectiveBg,
+          backgroundGradientEnd: resolvedBrand != null
+              ? null
+              : masterFp.backgroundGradientEnd,
+          clearGradient:
+              resolvedBrand != null || masterFp.backgroundGradientEnd == null,
+          fills: [
+            FrameFill(
+              color: effectiveBg,
+              gradientEnd: resolvedBrand != null
+                  ? null
+                  : masterFp.backgroundGradientEnd,
+            ),
+          ],
+          borderColor: effectiveBorder,
+          borderWidth: masterFp.borderWidth,
+          strokes: [
+            FrameStroke(
+              color: effectiveBorder,
+              weight: masterFp.borderWidth > 0 ? masterFp.borderWidth : 1.5,
+            ),
+          ],
+          masterHeader: masterFp.masterHeader,
+          masterFooter: masterFp.masterFooter,
+          showSlideNumber: masterFp.showSlideNumber,
+        ),
+      );
+
+      if (brandKit != null) {
+        final brandMoves = DeckTemplateComposer.buildBrandKitApplyMoves(
+          targetFrames: [updatedById[slide.id]!],
+          pageNodes: pageNodes,
+          brandKit: brandKit,
+        );
+        for (final m in brandMoves) {
+          if (m.id != slide.id) {
+            updatedById[m.id] = m;
+          }
+        }
+      }
+
+      final directChildren = childrenByParent[slide.id] ?? const <CanvasNode>[];
+      CanvasNode? findSlot(String slotName) {
+        for (final child in directChildren) {
+          if (child.name == slotName) return child;
+        }
+        return null;
+      }
+
+      final padX = math.max(20.0, slide.width * 0.05);
+      final padY = math.max(12.0, slide.height * 0.04);
+
+      void syncSlot({
+        required String slotName,
+        required String resolvedText,
+        required double x,
+        required double y,
+        required double width,
+        required double height,
+        required TextAlign align,
+      }) {
+        final existing = findSlot(slotName);
+        if (resolvedText.trim().isEmpty) {
+          if (existing != null && !existing.locked) {
+            removedNodeIds.add(existing.id);
+            final existingPayload = existing.payload;
+            updatedById[existing.id] = existing.copyWith(
+              visible: false,
+              payload: existingPayload is TextPayload
+                  ? existingPayload.copyWith(text: '')
+                  : existingPayload,
+            );
+          }
+          return;
+        }
+
+        if (existing != null) {
+          if (existing.locked) return;
+          final basePayload = existing.payload is TextPayload
+              ? existing.payload as TextPayload
+              : TextPayload();
+          updatedById[existing.id] = existing.copyWith(
+            visible: true,
+            x: x,
+            y: y,
+            width: width,
+            height: height,
+            payload: basePayload.copyWith(
+              text: resolvedText,
+              color: chromeColor,
+              fontFamily: chromeFont,
+              textAlign: align,
+            ),
+          );
+        } else {
+          createdNodes.add(
+            CanvasNode(
+              id: nextId(),
+              type: NodeType.text,
+              x: x,
+              y: y,
+              width: width,
+              height: height,
+              parentId: slide.id,
+              pageId: slide.pageId,
+              name: slotName,
+              payload: TextPayload(
+                text: resolvedText,
+                fontSize: 12.0,
+                fontFamily: chromeFont,
+                color: chromeColor,
+                textAlign: align,
+              ),
+            ),
+          );
+        }
+      }
+
+      syncSlot(
+        slotName: headerSlotName,
+        resolvedText: resolveMasterTokens(
+          masterFp.masterHeader,
+          slideNumber: slideNumber,
+          slideCount: slideCount,
+          slideName: slideFp.name,
+        ),
+        x: slide.x + padX,
+        y: slide.y + padY * 0.5,
+        width: math.max(80.0, slide.width - padX * 2),
+        height: 22.0,
+        align: TextAlign.left,
+      );
+
+      syncSlot(
+        slotName: footerSlotName,
+        resolvedText: resolveMasterTokens(
+          masterFp.masterFooter,
+          slideNumber: slideNumber,
+          slideCount: slideCount,
+          slideName: slideFp.name,
+        ),
+        x: slide.x + padX,
+        y: slide.y + slide.height - padY * 0.5 - 22.0,
+        width: math.max(80.0, (slide.width - padX * 2) * 0.72),
+        height: 22.0,
+        align: TextAlign.left,
+      );
+
+      syncSlot(
+        slotName: slideNumberSlotName,
+        resolvedText: masterFp.showSlideNumber
+            ? '$slideNumber / $slideCount'
+            : '',
+        x: slide.x + slide.width - padX - 84.0,
+        y: slide.y + slide.height - padY * 0.5 - 22.0,
+        width: 84.0,
+        height: 22.0,
+        align: TextAlign.right,
+      );
+
+      // Also resolve {{slideNumber}} / {{slideCount}} tokens on any other
+      // descendant text nodes on the linked slide.
+      void resolveDescendantTokens(String parentId) {
+        final kids = childrenByParent[parentId];
+        if (kids == null) return;
+        for (final kid in kids) {
+          if (kid.name != headerSlotName &&
+              kid.name != footerSlotName &&
+              kid.name != slideNumberSlotName &&
+              !kid.locked) {
+            final current = updatedById[kid.id] ?? kid;
+            final payload = current.payload;
+            if (payload is TextPayload &&
+                (payload.text.contains('{{slideNumber}}') ||
+                    payload.text.contains('{{slideCount}}') ||
+                    payload.text.contains('{{slideName}}'))) {
+              updatedById[kid.id] = current.copyWith(
+                payload: payload.copyWith(
+                  text: resolveMasterTokens(
+                    payload.text,
+                    slideNumber: slideNumber,
+                    slideCount: slideCount,
+                    slideName: slideFp.name,
+                  ),
+                ),
+              );
+            }
+          }
+          resolveDescendantTokens(kid.id);
+        }
+      }
+
+      resolveDescendantTokens(slide.id);
+    }
+
+    return DeckMasterCascadeResult(
+      updatedNodes: updatedById.values.toList(growable: false),
+      createdNodes: createdNodes,
+      removedNodeIds: removedNodeIds,
+    );
   }
 }
