@@ -2,15 +2,15 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 
-/// Contract tests for `web/_headers` so Cloudflare Pages matches the
-/// Firebase Hosting security posture without blocking Flutter CanvasKit
+/// Contract tests for `web/_headers` so Cloudflare Pages keeps the intended
+/// security posture without blocking Flutter CanvasKit
 /// or the boot scripts in `web/index.html`.
 void main() {
   final headers = File(
     'web/_headers',
   ).readAsStringSync().replaceAll('\r\n', '\n');
 
-  test('keeps core enforced security headers matching Firebase Hosting', () {
+  test('keeps the core enforced security headers', () {
     expect(headers, contains('X-Content-Type-Options: nosniff'));
     expect(
       headers,
@@ -44,7 +44,7 @@ void main() {
         ).hasMatch(headers),
         isFalse,
         reason:
-            'Firebase Hosting uses Content-Security-Policy-Report-Only; an '
+            'Cloudflare Pages uses Content-Security-Policy-Report-Only; an '
             'enforced CSP without gstatic.com and inline script hashes/nonces '
             'bricks both varian.pages.dev and plus-varian.pages.dev.',
       );

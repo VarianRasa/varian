@@ -138,7 +138,7 @@ class WorkspaceHelpButton extends ConsumerWidget {
                               controller.close();
                               unawaited(
                                 launchUrl(
-                                  Uri.parse('https://varian.web.app/privacy'),
+                                  Uri.parse('https://varian.pages.dev/privacy'),
                                   mode: LaunchMode.externalApplication,
                                 ),
                               );
@@ -153,7 +153,7 @@ class WorkspaceHelpButton extends ConsumerWidget {
                               controller.close();
                               unawaited(
                                 launchUrl(
-                                  Uri.parse('https://varian.web.app/terms'),
+                                  Uri.parse('https://varian.pages.dev/terms'),
                                   mode: LaunchMode.externalApplication,
                                 ),
                               );

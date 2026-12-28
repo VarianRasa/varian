@@ -37,8 +37,7 @@ try {
         }
     }
 
-    # Deploy-completeness guard (matches deploy_firebase_hosting.ps1 plus
-    # Cloudflare Pages _headers and _redirects).
+    # Deploy-completeness guard for the Cloudflare Pages _headers and _redirects.
     $requiredBuildFiles = @(
         "index.html",
         "_headers",

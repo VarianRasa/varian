@@ -2,13 +2,13 @@ import 'web_host_stub.dart' if (dart.library.js_interop) 'web_host_web.dart';
 
 /// Decides which surface the app serves from the web host alone.
 ///
-/// The apex host (`varian.web.app`) opens the guest canvas directly at
+/// The apex host (`varian.pages.dev`) opens the guest canvas directly at
 /// `/`, the same way Excalidraw opens its editor. The landing page lives
-/// on the dedicated Firebase site (`plus-varian.web.app`, also matched by
-/// any future `plus.*` custom domain) and stays reachable through the
-/// legacy `/plus` path on the apex host until a custom domain is attached.
-/// Native builds always serve the canvas at `/` so desktop and mobile
-/// launches never depend on a URL.
+/// on the dedicated Cloudflare Pages site (`plus-varian.pages.dev`, also
+/// matched by any future `plus.*` custom domain) and stays reachable through
+/// the legacy `/plus` path on the apex host. Old Firebase URLs are recognized
+/// only to send visitors to the Cloudflare sites. Native builds always serve
+/// the canvas at `/` so desktop and mobile launches never depend on a URL.
 bool get isPlusWebHost => isPlusWebHostPlatform;
 
 /// Where "Start creating" leaves the landing for the workspace. On the
@@ -62,9 +62,10 @@ Future<void> openCanvasEntryTarget(
 /// rules stay unit-testable without a browser.
 bool isPlusHostName(String host) {
   final normalized = host.trim().toLowerCase();
-  // Dedicated Firebase Hosting and Cloudflare Pages landing sites stand in
-  // for the plus.* subdomain until a custom domain is attached; `*.web.app`
-  // and `*.pages.dev` allocate subdomains per project/site, not per prefix.
+  // Cloudflare Pages landing site stands in for the plus.* subdomain until
+  // a custom domain is attached. Legacy Firebase URLs are recognized for
+  // compatibility; both `*.web.app` and `*.pages.dev` allocate subdomains
+  // per project/site, not per prefix.
   return normalized.startsWith('plus.') ||
       normalized == 'plus-varian.web.app' ||
       normalized == 'plus-varian.pages.dev';
@@ -80,12 +81,12 @@ bool _isLoopbackHost(String host) {
 Uri? landingUriForHost(Uri current) {
   final host = current.host.trim().toLowerCase();
   if (host.isEmpty || _isLoopbackHost(host)) return null;
-  if (host == 'plus-varian.web.app' || host == 'varian.web.app') {
-    // Live Firebase sites: apex canvas <-> plus landing.
-    return Uri(scheme: 'https', host: 'plus-varian.web.app', path: '/');
-  }
-  if (host == 'plus-varian.pages.dev' || host == 'varian.pages.dev') {
-    // Cloudflare Pages projects: apex canvas <-> plus landing.
+  if (host == 'plus-varian.web.app' ||
+      host == 'plus.varian.web.app' ||
+      host == 'varian.web.app' ||
+      host == 'plus-varian.pages.dev' ||
+      host == 'varian.pages.dev') {
+    // Both current Pages hosts and legacy Firebase URLs resolve to Cloudflare.
     return Uri(scheme: 'https', host: 'plus-varian.pages.dev', path: '/');
   }
   final apexHost = host.startsWith('plus.') ? host.substring(5) : host;
@@ -100,19 +101,12 @@ Uri? landingUriForHost(Uri current) {
 
 UriOrString canvasEntryFor(Uri current) {
   final host = current.host.trim().toLowerCase();
-  if (host == 'plus-varian.web.app') {
+  if (host == 'plus-varian.web.app' ||
+      host == 'plus.varian.web.app' ||
+      host == 'plus-varian.pages.dev') {
     return ExternalUrlTarget(
       Uri(
-        scheme: current.scheme.isEmpty ? 'https' : current.scheme,
-        host: 'varian.web.app',
-        path: '/',
-      ),
-    );
-  }
-  if (host == 'plus-varian.pages.dev') {
-    return ExternalUrlTarget(
-      Uri(
-        scheme: current.scheme.isEmpty ? 'https' : current.scheme,
+        scheme: 'https',
         host: 'varian.pages.dev',
         path: '/',
       ),

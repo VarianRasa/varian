@@ -19,10 +19,10 @@ Companion to `PRODUCTION_READINESS_REPORT.md` and `RELEASE_CHECKLIST.md`. This p
 
 ## Rollback procedures
 
-### R-1. Web (Firebase Hosting) — minutes
+### R-1. Web (Cloudflare Pages) — minutes
 
 1. Identify previous good build artifact (release record hash) or rebuild from the previous tag: `git checkout <prev-tag>`, rebuild web with the same defines as that release.
-2. `firebase deploy --only hosting` republishes `build/web`. `index.html`/`main.dart.js` are `no-cache`, so clients pick up the revert on next load; already-open tabs keep the old bundle until reload — announce a-SAP (as soon as possible) reload to affected users if the defect is session-bound.
+2. Republish the previous artifact to both Cloudflare Pages projects, `varian` and `plus-varian`, using the manual `Deploy` workflow or `tool/deploy_cloudflare_pages.ps1`. `index.html`/`main.dart.js` are `no-cache`, so clients pick up the revert on next load; already-open tabs keep the old bundle until reload — announce an ASAP reload to affected users if the defect is session-bound.
 3. Verify: fresh profile loads landing, sign-in works, studio opens. Record rollback time + commit in the release record.
 
 ### R-2. Android — staged-rollout halt + revert submission

@@ -9,7 +9,7 @@ library;
 /// Title shown when no workspace/project name applies on the apex host.
 const String defaultDocumentTitle = 'Varian';
 
-/// Title shown when serving from the Plus landing host (`plus-varian.web.app`
+/// Title shown when serving from the Plus landing host (`plus-varian.pages.dev`
 /// or `plus.*`) so its browser tab never collides with the apex canvas host.
 const String plusDocumentTitle = 'Varian Plus';
 
