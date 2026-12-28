@@ -18,6 +18,7 @@ import '../../export/video_export_worker.dart';
 import '../presentation/painters/canvas_painter.dart';
 import '../presentation/painters/grid_painter.dart';
 import '../utils/canvas_image_cache.dart';
+import 'lottie_bodymovin_exporter.dart';
 import 'motion_timeline_engine.dart';
 
 /// Export format supported by Motion Studio.
@@ -26,6 +27,7 @@ enum MotionExportFormat {
   webm('WebM Video', 'webm', 'video/webm'),
   gif('Animated GIF', 'gif', 'image/gif'),
   pngSequenceZip('PNG Sequence (ZIP)', 'zip', 'application/zip'),
+  lottieJson('Lottie (JSON)', 'json', 'application/json'),
   jsonSpec('Motion Spec (JSON)', 'json', 'application/json');
 
   final String label;
@@ -323,6 +325,35 @@ class MotionClipExporter {
       outcome: outcome,
       format: MotionExportFormat.pngSequenceZip,
       frameCount: timestamps.length,
+      byteLength: bytes.length,
+    );
+  }
+
+  /// Exports the motion timeline as a Bodymovin v5.7+ Lottie JSON animation
+  /// via [ExportFileSaver].
+  static Future<MotionExportResult> exportLottieJson({
+    required List<CanvasNode> baseNodes,
+    required MotionTimelineState timeline,
+    String compositionName = 'Varian Motion',
+    ExportFileSaver? fileSaver,
+  }) async {
+    final jsonText = LottieBodymovinExporter.exportJson(
+      baseNodes: baseNodes,
+      timeline: timeline,
+      compositionName: compositionName,
+    );
+    final bytes = Uint8List.fromList(utf8.encode(jsonText));
+    final saver = fileSaver ?? ExportFileSaver();
+    final outcome = await saver.save(
+      fileName: 'varian-motion.lottie.json',
+      bytes: bytes,
+      mimeType: MotionExportFormat.lottieJson.mimeType,
+      dialogTitle: 'Export Lottie (Bodymovin JSON)',
+    );
+    return MotionExportResult(
+      outcome: outcome,
+      format: MotionExportFormat.lottieJson,
+      frameCount: timeline.totalFrames,
       byteLength: bytes.length,
     );
   }

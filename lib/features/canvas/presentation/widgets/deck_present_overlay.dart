@@ -16,6 +16,7 @@ import '../../../../domain/models/node.dart';
 import '../../../../domain/models/node_payload.dart';
 import '../../../../domain/models/viewport.dart';
 import '../../domain/deck_template_composer.dart';
+import '../../domain/motion_timeline_engine.dart';
 import '../../../export/deck_export_service.dart';
 import '../../utils/canvas_image_cache.dart';
 import '../painters/canvas_painter.dart';
@@ -32,6 +33,7 @@ class DeckPresentOverlay extends StatefulWidget {
   final int initialIndex;
   final DesignTokenSet? designTokens;
   final CanvasImageCache? imageCache;
+  final MotionTimelineState? motionTimeline;
   final ValueChanged<int>? onIndexChanged;
   final ValueChanged<CanvasNode>? onFocusOnCanvas;
   final VoidCallback onClose;
@@ -44,6 +46,7 @@ class DeckPresentOverlay extends StatefulWidget {
     this.initialIndex = 0,
     this.designTokens,
     this.imageCache,
+    this.motionTimeline,
     this.onIndexChanged,
     this.onFocusOnCanvas,
     required this.onClose,
@@ -54,7 +57,7 @@ class DeckPresentOverlay extends StatefulWidget {
 }
 
 class _DeckPresentOverlayState extends State<DeckPresentOverlay>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   static const Duration _laserTrailLifetime = Duration(milliseconds: 650);
 
   late int _index;
@@ -91,6 +94,11 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
   DateTime _laserNow = DateTime.now();
   Ticker? _laserTicker;
 
+  // Live slide motion ticker (reset on each slide transition; skipped under reduced motion).
+  Ticker? _motionTicker;
+  Duration? _lastMotionElapsed;
+  double _motionPlayheadSeconds = 0.0;
+
   // Ephemeral per-slide presenter ink strokes keyed by slide id.
   final Map<String, List<DeckPresenterStroke>> _slideStrokes =
       <String, List<DeckPresenterStroke>>{};
@@ -114,12 +122,21 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncSlideMotionTicker();
+  }
+
+  @override
   void didUpdateWidget(covariant DeckPresentOverlay oldWidget) {
     super.didUpdateWidget(oldWidget);
     final clamped = _clampIndex(_index);
     if (clamped != _index) {
       _index = clamped;
       _buildStep = 0;
+      _resetSlideMotion();
+    } else if (oldWidget.motionTimeline != widget.motionTimeline) {
+      _resetSlideMotion();
     }
     if (_projectorActive) {
       unawaited(_syncProjectorSlide());
@@ -130,12 +147,86 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
   void dispose() {
     _elapsedTimer?.cancel();
     _laserTicker?.dispose();
+    _motionTicker?.dispose();
     _focusNode.dispose();
     _projectorBridge.dispose();
     if (_isFullscreen) {
       unawaited(exitBrowserFullscreen());
     }
     super.dispose();
+  }
+
+  bool get _hasActiveSlideMotion {
+    final timeline = widget.motionTimeline;
+    if (timeline == null || timeline.tracks.isEmpty || widget.slides.isEmpty) {
+      return false;
+    }
+    if (mounted && MediaQuery.disableAnimationsOf(context)) {
+      return false;
+    }
+    return true;
+  }
+
+  void _syncSlideMotionTicker() {
+    if (!_hasActiveSlideMotion) {
+      _motionTicker?.stop();
+      _lastMotionElapsed = null;
+      return;
+    }
+    _motionTicker ??= createTicker(_onSlideMotionTick);
+    if (!_motionTicker!.isActive) {
+      _lastMotionElapsed = null;
+      _motionTicker!.start();
+    }
+  }
+
+  void _resetSlideMotion() {
+    _motionPlayheadSeconds = 0.0;
+    _lastMotionElapsed = null;
+    _motionTicker?.stop();
+    if (mounted) {
+      _syncSlideMotionTicker();
+    }
+  }
+
+  void _onSlideMotionTick(Duration elapsed) {
+    if (!mounted || !_hasActiveSlideMotion) {
+      _motionTicker?.stop();
+      return;
+    }
+    final timeline = widget.motionTimeline!;
+    final prev = _lastMotionElapsed;
+    _lastMotionElapsed = elapsed;
+    if (prev == null) return;
+    final dt = ((elapsed - prev).inMicroseconds / 1e6).clamp(0.0, 0.1);
+    if (dt <= 0) return;
+
+    final next = _motionPlayheadSeconds + dt * timeline.playbackSpeed;
+    if (next >= timeline.durationSeconds) {
+      if (timeline.isLooping && timeline.durationSeconds > 0.01) {
+        setState(() {
+          _motionPlayheadSeconds = next % timeline.durationSeconds;
+        });
+      } else {
+        _motionTicker?.stop();
+        setState(() {
+          _motionPlayheadSeconds = timeline.durationSeconds;
+        });
+      }
+      return;
+    }
+    setState(() => _motionPlayheadSeconds = next);
+  }
+
+  List<CanvasNode> _evaluateSlideMotionNodes(List<CanvasNode> nodes) {
+    final timeline = widget.motionTimeline;
+    if (timeline == null || timeline.tracks.isEmpty) return nodes;
+    if (mounted && MediaQuery.disableAnimationsOf(context)) return nodes;
+    return MotionTimelineEngine.evaluateNodes(
+      nodes,
+      timeline,
+      overrideTimeSeconds: _motionPlayheadSeconds,
+    );
   }
 
   void _startElapsedTimer() {
@@ -168,6 +259,7 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
     final targetMaxStep = _maxBuildStepForSlide(widget.slides[clamped]);
     final nextStep = (buildStep ?? 0).clamp(0, targetMaxStep);
     if (clamped == _index && nextStep == _buildStep) return;
+    final slideChanged = clamped != _index;
     setState(() {
       _navDirection = clamped >= _index ? 1 : -1;
       _index = clamped;
@@ -178,6 +270,9 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
       _laserPosition = null;
       _showSlideGrid = false;
     });
+    if (slideChanged) {
+      _resetSlideMotion();
+    }
     widget.onIndexChanged?.call(clamped);
     if (_projectorActive) {
       unawaited(_syncProjectorSlide());
@@ -1227,7 +1322,7 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
                                                               AppMotion.snappy,
                                                             ),
                                                         builder: (context, stepAlpha, _) {
-                                                          final animatedNodes =
+                                                          final stepNodes =
                                                               effectiveBuildStep ==
                                                                   0
                                                               ? slideNodes
@@ -1249,6 +1344,10 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
                                                                       growable:
                                                                           false,
                                                                     );
+                                                          final animatedNodes =
+                                                              _evaluateSlideMotionNodes(
+                                                                stepNodes,
+                                                              );
                                                           return CustomPaint(
                                                             size:
                                                                 slideDisplaySize,

@@ -191,6 +191,7 @@ class _MotionExportDialogState extends State<MotionExportDialog> {
     MotionExportFormat.webm => 'WebM',
     MotionExportFormat.gif => 'GIF',
     MotionExportFormat.pngSequenceZip => 'PNG ZIP',
+    MotionExportFormat.lottieJson => 'Lottie',
     MotionExportFormat.jsonSpec => 'JSON',
   };
 
@@ -251,7 +252,9 @@ class _MotionExportDialogState extends State<MotionExportDialog> {
     final maxFrames = switch (_format) {
       MotionExportFormat.mp4 || MotionExportFormat.webm => 360,
       MotionExportFormat.pngSequenceZip => 180,
-      MotionExportFormat.gif || MotionExportFormat.jsonSpec => 120,
+      MotionExportFormat.gif ||
+      MotionExportFormat.lottieJson ||
+      MotionExportFormat.jsonSpec => 120,
     };
     final estimatedFrames = MotionClipExporter.computeSampleTimestamps(
       durationSeconds: widget.timeline.durationSeconds,
@@ -391,7 +394,8 @@ class _MotionExportDialogState extends State<MotionExportDialog> {
                 ),
               ),
             ],
-            if (_format != MotionExportFormat.jsonSpec) ...[
+            if (_format != MotionExportFormat.jsonSpec &&
+                _format != MotionExportFormat.lottieJson) ...[
               const SizedBox(height: AppSpacing.lg),
               Divider(height: 1, color: tokens.panelBorder),
               const SizedBox(height: AppSpacing.lg),
@@ -474,7 +478,9 @@ class _MotionExportDialogState extends State<MotionExportDialog> {
             ] else ...[
               const SizedBox(height: AppSpacing.md),
               Text(
-                'Exports all tracks, keyframes, easing curves, and clip in/out timing as portable JSON.',
+                _format == MotionExportFormat.lottieJson
+                    ? 'Exports a Bodymovin v5.7+ Lottie JSON animation with shapes, vector paths, trim paths, parenting, and bezier keyframe curves.'
+                    : 'Exports all tracks, keyframes, easing curves, and clip in/out timing as portable JSON.',
                 style: AppTypography.bodySmall(
                   dialogContext,
                   color: tokens.textMuted,

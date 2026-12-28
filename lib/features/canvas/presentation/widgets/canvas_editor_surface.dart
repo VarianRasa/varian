@@ -6792,6 +6792,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     }
 
     if (primaryModifier && key == LogicalKeyboardKey.keyC) {
+      if (ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.motion) {
+        final motionState = ref.read(motionTimelineProvider);
+        if (motionState.selectedKeyframe != null) {
+          ref.read(motionTimelineProvider.notifier).copySelectedKeyframe();
+          showUiToast(context, 'Copied keyframe', variant: UiToastVariant.info);
+          return true;
+        }
+      }
       _copySelection();
       return true;
     }
@@ -6800,6 +6808,26 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       return true;
     }
     if (primaryModifier && key == LogicalKeyboardKey.keyV) {
+      if (ref.read(workspaceStudioModeProvider) == WorkspaceStudioMode.motion) {
+        final motionState = ref.read(motionTimelineProvider);
+        if (motionState.clipboardKeyframe != null) {
+          final selected = ref.read(selectionProvider);
+          final targetNodeId = selected.length == 1
+              ? selected.first
+              : motionState.selectedKeyframe?.nodeId;
+          if (targetNodeId != null) {
+            ref
+                .read(motionTimelineProvider.notifier)
+                .pasteKeyframeAtPlayhead(targetNodeId);
+            showUiToast(
+              context,
+              'Pasted keyframe at ${motionState.playheadSeconds.toStringAsFixed(2)}s',
+              variant: UiToastVariant.info,
+            );
+            return true;
+          }
+        }
+      }
       _pasteClipboard();
       return true;
     }
@@ -9299,6 +9327,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   }
 
   void _focusCreatedAiNode(CanvasNode node) {
+    _autoRegisterVideoNodeOnMotionTrack(node);
     ref.read(selectionProvider.notifier).select(node.id);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -9312,6 +9341,88 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       }
       ref.read(viewportProvider.notifier).zoomToNode(node.bounds, canvasSize);
     });
+  }
+
+  /// Auto-registers newly placed AI/generated `videoCard` clips onto the Motion
+  /// timeline starting at the current playhead and expands timeline duration if needed.
+  void _autoRegisterVideoNodeOnMotionTrack(CanvasNode node) {
+    if (node.type != NodeType.videoCard ||
+        ref.read(workspaceStudioModeProvider) != WorkspaceStudioMode.motion) {
+      return;
+    }
+    final payload = node.payload is VideoPayload
+        ? node.payload as VideoPayload
+        : null;
+    double? durationSeconds;
+    if (payload?.durationMs != null && payload!.durationMs! > 0) {
+      durationSeconds = payload.durationMs! / 1000.0;
+    } else if (payload != null && payload.durationText.trim().isNotEmpty) {
+      final parts = payload.durationText.trim().split(':');
+      if (parts.length == 2) {
+        final mins = int.tryParse(parts[0]);
+        final secs = int.tryParse(parts[1]);
+        if (mins != null && secs != null && (mins > 0 || secs > 0)) {
+          durationSeconds = mins * 60.0 + secs;
+        }
+      } else if (parts.length == 3) {
+        final hrs = int.tryParse(parts[0]);
+        final mins = int.tryParse(parts[1]);
+        final secs = int.tryParse(parts[2]);
+        if (hrs != null && mins != null && secs != null) {
+          final total = hrs * 3600.0 + mins * 60.0 + secs;
+          if (total > 0) durationSeconds = total;
+        }
+      }
+    }
+    final clipLength = (durationSeconds ?? 4.0).clamp(0.5, 60.0).toDouble();
+    final motionNotifier = ref.read(motionTimelineProvider.notifier);
+    final motionState = ref.read(motionTimelineProvider);
+    final start = motionState.playheadSeconds;
+    final end = math.min(120.0, start + clipLength);
+    if (end > motionState.durationSeconds) {
+      motionNotifier.setDuration(end);
+    }
+    motionNotifier.setTrackClipRange(node.id, startTime: start, endTime: end);
+  }
+
+  Future<({Uint8List bytes, String? mimeType})?> _resolveActiveMotionAudioBytes(
+    List<CanvasNode> pageNodes,
+    MotionTimelineState timeline,
+  ) async {
+    final activeTrack = timeline.audioTracks
+        .where((track) => !track.muted)
+        .firstOrNull;
+    if (activeTrack == null) return null;
+    AudioPayload? audioPayload;
+    if (activeTrack.nodeId != null) {
+      for (final node in pageNodes) {
+        if (node.id == activeTrack.nodeId && node.payload is AudioPayload) {
+          audioPayload = node.payload as AudioPayload;
+          break;
+        }
+      }
+    }
+    if (audioPayload == null &&
+        activeTrack.artifactRef != null &&
+        activeTrack.artifactRef!.trim().isNotEmpty) {
+      audioPayload = AudioPayload(
+        trackName: activeTrack.name,
+        audioArtifactReference: activeTrack.artifactRef,
+      );
+    }
+    if (audioPayload == null) return null;
+    try {
+      final resolved = await _mediaSourceResolver.resolveAudio(audioPayload);
+      try {
+        final bytes = await resolved.readBytes();
+        if (bytes == null || bytes.isEmpty) return null;
+        return (bytes: bytes, mimeType: resolved.mimeType);
+      } finally {
+        await resolved.dispose();
+      }
+    } catch (_) {
+      return null;
+    }
   }
 
   void _trackVideoObjectUrls(List<CanvasNode> nodes) {
@@ -11332,6 +11443,9 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       unawaited(dialogClosedFuture);
     }
     try {
+      final resolvedAudio = chosen.format.isVideo
+          ? await _resolveActiveMotionAudioBytes(pageNodes, timeline)
+          : null;
       final result = switch (chosen.format) {
         MotionExportFormat.mp4 ||
         MotionExportFormat.webm => await MotionClipExporter.exportVideo(
@@ -11347,6 +11461,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           exportFps: chosen.fps,
           maxWidth: chosen.resolution.maxWidth,
           maxHeight: chosen.resolution.maxHeight,
+          audioBytes: resolvedAudio?.bytes,
+          audioMimeType: resolvedAudio?.mimeType,
           onProgress: (progress, stage) {
             if (!isCancelled) {
               progressNotifier.value = (
@@ -11391,6 +11507,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             maxWidth: chosen.resolution.maxWidth,
             maxHeight: chosen.resolution.maxHeight,
             transparentBackground: chosen.transparentBackground,
+          ),
+        MotionExportFormat.lottieJson =>
+          await MotionClipExporter.exportLottieJson(
+            baseNodes: pageNodes,
+            timeline: timeline,
           ),
         MotionExportFormat.jsonSpec =>
           await MotionClipExporter.exportMotionJson(timeline: timeline),
@@ -11705,13 +11826,37 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         })
         .toList(growable: false);
 
+    final studioMode = ref.watch(workspaceStudioModeProvider);
+    final isMotionMode = studioMode == WorkspaceStudioMode.motion;
+    final motionState = isMotionMode ? ref.watch(motionTimelineProvider) : null;
+
     String? liveAudioId;
-    for (final node in renderedNodes) {
-      if (node.visible && node.type == NodeType.audioCard) {
-        liveAudioId ??= node.id;
-        if (selectedIds.contains(node.id)) {
-          liveAudioId = node.id;
-          break;
+    if (isMotionMode && motionState != null) {
+      for (final track in motionState.audioTracks) {
+        if (!track.muted && track.nodeId != null) {
+          final linked = renderedNodes
+              .where(
+                (n) =>
+                    n.visible &&
+                    n.type == NodeType.audioCard &&
+                    n.id == track.nodeId,
+              )
+              .firstOrNull;
+          if (linked != null) {
+            liveAudioId = linked.id;
+            break;
+          }
+        }
+      }
+    }
+    if (liveAudioId == null) {
+      for (final node in renderedNodes) {
+        if (node.visible && node.type == NodeType.audioCard) {
+          liveAudioId ??= node.id;
+          if (selectedIds.contains(node.id)) {
+            liveAudioId = node.id;
+            break;
+          }
         }
       }
     }
@@ -11725,8 +11870,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         break;
       }
     }
+    if (liveVideoId == null && isMotionMode) {
+      for (final node in renderedNodes) {
+        if (node.visible && node.type == NodeType.videoCard) {
+          liveVideoId = node.id;
+          break;
+        }
+      }
+    }
 
-    final studioMode = ref.watch(workspaceStudioModeProvider);
     ref.watch(stackiInteractModeProvider);
     final isAtelierMode = studioMode == WorkspaceStudioMode.atelier;
     final showEmptyElements =
@@ -11786,6 +11938,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           nodeMap: nodeMap,
           hasChildren: parentIdsWithChildren.contains(node.id),
           moodboardPeekState: moodboardPeekState,
+          motionState: motionState,
         ),
       );
       final outsideCaptionLayer = _buildUniversalOutsideCaptionLayer(
@@ -11915,6 +12068,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     required Map<String, CanvasNode> nodeMap,
     required bool hasChildren,
     ValueListenable<MoodboardPeekState>? moodboardPeekState,
+    MotionTimelineState? motionState,
   }) {
     final screenPos = ref
         .read(viewportProvider.notifier)
@@ -12196,6 +12350,31 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     } else if (node.type == NodeType.audioCard &&
         payload is AudioPayload &&
         useLiveAudio) {
+      double? externalPlayheadSeconds;
+      bool? externalPlaying;
+      if (motionState != null) {
+        final linkedAudioTrack = motionState.audioTracks
+            .where((t) => t.nodeId == node.id)
+            .firstOrNull;
+        final nodeTrack = motionState.tracks[node.id];
+        final clipStart =
+            linkedAudioTrack?.startTime ?? nodeTrack?.startTime ?? 0.0;
+        final clipEnd = linkedAudioTrack != null
+            ? linkedAudioTrack.startTime + linkedAudioTrack.durationSeconds
+            : nodeTrack?.endTime;
+        final trimOffset = linkedAudioTrack?.trimStartSeconds ?? 0.0;
+        final isMuted =
+            (linkedAudioTrack?.muted ?? false) || (nodeTrack?.muted ?? false);
+        externalPlayheadSeconds = math.max(
+          0.0,
+          motionState.playheadSeconds - clipStart + trimOffset,
+        );
+        externalPlaying =
+            motionState.isPlaying &&
+            !isMuted &&
+            motionState.playheadSeconds >= clipStart &&
+            (clipEnd == null || motionState.playheadSeconds <= clipEnd);
+      }
       child = IgnorePointer(
         ignoring: _collaborationReadOnly,
         child: Transform.rotate(
@@ -12218,6 +12397,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                 looping: payload.isLooping,
                 playbackSpeed: payload.playbackSpeed,
                 timeline: payload.mediaTimeline,
+                externalPlayheadSeconds: externalPlayheadSeconds,
+                externalPlaying: externalPlaying,
                 onOpenPlayer: () => _openAudioPlayer(node),
                 onTap: () =>
                     ref.read(selectionProvider.notifier).select(node.id),
@@ -12495,6 +12676,23 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     } else if (node.type == NodeType.videoCard &&
         payload is VideoPayload &&
         useLiveVideo) {
+      double? externalPlayheadSeconds;
+      bool? externalPlaying;
+      if (motionState != null) {
+        final nodeTrack = motionState.tracks[node.id];
+        final clipStart = nodeTrack?.startTime ?? 0.0;
+        final clipEnd = nodeTrack?.endTime;
+        final isMuted = nodeTrack?.muted ?? false;
+        externalPlayheadSeconds = math.max(
+          0.0,
+          motionState.playheadSeconds - clipStart,
+        );
+        externalPlaying =
+            motionState.isPlaying &&
+            !isMuted &&
+            motionState.playheadSeconds >= clipStart &&
+            (clipEnd == null || motionState.playheadSeconds <= clipEnd);
+      }
       final videoCard = IgnorePointer(
         ignoring: _collaborationReadOnly,
         child: Transform.rotate(
@@ -12507,6 +12705,8 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
               child: InlineVideoCardWidget(
                 selected: selected,
                 loop: payload.isLooping,
+                externalPlayheadSeconds: externalPlayheadSeconds,
+                externalPlaying: externalPlaying,
                 onLoopChanged: (loop) {
                   if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
                   final current = ref
@@ -18784,6 +18984,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                           ),
                           designTokens: designTokens,
                           imageCache: _imageCache,
+                          motionTimeline: ref.watch(motionTimelineProvider),
                           onIndexChanged: (nextIndex) =>
                               ref
                                       .read(
@@ -38797,8 +38998,10 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     Navigator.push(
       context,
       MaterialPageRoute(
-        builder: (ctx) =>
-            PresentationScreen(document: _currentCanvasDocument()),
+        builder: (ctx) => PresentationScreen(
+          document: _currentCanvasDocument(),
+          motionTimeline: ref.read(motionTimelineProvider),
+        ),
       ),
     );
   }
@@ -38818,6 +39021,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             document: _currentCanvasDocument(),
             remoteSession: connection.session,
             remoteCommands: connection.transport.commands,
+            motionTimeline: ref.read(motionTimelineProvider),
           ),
         ),
       );

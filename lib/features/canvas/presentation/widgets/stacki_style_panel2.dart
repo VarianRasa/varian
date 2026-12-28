@@ -2323,6 +2323,7 @@ String _prototypeActionLabel(PrototypeAction action) => switch (action) {
   PrototypeAction.setState => 'Set state',
   PrototypeAction.openUrl => 'Open URL',
   PrototypeAction.back => 'Back',
+  PrototypeAction.playMotionState => 'Play motion state',
 };
 
 /// Tag row for the Settings tab (batch 10): dropdown over the

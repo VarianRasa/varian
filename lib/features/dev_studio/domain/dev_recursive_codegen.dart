@@ -329,9 +329,8 @@ abstract final class DevRecursiveCodegen {
               ? interactions.first.durationMs / 1000.0
               : 0.24);
     final durationMs = (durationSec * 1000).round();
-    final easing = keyframes.length >= 2
-        ? keyframes.last.easing
-        : MotionEasing.easeOut;
+    final primaryKf = keyframes.length >= 2 ? keyframes.last : null;
+    final easing = primaryKf?.easing ?? MotionEasing.easeOut;
 
     switch (target) {
       case DevMotionTarget.css:
@@ -351,18 +350,43 @@ abstract final class DevRecursiveCodegen {
         } else {
           final start = keyframes.first.timeSeconds;
           final span = math.max(0.01, keyframes.last.timeSeconds - start);
-          for (final kf in keyframes) {
-            final pct = (((kf.timeSeconds - start) / span) * 100).round();
-            buf.writeln(
-              '  $pct% { opacity: ${kf.opacity.toStringAsFixed(2)}; transform: translate(${kf.dx.round()}px, ${kf.dy.round()}px) scale(${kf.scale.toStringAsFixed(2)}) rotate(${kf.rotationDeg.round()}deg); }',
-            );
+          for (var i = 0; i < keyframes.length; i++) {
+            final kf = keyframes[i];
+            final pct = keyframes.length == 1
+                ? 100
+                : (((kf.timeSeconds - start) / span) * 100).round();
+            final transforms = <String>[
+              'translate(${kf.dx.round()}px, ${kf.dy.round()}px)',
+              if (kf.scaleX != null ||
+                  kf.scaleY != null ||
+                  (kf.effectiveScaleX - kf.effectiveScaleY).abs() > 1e-3)
+                'scaleX(${kf.effectiveScaleX.toStringAsFixed(2)}) scaleY(${kf.effectiveScaleY.toStringAsFixed(2)})'
+              else
+                'scale(${kf.scale.toStringAsFixed(2)})',
+              if (kf.skewX.abs() > 1e-3)
+                'skewX(${kf.skewX.toStringAsFixed(1)}deg)',
+              if (kf.skewY.abs() > 1e-3)
+                'skewY(${kf.skewY.toStringAsFixed(1)}deg)',
+              'rotate(${kf.rotationDeg.round()}deg)',
+            ];
+            final decls = <String>[
+              'opacity: ${kf.opacity.toStringAsFixed(2)}',
+              'transform: ${transforms.join(' ')}',
+              if (kf.blurSigma != null && kf.blurSigma! > 0.01)
+                'filter: blur(${kf.blurSigma!.toStringAsFixed(1)}px)',
+              if (kf.cornerRadius != null)
+                'border-radius: ${kf.cornerRadius!.toStringAsFixed(1)}px',
+              if (i < keyframes.length - 1)
+                'animation-timing-function: ${_cssEasingForKeyframe(keyframes[i + 1])}',
+            ];
+            buf.writeln('  $pct% { ${decls.join('; ')}; }');
           }
         }
         buf
           ..writeln('}')
           ..writeln('.$slug {')
           ..writeln(
-            '  animation: $slug-motion ${durationMs}ms ${_cssEasing(easing)} both;',
+            '  animation: $slug-motion ${durationMs}ms ${primaryKf != null ? _cssEasingForKeyframe(primaryKf) : _cssEasing(easing)} both;',
           )
           ..writeln('}')
           ..writeln('@media (prefers-reduced-motion: reduce) {')
@@ -371,16 +395,81 @@ abstract final class DevRecursiveCodegen {
         return buf.toString();
 
       case DevMotionTarget.framerMotion:
-        final initial = keyframes.isNotEmpty ? keyframes.first : null;
-        final targetKf = keyframes.length >= 2 ? keyframes.last : null;
+        if (keyframes.length < 2) {
+          final initial = keyframes.isNotEmpty ? keyframes.first : null;
+          return '''import { motion } from 'framer-motion';
+
+export function Animated$name({ children }: { children: React.ReactNode }) {
+  return (
+    <motion.div
+      initial={{ opacity: ${initial?.opacity.toStringAsFixed(2) ?? '0'}, x: ${initial?.dx.round() ?? 0}, y: ${initial?.dy.round() ?? 8}, scaleX: ${initial?.effectiveScaleX.toStringAsFixed(2) ?? '0.98'}, scaleY: ${initial?.effectiveScaleY.toStringAsFixed(2) ?? '0.98'}, rotate: ${initial?.rotationDeg.round() ?? 0} }}
+      animate={{ opacity: 1, x: 0, y: 0, scaleX: 1, scaleY: 1, rotate: 0 }}
+      transition={{ duration: ${durationSec.toStringAsFixed(2)}, ease: '${_framerEase(easing)}' }}
+    >
+      {children}
+    </motion.div>
+  );
+}''';
+        }
+        final start = keyframes.first.timeSeconds;
+        final span = math.max(0.01, keyframes.last.timeSeconds - start);
+        final times = [
+          for (final kf in keyframes)
+            ((kf.timeSeconds - start) / span)
+                .clamp(0.0, 1.0)
+                .toStringAsFixed(3),
+        ].join(', ');
+        final xs = keyframes.map((k) => k.dx.round()).join(', ');
+        final ys = keyframes.map((k) => k.dy.round()).join(', ');
+        final scaleXs = keyframes
+            .map((k) => k.effectiveScaleX.toStringAsFixed(2))
+            .join(', ');
+        final scaleYs = keyframes
+            .map((k) => k.effectiveScaleY.toStringAsFixed(2))
+            .join(', ');
+        final rotates = keyframes.map((k) => k.rotationDeg.round()).join(', ');
+        final opacities = keyframes
+            .map((k) => k.opacity.toStringAsFixed(2))
+            .join(', ');
+        final hasSkewX = keyframes.any((k) => k.skewX.abs() > 1e-3);
+        final skewXs = keyframes
+            .map((k) => k.skewX.toStringAsFixed(1))
+            .join(', ');
+        final hasBlur = keyframes.any((k) => (k.blurSigma ?? 0.0) > 0.01);
+        final filters = keyframes
+            .map((k) => "'blur(${(k.blurSigma ?? 0.0).toStringAsFixed(1)}px)'")
+            .join(', ');
+        final segmentEases = [
+          for (var i = 1; i < keyframes.length; i++)
+            _framerSegmentEase(keyframes[i]),
+        ];
+        final isSingleSpring =
+            keyframes.length == 2 &&
+            keyframes.last.easing == MotionEasing.spring;
+        final springParams =
+            keyframes.last.springParams ?? MotionSpringParams.standard;
+        final transitionBlock = isSingleSpring
+            ? "type: 'spring', mass: ${springParams.mass.toStringAsFixed(2)}, stiffness: ${springParams.stiffness.toStringAsFixed(1)}, damping: ${springParams.damping.toStringAsFixed(2)}, times: [$times]"
+            : 'duration: ${durationSec.toStringAsFixed(2)}, times: [$times], ease: [${segmentEases.join(', ')}]';
+        final animateFields = <String>[
+          'x: [$xs]',
+          'y: [$ys]',
+          'scaleX: [$scaleXs]',
+          'scaleY: [$scaleYs]',
+          if (hasSkewX) 'skewX: [$skewXs]',
+          'rotate: [$rotates]',
+          'opacity: [$opacities]',
+          if (hasBlur) 'filter: [$filters]',
+        ].join(', ');
+        final first = keyframes.first;
         return '''import { motion } from 'framer-motion';
 
 export function Animated$name({ children }: { children: React.ReactNode }) {
   return (
     <motion.div
-      initial={{ opacity: ${initial?.opacity.toStringAsFixed(2) ?? '0'}, x: ${initial?.dx.round() ?? 0}, y: ${initial?.dy.round() ?? 8}, scale: ${initial?.scale.toStringAsFixed(2) ?? '0.98'} }}
-      animate={{ opacity: ${targetKf?.opacity.toStringAsFixed(2) ?? '1'}, x: ${targetKf?.dx.round() ?? 0}, y: ${targetKf?.dy.round() ?? 0}, scale: ${targetKf?.scale.toStringAsFixed(2) ?? '1'} }}
-      transition={{ duration: ${durationSec.toStringAsFixed(2)}, ease: '${_framerEase(easing)}' }}
+      initial={{ x: ${first.dx.round()}, y: ${first.dy.round()}, scaleX: ${first.effectiveScaleX.toStringAsFixed(2)}, scaleY: ${first.effectiveScaleY.toStringAsFixed(2)}, rotate: ${first.rotationDeg.round()}, opacity: ${first.opacity.toStringAsFixed(2)} }}
+      animate={{ $animateFields }}
+      transition={{ $transitionBlock }}
     >
       {children}
     </motion.div>
@@ -388,24 +477,85 @@ export function Animated$name({ children }: { children: React.ReactNode }) {
 }''';
 
       case DevMotionTarget.gsap:
-        final targetKf = keyframes.length >= 2 ? keyframes.last : null;
-        return '''import gsap from 'gsap';
+        if (keyframes.length < 2) {
+          final targetKf = keyframes.isNotEmpty ? keyframes.first : null;
+          return '''import gsap from 'gsap';
 
 export function play${name}Motion(target: gsap.TweenTarget) {
-  return gsap.to(target, {
+  const tl = gsap.timeline();
+  tl.to(target, {
     duration: ${durationSec.toStringAsFixed(2)},
     x: ${targetKf?.dx.round() ?? 0},
     y: ${targetKf?.dy.round() ?? 0},
-    scale: ${targetKf?.scale.toStringAsFixed(2) ?? '1'},
+    scaleX: ${targetKf?.effectiveScaleX.toStringAsFixed(2) ?? '1.00'},
+    scaleY: ${targetKf?.effectiveScaleY.toStringAsFixed(2) ?? '1.00'},
     rotation: ${targetKf?.rotationDeg.round() ?? 0},
-    opacity: ${targetKf?.opacity.toStringAsFixed(2) ?? '1'},
+    opacity: ${targetKf?.opacity.toStringAsFixed(2) ?? '1.00'},
     ease: '${_gsapEase(easing)}',
   });
+  return tl;
 }''';
+        }
+        final first = keyframes.first;
+        final gsapBuf = StringBuffer()
+          ..writeln("import gsap from 'gsap';")
+          ..writeln('')
+          ..writeln(
+            'export function play${name}Motion(target: gsap.TweenTarget) {',
+          )
+          ..writeln('  const tl = gsap.timeline();')
+          ..writeln('  tl.set(target, {')
+          ..writeln('    x: ${first.dx.round()},')
+          ..writeln('    y: ${first.dy.round()},')
+          ..writeln('    scaleX: ${first.effectiveScaleX.toStringAsFixed(2)},')
+          ..writeln('    scaleY: ${first.effectiveScaleY.toStringAsFixed(2)},')
+          ..writeln(
+            first.skewX.abs() > 1e-3
+                ? '    skewX: ${first.skewX.toStringAsFixed(1)},'
+                : '',
+          )
+          ..writeln('    rotation: ${first.rotationDeg.round()},')
+          ..writeln('    opacity: ${first.opacity.toStringAsFixed(2)},')
+          ..writeln('  });');
+        for (var i = 1; i < keyframes.length; i++) {
+          final prev = keyframes[i - 1];
+          final curr = keyframes[i];
+          final segDur = math.max(0.01, curr.timeSeconds - prev.timeSeconds);
+          gsapBuf
+            ..writeln('  tl.to(target, {')
+            ..writeln('    duration: ${segDur.toStringAsFixed(3)},')
+            ..writeln('    x: ${curr.dx.round()},')
+            ..writeln('    y: ${curr.dy.round()},')
+            ..writeln('    scaleX: ${curr.effectiveScaleX.toStringAsFixed(2)},')
+            ..writeln(
+              '    scaleY: ${curr.effectiveScaleY.toStringAsFixed(2)},',
+            );
+          if (curr.skewX.abs() > 1e-3 || prev.skewX.abs() > 1e-3) {
+            gsapBuf.writeln('    skewX: ${curr.skewX.toStringAsFixed(1)},');
+          }
+          if (curr.blurSigma != null || prev.blurSigma != null) {
+            gsapBuf.writeln(
+              "    filter: 'blur(${(curr.blurSigma ?? 0.0).toStringAsFixed(1)}px)',",
+            );
+          }
+          gsapBuf
+            ..writeln('    rotation: ${curr.rotationDeg.round()},')
+            ..writeln('    opacity: ${curr.opacity.toStringAsFixed(2)},')
+            ..writeln("    ease: '${_gsapEaseForKeyframe(curr)}',")
+            ..writeln('  });');
+        }
+        gsapBuf
+          ..writeln('  return tl;')
+          ..writeln('}');
+        return gsapBuf.toString().replaceAll(
+          '\n\n    rotation:',
+          '\n    rotation:',
+        );
 
       case DevMotionTarget.flutterAnimate:
-        final targetKf = keyframes.length >= 2 ? keyframes.last : null;
-        return '''class Animated$name extends StatelessWidget {
+        if (keyframes.length < 2) {
+          final targetKf = keyframes.isNotEmpty ? keyframes.first : null;
+          return '''class Animated$name extends StatelessWidget {
   final bool active;
   final Widget child;
 
@@ -428,10 +578,119 @@ export function play${name}Motion(target: gsap.TweenTarget) {
     );
   }
 }''';
+        }
+        String buildSequence(
+          String fieldName,
+          double Function(MotionKeyframe) pick,
+        ) {
+          final items = StringBuffer();
+          final span = math.max(
+            0.01,
+            keyframes.last.timeSeconds - keyframes.first.timeSeconds,
+          );
+          for (var i = 0; i < keyframes.length - 1; i++) {
+            final a = keyframes[i];
+            final b = keyframes[i + 1];
+            final segWeight = math.max(
+              0.01,
+              ((b.timeSeconds - a.timeSeconds) / span) * 100.0,
+            );
+            items.writeln('''      TweenSequenceItem<double>(
+        tween: Tween<double>(begin: ${pick(a).toStringAsFixed(3)}, end: ${pick(b).toStringAsFixed(3)})
+            .chain(CurveTween(curve: ${_flutterCurveForKeyframe(b)})),
+        weight: ${segWeight.toStringAsFixed(2)},
+      ),''');
+          }
+          return '''    _$fieldName = TweenSequence<double>([
+${items.toString().trimRight()}
+    ]).animate(_controller);''';
+        }
+        final hasSkewX = keyframes.any((k) => k.skewX.abs() > 1e-3);
+        return '''class Animated$name extends StatefulWidget {
+  final bool active;
+  final Widget child;
+
+  const Animated$name({super.key, required this.active, required this.child});
+
+  @override
+  State<Animated$name> createState() => _Animated${name}State();
+}
+
+class _Animated${name}State extends State<Animated$name>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller;
+  late final Animation<double> _dx;
+  late final Animation<double> _dy;
+  late final Animation<double> _scaleX;
+  late final Animation<double> _scaleY;
+  late final Animation<double> _rotationDeg;
+  late final Animation<double> _opacity;${hasSkewX ? '\n  late final Animation<double> _skewX;' : ''}
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: $durationMs),
+    );
+${buildSequence('dx', (k) => k.dx)}
+${buildSequence('dy', (k) => k.dy)}
+${buildSequence('scaleX', (k) => k.effectiveScaleX)}
+${buildSequence('scaleY', (k) => k.effectiveScaleY)}
+${buildSequence('rotationDeg', (k) => k.rotationDeg)}
+${buildSequence('opacity', (k) => k.opacity)}${hasSkewX ? '\n${buildSequence('skewX', (k) => k.skewX)}' : ''}
+    if (widget.active) _controller.forward();
+  }
+
+  @override
+  void didUpdateWidget(covariant Animated$name oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    _controller.duration = reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: $durationMs);
+    if (widget.active != oldWidget.active) {
+      if (widget.active) {
+        _controller.forward(from: 0.0);
+      } else {
+        _controller.reverse();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _controller,
+      child: widget.child,
+      builder: (context, child) {
+        final matrix = Matrix4.identity()
+          ..translate(_dx.value, _dy.value)
+          ..rotateZ(_rotationDeg.value * 3.14159265 / 180.0)${hasSkewX ? '\n          ..setEntry(0, 1, math.tan(_skewX.value * 3.14159265 / 180.0))' : ''}
+          ..scale(_scaleX.value, _scaleY.value, 1.0);
+        return Opacity(
+          opacity: _opacity.value.clamp(0.0, 1.0),
+          child: Transform(
+            alignment: Alignment.center,
+            transform: matrix,
+            child: child,
+          ),
+        );
+      },
+    );
+  }
+}''';
 
       case DevMotionTarget.swiftUi:
-        final targetKf = keyframes.length >= 2 ? keyframes.last : null;
-        return '''struct Animated${name}Modifier: ViewModifier {
+        if (keyframes.length < 2) {
+          final targetKf = keyframes.isNotEmpty ? keyframes.first : null;
+          return '''struct Animated${name}Modifier: ViewModifier {
   let isActive: Bool
 
   func body(content: Content) -> some View {
@@ -440,6 +699,59 @@ export function play${name}Motion(target: gsap.TweenTarget) {
       .scaleEffect(isActive ? ${targetKf?.scale.toStringAsFixed(2) ?? '1.0'} : 0.96)
       .offset(x: isActive ? ${targetKf?.dx.round() ?? 0} : 0, y: isActive ? ${targetKf?.dy.round() ?? 0} : 8)
       .animation(${_swiftAnimation(easing, durationSec)}, value: isActive)
+  }
+}''';
+        }
+        String buildTrack(
+          String keyPath,
+          double Function(MotionKeyframe) pick,
+        ) {
+          final lines = StringBuffer()
+            ..writeln('        KeyframeTrack(\\.$keyPath) {');
+          for (var i = 1; i < keyframes.length; i++) {
+            final prev = keyframes[i - 1];
+            final curr = keyframes[i];
+            final segDur = math.max(0.01, curr.timeSeconds - prev.timeSeconds);
+            lines.writeln(
+              '          ${_swiftKeyframeExpr(curr, pick(curr), segDur)}',
+            );
+          }
+          lines.write('        }');
+          return lines.toString();
+        }
+        final first = keyframes.first;
+        return '''import SwiftUI
+
+struct ${name}AnimationValues {
+  var dx: Double = ${first.dx.toStringAsFixed(2)}
+  var dy: Double = ${first.dy.toStringAsFixed(2)}
+  var scaleX: Double = ${first.effectiveScaleX.toStringAsFixed(3)}
+  var scaleY: Double = ${first.effectiveScaleY.toStringAsFixed(3)}
+  var rotationDeg: Double = ${first.rotationDeg.toStringAsFixed(2)}
+  var opacity: Double = ${first.opacity.toStringAsFixed(3)}
+}
+
+struct Animated${name}Modifier: ViewModifier {
+  let isActive: Bool
+
+  func body(content: Content) -> some View {
+    KeyframeAnimator(
+      initialValue: ${name}AnimationValues(),
+      trigger: isActive
+    ) { value in
+      content
+        .opacity(value.opacity)
+        .scaleEffect(x: value.scaleX, y: value.scaleY)
+        .rotationEffect(.degrees(value.rotationDeg))
+        .offset(x: value.dx, y: value.dy)
+    } keyframes: { _ in
+${buildTrack('dx', (k) => k.dx)}
+${buildTrack('dy', (k) => k.dy)}
+${buildTrack('scaleX', (k) => k.effectiveScaleX)}
+${buildTrack('scaleY', (k) => k.effectiveScaleY)}
+${buildTrack('rotationDeg', (k) => k.rotationDeg)}
+${buildTrack('opacity', (k) => k.opacity)}
+    }
   }
 }''';
     }
@@ -1579,6 +1891,14 @@ ${emitNode(root, 4)}
     MotionEasing.cubicBezier => 'cubic-bezier(0.42, 0, 0.58, 1)',
   };
 
+  static String _cssEasingForKeyframe(MotionKeyframe kf) {
+    if (kf.easing == MotionEasing.cubicBezier && kf.cubicBezier != null) {
+      final b = kf.cubicBezier!;
+      return 'cubic-bezier(${b.x1.toStringAsFixed(3)}, ${b.y1.toStringAsFixed(3)}, ${b.x2.toStringAsFixed(3)}, ${b.y2.toStringAsFixed(3)})';
+    }
+    return _cssEasing(kf.easing);
+  }
+
   static String _framerEase(MotionEasing e) => switch (e) {
     MotionEasing.linear => 'linear',
     MotionEasing.easeIn => 'easeIn',
@@ -1587,14 +1907,40 @@ ${emitNode(root, 4)}
     _ => 'easeInOut',
   };
 
+  static String _framerSegmentEase(MotionKeyframe kf) {
+    if (kf.easing == MotionEasing.cubicBezier && kf.cubicBezier != null) {
+      final b = kf.cubicBezier!;
+      return '[${b.x1.toStringAsFixed(3)}, ${b.y1.toStringAsFixed(3)}, ${b.x2.toStringAsFixed(3)}, ${b.y2.toStringAsFixed(3)}]';
+    }
+    return switch (kf.easing) {
+      MotionEasing.linear => "'linear'",
+      MotionEasing.easeIn => "'easeIn'",
+      MotionEasing.easeOut => "'easeOut'",
+      MotionEasing.easeInOut => "'easeInOut'",
+      MotionEasing.spring => '[0.175, 0.885, 0.32, 1.1]',
+      MotionEasing.bounce => '[0.34, 1.56, 0.64, 1.0]',
+      MotionEasing.step => '[0, 0, 0, 1]',
+      MotionEasing.cubicBezier => '[0.42, 0, 0.58, 1]',
+    };
+  }
+
   static String _gsapEase(MotionEasing e) => switch (e) {
     MotionEasing.linear => 'none',
     MotionEasing.easeIn => 'power2.in',
     MotionEasing.easeOut => 'power3.out',
     MotionEasing.spring => 'back.out(1.4)',
     MotionEasing.bounce => 'bounce.out',
+    MotionEasing.step => 'steps(1)',
     _ => 'power2.inOut',
   };
+
+  static String _gsapEaseForKeyframe(MotionKeyframe kf) {
+    if (kf.easing == MotionEasing.cubicBezier && kf.cubicBezier != null) {
+      final b = kf.cubicBezier!;
+      return 'cubic-bezier(${b.x1.toStringAsFixed(3)}, ${b.y1.toStringAsFixed(3)}, ${b.x2.toStringAsFixed(3)}, ${b.y2.toStringAsFixed(3)})';
+    }
+    return _gsapEase(kf.easing);
+  }
 
   static String _flutterCurve(MotionEasing e) => switch (e) {
     MotionEasing.linear => 'Curves.linear',
@@ -1602,8 +1948,39 @@ ${emitNode(root, 4)}
     MotionEasing.easeOut => 'Curves.easeOutCubic',
     MotionEasing.spring => 'Curves.easeOutBack',
     MotionEasing.bounce => 'Curves.bounceOut',
+    MotionEasing.step => 'const Threshold(1.0)',
+    MotionEasing.cubicBezier => 'const Cubic(0.42, 0.0, 0.58, 1.0)',
     _ => 'Curves.easeInOut',
   };
+
+  static String _flutterCurveForKeyframe(MotionKeyframe kf) {
+    if (kf.easing == MotionEasing.cubicBezier && kf.cubicBezier != null) {
+      final b = kf.cubicBezier!;
+      return 'const Cubic(${b.x1.toStringAsFixed(3)}, ${b.y1.toStringAsFixed(3)}, ${b.x2.toStringAsFixed(3)}, ${b.y2.toStringAsFixed(3)})';
+    }
+    return _flutterCurve(kf.easing);
+  }
+
+  static String _swiftKeyframeExpr(
+    MotionKeyframe kf,
+    double value,
+    double durationSec,
+  ) {
+    final v = value.toStringAsFixed(3);
+    final d = durationSec.toStringAsFixed(3);
+    return switch (kf.easing) {
+      MotionEasing.linear => 'LinearKeyframe($v, duration: $d)',
+      MotionEasing.spring => () {
+        final s = kf.springParams;
+        if (s != null) {
+          return 'SpringKeyframe($v, duration: $d, spring: Spring(mass: ${s.mass.toStringAsFixed(2)}, stiffness: ${s.stiffness.toStringAsFixed(1)}, damping: ${s.damping.toStringAsFixed(2)}))';
+        }
+        return 'SpringKeyframe($v, duration: $d, spring: .bouncy)';
+      }(),
+      MotionEasing.step => 'MoveKeyframe($v)',
+      _ => 'CubicKeyframe($v, duration: $d)',
+    };
+  }
 
   static String _swiftAnimation(
     MotionEasing e,
