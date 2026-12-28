@@ -1,9 +1,11 @@
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 
 import '../../../domain/models/design_tokens.dart';
+import '../../../domain/models/drawing_payload.dart';
 import '../../../domain/models/node.dart';
 import '../../../domain/models/node_payload.dart';
 import '../../../domain/models/vector_path_payload.dart';
@@ -61,6 +63,9 @@ class DevDetectedAsset {
   final double height;
   final String suggestedSlug;
   final String svgMarkup;
+  final String? sourceUri;
+  final Uint8List? imageBytes;
+  final String? mimeType;
 
   const DevDetectedAsset({
     required this.nodeId,
@@ -70,7 +75,14 @@ class DevDetectedAsset {
     required this.height,
     required this.suggestedSlug,
     required this.svgMarkup,
+    this.sourceUri,
+    this.imageBytes,
+    this.mimeType,
   });
+
+  bool get hasRealImageData =>
+      imageBytes != null && imageBytes!.isNotEmpty ||
+      (sourceUri != null && sourceUri!.trim().isNotEmpty);
 }
 
 /// Exportable asset discovery, icon-to-code conversion, Mermaid/Table schema
@@ -89,6 +101,7 @@ abstract final class DevAssetsAndSchemas {
       final slug = DevLayoutIrBuilder.snakeIdentifier(name);
 
       if (node.type == NodeType.image && p is ImagePayload) {
+        final resolved = _resolveImageAsset(node, p, name);
         assets.add(
           DevDetectedAsset(
             nodeId: node.id,
@@ -97,7 +110,10 @@ abstract final class DevAssetsAndSchemas {
             width: node.width,
             height: node.height,
             suggestedSlug: slug,
-            svgMarkup: _imagePlaceholderSvg(node, name),
+            svgMarkup: resolved.svgMarkup,
+            sourceUri: resolved.sourceUri,
+            imageBytes: resolved.imageBytes,
+            mimeType: resolved.mimeType,
           ),
         );
       } else if (p is VectorPathPayload) {
@@ -140,6 +156,9 @@ abstract final class DevAssetsAndSchemas {
           ),
         );
       } else if (node.type == NodeType.drawing) {
+        final svg = p is DrawingPayload
+            ? drawingPayloadToSvg(node, p, fallbackLabel: name)
+            : _imagePlaceholderSvg(node, name);
         assets.add(
           DevDetectedAsset(
             nodeId: node.id,
@@ -148,7 +167,7 @@ abstract final class DevAssetsAndSchemas {
             width: node.width,
             height: node.height,
             suggestedSlug: slug,
-            svgMarkup: _imagePlaceholderSvg(node, name),
+            svgMarkup: svg,
           ),
         );
       }
@@ -160,15 +179,78 @@ abstract final class DevAssetsAndSchemas {
   static String vectorPathToSvg(CanvasNode node, VectorPathPayload payload) {
     final w = math.max(1, node.width.round());
     final h = math.max(1, node.height.round());
-    final d = _bezierPathData(payload.points, closed: payload.isClosed);
+    final subpaths = payload.allSubpaths;
+    final pathParts = <String>[];
+    for (var i = 0; i < subpaths.length; i++) {
+      final pts = subpaths[i];
+      if (pts.isEmpty) continue;
+      final isClosed = i < payload.subpathClosed.length
+          ? payload.subpathClosed[i]
+          : payload.isClosed;
+      pathParts.add(_bezierPathData(pts, closed: isClosed));
+    }
+    final d = pathParts.isEmpty ? 'M0,0' : pathParts.join(' ');
     final fillHex = payload.fill.a > 0
         ? DevLayoutIrBuilder.hexColor(payload.fill)
         : 'none';
     final strokeHex = payload.strokeWidth > 0
         ? DevLayoutIrBuilder.hexColor(payload.stroke)
         : 'none';
+    final fillRuleAttr = payload.fillRule == VectorFillRule.evenOdd
+        ? ' fill-rule="evenodd"'
+        : '';
     return '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 $w $h" fill="none">
-  <path d="$d" fill="$fillHex" stroke="$strokeHex" stroke-width="${payload.strokeWidth.toStringAsFixed(1)}" />
+  <path d="$d" fill="$fillHex"$fillRuleAttr stroke="$strokeHex" stroke-width="${payload.strokeWidth.toStringAsFixed(1)}" />
+</svg>''';
+  }
+
+  /// Converts a [DrawingPayload] freehand stroke into a real `<path>` SVG.
+  static String drawingPayloadToSvg(
+    CanvasNode node,
+    DrawingPayload payload, {
+    String fallbackLabel = 'Drawing',
+  }) {
+    final pts = payload.points.isNotEmpty
+        ? payload.points
+        : [for (final ip in payload.inputPoints) ip.position];
+    if (pts.isEmpty) {
+      return _imagePlaceholderSvg(node, fallbackLabel);
+    }
+    final w = math.max(1, node.width.round());
+    final h = math.max(1, node.height.round());
+    final d = StringBuffer()
+      ..write(
+        'M${pts.first.dx.toStringAsFixed(1)},${pts.first.dy.toStringAsFixed(1)}',
+      );
+    if (pts.length == 1) {
+      d.write(
+        ' L${(pts.first.dx + 0.1).toStringAsFixed(1)},${pts.first.dy.toStringAsFixed(1)}',
+      );
+    } else if (payload.isSmoothed && pts.length > 2) {
+      for (var i = 1; i < pts.length - 1; i++) {
+        final p0 = pts[i];
+        final p1 = pts[i + 1];
+        final midX = (p0.dx + p1.dx) / 2.0;
+        final midY = (p0.dy + p1.dy) / 2.0;
+        d.write(
+          ' Q${p0.dx.toStringAsFixed(1)},${p0.dy.toStringAsFixed(1)} ${midX.toStringAsFixed(1)},${midY.toStringAsFixed(1)}',
+        );
+      }
+      final last = pts.last;
+      d.write(' L${last.dx.toStringAsFixed(1)},${last.dy.toStringAsFixed(1)}');
+    } else {
+      for (var i = 1; i < pts.length; i++) {
+        d.write(
+          ' L${pts[i].dx.toStringAsFixed(1)},${pts[i].dy.toStringAsFixed(1)}',
+        );
+      }
+    }
+    final strokeHex = DevLayoutIrBuilder.hexColor(payload.strokeColor);
+    final opacityAttr = payload.opacity < 0.999
+        ? ' stroke-opacity="${payload.opacity.toStringAsFixed(2)}"'
+        : '';
+    return '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 $w $h" fill="none">
+  <path d="$d" fill="none" stroke="$strokeHex" stroke-width="${payload.strokeWidth.toStringAsFixed(1)}" stroke-linecap="round" stroke-linejoin="round"$opacityAttr />
 </svg>''';
   }
 
@@ -512,6 +594,96 @@ struct ${pascal}AssetView: View {
     ];
   }
 
+  static ({
+    String svgMarkup,
+    String? sourceUri,
+    Uint8List? imageBytes,
+    String? mimeType,
+  })
+  _resolveImageAsset(CanvasNode node, ImagePayload payload, String label) {
+    final rawUrl = payload.url?.trim() ?? '';
+    final rawLocal = payload.localPath?.trim() ?? '';
+    final candidate = rawUrl.isNotEmpty ? rawUrl : rawLocal;
+    if (candidate.isEmpty) {
+      return (
+        svgMarkup: _imagePlaceholderSvg(node, label),
+        sourceUri: null,
+        imageBytes: null,
+        mimeType: payload.mimeType,
+      );
+    }
+
+    Uint8List? decodedBytes;
+    String? resolvedMime = payload.mimeType;
+    String? safeHref;
+
+    if (candidate.toLowerCase().startsWith('data:image/')) {
+      final commaIdx = candidate.indexOf(',');
+      if (commaIdx > 0) {
+        final header = candidate.substring(5, commaIdx);
+        final mimePart = header.split(';').first.trim().toLowerCase();
+        if (RegExp(r'^image/[a-z0-9.+-]+$').hasMatch(mimePart) &&
+            mimePart != 'image/svg+xml') {
+          resolvedMime = mimePart;
+          safeHref = candidate;
+          if (header.toLowerCase().contains(';base64')) {
+            try {
+              decodedBytes = base64Decode(candidate.substring(commaIdx + 1));
+            } catch (_) {
+              decodedBytes = null;
+            }
+          }
+        }
+      }
+    } else {
+      final uri = Uri.tryParse(candidate);
+      if (uri != null && (uri.scheme == 'https' || uri.scheme == 'http')) {
+        safeHref = candidate;
+      } else if (rawLocal.isNotEmpty &&
+          !candidate.contains(':') &&
+          !candidate.contains('..')) {
+        safeHref = rawLocal;
+      }
+    }
+
+    if (safeHref == null) {
+      return (
+        svgMarkup: _imagePlaceholderSvg(node, label),
+        sourceUri: null,
+        imageBytes: null,
+        mimeType: resolvedMime,
+      );
+    }
+
+    final w = math.max(1, node.width.round());
+    final h = math.max(1, node.height.round());
+    final preserveAspect = switch (payload.fit) {
+      'contain' => 'xMidYMid meet',
+      'fill' => 'none',
+      _ => 'xMidYMid slice',
+    };
+    final escapedHref = safeHref
+        .replaceAll('&', '&amp;')
+        .replaceAll('"', '&quot;')
+        .replaceAll('<', '&lt;')
+        .replaceAll('>', '&gt;');
+    final svg = payload.cornerRadius > 0
+        ? '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 $w $h" fill="none">
+  <defs><clipPath id="clip-${node.id.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_')}"><rect width="$w" height="$h" rx="${payload.cornerRadius.round()}" /></clipPath></defs>
+  <image href="$escapedHref" width="$w" height="$h" preserveAspectRatio="$preserveAspect" clip-path="url(#clip-${node.id.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_')})" />
+</svg>'''
+        : '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 $w $h" fill="none">
+  <image href="$escapedHref" width="$w" height="$h" preserveAspectRatio="$preserveAspect" />
+</svg>''';
+
+    return (
+      svgMarkup: svg,
+      sourceUri: safeHref,
+      imageBytes: decodedBytes,
+      mimeType: resolvedMime,
+    );
+  }
+
   static String _bezierPathData(
     List<BezierPoint> points, {
     required bool closed,
@@ -521,11 +693,35 @@ struct ${pascal}AssetView: View {
       ..write(
         'M${points.first.point.dx.toStringAsFixed(1)},${points.first.point.dy.toStringAsFixed(1)}',
       );
-    for (var i = 1; i < points.length; i++) {
-      final pt = points[i].point;
-      buf.write(' L${pt.dx.toStringAsFixed(1)},${pt.dy.toStringAsFixed(1)}');
+    void emitSegment(BezierPoint from, BezierPoint to) {
+      final isStraight =
+          from.handleOut == Offset.zero && to.handleIn == Offset.zero;
+      if (isStraight) {
+        buf.write(
+          ' L${to.point.dx.toStringAsFixed(1)},${to.point.dy.toStringAsFixed(1)}',
+        );
+      } else {
+        final c1 = from.point + from.handleOut;
+        final c2 = to.point + to.handleIn;
+        buf.write(
+          ' C${c1.dx.toStringAsFixed(1)},${c1.dy.toStringAsFixed(1)} '
+          '${c2.dx.toStringAsFixed(1)},${c2.dy.toStringAsFixed(1)} '
+          '${to.point.dx.toStringAsFixed(1)},${to.point.dy.toStringAsFixed(1)}',
+        );
+      }
     }
-    if (closed) buf.write(' Z');
+
+    for (var i = 1; i < points.length; i++) {
+      emitSegment(points[i - 1], points[i]);
+    }
+    if (closed) {
+      if (points.length >= 2 &&
+          (points.last.handleOut != Offset.zero ||
+              points.first.handleIn != Offset.zero)) {
+        emitSegment(points.last, points.first);
+      }
+      buf.write(' Z');
+    }
     return buf.toString();
   }
 
