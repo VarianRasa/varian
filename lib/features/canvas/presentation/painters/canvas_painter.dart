@@ -12,6 +12,8 @@ import 'package:varian/domain/models/connector_edge.dart';
 import 'package:varian/domain/models/drawing_payload.dart';
 import 'package:varian/features/drawing_paper/domain/models/krita_brush_catalog.dart';
 import 'package:varian/features/drawing_paper/domain/models/brush_engine_config.dart';
+import 'package:varian/domain/models/component_payload.dart';
+import 'package:varian/domain/models/drawing_paper_payload.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/domain/models/stacki_style.dart';
@@ -36,7 +38,11 @@ import 'package:varian/features/collaboration/domain/facilitation_session.dart';
 import 'package:varian/features/collaboration/presentation/painters/cursor_painter.dart';
 import 'package:varian/features/dev_studio/domain/dev_studio_models.dart';
 import 'package:varian/features/dev_studio/presentation/dev_canvas_redline_painter.dart';
+import 'canvas_node_picture_cache.dart';
 import 'edge_painter.dart';
+
+export 'canvas_node_picture_cache.dart'
+    show CanvasLodLevel, CanvasNodePictureCache, resolveCanvasLodLevel;
 import 'node_painter.dart';
 import 'skeuomorphic_card_painter.dart';
 import 'stacki_style_painter.dart';
@@ -162,6 +168,8 @@ class CanvasPainter extends CustomPainter {
   final CanvasLiveInteractionState? liveInteraction;
   final MotionTimelineState? motionTimeline;
   final List<CanvasNode>? motionBaseNodes;
+  final CanvasNodePictureCache? pictureCache;
+  final ({int subpathIndex, int pointIndex})? selectedVectorAnchor;
 
   const CanvasPainter({
     required this.nodes,
@@ -234,7 +242,58 @@ class CanvasPainter extends CustomPainter {
     this.liveInteraction,
     this.motionTimeline,
     this.motionBaseNodes,
+    this.pictureCache,
+    this.selectedVectorAnchor,
   }) : super(repaint: liveInteraction ?? moodboardPeekState);
+
+  static List<CanvasNode>? _fallbackLayoutSource;
+  static List<CanvasNode>? _fallbackLayoutSequence;
+  static int _fallbackLayoutSignature = 0;
+  static CanvasPaintOrderSnapshot? _fallbackLayoutSnapshot;
+
+  CanvasPaintOrderSnapshot _resolvePaintLayout(List<CanvasNode> sourceNodes) {
+    final cache = pictureCache;
+    if (cache != null && !cache.isDisposed) {
+      return cache.resolvePaintOrder(sourceNodes);
+    }
+    var sig = sourceNodes.length;
+    for (var i = 0; i < sourceNodes.length; i++) {
+      sig = 0x1fffffff & (sig * 31 + identityHashCode(sourceNodes[i]));
+    }
+    final cached = _fallbackLayoutSnapshot;
+    final seq = _fallbackLayoutSequence;
+    if (cached != null &&
+        seq != null &&
+        seq.length == sourceNodes.length &&
+        sig == _fallbackLayoutSignature) {
+      var identicalSeq = identical(_fallbackLayoutSource, sourceNodes);
+      if (identicalSeq) {
+        for (var i = 0; i < sourceNodes.length; i++) {
+          if (!identical(seq[i], sourceNodes[i])) {
+            identicalSeq = false;
+            break;
+          }
+        }
+      } else {
+        identicalSeq = true;
+        for (var i = 0; i < sourceNodes.length; i++) {
+          if (!identical(seq[i], sourceNodes[i])) {
+            identicalSeq = false;
+            break;
+          }
+        }
+      }
+      if (identicalSeq) return cached;
+    }
+    final computed = CanvasNodePictureCache.computePaintOrderSnapshot(
+      sourceNodes,
+    );
+    _fallbackLayoutSource = sourceNodes;
+    _fallbackLayoutSequence = List<CanvasNode>.of(sourceNodes, growable: false);
+    _fallbackLayoutSignature = sig;
+    _fallbackLayoutSnapshot = computed;
+    return computed;
+  }
 
   Rect? get _liveSelectionMarquee =>
       liveInteraction?.selectionMarquee ?? selectionMarquee;
@@ -273,12 +332,16 @@ class CanvasPainter extends CustomPainter {
     );
 
     final palette = renderTokens ?? CanvasRenderTokens.dark;
+    final lodLevel = resolveCanvasLodLevel(viewport.zoom);
+    final layoutSnapshot = (renderEdges || renderNodes || renderForeground)
+        ? _resolvePaintLayout(nodes)
+        : null;
     final edgeNodeMap = renderEdges
-        ? {for (final n in nodes) n.id: n}
+        ? (layoutSnapshot?.nodeMap ?? const <String, CanvasNode>{})
         : const <String, CanvasNode>{};
     final edgeParentIds = renderEdges
-        ? CanvasSelectionMath.effectiveParentIds(nodes)
-        : const <String, String?>{};
+        ? (layoutSnapshot?.effectiveParentIds ?? const <String, String>{})
+        : const <String, String>{};
     bool isContainedEdge(CanvasEdge edge) {
       if (edge.parentId != null) return true;
       final srcParent = edge.sourceNodeId == null
@@ -324,9 +387,14 @@ class CanvasPainter extends CustomPainter {
 
     final activeFrameBlurLayers = <(String frameId, bool restoresClip)>[];
     if (renderNodes) {
-      final nodeMap = {for (final n in nodes) n.id: n};
-      final parentIds = CanvasSelectionMath.effectiveParentIds(nodes);
-      final sortedNodes = CanvasSelectionMath.paintOrder(nodes);
+      final resolvedLayout = layoutSnapshot ?? _resolvePaintLayout(nodes);
+      final nodeMap = resolvedLayout.nodeMap;
+      final parentIds = resolvedLayout.effectiveParentIds;
+      final sortedNodes = resolvedLayout.paintOrder;
+      final activePeek =
+          moodboardPeekState?.value ?? const MoodboardPeekState.idle();
+      final effectiveShowEditorGuides =
+          lodLevel == CanvasLodLevel.full && showEditorGuides;
 
       bool isDescendantOf(String nodeId, String frameId) {
         final visited = <String>{nodeId};
@@ -408,6 +476,32 @@ class CanvasPainter extends CustomPainter {
         } else {
           nodeToPaint = node;
         }
+
+        if (lodLevel == CanvasLodLevel.silhouette) {
+          final clippingFrames = CanvasSelectionMath.clippingFrameAncestors(
+            node,
+            nodeMap,
+            parentIds: parentIds,
+          );
+          if (clippingFrames.isNotEmpty) {
+            canvas.save();
+            for (final frame in clippingFrames) {
+              final framePayload = frame.payload as FramePayload;
+              clipToFrame(
+                canvas,
+                frameRect: frame.bounds,
+                rotation: frame.rotation,
+                cornerRadius: framePayload.cornerRadius,
+              );
+            }
+          }
+          _paintNodeSilhouette(canvas, nodeToPaint, palette);
+          if (clippingFrames.isNotEmpty) {
+            canvas.restore();
+          }
+          continue;
+        }
+
         final textPathNode = nodeToPaint.payload is TextPayload
             ? nodeMap[(nodeToPaint.payload as TextPayload).textPathNodeId]
             : null;
@@ -450,15 +544,17 @@ class CanvasPainter extends CustomPainter {
           nodeMap,
           parentIds: parentIds,
         );
+        final hasSpatialProjection =
+            (node.type == NodeType.frame &&
+                FrameProjection.hasSpatialTransform(
+                  node,
+                  includeRotation: false,
+                )) ||
+            FrameProjection.hasSpatialAncestors(projectionAncestors);
         var closesOwnProjectionClip = false;
         if (node.type == NodeType.frame && node.payload is FramePayload) {
           final framePayload = node.payload as FramePayload;
-          if (framePayload.clipContent &&
-              (FrameProjection.hasSpatialTransform(
-                    node,
-                    includeRotation: false,
-                  ) ||
-                  FrameProjection.hasSpatialAncestors(projectionAncestors))) {
+          if (framePayload.clipContent && hasSpatialProjection) {
             final polygon = FrameProjection.projectNodePolygon(
               node,
               projectionAncestors,
@@ -474,6 +570,7 @@ class CanvasPainter extends CustomPainter {
         // ancestor projection itself (canvasMatrixForAncestors/Frame +
         // child translate). Applying _projectedCanvasMatrix here as well
         // double-transformed projected children off-canvas.
+        var hasLayerBlur = false;
         if (node.type == NodeType.frame && node.payload is FramePayload) {
           final framePayload = node.payload as FramePayload;
           final layerBlur = framePayload.effectiveEffects
@@ -485,6 +582,7 @@ class CanvasPainter extends CustomPainter {
               )
               .fold<double>(0, (radius, effect) => radius + effect.blurRadius);
           if (layerBlur > 0) {
+            hasLayerBlur = true;
             final restoresClip = clippingFrames.isNotEmpty;
             if (restoresClip) {
               canvas.save();
@@ -507,24 +605,77 @@ class CanvasPainter extends CustomPainter {
           parentIds: parentIds,
           fallbackCanvasColor: palette.canvas,
         );
-        NodePainter.paint(
-          canvas,
-          nodeToPaint,
-          renderTokens: palette,
-          backdropColor: nodeBackdropColor,
-          textPathNode: textPathNode,
-          designTokens: designTokens,
-          imageCache: imageCache,
-          isSelected: selectedNodeIds.contains(nodeToPaint.id),
-          showEditorGuides: showEditorGuides,
-          // NodePainter applies the ancestor projection itself; do not
-          // also apply _projectedCanvasMatrix above (double transform).
-          frameAncestors: projectionAncestors,
-          stackiStyleOverride: styleOverrides?[nodeToPaint.id],
-          textZoomScale: atelierTextZoomScale,
-          moodboardPeekState:
-              moodboardPeekState?.value ?? const MoodboardPeekState.idle(),
-        );
+        final isNodeSelected = selectedNodeIds.contains(nodeToPaint.id);
+        final nodeStyleOverride = styleOverrides?[nodeToPaint.id];
+        final canCacheNode =
+            pictureCache != null &&
+            !pictureCache!.isDisposed &&
+            node.id != editingNodeId &&
+            motionTimeline?.isPlaying != true &&
+            !hasVectorMask &&
+            !hasSpatialProjection &&
+            !hasLayerBlur &&
+            !spinnerAngleOverrides.containsKey(node.id) &&
+            activePeek.isIdle &&
+            !(privateModeMaskStickies &&
+                nodeToPaint.type == NodeType.stickyNote) &&
+            !_isNodeWaitingForImageCache(nodeToPaint, imageCache);
+
+        if (canCacheNode) {
+          final cacheKey = _nodePictureCacheKey(
+            nodeToPaint,
+            lodLevel: lodLevel,
+            palette: palette,
+            backdropColor: nodeBackdropColor,
+            isSelected: isNodeSelected,
+            showEditorGuides: effectiveShowEditorGuides,
+            textPathNode: textPathNode,
+            designTokens: designTokens,
+            styleOverride: nodeStyleOverride,
+            textZoomScale: atelierTextZoomScale,
+            imageCacheGeneration: imageCache?.generation ?? 0,
+          );
+          final picture = pictureCache!.getOrRecord(cacheKey, (recordCanvas) {
+            recordCanvas.translate(-nodeToPaint.x, -nodeToPaint.y);
+            NodePainter.paint(
+              recordCanvas,
+              nodeToPaint,
+              renderTokens: palette,
+              backdropColor: nodeBackdropColor,
+              textPathNode: textPathNode,
+              designTokens: designTokens,
+              imageCache: imageCache,
+              isSelected: isNodeSelected,
+              showEditorGuides: effectiveShowEditorGuides,
+              frameAncestors: projectionAncestors,
+              stackiStyleOverride: nodeStyleOverride,
+              textZoomScale: atelierTextZoomScale,
+              moodboardPeekState: activePeek,
+            );
+          }, nodeId: nodeToPaint.id);
+          canvas.save();
+          canvas.translate(nodeToPaint.x, nodeToPaint.y);
+          canvas.drawPicture(picture);
+          canvas.restore();
+        } else {
+          NodePainter.paint(
+            canvas,
+            nodeToPaint,
+            renderTokens: palette,
+            backdropColor: nodeBackdropColor,
+            textPathNode: textPathNode,
+            designTokens: designTokens,
+            imageCache: imageCache,
+            isSelected: isNodeSelected,
+            showEditorGuides: effectiveShowEditorGuides,
+            // NodePainter applies the ancestor projection itself; do not
+            // also apply _projectedCanvasMatrix above (double transform).
+            frameAncestors: projectionAncestors,
+            stackiStyleOverride: nodeStyleOverride,
+            textZoomScale: atelierTextZoomScale,
+            moodboardPeekState: activePeek,
+          );
+        }
         if (privateModeMaskStickies &&
             nodeToPaint.type == NodeType.stickyNote) {
           _paintPrivateModeStickyMask(canvas, nodeToPaint, palette);
@@ -570,7 +721,7 @@ class CanvasPainter extends CustomPainter {
 
       _paintSelectionHighlights(canvas);
       _paintMotionPaths(canvas, palette);
-      _paintStackiOverlays(canvas);
+      _paintStackiOverlays(canvas, layoutSnapshot: layoutSnapshot);
       _paintQuickCreateHandles(canvas, palette);
       _paintAutoLayoutDropZone(canvas, palette);
       _paintSelectionDimensionsBadge(canvas);
@@ -1827,32 +1978,80 @@ class CanvasPainter extends CustomPainter {
             ..strokeWidth =
                 CanvasSelectionGeometry.selectionHandleStrokeWidth / safeZoom;
 
-          for (final bp in vp.points) {
-            if (bp.handleIn != Offset.zero) {
-              final inPos = bp.point + bp.handleIn;
-              canvas.drawLine(bp.point, inPos, handleLinePaint);
-              canvas.drawCircle(inPos, 2.4 / safeZoom, handleDotFill);
-              canvas.drawCircle(inPos, 2.4 / safeZoom, handleDotStroke);
-            }
-            if (bp.handleOut != Offset.zero) {
-              final outPos = bp.point + bp.handleOut;
-              canvas.drawLine(bp.point, outPos, handleLinePaint);
-              canvas.drawCircle(outPos, 2.4 / safeZoom, handleDotFill);
-              canvas.drawCircle(outPos, 2.4 / safeZoom, handleDotStroke);
-            }
+          final selectedAnchorFill = Paint()
+            ..color = palette.selection
+            ..style = PaintingStyle.fill;
+          final selectedAnchorStroke = Paint()
+            ..color = palette.handle
+            ..style = PaintingStyle.stroke
+            ..strokeWidth =
+                (CanvasSelectionGeometry.selectionHandleStrokeWidth * 1.35) /
+                safeZoom;
+          final selectedAnchorHalo = Paint()
+            ..color = palette.selection.withValues(alpha: 0.35)
+            ..style = PaintingStyle.fill;
 
-            // Draw vertex anchor (blue with white inner dot or square for sharp corners)
-            if (bp.type == PointType.corner) {
-              final rect = Rect.fromCenter(
-                center: bp.point,
-                width: handleRadius * 2,
-                height: handleRadius * 2,
-              );
-              canvas.drawRect(rect, handleFill);
-              canvas.drawRect(rect, handleStroke);
-            } else {
-              canvas.drawCircle(bp.point, handleRadius, handleFill);
-              canvas.drawCircle(bp.point, handleRadius, handleStroke);
+          final contours = vp.allSubpaths;
+          final activeSelectedAnchor = selectedNodeIds.length == 1
+              ? selectedVectorAnchor
+              : null;
+
+          for (
+            var subpathIndex = 0;
+            subpathIndex < contours.length;
+            subpathIndex++
+          ) {
+            final contour = contours[subpathIndex];
+            for (
+              var pointIndex = 0;
+              pointIndex < contour.length;
+              pointIndex++
+            ) {
+              final bp = contour[pointIndex];
+              final isSelectedAnchor =
+                  activeSelectedAnchor != null &&
+                  activeSelectedAnchor.subpathIndex == subpathIndex &&
+                  activeSelectedAnchor.pointIndex == pointIndex;
+
+              if (bp.handleIn != Offset.zero) {
+                final inPos = bp.point + bp.handleIn;
+                canvas.drawLine(bp.point, inPos, handleLinePaint);
+                canvas.drawCircle(inPos, 2.4 / safeZoom, handleDotFill);
+                canvas.drawCircle(inPos, 2.4 / safeZoom, handleDotStroke);
+              }
+              if (bp.handleOut != Offset.zero) {
+                final outPos = bp.point + bp.handleOut;
+                canvas.drawLine(bp.point, outPos, handleLinePaint);
+                canvas.drawCircle(outPos, 2.4 / safeZoom, handleDotFill);
+                canvas.drawCircle(outPos, 2.4 / safeZoom, handleDotStroke);
+              }
+
+              final radius = isSelectedAnchor
+                  ? handleRadius * 1.35
+                  : handleRadius;
+              if (isSelectedAnchor) {
+                canvas.drawCircle(bp.point, radius * 1.85, selectedAnchorHalo);
+              }
+              final fillPaint = isSelectedAnchor
+                  ? selectedAnchorFill
+                  : handleFill;
+              final strokePaint = isSelectedAnchor
+                  ? selectedAnchorStroke
+                  : handleStroke;
+
+              // Draw vertex anchor (square for sharp corners, circle for smooth/disconnected)
+              if (bp.type == PointType.corner) {
+                final rect = Rect.fromCenter(
+                  center: bp.point,
+                  width: radius * 2,
+                  height: radius * 2,
+                );
+                canvas.drawRect(rect, fillPaint);
+                canvas.drawRect(rect, strokePaint);
+              } else {
+                canvas.drawCircle(bp.point, radius, fillPaint);
+                canvas.drawCircle(bp.point, radius, strokePaint);
+              }
             }
           }
         }
@@ -2362,13 +2561,17 @@ class CanvasPainter extends CustomPainter {
   ///   a single selected node with a Stacki clip mode;
   /// - hover spacing diagram (margin box outside, padding box
   ///   inside) for [hoveredNodeId] with per-side labels.
-  void _paintStackiOverlays(Canvas canvas) {
+  void _paintStackiOverlays(
+    Canvas canvas, {
+    CanvasPaintOrderSnapshot? layoutSnapshot,
+  }) {
     final palette = renderTokens ?? CanvasRenderTokens.dark;
     final zoom = viewport.zoom > 0 && viewport.zoom.isFinite
         ? viewport.zoom
         : 1.0;
-    final byId = {for (final n in nodes) n.id: n};
-    final parentIds = CanvasSelectionMath.effectiveParentIds(nodes);
+    final resolvedLayout = layoutSnapshot ?? _resolvePaintLayout(nodes);
+    final byId = resolvedLayout.nodeMap;
+    final parentIds = resolvedLayout.effectiveParentIds;
 
     StackiStyle effectiveStyleOf(CanvasNode node) =>
         styleOverrides?[node.id] ?? node.payload.effectiveStackiStyle;
@@ -3118,7 +3321,223 @@ class CanvasPainter extends CustomPainter {
         oldDelegate.liveInteraction != liveInteraction ||
         oldDelegate.motionTimeline != motionTimeline ||
         oldDelegate.motionBaseNodes != motionBaseNodes ||
-        oldDelegate.spinnerAngleOverrides != spinnerAngleOverrides;
+        oldDelegate.spinnerAngleOverrides != spinnerAngleOverrides ||
+        oldDelegate.selectedVectorAnchor != selectedVectorAnchor ||
+        !identical(oldDelegate.pictureCache, pictureCache);
+  }
+
+  static String _nodePictureCacheKey(
+    CanvasNode node, {
+    required CanvasLodLevel lodLevel,
+    required CanvasRenderTokens palette,
+    required Color backdropColor,
+    required bool isSelected,
+    required bool showEditorGuides,
+    required CanvasNode? textPathNode,
+    required DesignTokenSet? designTokens,
+    required StackiStyle? styleOverride,
+    required double textZoomScale,
+    required int imageCacheGeneration,
+  }) {
+    return '${node.id}|'
+        '${identityHashCode(node)}|'
+        '${identityHashCode(node.payload)}|'
+        '${lodLevel.index}|'
+        '${palette.canvas.toARGB32()}|'
+        '${palette.selection.toARGB32()}|'
+        '${backdropColor.toARGB32()}|'
+        '${isSelected ? 1 : 0}|'
+        '${showEditorGuides ? 1 : 0}|'
+        '${textPathNode == null ? 0 : identityHashCode(textPathNode)}|'
+        '${designTokens == null ? 0 : identityHashCode(designTokens)}|'
+        '${styleOverride == null ? 0 : identityHashCode(styleOverride)}|'
+        '${textZoomScale.toStringAsFixed(3)}|'
+        '$imageCacheGeneration';
+  }
+
+  static bool _isNodeWaitingForImageCache(
+    CanvasNode node,
+    CanvasImageCache? cache,
+  ) {
+    return _payloadWaitingForImageCache(node.payload, cache);
+  }
+
+  static bool _payloadWaitingForImageCache(
+    NodePayload payload,
+    CanvasImageCache? cache,
+  ) {
+    final effectiveCache = cache ?? CanvasImageCache.instance;
+    switch (payload) {
+      case ImagePayload():
+        final source =
+            payload.imageArtifactReference?.trim() ??
+            payload.storagePath?.trim() ??
+            payload.localPath?.trim() ??
+            payload.url?.trim();
+        if (source != null &&
+            source.isNotEmpty &&
+            effectiveCache.getImage(source) == null) {
+          return true;
+        }
+        final mask = payload.backgroundMask;
+        if (mask != null && mask.enabled) {
+          final maskSource =
+              mask.imageArtifactReference?.trim() ??
+              mask.storagePath?.trim() ??
+              mask.localPath?.trim() ??
+              mask.url?.trim();
+          if (maskSource != null &&
+              maskSource.isNotEmpty &&
+              effectiveCache.getImage(maskSource) == null) {
+            return true;
+          }
+        }
+        return false;
+      case VideoPayload():
+        final posterSource =
+            payload.posterArtifactReference?.trim() ??
+            payload.posterStoragePath?.trim() ??
+            payload.posterPath?.trim() ??
+            payload.posterUrl?.trim();
+        if (posterSource != null && posterSource.isNotEmpty) {
+          return effectiveCache.getImage(posterSource) == null;
+        }
+        final thumbKey = effectiveCache.videoThumbnailCacheKey(payload);
+        if (thumbKey != null &&
+            effectiveCache.getVideoThumbnail(payload) == null) {
+          return true;
+        }
+        return false;
+      case AnnotatedImagePayload():
+        final source =
+            payload.imageArtifactReference?.trim() ?? payload.imagePath?.trim();
+        if (source != null &&
+            source.isNotEmpty &&
+            effectiveCache.getImage(source) == null) {
+          return true;
+        }
+        return false;
+      case DrawingPaperPayload():
+        final preview = payload.compositePreviewRef?.trim();
+        if (preview != null &&
+            preview.isNotEmpty &&
+            effectiveCache.getImage(preview) == null) {
+          return true;
+        }
+        final refSource = payload.referenceConfig.storagePath?.trim();
+        if (refSource != null &&
+            refSource.isNotEmpty &&
+            effectiveCache.getImage(refSource) == null) {
+          return true;
+        }
+        return false;
+      case ComponentPayload():
+        for (final child in payload.templateChildren) {
+          if (_payloadWaitingForImageCache(child.payload, cache)) return true;
+        }
+        for (final content in payload.slotContent.values) {
+          for (final child in content) {
+            if (_payloadWaitingForImageCache(child.payload, cache)) return true;
+          }
+        }
+        return false;
+      case NestedBoardPayload():
+        for (final child in payload.subNodes) {
+          if (_payloadWaitingForImageCache(child.payload, cache)) return true;
+        }
+        return false;
+      default:
+        return false;
+    }
+  }
+
+  void _paintNodeSilhouette(
+    Canvas canvas,
+    CanvasNode node,
+    CanvasRenderTokens palette,
+  ) {
+    if (!node.visible || node.opacity <= 0) return;
+    canvas.save();
+    canvas.translate(node.x, node.y);
+    if (node.rotation != 0.0) {
+      canvas.translate(node.width / 2, node.height / 2);
+      canvas.rotate(node.rotation);
+      canvas.translate(-node.width / 2, -node.height / 2);
+    }
+
+    final rect = Rect.fromLTWH(0, 0, node.width, node.height);
+    final Color baseColor = _silhouetteColorForNode(node, palette);
+    final effectiveAlpha = (baseColor.a * node.opacity).clamp(0.0, 1.0);
+    if (effectiveAlpha > 0) {
+      final fillPaint = Paint()
+        ..color = baseColor.withValues(alpha: effectiveAlpha)
+        ..style = PaintingStyle.fill
+        ..isAntiAlias = false;
+
+      if (node.type == NodeType.ellipse) {
+        canvas.drawOval(rect, fillPaint);
+      } else {
+        canvas.drawRect(rect, fillPaint);
+      }
+    }
+
+    if (node.type == NodeType.frame && node.payload is FramePayload) {
+      final fp = node.payload as FramePayload;
+      if (fp.borderColor.a > 0) {
+        final safeZoom = viewport.zoom.isFinite && viewport.zoom > 0
+            ? viewport.zoom
+            : 1.0;
+        final borderPaint = Paint()
+          ..color = fp.borderColor.withValues(
+            alpha: (fp.borderColor.a * node.opacity).clamp(0.0, 1.0),
+          )
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.0 / safeZoom
+          ..isAntiAlias = false;
+        canvas.drawRect(rect, borderPaint);
+      }
+    }
+
+    canvas.restore();
+  }
+
+  static Color _silhouetteColorForNode(
+    CanvasNode node,
+    CanvasRenderTokens palette,
+  ) {
+    final payload = node.payload;
+    if (payload is ShapePayload) {
+      if (payload.fill.a > 0 && payload.fillOpacity > 0) {
+        return payload.fill.withValues(
+          alpha: (payload.fill.a * payload.fillOpacity).clamp(0.0, 1.0),
+        );
+      }
+      if (payload.stroke.a > 0) return payload.stroke;
+      return palette.selection.withValues(alpha: 0.45);
+    }
+    if (payload is FramePayload) {
+      return payload.background.a > 0
+          ? payload.background
+          : palette.panelElevated.withValues(alpha: 0.35);
+    }
+    if (payload is StickyNotePayload) {
+      return payload.backgroundColor;
+    }
+    if (payload is VectorPathPayload) {
+      if (payload.fill.a > 0) return payload.fill;
+      if (payload.stroke.a > 0) return payload.stroke;
+      return palette.selection.withValues(alpha: 0.55);
+    }
+    if (payload is TextPayload) {
+      return payload.color.withValues(alpha: 0.45);
+    }
+    if (payload is DrawingPayload) {
+      return payload.strokeColor;
+    }
+    if (node.layerColor != null) {
+      return Color(node.layerColor!).withValues(alpha: 0.65);
+    }
+    return palette.panelElevated.withValues(alpha: 0.75);
   }
 
   void _paintMotionOnionSkins(Canvas canvas, Rect worldViewportRect) {

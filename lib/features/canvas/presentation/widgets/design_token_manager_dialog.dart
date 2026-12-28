@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,12 +8,31 @@ import '../../../../app/responsive.dart';
 import '../../../../app/theme.dart';
 import '../../../../app/widgets/ui_primitives.dart';
 import '../../../../domain/models/design_tokens.dart';
+import '../../../../domain/models/workspace_design_system.dart';
+import '../../../components/data/design_system_repository.dart';
+import '../../../components/state/design_system_provider.dart';
 import '../../state/design_token_provider.dart';
 
 class DesignTokenManagerDialog extends ConsumerStatefulWidget {
   final bool readOnly;
+  final Map<String, dynamic>? documentMetadata;
+  final FutureOr<void> Function(List<DesignSystemSubscription> subscriptions)?
+  onSubscriptionsChanged;
+  final FutureOr<void> Function(
+    DesignTokenSet mergedTokens,
+    List<DesignSystemSubscription> updatedSubscriptions,
+  )?
+  onTokensPulled;
+  final Set<String>? locallyOverriddenTokenIds;
 
-  const DesignTokenManagerDialog({this.readOnly = false, super.key});
+  const DesignTokenManagerDialog({
+    this.readOnly = false,
+    this.documentMetadata,
+    this.onSubscriptionsChanged,
+    this.onTokensPulled,
+    this.locallyOverriddenTokenIds,
+    super.key,
+  });
 
   @override
   ConsumerState<DesignTokenManagerDialog> createState() =>
@@ -57,6 +78,178 @@ class _DesignTokenManagerDialogState
   String? _editingId;
   String _previewMode = 'base';
   String _query = '';
+  late List<DesignSystemSubscription> _subscriptions;
+  List<DesignSystemUpdateAvailability> _checkedUpdates = const [];
+  bool _pullingTeamUpdates = false;
+  int _updateCheckGeneration = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _subscriptions = DesignSystemSubscription.listFromDocumentMetadata(
+      widget.documentMetadata ?? const {},
+    );
+    if (_subscriptions.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        unawaited(_refreshTeamUpdates());
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant DesignTokenManagerDialog oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.documentMetadata != widget.documentMetadata) {
+      _subscriptions = DesignSystemSubscription.listFromDocumentMetadata(
+        widget.documentMetadata ?? const {},
+      );
+      unawaited(_refreshTeamUpdates());
+    }
+  }
+
+  Future<void> _refreshTeamUpdates() async {
+    if (!mounted) return;
+    if (_subscriptions.isEmpty) {
+      if (_checkedUpdates.isNotEmpty) {
+        setState(() => _checkedUpdates = const []);
+      }
+      return;
+    }
+    final generation = ++_updateCheckGeneration;
+    try {
+      final updates = await ref
+          .read(designSystemRepositoryProvider)
+          .checkUpdates(_subscriptions);
+      if (!mounted || generation != _updateCheckGeneration) return;
+      setState(() => _checkedUpdates = updates);
+    } catch (_) {
+      // Fallback to in-memory comparison against workspaceDesignSystemsProvider.
+    }
+  }
+
+  List<DesignSystemUpdateAvailability> _resolveTeamUpdates(
+    List<WorkspaceDesignSystem> systems,
+  ) {
+    if (_checkedUpdates.isNotEmpty) return _checkedUpdates;
+    if (_subscriptions.isEmpty || systems.isEmpty) return const [];
+    final byId = {for (final system in systems) system.id: system};
+    final result = <DesignSystemUpdateAvailability>[];
+    for (final sub in _subscriptions) {
+      final latest = byId[sub.designSystemId];
+      if (latest != null && latest.version > sub.syncedVersion) {
+        result.add(
+          DesignSystemUpdateAvailability(
+            designSystemId: latest.id,
+            name: latest.name,
+            syncedVersion: sub.syncedVersion,
+            latestVersion: latest.version,
+            latestSystem: latest,
+          ),
+        );
+      }
+    }
+    return result;
+  }
+
+  Set<String> _resolveLocallyOverriddenTokenIds(DesignTokenSet currentTokens) {
+    final result = <String>{...?widget.locallyOverriddenTokenIds};
+    final rawMetaIds = widget.documentMetadata?['locallyOverriddenTokenIds'];
+    if (rawMetaIds is List) {
+      for (final item in rawMetaIds) {
+        if (item is String && item.trim().isNotEmpty) {
+          result.add(item.trim());
+        }
+      }
+    }
+    if (_subscriptions.isNotEmpty) {
+      DateTime? latestSyncAt;
+      for (final sub in _subscriptions) {
+        if (latestSyncAt == null || sub.syncedAt.isAfter(latestSyncAt)) {
+          latestSyncAt = sub.syncedAt;
+        }
+      }
+      if (latestSyncAt != null && latestSyncAt.millisecondsSinceEpoch > 0) {
+        for (final token in currentTokens.entries.values) {
+          if (token.updatedAt.isAfter(latestSyncAt)) {
+            result.add(token.id);
+          }
+        }
+      }
+    }
+    return result;
+  }
+
+  Future<void> _pullTeamTokenUpdates(
+    List<WorkspaceDesignSystem> systems,
+    List<DesignSystemUpdateAvailability> updates,
+  ) async {
+    if (widget.readOnly || _pullingTeamUpdates || updates.isEmpty) return;
+    setState(() => _pullingTeamUpdates = true);
+    try {
+      final latestById = <String, WorkspaceDesignSystem>{
+        for (final system in systems) system.id: system,
+        for (final update in updates)
+          update.designSystemId: update.latestSystem,
+      };
+      final orderedSystems = <WorkspaceDesignSystem>[
+        for (final sub in _subscriptions)
+          if (latestById[sub.designSystemId] != null)
+            latestById[sub.designSystemId]!,
+      ];
+      final currentTokens = ref.read(designTokenSetProvider);
+      final pullResult = DesignSystemPullPlanner.planTokenPull(
+        currentTokens: currentTokens,
+        subscribedSystems: orderedSystems,
+        locallyOverriddenTokenIds: _resolveLocallyOverriddenTokenIds(
+          currentTokens,
+        ),
+        resetLocalOverrides: false,
+      );
+      ref.read(designTokenSetProvider.notifier).setSet(pullResult.mergedTokens);
+
+      final now = DateTime.now().toUtc();
+      final nextSubscriptions = _subscriptions
+          .map((sub) {
+            final latest = latestById[sub.designSystemId];
+            if (latest == null) return sub;
+            return sub.copyWith(
+              name: latest.name,
+              syncedVersion: latest.version,
+              syncedAt: now,
+            );
+          })
+          .toList(growable: false);
+
+      if (!mounted) return;
+      setState(() {
+        _subscriptions = List<DesignSystemSubscription>.unmodifiable(
+          nextSubscriptions,
+        );
+        _checkedUpdates = const [];
+      });
+      await widget.onSubscriptionsChanged?.call(_subscriptions);
+      await widget.onTokensPulled?.call(
+        pullResult.mergedTokens,
+        _subscriptions,
+      );
+      if (!mounted) return;
+      showUiToast(
+        context,
+        'Pulled ${pullResult.updatedTokenIds.length} token update(s) from Team Libraries.',
+        variant: UiToastVariant.success,
+      );
+    } catch (error) {
+      if (!mounted) return;
+      showUiToast(
+        context,
+        'Failed to pull token updates: $error',
+        variant: UiToastVariant.error,
+      );
+    } finally {
+      if (mounted) setState(() => _pullingTeamUpdates = false);
+    }
+  }
 
   @override
   void dispose() {
@@ -274,6 +467,11 @@ class _DesignTokenManagerDialogState
   @override
   Widget build(BuildContext context) {
     final tokenSet = ref.watch(designTokenSetProvider);
+    final teamSystems = _subscriptions.isEmpty
+        ? const <WorkspaceDesignSystem>[]
+        : (ref.watch(workspaceDesignSystemsProvider).valueOrNull ??
+              const <WorkspaceDesignSystem>[]);
+    final teamUpdates = _resolveTeamUpdates(teamSystems);
     final allModes = <String>{
       ...tokenSet.modes,
       for (final collection in tokenSet.collections) ...collection.modes,
@@ -323,6 +521,58 @@ class _DesignTokenManagerDialogState
                 closeTooltip: 'Close design tokens',
                 onClose: () => Navigator.of(dialogContext).pop(),
               ),
+              if (teamUpdates.isNotEmpty) ...[
+                const SizedBox(height: AppSpacing.sm),
+                UiSurface(
+                  key: const ValueKey('token-manager-team-updates-banner'),
+                  color: context.appTokens.accentSoft,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md,
+                    vertical: AppSpacing.sm,
+                  ),
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: AppSpacing.sm,
+                    runSpacing: AppSpacing.xs,
+                    children: [
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            LucideIcons.library,
+                            size: AppIconSize.regular,
+                            color: context.appTokens.accent,
+                          ),
+                          const SizedBox(width: AppSpacing.sm),
+                          Text(
+                            'Team Libraries: ${teamUpdates.map((u) => '${u.name} (v${u.syncedVersion} -> v${u.latestVersion})').join(', ')}',
+                            style: Theme.of(context).textTheme.labelMedium!
+                                .copyWith(fontWeight: FontWeight.w700),
+                          ),
+                        ],
+                      ),
+                      UiButton(
+                        key: const ValueKey(
+                          'token-manager-pull-updates-button',
+                        ),
+                        size: UiButtonSize.sm,
+                        prefix: const Icon(LucideIcons.download, size: 14),
+                        onPressed: widget.readOnly || _pullingTeamUpdates
+                            ? null
+                            : () => unawaited(
+                                _pullTeamTokenUpdates(teamSystems, teamUpdates),
+                              ),
+                        child: Text(
+                          _pullingTeamUpdates
+                              ? 'Pulling...'
+                              : 'Pull Token Updates',
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
               const SizedBox(height: AppSpacing.md),
               Flexible(
                 child: compact

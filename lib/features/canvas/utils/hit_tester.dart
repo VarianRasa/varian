@@ -14,6 +14,12 @@ import 'connector_router.dart';
 
 export 'connector_router.dart' show ConnectorControlHit, ConnectorControlKind;
 
+typedef VectorControlHit = ({
+  int subpathIndex,
+  int pointIndex,
+  ResizeHandle handleKind,
+});
+
 enum ResizeHandle {
   topLeft,
   topCenter,
@@ -351,6 +357,78 @@ class CanvasHitTester {
     return hits;
   }
 
+  /// Multi-subpath hit-test for a [NodeType.vectorPath] node's Bezier handles
+  /// and anchor points. Handles are prioritized over anchors when offset.
+  static VectorControlHit? hitTestVectorControl(
+    CanvasNode node,
+    Offset worldPoint, {
+    double zoom = 1.0,
+    double hitRadiusPx = 8.0,
+  }) {
+    if (node.type != NodeType.vectorPath ||
+        node.payload is! VectorPathPayload ||
+        !node.visible ||
+        node.locked) {
+      return null;
+    }
+    final safeZoom = zoom.isFinite && zoom > 0 ? zoom : 1.0;
+    final hitRadius = hitRadiusPx / safeZoom;
+    final localPoint = CanvasNodeHitGeometry.toLocal(node, worldPoint);
+    final vp = node.payload as VectorPathPayload;
+    final contours = vp.allSubpaths;
+
+    VectorControlHit? bestHandle;
+    var bestHandleDist = double.infinity;
+
+    for (var s = 0; s < contours.length; s++) {
+      final contour = contours[s];
+      for (var p = 0; p < contour.length; p++) {
+        final bp = contour[p];
+        if (bp.handleOut != Offset.zero) {
+          final dist = (localPoint - (bp.point + bp.handleOut)).distance;
+          if (dist <= hitRadius && dist < bestHandleDist) {
+            bestHandleDist = dist;
+            bestHandle = (
+              subpathIndex: s,
+              pointIndex: p,
+              handleKind: ResizeHandle.vectorHandleOut,
+            );
+          }
+        }
+        if (bp.handleIn != Offset.zero) {
+          final dist = (localPoint - (bp.point + bp.handleIn)).distance;
+          if (dist <= hitRadius && dist < bestHandleDist) {
+            bestHandleDist = dist;
+            bestHandle = (
+              subpathIndex: s,
+              pointIndex: p,
+              handleKind: ResizeHandle.vectorHandleIn,
+            );
+          }
+        }
+      }
+    }
+    if (bestHandle != null) return bestHandle;
+
+    VectorControlHit? bestAnchor;
+    var bestAnchorDist = double.infinity;
+    for (var s = 0; s < contours.length; s++) {
+      final contour = contours[s];
+      for (var p = 0; p < contour.length; p++) {
+        final dist = (localPoint - contour[p].point).distance;
+        if (dist <= hitRadius && dist < bestAnchorDist) {
+          bestAnchorDist = dist;
+          bestAnchor = (
+            subpathIndex: s,
+            pointIndex: p,
+            handleKind: ResizeHandle.vectorAnchor,
+          );
+        }
+      }
+    }
+    return bestAnchor;
+  }
+
   static (String, ResizeHandle)? hitTestHandle(
     List<CanvasNode> nodes,
     Set<String> selectedIds,
@@ -410,25 +488,9 @@ class CanvasHitTester {
           }
         }
 
-        final vp = node.payload as VectorPathPayload;
-        final vectorPoints = vp.allSubpaths.expand((subpath) => subpath);
-        // Check handles first (so they have priority over anchors when offset).
-        for (final bp in vectorPoints) {
-          final anchor = Offset(node.x + bp.point.dx, node.y + bp.point.dy);
-          if (bp.handleOut != Offset.zero &&
-              (worldPoint - anchor - bp.handleOut).distance <= hitRadius) {
-            return (node.id, ResizeHandle.vectorHandleOut);
-          }
-          if (bp.handleIn != Offset.zero &&
-              (worldPoint - anchor - bp.handleIn).distance <= hitRadius) {
-            return (node.id, ResizeHandle.vectorHandleIn);
-          }
-        }
-        for (final bp in vp.allSubpaths.expand((subpath) => subpath)) {
-          final anchor = Offset(node.x + bp.point.dx, node.y + bp.point.dy);
-          if ((worldPoint - anchor).distance <= hitRadius) {
-            return (node.id, ResizeHandle.vectorAnchor);
-          }
+        final vectorHit = hitTestVectorControl(node, worldPoint, zoom: zoom);
+        if (vectorHit != null) {
+          return (node.id, vectorHit.handleKind);
         }
         // Fallback to bounding box handles if not hitting points directly
       }

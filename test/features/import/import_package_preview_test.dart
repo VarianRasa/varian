@@ -72,8 +72,14 @@ void main() {
       '<svg xmlns="http://www.w3.org/2000/svg"><rect width="20" height="20"/></svg>',
     );
     expect(safe.isSuccess, isTrue);
-    expect(safe.nodes.single.type, NodeType.fileCard);
-    expect(safe.lossReport?.isLossless, isFalse);
+    expect(safe.nodes.single.type, NodeType.vectorPath);
+
+    final fallbackSvg = ImportService.importFromSvg(
+      '<svg xmlns="http://www.w3.org/2000/svg"><text x="4" y="12">Hi</text></svg>',
+    );
+    expect(fallbackSvg.isSuccess, isTrue);
+    expect(fallbackSvg.nodes.single.type, NodeType.fileCard);
+    expect(fallbackSvg.lossReport?.isLossless, isFalse);
 
     final unsafe = ImportService.importFromSvg(
       '<svg><script>alert(1)</script></svg>',

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
@@ -12,7 +13,14 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:uuid/uuid.dart';
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
+import 'package:varian/domain/models/connector_edge.dart';
+import 'package:varian/domain/models/node.dart';
+import 'package:varian/domain/models/viewport.dart' as canvas_model;
 import 'package:varian/features/auth/state/auth_provider.dart';
+import 'package:varian/features/canvas/presentation/painters/canvas_painter.dart';
+import 'package:varian/features/canvas/presentation/painters/grid_painter.dart';
+import 'package:varian/features/canvas/state/document_edges_provider.dart';
+import 'package:varian/features/canvas/state/document_nodes_provider.dart';
 import 'package:varian/features/canvas/state/open_document_tabs_provider.dart';
 import 'package:varian/features/notes/data/local_notes_canvas_repository.dart';
 import 'package:varian/features/notes/data/local_notes_vault_repository.dart';
@@ -21,6 +29,7 @@ import 'package:varian/features/notes/domain/note_markdown_metadata.dart';
 import 'package:varian/features/notes/domain/notes_canvas_board.dart';
 import 'package:varian/features/notes/domain/notes_canvas_board_state.dart';
 import 'package:varian/features/notes/domain/notes_canvas_document.dart';
+import 'package:varian/features/notes/domain/notes_canvas_engine_adapter.dart';
 import 'package:varian/features/notes/domain/notes_canvas_operation.dart';
 import 'package:varian/features/notes/domain/workspace_note.dart';
 import 'package:varian/features/notes/domain/workspace_note_links.dart';
@@ -85,6 +94,16 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
   bool _saving = false;
   bool _snapToGrid = false;
   bool _marqueeMode = false;
+  bool _useUnifiedCanvasEngine = false;
+  canvas_model.Viewport _engineViewport = const canvas_model.Viewport(
+    x: 40,
+    y: 40,
+    zoom: 1.0,
+  );
+  String? _engineDraggingNodeId;
+  Offset? _engineDragStartLocal;
+  Offset _engineDragDelta = Offset.zero;
+  bool _enginePanning = false;
   String? _connectFromCardId;
   Offset? _lastTapCanvasPos;
   Offset? _marqueeStart;
@@ -122,6 +141,10 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
       _connectFromCardId = null;
       _marqueeStart = null;
       _marqueeCurrent = null;
+      _engineDraggingNodeId = null;
+      _engineDragStartLocal = null;
+      _engineDragDelta = Offset.zero;
+      _enginePanning = false;
       _selectedCardIds.clear();
       _dragOffsets.clear();
       _resizeDeltas.clear();
@@ -1604,6 +1627,20 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
           icon: shadcn.LucideIcons.scan,
         ),
         UiIconButton(
+          key: const ValueKey('notes-canvas-unified-engine-toggle'),
+          tooltip: _useUnifiedCanvasEngine
+              ? 'Switch to Classic Notes Board'
+              : 'Unified Canvas Engine',
+          selected: _useUnifiedCanvasEngine,
+          onPressed: () => setState(() {
+            _useUnifiedCanvasEngine = !_useUnifiedCanvasEngine;
+            _engineDraggingNodeId = null;
+            _engineDragDelta = Offset.zero;
+            _enginePanning = false;
+          }),
+          icon: shadcn.LucideIcons.layers,
+        ),
+        UiIconButton(
           key: const ValueKey('notes-canvas-undo-delete'),
           tooltip: 'Restore last removed card as a new card',
           onPressed: _saving || !hasKey || _lastDeletedCard == null
@@ -1654,134 +1691,147 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
           Expanded(
             child: Stack(
               children: [
-                Positioned.fill(
-                  child: InteractiveViewer(
-                    constrained: false,
-                    panEnabled: !_marqueeMode,
-                    minScale: 0.35,
-                    maxScale: 2.5,
-                    boundaryMargin: const EdgeInsets.all(200),
-                    child: SizedBox(
-                      width: _canvasWidth,
-                      height: _canvasHeight,
-                      child: Stack(
-                        children: [
-                          Positioned.fill(
-                            child: GestureDetector(
-                              behavior: HitTestBehavior.opaque,
-                              onTapUp: (details) {
-                                final tappedEdge = _hitTestEdge(
-                                  details.localPosition,
-                                  visibleEdges,
-                                  effectiveById,
-                                );
-                                if (tappedEdge != null) {
-                                  unawaited(_editEdge(tappedEdge));
-                                  return;
-                                }
-                                if (_selectedCardIds.isNotEmpty ||
-                                    _connectFromCardId != null) {
-                                  setState(() {
-                                    _selectedCardIds.clear();
-                                    _connectFromCardId = null;
-                                  });
-                                }
-                              },
-                              onDoubleTapDown: (details) =>
-                                  _lastTapCanvasPos = details.localPosition,
-                              onDoubleTap: () {
-                                final pos = _lastTapCanvasPos;
-                                if (pos != null) {
-                                  unawaited(_showQuickCreateAt(pos));
-                                }
-                              },
-                              onSecondaryTapDown: (details) => unawaited(
-                                _showQuickCreateAt(details.localPosition),
-                              ),
-                              onPanStart: _marqueeMode
-                                  ? (details) => setState(() {
-                                      _marqueeStart = details.localPosition;
-                                      _marqueeCurrent = details.localPosition;
-                                    })
-                                  : null,
-                              onPanUpdate: _marqueeMode
-                                  ? (details) => setState(() {
-                                      _marqueeCurrent = details.localPosition;
-                                    })
-                                  : null,
-                              onPanEnd: _marqueeMode
-                                  ? (_) {
-                                      final start = _marqueeStart;
-                                      final end = _marqueeCurrent;
-                                      setState(() {
-                                        _marqueeStart = null;
-                                        _marqueeCurrent = null;
-                                        if (start != null && end != null) {
-                                          final rect = Rect.fromPoints(
-                                            start,
-                                            end,
-                                          );
-                                          _selectedCardIds.clear();
-                                          for (final card in visibleCards) {
-                                            final cardRect = Rect.fromLTWH(
-                                              card.x,
-                                              card.y,
-                                              card.width,
-                                              card.height,
+                if (_useUnifiedCanvasEngine)
+                  Positioned.fill(
+                    child: _buildUnifiedCanvasEngineView(
+                      context,
+                      accountId: accountId,
+                      document: document,
+                      board: board,
+                      scopedNotes: scopedNotes,
+                      hasKey: hasKey,
+                    ),
+                  )
+                else
+                  Positioned.fill(
+                    child: InteractiveViewer(
+                      constrained: false,
+                      panEnabled: !_marqueeMode,
+                      minScale: 0.35,
+                      maxScale: 2.5,
+                      boundaryMargin: const EdgeInsets.all(200),
+                      child: SizedBox(
+                        width: _canvasWidth,
+                        height: _canvasHeight,
+                        child: Stack(
+                          children: [
+                            Positioned.fill(
+                              child: GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTapUp: (details) {
+                                  final tappedEdge = _hitTestEdge(
+                                    details.localPosition,
+                                    visibleEdges,
+                                    effectiveById,
+                                  );
+                                  if (tappedEdge != null) {
+                                    unawaited(_editEdge(tappedEdge));
+                                    return;
+                                  }
+                                  if (_selectedCardIds.isNotEmpty ||
+                                      _connectFromCardId != null) {
+                                    setState(() {
+                                      _selectedCardIds.clear();
+                                      _connectFromCardId = null;
+                                    });
+                                  }
+                                },
+                                onDoubleTapDown: (details) =>
+                                    _lastTapCanvasPos = details.localPosition,
+                                onDoubleTap: () {
+                                  final pos = _lastTapCanvasPos;
+                                  if (pos != null) {
+                                    unawaited(_showQuickCreateAt(pos));
+                                  }
+                                },
+                                onSecondaryTapDown: (details) => unawaited(
+                                  _showQuickCreateAt(details.localPosition),
+                                ),
+                                onPanStart: _marqueeMode
+                                    ? (details) => setState(() {
+                                        _marqueeStart = details.localPosition;
+                                        _marqueeCurrent = details.localPosition;
+                                      })
+                                    : null,
+                                onPanUpdate: _marqueeMode
+                                    ? (details) => setState(() {
+                                        _marqueeCurrent = details.localPosition;
+                                      })
+                                    : null,
+                                onPanEnd: _marqueeMode
+                                    ? (_) {
+                                        final start = _marqueeStart;
+                                        final end = _marqueeCurrent;
+                                        setState(() {
+                                          _marqueeStart = null;
+                                          _marqueeCurrent = null;
+                                          if (start != null && end != null) {
+                                            final rect = Rect.fromPoints(
+                                              start,
+                                              end,
                                             );
-                                            if (rect.overlaps(cardRect)) {
-                                              _selectedCardIds.add(card.id);
+                                            _selectedCardIds.clear();
+                                            for (final card in visibleCards) {
+                                              final cardRect = Rect.fromLTWH(
+                                                card.x,
+                                                card.y,
+                                                card.width,
+                                                card.height,
+                                              );
+                                              if (rect.overlaps(cardRect)) {
+                                                _selectedCardIds.add(card.id);
+                                              }
                                             }
                                           }
-                                        }
-                                      });
-                                    }
-                                  : null,
-                              child: CustomPaint(
-                                painter: _NotesCanvasBackgroundAndEdgesPainter(
-                                  cards: effectiveById,
-                                  edges: visibleEdges,
-                                  snapToGrid: _snapToGrid,
-                                  gridSize: _gridSize,
-                                  defaultEdgeColor: Theme.of(
-                                    context,
-                                  ).colorScheme.outlineVariant,
-                                  dotColor: context.appTokens.panelBorder
-                                      .withValues(alpha: 0.45),
-                                  marqueeRect:
-                                      _marqueeStart != null &&
-                                          _marqueeCurrent != null
-                                      ? Rect.fromPoints(
-                                          _marqueeStart!,
-                                          _marqueeCurrent!,
-                                        )
-                                      : null,
-                                  marqueeColor: context.appTokens.accent,
+                                        });
+                                      }
+                                    : null,
+                                child: CustomPaint(
+                                  painter:
+                                      _NotesCanvasBackgroundAndEdgesPainter(
+                                        cards: effectiveById,
+                                        edges: visibleEdges,
+                                        snapToGrid: _snapToGrid,
+                                        gridSize: _gridSize,
+                                        defaultEdgeColor: Theme.of(
+                                          context,
+                                        ).colorScheme.outlineVariant,
+                                        dotColor: context.appTokens.panelBorder
+                                            .withValues(alpha: 0.45),
+                                        marqueeRect:
+                                            _marqueeStart != null &&
+                                                _marqueeCurrent != null
+                                            ? Rect.fromPoints(
+                                                _marqueeStart!,
+                                                _marqueeCurrent!,
+                                              )
+                                            : null,
+                                        marqueeColor: context.appTokens.accent,
+                                      ),
                                 ),
                               ),
                             ),
-                          ),
-                          for (final card in visibleCards)
-                            _buildPositionedCard(
-                              card: effectiveById[card.id]!,
-                              rawCard: visibleById[card.id]!,
-                              notes: scopedNotes,
-                              selected: selected.contains(card.id),
-                              hasKey: hasKey,
-                            ),
-                          for (final edge in visibleEdges)
-                            _buildEdgeHandle(
-                              context,
-                              edge,
-                              effectiveById[edge.fromCardId]!,
-                              effectiveById[edge.toCardId]!,
-                              hasKey,
-                            ),
-                        ],
+                            for (final card in visibleCards)
+                              _buildPositionedCard(
+                                card: effectiveById[card.id]!,
+                                rawCard: visibleById[card.id]!,
+                                notes: scopedNotes,
+                                selected: selected.contains(card.id),
+                                hasKey: hasKey,
+                              ),
+                            for (final edge in visibleEdges)
+                              _buildEdgeHandle(
+                                context,
+                                edge,
+                                effectiveById[edge.fromCardId]!,
+                                effectiveById[edge.toCardId]!,
+                                hasKey,
+                              ),
+                          ],
+                        ),
                       ),
                     ),
                   ),
-                ),
                 if (_connectFromCardId != null)
                   Positioned(
                     top: 12,
@@ -1853,6 +1903,303 @@ class _NotesCanvasScreenState extends ConsumerState<NotesCanvasScreen> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildUnifiedCanvasEngineView(
+    BuildContext context, {
+    required String accountId,
+    required NotesCanvasDocument document,
+    required NotesCanvasBoard? board,
+    required List<WorkspaceNote> scopedNotes,
+    required bool hasKey,
+  }) {
+    final notesById = {for (final note in scopedNotes) note.id: note};
+    final targetProjectId = widget.projectId ?? board?.id ?? 'notes-canvas';
+    final projected = NotesCanvasEngineAdapter.toCanvasDocumentProjection(
+      document.boardState,
+      projectId: targetProjectId,
+      notesById: notesById,
+    );
+    final draggedIds = _engineDraggingNodeId == null
+        ? const <String>{}
+        : (_selectedCardIds.contains(_engineDraggingNodeId)
+              ? _selectedCardIds
+              : {_engineDraggingNodeId!});
+    final effectiveNodes = draggedIds.isEmpty || _engineDragDelta == Offset.zero
+        ? projected.nodes
+        : [
+            for (final node in projected.nodes)
+              if (draggedIds.contains(node.id))
+                node.copyWith(
+                  x: node.x + _engineDragDelta.dx,
+                  y: node.y + _engineDragDelta.dy,
+                )
+              else
+                node,
+          ];
+
+    return Stack(
+      children: [
+        Positioned.fill(
+          child: Listener(
+            onPointerSignal: (event) {
+              if (event is PointerScrollEvent) {
+                final zoomFactor = event.scrollDelta.dy < 0 ? 1.1 : 0.9;
+                _zoomEngineViewportAt(
+                  zoomFactor,
+                  focalPoint: event.localPosition,
+                );
+              }
+            },
+            child: GestureDetector(
+              key: const ValueKey('notes-unified-engine-surface'),
+              dragStartBehavior: DragStartBehavior.down,
+              behavior: HitTestBehavior.opaque,
+              onTapUp: (details) {
+                final hit = _hitTestEngineNode(
+                  details.localPosition,
+                  effectiveNodes,
+                );
+                setState(() {
+                  _selectedCardIds.clear();
+                  if (hit != null) {
+                    _selectedCardIds.add(hit.id);
+                  }
+                });
+              },
+              onPanStart: (details) {
+                final hit = _hitTestEngineNode(
+                  details.localPosition,
+                  effectiveNodes,
+                );
+                if (hit != null && hasKey && !_saving) {
+                  setState(() {
+                    _engineDraggingNodeId = hit.id;
+                    _engineDragStartLocal = details.localPosition;
+                    _engineDragDelta = Offset.zero;
+                    _enginePanning = false;
+                    if (!_selectedCardIds.contains(hit.id)) {
+                      _selectedCardIds
+                        ..clear()
+                        ..add(hit.id);
+                    }
+                  });
+                } else {
+                  setState(() {
+                    _engineDraggingNodeId = null;
+                    _engineDragStartLocal = null;
+                    _engineDragDelta = Offset.zero;
+                    _enginePanning = true;
+                  });
+                }
+              },
+              onPanUpdate: (details) {
+                if (_engineDraggingNodeId != null) {
+                  setState(() {
+                    final startLocal = _engineDragStartLocal;
+                    if (startLocal != null) {
+                      _engineDragDelta =
+                          (details.localPosition - startLocal) /
+                          _engineViewport.zoom;
+                    } else {
+                      _engineDragDelta += details.delta / _engineViewport.zoom;
+                    }
+                  });
+                } else if (_enginePanning) {
+                  setState(() {
+                    _engineViewport = _engineViewport.copyWith(
+                      x: _engineViewport.x + details.delta.dx,
+                      y: _engineViewport.y + details.delta.dy,
+                    );
+                  });
+                }
+              },
+              onPanEnd: (_) {
+                final draggingId = _engineDraggingNodeId;
+                final rawDelta = _engineDragDelta;
+                final movedIds = draggingId == null
+                    ? const <String>{}
+                    : (_selectedCardIds.contains(draggingId)
+                          ? Set<String>.from(_selectedCardIds)
+                          : {draggingId});
+                setState(() {
+                  _engineDraggingNodeId = null;
+                  _engineDragStartLocal = null;
+                  _engineDragDelta = Offset.zero;
+                  _enginePanning = false;
+                });
+                if (movedIds.isEmpty) return;
+                final dx = _snap(rawDelta.dx);
+                final dy = _snap(rawDelta.dy);
+                if (dx.abs() < 0.5 && dy.abs() < 0.5) return;
+                final afterNodes = [
+                  for (final node in projected.nodes)
+                    if (movedIds.contains(node.id))
+                      node.copyWith(x: node.x + dx, y: node.y + dy)
+                    else
+                      node,
+                ];
+                unawaited(
+                  _commitEdits((doc) {
+                    final ops =
+                        NotesCanvasEngineAdapter.diffCanvasChangesToOperations(
+                          before: doc.boardState,
+                          afterNodes: afterNodes,
+                          afterEdges: projected.edges,
+                          actorId: _replicaFor(accountId),
+                          boardId: doc.boardId,
+                          sourceDocument: doc,
+                        );
+                    for (final op in ops) {
+                      doc.applyRemoteOperation(op);
+                    }
+                    return ops;
+                  }),
+                );
+              },
+              onPanCancel: () => setState(() {
+                _engineDraggingNodeId = null;
+                _engineDragDelta = Offset.zero;
+                _enginePanning = false;
+              }),
+              child: CustomPaint(
+                key: const ValueKey('notes-unified-canvas-paint'),
+                painter: CanvasPainter(
+                  nodes: effectiveNodes,
+                  edges: projected.edges,
+                  viewport: _engineViewport,
+                  selectedNodeIds: _selectedCardIds,
+                  renderTokens: CanvasRenderTokens.fromAppTokens(
+                    context.appTokens,
+                  ),
+                  showEditorGuides: true,
+                ),
+                child: const SizedBox.expand(),
+              ),
+            ),
+          ),
+        ),
+        Positioned(
+          left: AppSpacing.md,
+          bottom: AppSpacing.md,
+          child: UiSurface(
+            key: const ValueKey('notes-unified-engine-toolbar'),
+            color: context.appTokens.panelElevated,
+            padding: const EdgeInsets.symmetric(
+              horizontal: AppSpacing.sm,
+              vertical: AppSpacing.xs,
+            ),
+            child: Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: AppSpacing.xs,
+              runSpacing: AppSpacing.xs,
+              children: [
+                const UiBadge(
+                  'Unified Canvas Engine',
+                  variant: UiBadgeVariant.outline,
+                ),
+                UiIconButton(
+                  key: const ValueKey('notes-engine-zoom-out'),
+                  tooltip: 'Zoom out',
+                  icon: shadcn.LucideIcons.minus,
+                  iconSize: 14,
+                  onPressed: () => _zoomEngineViewportAt(0.85),
+                ),
+                Text(
+                  '${(_engineViewport.zoom * 100).round()}%',
+                  key: const ValueKey('notes-engine-zoom-label'),
+                  style: Theme.of(context).textTheme.labelSmall,
+                ),
+                UiIconButton(
+                  key: const ValueKey('notes-engine-zoom-in'),
+                  tooltip: 'Zoom in',
+                  icon: shadcn.LucideIcons.plus,
+                  iconSize: 14,
+                  onPressed: () => _zoomEngineViewportAt(1.15),
+                ),
+                UiIconButton(
+                  key: const ValueKey('notes-engine-zoom-reset'),
+                  tooltip: 'Reset viewport',
+                  icon: shadcn.LucideIcons.rotateCcw,
+                  iconSize: 14,
+                  onPressed: () => setState(
+                    () => _engineViewport = const canvas_model.Viewport(
+                      x: 40,
+                      y: 40,
+                      zoom: 1.0,
+                    ),
+                  ),
+                ),
+                UiButton(
+                  key: const ValueKey('notes-engine-open-main-canvas'),
+                  size: UiButtonSize.sm,
+                  variant: UiButtonVariant.secondary,
+                  prefix: const Icon(shadcn.LucideIcons.externalLink, size: 14),
+                  onPressed: () => _openOrSyncWithMainCanvas(
+                    nodes: projected.nodes,
+                    edges: projected.edges,
+                    projectId: widget.projectId,
+                  ),
+                  child: const Text('Open in Main Canvas'),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  void _zoomEngineViewportAt(double factor, {Offset? focalPoint}) {
+    final nextZoom = (_engineViewport.zoom * factor).clamp(0.25, 3.0);
+    if ((nextZoom - _engineViewport.zoom).abs() < 1e-4) return;
+    setState(() {
+      if (focalPoint != null) {
+        final worldBefore = Offset(
+          (focalPoint.dx - _engineViewport.x) / _engineViewport.zoom,
+          (focalPoint.dy - _engineViewport.y) / _engineViewport.zoom,
+        );
+        _engineViewport = canvas_model.Viewport(
+          x: focalPoint.dx - worldBefore.dx * nextZoom,
+          y: focalPoint.dy - worldBefore.dy * nextZoom,
+          zoom: nextZoom,
+        );
+      } else {
+        _engineViewport = _engineViewport.copyWith(zoom: nextZoom);
+      }
+    });
+  }
+
+  CanvasNode? _hitTestEngineNode(Offset screenPoint, List<CanvasNode> nodes) {
+    final worldPoint = Offset(
+      (screenPoint.dx - _engineViewport.x) / _engineViewport.zoom,
+      (screenPoint.dy - _engineViewport.y) / _engineViewport.zoom,
+    );
+    final ordered = [...nodes]
+      ..sort((left, right) => right.zIndex.compareTo(left.zIndex));
+    for (final node in ordered) {
+      if (node.bounds.contains(worldPoint)) {
+        return node;
+      }
+    }
+    return null;
+  }
+
+  void _openOrSyncWithMainCanvas({
+    required List<CanvasNode> nodes,
+    required List<CanvasEdge> edges,
+    required String? projectId,
+  }) {
+    ref.read(documentNodesProvider.notifier).setNodes(nodes);
+    ref.read(documentEdgesProvider.notifier).setEdges(edges);
+    final router = GoRouter.maybeOf(context);
+    if (router != null && projectId != null && projectId.trim().isNotEmpty) {
+      router.go('/project/${Uri.encodeComponent(projectId.trim())}');
+      return;
+    }
+    _showMessage(
+      'Synced ${nodes.length} node(s) and ${edges.length} edge(s) to Main Canvas.',
     );
   }
 

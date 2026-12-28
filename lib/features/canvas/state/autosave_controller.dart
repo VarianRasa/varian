@@ -141,6 +141,25 @@ class AutosaveController {
     if (scheduleSave && isInitialized) _triggerDebouncedSave();
   }
 
+  /// Updates a single non-managed durable metadata key (e.g. `designSystemRef`)
+  /// and triggers debounced autosave when initialized.
+  void updateMetadataEntry(
+    String key,
+    Object? value, {
+    bool scheduleSave = true,
+  }) {
+    final trimmed = key.trim();
+    if (trimmed.isEmpty) return;
+    final next = Map<String, dynamic>.from(_baseMetadata);
+    if (value == null) {
+      next.remove(trimmed);
+    } else {
+      next[trimmed] = value;
+    }
+    _baseMetadata = _extractUnmanagedMetadata(next);
+    if (scheduleSave && isInitialized) _markChanged();
+  }
+
   /// Retains non-managed durable metadata from a loaded document before
   /// [init] runs, and optionally remembers a saved [preservedDocumentActiveMode]
   /// when a deep link overrides the active studio on initial open.

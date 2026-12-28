@@ -57,6 +57,7 @@ import 'package:varian/domain/models/model3d_studio.dart';
 import 'package:varian/domain/models/media_timeline.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/domain/models/workspace_design_system.dart';
 import 'package:varian/domain/models/pdf_annotation.dart';
 import 'package:varian/domain/models/rich_text.dart';
 import 'package:varian/domain/models/vector_path_payload.dart';
@@ -569,7 +570,12 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
   double? _rotationStartPointerAngle;
   double? _rotationStartNodeRotation;
   int? _activeDrawingPointIndex;
-  int? _activeVectorPointIndex;
+  ({int subpathIndex, int pointIndex})? _activeVectorAnchor;
+  ({int subpathIndex, int pointIndex})? _selectedVectorAnchor;
+  String? _selectedVectorAnchorNodeId;
+  CanvasNode? _vectorDragInitialNode;
+  CanvasNode? _vectorDragLatestNode;
+  final CanvasNodePictureCache _nodePictureCache = CanvasNodePictureCache();
   Rect? _initialNodeBounds;
   Offset? _fixedLineAnchor;
   Offset? _fixedCurveMidpointWorld;
@@ -9758,6 +9764,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     _semanticIndexSyncTimer?.cancel();
     _imageCache.removeListener(_onImageCacheUpdate);
     _imageCache.dispose();
+    _nodePictureCache.dispose();
     _panelController.removeListener(_onPanelControllerChanged);
     if (_ownsPanelController) _panelController.dispose();
     _documentTitleController.dispose();
@@ -15134,6 +15141,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                                                                 CanvasTool
                                                                     .select,
                                                         imageCache: _imageCache,
+                                                        pictureCache:
+                                                            _nodePictureCache,
+                                                        selectedVectorAnchor:
+                                                            selectedIds.length ==
+                                                                    1 &&
+                                                                selectedIds
+                                                                    .contains(
+                                                                      _selectedVectorAnchorNodeId,
+                                                                    )
+                                                            ? _selectedVectorAnchor
+                                                            : null,
                                                         cursorChats:
                                                             facilitationState
                                                                 .cursorChats,
@@ -29602,11 +29620,21 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         .whereType<CanvasNode>()
         .where((candidate) => candidate.payload is VectorPathPayload)
         .toList(growable: false);
+    final initialAnchor = _selectedVectorAnchorNodeId == node.id
+        ? _selectedVectorAnchor
+        : null;
+    var chosenTarget = VectorPathToolTarget(
+      subpathIndex: initialAnchor?.subpathIndex ?? 0,
+      pointIndex: initialAnchor?.pointIndex ?? 0,
+    );
     final action = await showUiDialog<VectorPathToolAction>(
       context: context,
       builder: (_) => VectorPathToolsDialog(
         payload: node.payload as VectorPathPayload,
         hasBooleanTarget: selectedVectors.length == 2,
+        initialSubpathIndex: initialAnchor?.subpathIndex,
+        initialPointIndex: initialAnchor?.pointIndex,
+        onTargetSelected: (target) => chosenTarget = target,
       ),
     );
     if (!mounted || action == null) return;
@@ -29620,63 +29648,128 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     final notifier = ref.read(documentNodesProvider.notifier);
 
     try {
+      final contours = payload.allSubpaths;
+      final safeSubpathIndex = contours.isEmpty
+          ? 0
+          : chosenTarget.subpathIndex.clamp(0, contours.length - 1);
+      final targetContour = contours.isEmpty
+          ? const <BezierPoint>[]
+          : contours[safeSubpathIndex];
+      final safePointIndex = targetContour.isEmpty
+          ? 0
+          : chosenTarget.pointIndex.clamp(0, targetContour.length - 1);
+
       switch (action) {
         case VectorPathToolAction.insertAnchor:
+          final isClosed = safeSubpathIndex < payload.allSubpathClosed.length
+              ? payload.allSubpathClosed[safeSubpathIndex]
+              : payload.isClosed;
+          final maxSegment = isClosed
+              ? math.max(0, targetContour.length - 1)
+              : math.max(0, targetContour.length - 2);
+          final segmentIndex = safePointIndex.clamp(0, maxSegment);
           notifier.updateNode(
             current.copyWith(
-              payload: VectorPathEditing.insertAnchor(payload, segmentIndex: 0),
-            ),
-          );
-        case VectorPathToolAction.removeAnchor:
-          final firstContour = payload.allSubpaths.firstOrNull;
-          if (firstContour == null) return;
-          notifier.updateNode(
-            current.copyWith(
-              payload: VectorPathEditing.removeAnchor(
+              payload: VectorPathEditing.insertAnchor(
                 payload,
-                pointIndex: firstContour.length - 1,
+                subpathIndex: safeSubpathIndex,
+                segmentIndex: segmentIndex,
               ),
             ),
           );
+          setState(() {
+            _selectedVectorAnchor = (
+              subpathIndex: safeSubpathIndex,
+              pointIndex: segmentIndex + 1,
+            );
+            _selectedVectorAnchorNodeId = current.id;
+          });
+        case VectorPathToolAction.removeAnchor:
+          if (targetContour.isEmpty) return;
+          final nextPayload = VectorPathEditing.removeAnchor(
+            payload,
+            subpathIndex: safeSubpathIndex,
+            pointIndex: safePointIndex,
+          );
+          notifier.updateNode(current.copyWith(payload: nextPayload));
+          final updatedContour =
+              safeSubpathIndex < nextPayload.allSubpaths.length
+              ? nextPayload.allSubpaths[safeSubpathIndex]
+              : const <BezierPoint>[];
+          setState(() {
+            _selectedVectorAnchor = updatedContour.isEmpty
+                ? null
+                : (
+                    subpathIndex: safeSubpathIndex,
+                    pointIndex: safePointIndex.clamp(
+                      0,
+                      updatedContour.length - 1,
+                    ),
+                  );
+            _selectedVectorAnchorNodeId = updatedContour.isEmpty
+                ? null
+                : current.id;
+          });
         case VectorPathToolAction.splitContour:
-          final firstContour = payload.allSubpaths.firstOrNull;
-          if (firstContour == null || firstContour.length < 3) return;
-          final firstClosed = payload.allSubpathClosed.firstOrNull ?? false;
+          if (targetContour.length < 3) return;
+          final splitPointIndex =
+              (safePointIndex > 0 && safePointIndex < targetContour.length - 1)
+              ? safePointIndex
+              : targetContour.length ~/ 2;
+          final targetClosed =
+              safeSubpathIndex < payload.allSubpathClosed.length
+              ? payload.allSubpathClosed[safeSubpathIndex]
+              : payload.isClosed;
           final singleContour = payload.copyWith(
-            points: firstContour,
-            isClosed: firstClosed,
+            points: targetContour,
+            isClosed: targetClosed,
             subpaths: const [],
             subpathClosed: const [],
           );
           final split = VectorPathEditing.splitSubpath(
             singleContour,
-            pointIndex: firstContour.length ~/ 2,
+            pointIndex: splitPointIndex,
           );
-          final remainingContours = payload.allSubpaths.skip(1);
-          final remainingClosed = payload.allSubpathClosed.skip(1);
-          final contours = [
-            split.first.points,
-            split.second.points,
-            ...remainingContours,
-          ];
+          final allClosed = payload.allSubpathClosed;
+          final nextContours = <List<BezierPoint>>[];
+          final nextClosed = <bool>[];
+          for (var i = 0; i < contours.length; i++) {
+            if (i == safeSubpathIndex) {
+              nextContours.add(split.first.points);
+              nextContours.add(split.second.points);
+              nextClosed.add(false);
+              nextClosed.add(false);
+            } else {
+              nextContours.add(contours[i]);
+              nextClosed.add(
+                i < allClosed.length ? allClosed[i] : payload.isClosed,
+              );
+            }
+          }
           notifier.updateNode(
             current.copyWith(
               payload: payload.copyWith(
-                points: contours.expand((contour) => contour).toList(),
-                isClosed: false,
-                subpaths: contours,
-                subpathClosed: [false, false, ...remainingClosed],
+                points: nextContours.expand((contour) => contour).toList(),
+                isClosed: nextClosed.first,
+                subpaths: nextContours,
+                subpathClosed: nextClosed,
               ),
             ),
           );
         case VectorPathToolAction.joinContours:
-          if (payload.subpaths.length < 2) return;
+          if (contours.length < 2) return;
+          final secondSubpath =
+              chosenTarget.secondSubpathIndex != safeSubpathIndex &&
+                  chosenTarget.secondSubpathIndex >= 0 &&
+                  chosenTarget.secondSubpathIndex < contours.length
+              ? chosenTarget.secondSubpathIndex
+              : (safeSubpathIndex + 1) % contours.length;
           notifier.updateNode(
             current.copyWith(
               payload: VectorPathEditing.joinSubpaths(
                 payload,
-                firstSubpathIndex: 0,
-                secondSubpathIndex: 1,
+                firstSubpathIndex: safeSubpathIndex,
+                secondSubpathIndex: secondSubpath,
               ),
             ),
           );
@@ -30286,6 +30379,28 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       dockEdge: dockEdge,
       builder: (_) => DesignTokenManagerDialog(
         readOnly: !_canMutateCanvas || _stackiInspectBlocksMutation,
+        documentMetadata: _currentCanvasDocument().metadata,
+        onSubscriptionsChanged: (subscriptions) {
+          if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
+          _autosaveController?.updateMetadataEntry(
+            DesignSystemSubscription.metadataKey,
+            subscriptions.isEmpty
+                ? null
+                : DesignSystemSubscription.toMetadataEntry(subscriptions),
+          );
+        },
+        onTokensPulled: (mergedTokens, updatedSubscriptions) {
+          if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
+          ref.read(designTokenSetProvider.notifier).setSet(mergedTokens);
+          _autosaveController?.updateMetadataEntry(
+            DesignSystemSubscription.metadataKey,
+            updatedSubscriptions.isEmpty
+                ? null
+                : DesignSystemSubscription.toMetadataEntry(
+                    updatedSubscriptions,
+                  ),
+          );
+        },
       ),
     );
   }
@@ -30622,9 +30737,32 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         nodes: ref.read(documentNodesProvider),
         initialLibrary: library,
         readOnly: blocked(),
+        projectId: widget.projectId,
+        documentMetadata: _currentCanvasDocument().metadata,
         onLibraryChanged: (next) async {
           if (blocked()) return;
           await storage.saveComponentLibrary(widget.projectId, next);
+        },
+        onSubscriptionsChanged: (subscriptions) {
+          if (blocked()) return;
+          _autosaveController?.updateMetadataEntry(
+            DesignSystemSubscription.metadataKey,
+            subscriptions.isEmpty
+                ? null
+                : DesignSystemSubscription.toMetadataEntry(subscriptions),
+          );
+        },
+        onTokensPulled: (mergedTokens, updatedSubscriptions) {
+          if (blocked()) return;
+          ref.read(designTokenSetProvider.notifier).setSet(mergedTokens);
+          _autosaveController?.updateMetadataEntry(
+            DesignSystemSubscription.metadataKey,
+            updatedSubscriptions.isEmpty
+                ? null
+                : DesignSystemSubscription.toMetadataEntry(
+                    updatedSubscriptions,
+                  ),
+          );
         },
         onInsert: blocked()
             ? null
@@ -30632,6 +30770,18 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                 if (blocked()) return;
                 ref.read(documentNodesProvider.notifier).addNode(instance);
                 _focusCreatedAiNode(instance);
+              },
+        onInsertNodes: blocked()
+            ? null
+            : (nodesToInsert) {
+                if (blocked() || nodesToInsert.isEmpty) return;
+                final notifier = ref.read(documentNodesProvider.notifier);
+                notifier.beginTransaction(name: 'Insert Team Component');
+                for (final node in nodesToInsert) {
+                  notifier.addNode(node);
+                }
+                notifier.commitTransaction();
+                _focusCreatedAiNode(nodesToInsert.last);
               },
       ),
     );
@@ -33012,6 +33162,30 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           final selectedNode = nodes
               .where((node) => node.id == selectedIds.first)
               .firstOrNull;
+          if (selectedNode != null &&
+              selectedNode.visible &&
+              !selectedNode.locked &&
+              selectedNode.type == NodeType.vectorPath &&
+              selectedNode.payload is VectorPathPayload) {
+            final zoom = ref.read(viewportProvider).zoom;
+            final safeZoom = zoom.isFinite && zoom > 0 ? zoom : 1.0;
+            final vectorHit = CanvasHitTester.hitTestVectorControl(
+              selectedNode,
+              worldPos,
+              zoom: safeZoom,
+              hitRadiusPx: 10.0,
+            );
+            if (vectorHit != null) {
+              setState(() {
+                _selectedVectorAnchor = (
+                  subpathIndex: vectorHit.subpathIndex,
+                  pointIndex: vectorHit.pointIndex,
+                );
+                _selectedVectorAnchorNodeId = selectedNode.id;
+              });
+              return;
+            }
+          }
           if (selectedNode != null &&
               selectedNode.visible &&
               !selectedNode.locked &&
@@ -36234,6 +36408,11 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   ? 'Move line label'
                   : handleHit.$2 == ResizeHandle.textPathLabel
                   ? 'Move text along path'
+                  : handleHit.$2 == ResizeHandle.vectorAnchor
+                  ? 'Move vector anchor'
+                  : (handleHit.$2 == ResizeHandle.vectorHandleIn ||
+                        handleHit.$2 == ResizeHandle.vectorHandleOut)
+                  ? 'Move vector handle'
                   : 'Resize selection',
             );
         _resizingNodeId = handleHit.$1;
@@ -36350,31 +36529,33 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                 _activeResizeHandle == ResizeHandle.vectorHandleIn ||
                 _activeResizeHandle == ResizeHandle.vectorHandleOut) &&
             target.payload is VectorPathPayload) {
-          final vp = target.payload as VectorPathPayload;
-          final hitRadius = 10.0 / zoom;
-          int? closestIdx;
-          double closestDist = double.infinity;
-          for (int i = 0; i < vp.points.length; i++) {
-            final bp = vp.points[i];
-            final anchor = Offset(
-              target.x + bp.point.dx,
-              target.y + bp.point.dy,
+          final vectorHit = CanvasHitTester.hitTestVectorControl(
+            target,
+            worldPos,
+            zoom: zoom,
+            hitRadiusPx: 10.0,
+          );
+          if (vectorHit != null) {
+            final anchor = (
+              subpathIndex: vectorHit.subpathIndex,
+              pointIndex: vectorHit.pointIndex,
             );
-            final targetOffset =
-                _activeResizeHandle == ResizeHandle.vectorHandleIn
-                ? anchor + bp.handleIn
-                : (_activeResizeHandle == ResizeHandle.vectorHandleOut
-                      ? anchor + bp.handleOut
-                      : anchor);
-            final d = (worldPos - targetOffset).distance;
-            if (d <= hitRadius && d < closestDist) {
-              closestDist = d;
-              closestIdx = i;
-            }
+            _activeVectorAnchor = anchor;
+            _vectorDragInitialNode = target;
+            _vectorDragLatestNode = null;
+            setState(() {
+              _selectedVectorAnchor = anchor;
+              _selectedVectorAnchorNodeId = target.id;
+            });
+          } else {
+            _activeVectorAnchor = null;
+            _vectorDragInitialNode = null;
+            _vectorDragLatestNode = null;
           }
-          _activeVectorPointIndex = closestIdx;
         } else {
-          _activeVectorPointIndex = null;
+          _activeVectorAnchor = null;
+          _vectorDragInitialNode = null;
+          _vectorDragLatestNode = null;
         }
         if ((target.type == NodeType.line || target.type == NodeType.arrow) &&
             target.payload is ShapePayload) {
@@ -37059,48 +37240,48 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           if ((_activeResizeHandle == ResizeHandle.vectorAnchor ||
                   _activeResizeHandle == ResizeHandle.vectorHandleIn ||
                   _activeResizeHandle == ResizeHandle.vectorHandleOut) &&
-              _activeVectorPointIndex != null &&
+              _activeVectorAnchor != null &&
               node.type == NodeType.vectorPath &&
               node.payload is VectorPathPayload) {
             final vp = node.payload as VectorPathPayload;
-            final idx = _activeVectorPointIndex!;
-            if (idx >= 0 && idx < vp.points.length) {
-              final oldPt = vp.points[idx];
-              final localPos = Offset(
-                worldPos.dx - node.x,
-                worldPos.dy - node.y,
-              );
-              final updatedPoints = List<BezierPoint>.from(vp.points);
-
+            final anchor = _activeVectorAnchor!;
+            final contours = vp.allSubpaths;
+            if (anchor.subpathIndex >= 0 &&
+                anchor.subpathIndex < contours.length &&
+                anchor.pointIndex >= 0 &&
+                anchor.pointIndex < contours[anchor.subpathIndex].length) {
+              final oldPt = contours[anchor.subpathIndex][anchor.pointIndex];
+              final localPos = CanvasNodeHitGeometry.toLocal(node, worldPos);
+              final VectorPathPayload updatedPayload;
               if (_activeResizeHandle == ResizeHandle.vectorAnchor) {
-                updatedPoints[idx] = oldPt.copyWith(point: localPos);
+                updatedPayload = VectorPathEditing.updateAnchor(
+                  vp,
+                  subpathIndex: anchor.subpathIndex,
+                  pointIndex: anchor.pointIndex,
+                  point: localPos,
+                );
               } else if (_activeResizeHandle == ResizeHandle.vectorHandleIn) {
-                final handleVec = localPos - oldPt.point;
-                if (oldPt.type == PointType.mirrored) {
-                  updatedPoints[idx] = oldPt.copyWith(
-                    handleIn: handleVec,
-                    handleOut: -handleVec,
-                  );
-                } else {
-                  updatedPoints[idx] = oldPt.copyWith(handleIn: handleVec);
-                }
-              } else if (_activeResizeHandle == ResizeHandle.vectorHandleOut) {
-                final handleVec = localPos - oldPt.point;
-                if (oldPt.type == PointType.mirrored) {
-                  updatedPoints[idx] = oldPt.copyWith(
-                    handleOut: handleVec,
-                    handleIn: -handleVec,
-                  );
-                } else {
-                  updatedPoints[idx] = oldPt.copyWith(handleOut: handleVec);
-                }
+                updatedPayload = VectorPathEditing.moveHandle(
+                  vp,
+                  subpathIndex: anchor.subpathIndex,
+                  pointIndex: anchor.pointIndex,
+                  handle: localPos - oldPt.point,
+                  incoming: true,
+                );
+              } else {
+                updatedPayload = VectorPathEditing.moveHandle(
+                  vp,
+                  subpathIndex: anchor.subpathIndex,
+                  pointIndex: anchor.pointIndex,
+                  handle: localPos - oldPt.point,
+                  incoming: false,
+                );
               }
-
+              final updatedNode = node.copyWith(payload: updatedPayload);
+              _vectorDragLatestNode = updatedNode;
               ref
                   .read(documentNodesProvider.notifier)
-                  .updateNode(
-                    node.copyWith(payload: vp.copyWith(points: updatedPoints)),
-                  );
+                  .updateTransientNode(updatedNode);
             }
             return;
           }
@@ -37519,6 +37700,14 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
     // while inspecting must CANCEL, never commit — no brush stroke,
     // shape, eraser deletion, or spawn may land from a raw dispatch.
     if (_stackiBlocksCreation(activeTool)) {
+      if (_vectorDragInitialNode != null) {
+        ref
+            .read(documentNodesProvider.notifier)
+            .updateTransientNode(_vectorDragInitialNode!);
+      }
+      _activeVectorAnchor = null;
+      _vectorDragInitialNode = null;
+      _vectorDragLatestNode = null;
       ref.read(documentNodesProvider.notifier).cancelTransaction();
       _drawingOnSketchCardId = null;
       _shapeDragStart = null;
@@ -37554,6 +37743,17 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
       if (mounted) setState(() {});
       return;
     }
+    if (_vectorDragInitialNode != null && _vectorDragLatestNode != null) {
+      ref
+          .read(documentNodesProvider.notifier)
+          .updateNode(
+            _vectorDragLatestNode!,
+            historyFrom: _vectorDragInitialNode,
+          );
+    }
+    _activeVectorAnchor = null;
+    _vectorDragInitialNode = null;
+    _vectorDragLatestNode = null;
     ref.read(documentNodesProvider.notifier).commitTransaction();
     if (_stickyStackDragNodeId != null) {
       _completeStickyStackDrag();
