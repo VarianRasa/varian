@@ -110,7 +110,7 @@ void main() {
       container.read(selectionProvider.notifier).select(node.id);
       await tester.pumpAndSettle();
 
-      // Floating bar is replaced by Right Style Panel & Inspector opens via All Properties trigger
+      // Floating bar is replaced by Right Style Panel & inline Show more section
       expect(find.byType(InspectorPanel), findsNothing);
       expect(
         find.byKey(const ValueKey('canvas-right-style-panel')),
@@ -122,6 +122,10 @@ void main() {
       );
       expect(
         find.byKey(const ValueKey('right-style-all-properties-trigger')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('right-style-show-more')),
         findsOneWidget,
       );
       expect(tester.takeException(), isNull);

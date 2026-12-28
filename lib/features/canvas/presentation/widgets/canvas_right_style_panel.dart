@@ -126,6 +126,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
   final void Function(BuildContext anchorContext)? onOpenCollaborationHub;
   final Widget Function(BuildContext context, VoidCallback close)?
   allPropertiesPopoverBuilder;
+  final WidgetBuilder? allPropertiesInlineBuilder;
 
   const CanvasRightStylePanel({
     super.key,
@@ -193,6 +194,7 @@ class CanvasRightStylePanel extends ConsumerWidget {
     this.onOpenNavigationMenu,
     this.onOpenCollaborationHub,
     this.allPropertiesPopoverBuilder,
+    this.allPropertiesInlineBuilder,
   });
 
   static const List<Color> _strokeSwatches = <Color>[
@@ -647,8 +649,6 @@ class CanvasRightStylePanel extends ConsumerWidget {
       badgeText = 'Tool';
     }
 
-    final singleNode = selectedNodes.length == 1 ? selectedNodes.single : null;
-
     return Padding(
       padding: const EdgeInsets.fromLTRB(
         AppSpacing.md,
@@ -682,37 +682,6 @@ class CanvasRightStylePanel extends ConsumerWidget {
                 fontSize: 10.5,
                 fontWeight: FontWeight.w600,
               ).copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
-            ),
-          ],
-          if (singleNode != null &&
-              singleNode.payload is! Model3DPayload &&
-              allPropertiesPopoverBuilder != null &&
-              !singleNode.locked &&
-              !readOnly) ...[
-            const SizedBox(width: AppSpacing.xxs),
-            FloatingPopoverTrigger(
-              selectionKey: singleNode.id,
-              builder: (context, isOpen, toggle) => UiIconButton(
-                key: const ValueKey('right-style-all-properties-trigger'),
-                icon: LucideIcons.slidersHorizontal,
-                tooltip: 'All Properties & Transform',
-                size: UiButtonSize.sm,
-                selected: isOpen,
-                onPressed: toggle,
-              ),
-              popoverBuilder: (popoverCtx, close) => AppFloatingBar(
-                key: const ValueKey('right-style-all-properties-popover'),
-                elevated: true,
-                padding: EdgeInsets.zero,
-                child: SizedBox(
-                  width: 304,
-                  height: math.min(
-                    460,
-                    MediaQuery.sizeOf(popoverCtx).height * 0.72,
-                  ),
-                  child: allPropertiesPopoverBuilder!(popoverCtx, close),
-                ),
-              ),
             ),
           ],
           UiIconButton(
@@ -1653,15 +1622,49 @@ class CanvasRightStylePanel extends ConsumerWidget {
         ),
         if (payload is Model3DPayload) ...[
           _sectionDivider(tokens),
-          _Model3DInlineShowMoreSection(
+          _InlineShowMoreSection(
             key: ValueKey('right-style-model3d-advanced-${node.id}'),
+            toggleKey: const ValueKey('right-style-model3d-show-more'),
+            transformKeyPrefix: 'right-style-model3d',
+            minExtent: 24.0,
             node: node,
-            payload: payload,
             canEdit: canEdit,
             onUpdateNode: onUpdateNode,
-            onResetModel3d: onResetModel3d,
-            onRetryModel3d: onRetryModel3d,
-            onReplaceModel3d: onReplaceModel3d,
+            advancedBuilder: (_) => Model3DInspectorControls(
+              node: node,
+              payload: payload,
+              embedded: true,
+              onReset: onResetModel3d == null
+                  ? null
+                  : () => onResetModel3d!(node),
+              onRetry: onRetryModel3d == null
+                  ? null
+                  : () => onRetryModel3d!(node),
+              onReplace: onReplaceModel3d == null
+                  ? null
+                  : () => onReplaceModel3d!(node),
+            ),
+          ),
+        ] else if (allPropertiesInlineBuilder != null ||
+            allPropertiesPopoverBuilder != null) ...[
+          _sectionDivider(tokens),
+          _InlineShowMoreSection(
+            key: ValueKey('right-style-show-more-section-${node.id}'),
+            toggleKey: const ValueKey('right-style-show-more'),
+            transformKeyPrefix: 'right-style-transform',
+            minExtent: 1.0,
+            node: node,
+            canEdit: canEdit,
+            onUpdateNode: onUpdateNode,
+            advancedBuilder: (inlineCtx) => IgnorePointer(
+              ignoring: !canEdit,
+              child: Opacity(
+                opacity: canEdit ? 1.0 : AppOpacity.disabled,
+                child:
+                    allPropertiesInlineBuilder?.call(inlineCtx) ??
+                    allPropertiesPopoverBuilder!(inlineCtx, () {}),
+              ),
+            ),
           ),
         ],
       ],
@@ -5906,33 +5909,31 @@ class _RightBrushWidthFieldState extends State<_RightBrushWidthField> {
   }
 }
 
-class _Model3DInlineShowMoreSection extends StatefulWidget {
+class _InlineShowMoreSection extends StatefulWidget {
+  final Key toggleKey;
+  final String transformKeyPrefix;
+  final double minExtent;
   final CanvasNode node;
-  final Model3DPayload payload;
   final bool canEdit;
   final ValueChanged<CanvasNode> onUpdateNode;
-  final ValueChanged<CanvasNode>? onResetModel3d;
-  final ValueChanged<CanvasNode>? onRetryModel3d;
-  final Future<void> Function(CanvasNode node)? onReplaceModel3d;
+  final WidgetBuilder advancedBuilder;
 
-  const _Model3DInlineShowMoreSection({
+  const _InlineShowMoreSection({
     super.key,
+    required this.toggleKey,
+    required this.transformKeyPrefix,
+    required this.minExtent,
     required this.node,
-    required this.payload,
     required this.canEdit,
     required this.onUpdateNode,
-    this.onResetModel3d,
-    this.onRetryModel3d,
-    this.onReplaceModel3d,
+    required this.advancedBuilder,
   });
 
   @override
-  State<_Model3DInlineShowMoreSection> createState() =>
-      _Model3DInlineShowMoreSectionState();
+  State<_InlineShowMoreSection> createState() => _InlineShowMoreSectionState();
 }
 
-class _Model3DInlineShowMoreSectionState
-    extends State<_Model3DInlineShowMoreSection> {
+class _InlineShowMoreSectionState extends State<_InlineShowMoreSection> {
   bool _expanded = false;
 
   @override
@@ -5940,6 +5941,7 @@ class _Model3DInlineShowMoreSectionState
     final tokens = context.appTokens;
     final node = widget.node;
     final canEdit = widget.canEdit;
+    final keyPrefix = widget.transformKeyPrefix;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -5962,7 +5964,7 @@ class _Model3DInlineShowMoreSectionState
                         children: [
                           Expanded(
                             child: _CompactTransformField(
-                              key: const ValueKey('right-style-model3d-x'),
+                              key: ValueKey('$keyPrefix-x'),
                               prefix: 'X',
                               value: node.x,
                               enabled: canEdit,
@@ -5973,7 +5975,7 @@ class _Model3DInlineShowMoreSectionState
                           const SizedBox(width: AppSpacing.sm),
                           Expanded(
                             child: _CompactTransformField(
-                              key: const ValueKey('right-style-model3d-y'),
+                              key: ValueKey('$keyPrefix-y'),
                               prefix: 'Y',
                               value: node.y,
                               enabled: canEdit,
@@ -5988,13 +5990,15 @@ class _Model3DInlineShowMoreSectionState
                         children: [
                           Expanded(
                             child: _CompactTransformField(
-                              key: const ValueKey('right-style-model3d-w'),
+                              key: ValueKey('$keyPrefix-w'),
                               prefix: 'W',
                               value: node.width,
                               enabled: canEdit,
                               onCommit: (val) => widget.onUpdateNode(
                                 node.copyWith(
-                                  width: math.max(24.0, val).toDouble(),
+                                  width: math
+                                      .max(widget.minExtent, val)
+                                      .toDouble(),
                                 ),
                               ),
                             ),
@@ -6002,13 +6006,15 @@ class _Model3DInlineShowMoreSectionState
                           const SizedBox(width: AppSpacing.sm),
                           Expanded(
                             child: _CompactTransformField(
-                              key: const ValueKey('right-style-model3d-h'),
+                              key: ValueKey('$keyPrefix-h'),
                               prefix: 'H',
                               value: node.height,
                               enabled: canEdit,
                               onCommit: (val) => widget.onUpdateNode(
                                 node.copyWith(
-                                  height: math.max(24.0, val).toDouble(),
+                                  height: math
+                                      .max(widget.minExtent, val)
+                                      .toDouble(),
                                 ),
                               ),
                             ),
@@ -6016,32 +6022,41 @@ class _Model3DInlineShowMoreSectionState
                         ],
                       ),
                       const SizedBox(height: AppSpacing.sm),
-                      _CompactTransformField(
-                        key: const ValueKey('right-style-model3d-rotation'),
-                        prefix: 'R°',
-                        value: node.rotation * 180 / math.pi,
-                        enabled: canEdit,
-                        onCommit: (val) => widget.onUpdateNode(
-                          node.copyWith(rotation: val * math.pi / 180),
-                        ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: _CompactTransformField(
+                              key: ValueKey('$keyPrefix-rotation'),
+                              prefix: 'R°',
+                              value: node.rotation * 180 / math.pi,
+                              enabled: canEdit,
+                              onCommit: (val) => widget.onUpdateNode(
+                                node.copyWith(rotation: val * math.pi / 180),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: AppSpacing.xs),
+                          UiIconButton(
+                            key: ValueKey('$keyPrefix-rotate-90'),
+                            icon: LucideIcons.rotateCw,
+                            tooltip: 'Rotate 90°',
+                            size: UiButtonSize.sm,
+                            onPressed: canEdit
+                                ? () => widget.onUpdateNode(
+                                    node.copyWith(
+                                      rotation:
+                                          (node.rotation + (math.pi / 2)) %
+                                          (2 * math.pi),
+                                    ),
+                                  )
+                                : null,
+                          ),
+                        ],
                       ),
                       const SizedBox(height: AppSpacing.md),
                       Divider(height: 1, color: tokens.panelBorder),
                       const SizedBox(height: AppSpacing.md),
-                      Model3DInspectorControls(
-                        node: node,
-                        payload: widget.payload,
-                        embedded: true,
-                        onReset: widget.onResetModel3d == null
-                            ? null
-                            : () => widget.onResetModel3d!(node),
-                        onRetry: widget.onRetryModel3d == null
-                            ? null
-                            : () => widget.onRetryModel3d!(node),
-                        onReplace: widget.onReplaceModel3d == null
-                            ? null
-                            : () => widget.onReplaceModel3d!(node),
-                      ),
+                      widget.advancedBuilder(context),
                     ],
                   ),
                 ),
@@ -6049,7 +6064,7 @@ class _Model3DInlineShowMoreSectionState
         SizedBox(
           width: double.infinity,
           child: UiButton(
-            key: const ValueKey('right-style-model3d-show-more'),
+            key: widget.toggleKey,
             variant: UiButtonVariant.ghost,
             size: UiButtonSize.sm,
             mainAxisSize: MainAxisSize.max,

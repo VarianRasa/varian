@@ -493,30 +493,41 @@ void main() {
         });
         await tester.pumpAndSettle();
 
-        // Right-hand Inspector sidebar stays hidden; All Properties opens anchored popover
+        // Header popover button is removed; Show more expands Transform & Inspector inline
         expect(find.byType(InspectorPanel), findsNothing);
-        await tester.tap(
+        expect(
           find.byKey(const ValueKey('right-style-all-properties-trigger')),
+          findsNothing,
         );
+        expect(find.text('TRANSFORM'), findsNothing);
+        expect(find.text('Show more'), findsOneWidget);
+
+        final showMore = find.byKey(const ValueKey('right-style-show-more'));
+        await tester.ensureVisible(showMore);
+        await tester.tap(showMore);
         await tester.pumpAndSettle();
 
-        final popover = find.byKey(
-          const ValueKey('right-style-all-properties-popover'),
-        );
-        expect(popover, findsOneWidget);
+        final panel = find.byKey(const ValueKey('canvas-right-style-panel'));
+        expect(panel, findsOneWidget);
+        expect(find.text('Show less'), findsOneWidget);
         expect(
-          find.descendant(
-            of: popover,
-            matching: find.text('Pattern Hatch Fill'),
-          ),
+          find.descendant(of: panel, matching: find.text('TRANSFORM')),
           findsOneWidget,
         );
         expect(
-          find.descendant(of: popover, matching: find.text('Label Font')),
+          find.descendant(of: panel, matching: find.text('PROPERTIES')),
           findsOneWidget,
         );
         expect(
-          find.descendant(of: popover, matching: find.text('Label Align')),
+          find.descendant(of: panel, matching: find.text('Pattern Hatch Fill')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: panel, matching: find.text('Label Font')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: panel, matching: find.text('Label Align')),
           findsOneWidget,
         );
         expect(tester.takeException(), isNull);

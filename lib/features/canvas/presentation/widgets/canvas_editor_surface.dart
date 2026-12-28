@@ -22015,32 +22015,29 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
                   ? (anchorCtx) =>
                         unawaited(_openRightCollaborationDialog(anchorCtx))
                   : null,
-              allPropertiesPopoverBuilder: (popoverCtx, close) =>
-                  InspectorPanel(
-                    embeddedInPopover: true,
-                    readOnly: !_canMutateCanvas || _stackiInspectBlocksMutation,
-                    mutationBlocked: () =>
-                        !_canMutateCanvas || _stackiInspectBlocksMutation,
-                    projectId: widget.projectId,
-                    imageArtifactStore: _imageArtifactStore,
-                    fileArtifactStore: _fileArtifactStore,
-                    mediaArtifactStore: _mediaArtifactStore,
-                    videoArtifactStore: _videoArtifactStore,
-                    beginArtifactOperation: () =>
-                        ++_artifactOperationGeneration,
-                    artifactOperationCurrent: _isArtifactOperationCurrent,
-                    imageCache: _imageCache,
-                    width: 304,
-                    onResetModel3d: _resetModel3DView,
-                    onUploadUniversalFile: _pickFileForExistingNode,
-                    onRetryModel3d: _retryModel3DPreview,
-                    onReplaceModel3d: _replaceModel3D,
-                    onEditMermaid: _openMermaidEditor,
-                    onEditChartData: _collaborationReadOnly
-                        ? null
-                        : _openChartDataEditor,
-                    onOpenNestedBoard: _openNestedBoardEditor,
-                  ),
+              allPropertiesInlineBuilder: (inlineCtx) => InspectorPanel(
+                embeddedInline: true,
+                readOnly: !_canMutateCanvas || _stackiInspectBlocksMutation,
+                mutationBlocked: () =>
+                    !_canMutateCanvas || _stackiInspectBlocksMutation,
+                projectId: widget.projectId,
+                imageArtifactStore: _imageArtifactStore,
+                fileArtifactStore: _fileArtifactStore,
+                mediaArtifactStore: _mediaArtifactStore,
+                videoArtifactStore: _videoArtifactStore,
+                beginArtifactOperation: () => ++_artifactOperationGeneration,
+                artifactOperationCurrent: _isArtifactOperationCurrent,
+                imageCache: _imageCache,
+                onResetModel3d: _resetModel3DView,
+                onUploadUniversalFile: _pickFileForExistingNode,
+                onRetryModel3d: _retryModel3DPreview,
+                onReplaceModel3d: _replaceModel3D,
+                onEditMermaid: _openMermaidEditor,
+                onEditChartData: _collaborationReadOnly
+                    ? null
+                    : _openChartDataEditor,
+                onOpenNestedBoard: _openNestedBoardEditor,
+              ),
             ),
           ),
         ),

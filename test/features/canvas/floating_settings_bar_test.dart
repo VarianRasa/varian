@@ -432,24 +432,43 @@ void main() {
         container.read(selectionProvider.notifier).select(node.id);
         await tester.pumpAndSettle();
 
-        await tester.tap(
+        expect(
           find.byKey(const ValueKey('right-style-all-properties-trigger')),
+          findsNothing,
         );
+        expect(find.text('TRANSFORM'), findsNothing);
+        expect(find.text('Show more'), findsOneWidget);
+
+        final showMore = find.byKey(const ValueKey('right-style-show-more'));
+        await tester.ensureVisible(showMore);
+        await tester.tap(showMore);
         await tester.pumpAndSettle();
 
-        final popover = find.byKey(
-          const ValueKey('right-style-all-properties-popover'),
+        expect(find.text('TRANSFORM'), findsOneWidget);
+        expect(find.text('PROPERTIES'), findsOneWidget);
+        expect(find.text('Show less'), findsOneWidget);
+
+        final xField = find.descendant(
+          of: find.byKey(const ValueKey('right-style-transform-x')),
+          matching: find.byType(EditableText),
         );
-        expect(popover, findsOneWidget);
+        await tester.ensureVisible(xField);
+        await tester.enterText(xField, '320');
+        await tester.testTextInput.receiveAction(TextInputAction.done);
+        await tester.pumpAndSettle();
+        expect(
+          container.read(documentNodesProvider).first.x,
+          closeTo(320, 0.1),
+        );
 
         final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
         addTearDown(mouse.removePointer);
         await mouse.addPointer(location: Offset.zero);
         await tester.pump();
-        final triggerBtn = find.byKey(
-          const ValueKey('right-style-all-properties-trigger'),
+        final collapseBtn = find.byKey(
+          const ValueKey('canvas-right-style-panel-collapse'),
         );
-        await mouse.moveTo(tester.getCenter(triggerBtn));
+        await mouse.moveTo(tester.getCenter(collapseBtn));
         await tester.pump(const Duration(seconds: 2));
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);

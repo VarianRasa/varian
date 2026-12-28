@@ -399,6 +399,7 @@ class InspectorPanel extends ConsumerWidget {
   final ValueChanged<CanvasNode>? onDownloadVideo;
   final Widget? headerAction;
   final bool embeddedInPopover;
+  final bool embeddedInline;
   final ImageArtifactStore? imageArtifactStore;
   final FileArtifactStore? fileArtifactStore;
   final VideoArtifactStore? videoArtifactStore;
@@ -522,6 +523,7 @@ class InspectorPanel extends ConsumerWidget {
     this.onDownloadVideo,
     this.headerAction,
     this.embeddedInPopover = false,
+    this.embeddedInline = false,
     this.imageArtifactStore,
     this.fileArtifactStore,
     this.videoArtifactStore,
@@ -839,147 +841,177 @@ class InspectorPanel extends ConsumerWidget {
           }).firstOrNull
         : null;
 
+    final isCompactEmbedded = embeddedInPopover || embeddedInline;
+    final bodyChildren = <Widget>[
+      if (isMultiSelection) ...[
+        if (headerAction == null)
+          _buildMultiSelectHeader(context, ref, selectedIds.toList())
+        else
+          Row(
+            children: [
+              headerAction,
+              const SizedBox(width: AppSpacing.xs),
+              Expanded(
+                child: _buildMultiSelectHeader(
+                  context,
+                  ref,
+                  selectedIds.toList(),
+                ),
+              ),
+            ],
+          ),
+        const AppDivider(
+          padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+        ),
+      ] else if (embeddedInline) ...[
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'PROPERTIES',
+                style: Theme.of(context).textTheme.labelSmall!.copyWith(
+                  color: tokens.textMuted,
+                  fontSize: AppTypography.metadataSize,
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: AppTypography.inspectorSectionLabelTracking,
+                ),
+              ),
+            ),
+            UiIconButton(
+              tooltip: 'Object History',
+              icon: LucideIcons.clock,
+              size: UiButtonSize.sm,
+              onPressed: () =>
+                  _showNodeHistoryDialog(context, ref, selectedNode),
+            ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.xs),
+      ] else ...[
+        Row(
+          children: [
+            if (headerAction != null && !embeddedInPopover) ...[
+              headerAction,
+              const SizedBox(width: AppSpacing.xxs),
+            ],
+            Flexible(
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: Container(
+                  key: const ValueKey('inspector-node-type-chip'),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.sm + 2,
+                    vertical: 4,
+                  ),
+                  decoration: BoxDecoration(
+                    color: tokens.panel,
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
+                    border: Border.all(
+                      color: tokens.panelBorder,
+                      width: AppBorder.thin,
+                    ),
+                  ),
+                  child: Text(
+                    selectedNode.type.name.toUpperCase(),
+                    style: AppTypography.overline(
+                      context,
+                      fontSize: AppTypography.metadataSize,
+                      color: tokens.text,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: AppSpacing.xxs),
+            UiIconButton(
+              tooltip: selectedNode.locked ? 'Unlock object' : 'Lock object',
+              icon: selectedNode.locked
+                  ? LucideIcons.lock
+                  : LucideIcons.lockOpen,
+              onPressed: () {
+                ref
+                    .read(documentNodesProvider.notifier)
+                    .updateNode(
+                      selectedNode.copyWith(locked: !selectedNode.locked),
+                    );
+              },
+            ),
+            const SizedBox(width: AppSpacing.xxs),
+            UiIconButton(
+              tooltip: 'Object History',
+              icon: LucideIcons.clock,
+              onPressed: () =>
+                  _showNodeHistoryDialog(context, ref, selectedNode),
+            ),
+          ],
+        ),
+        Divider(color: tokens.panelBorder, height: AppBorder.thin),
+      ],
+      if (!isCompactEmbedded) ...[
+        _buildTidyBoardSection(
+          context,
+          ref,
+          selectedIds.toList(),
+          selectedNodeCount: selectedNodeCount,
+          selectedFrame: selectedFrame,
+          hasFrameChildren: hasFrameChildren,
+        ),
+        Divider(color: tokens.panelBorder, height: AppSpacing.pageWide),
+      ],
+      if (mermaidSource != null) ...[
+        _buildMermaidControls(context, ref, mermaidSource),
+        Divider(color: tokens.panelBorder, height: AppSpacing.pageWide),
+      ],
+      if (!isMultiSelection) ...[
+        if (!isCompactEmbedded) ...[
+          _buildTransformSection(context, ref, selectedNode),
+          Divider(color: tokens.panelBorder, height: AppSpacing.pageWide),
+        ] else if (embeddedInline && selectedNode.type == NodeType.frame) ...[
+          _buildFrame3DTransformSection(context, ref, selectedNode),
+          Divider(color: tokens.panelBorder, height: AppSpacing.pageWide),
+        ],
+        if (selectedNode.parentId != null) ...[
+          const SizedBox(height: AppSpacing.lg),
+          _buildConstraintsSection(context, ref, selectedNode),
+        ],
+        if (selectedNode.pins.isNotEmpty) ...[
+          const SizedBox(height: AppSpacing.lg),
+          _buildUniversalPinsSection(context, ref, selectedNode),
+        ],
+        const SizedBox(height: AppSpacing.lg),
+        if (isUniversalMediaNode(selectedNode))
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _buildUniversalMediaSourceSection(context, ref, selectedNode),
+              Divider(color: tokens.panelBorder, height: AppSpacing.pageWide),
+              _buildPayloadControls(context, ref, selectedNode, nodes),
+              Divider(color: tokens.panelBorder, height: AppSpacing.pageWide),
+              _buildUniversalDescriptionSection(context, ref, selectedNode),
+            ],
+          )
+        else
+          _buildPayloadControls(context, ref, selectedNode, nodes),
+        const SizedBox(height: AppSpacing.lg),
+        _buildPrototypeControls(context, ref, selectedNode, nodes),
+      ],
+    ];
+
+    if (embeddedInline) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
+        children: bodyChildren,
+      );
+    }
+
     final bodyList = AppScrollFade(
       height: 12,
       child: ListView(
         padding: embeddedInPopover
             ? const EdgeInsets.all(AppSpacing.lg)
             : EdgeInsets.zero,
-        children: [
-          if (isMultiSelection) ...[
-            if (headerAction == null)
-              _buildMultiSelectHeader(context, ref, selectedIds.toList())
-            else
-              Row(
-                children: [
-                  headerAction,
-                  const SizedBox(width: AppSpacing.xs),
-                  Expanded(
-                    child: _buildMultiSelectHeader(
-                      context,
-                      ref,
-                      selectedIds.toList(),
-                    ),
-                  ),
-                ],
-              ),
-            const AppDivider(
-              padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
-            ),
-          ] else ...[
-            Row(
-              children: [
-                if (headerAction != null && !embeddedInPopover) ...[
-                  headerAction,
-                  const SizedBox(width: AppSpacing.xxs),
-                ],
-                Flexible(
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Container(
-                      key: const ValueKey('inspector-node-type-chip'),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.sm + 2,
-                        vertical: 4,
-                      ),
-                      decoration: BoxDecoration(
-                        color: tokens.panel,
-                        borderRadius: BorderRadius.circular(AppRadius.pill),
-                        border: Border.all(
-                          color: tokens.panelBorder,
-                          width: AppBorder.thin,
-                        ),
-                      ),
-                      child: Text(
-                        selectedNode.type.name.toUpperCase(),
-                        style: AppTypography.overline(
-                          context,
-                          fontSize: AppTypography.metadataSize,
-                          color: tokens.text,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: AppSpacing.xxs),
-                UiIconButton(
-                  tooltip: selectedNode.locked
-                      ? 'Unlock object'
-                      : 'Lock object',
-                  icon: selectedNode.locked
-                      ? LucideIcons.lock
-                      : LucideIcons.lockOpen,
-                  onPressed: () {
-                    ref
-                        .read(documentNodesProvider.notifier)
-                        .updateNode(
-                          selectedNode.copyWith(locked: !selectedNode.locked),
-                        );
-                  },
-                ),
-                const SizedBox(width: AppSpacing.xxs),
-                UiIconButton(
-                  tooltip: 'Object History',
-                  icon: LucideIcons.clock,
-                  onPressed: () =>
-                      _showNodeHistoryDialog(context, ref, selectedNode),
-                ),
-              ],
-            ),
-            Divider(color: tokens.panelBorder, height: AppBorder.thin),
-          ],
-          if (!embeddedInPopover) ...[
-            _buildTidyBoardSection(
-              context,
-              ref,
-              selectedIds.toList(),
-              selectedNodeCount: selectedNodeCount,
-              selectedFrame: selectedFrame,
-              hasFrameChildren: hasFrameChildren,
-            ),
-            Divider(color: tokens.panelBorder, height: AppSpacing.pageWide),
-          ],
-          if (mermaidSource != null) ...[
-            _buildMermaidControls(context, ref, mermaidSource),
-            Divider(color: tokens.panelBorder, height: AppSpacing.pageWide),
-          ],
-          if (!isMultiSelection) ...[
-            if (!embeddedInPopover) ...[
-              _buildTransformSection(context, ref, selectedNode),
-              Divider(color: tokens.panelBorder, height: AppSpacing.pageWide),
-            ],
-            if (selectedNode.parentId != null) ...[
-              const SizedBox(height: AppSpacing.lg),
-              _buildConstraintsSection(context, ref, selectedNode),
-            ],
-            if (selectedNode.pins.isNotEmpty) ...[
-              const SizedBox(height: AppSpacing.lg),
-              _buildUniversalPinsSection(context, ref, selectedNode),
-            ],
-            const SizedBox(height: AppSpacing.lg),
-            if (isUniversalMediaNode(selectedNode))
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  _buildUniversalMediaSourceSection(context, ref, selectedNode),
-                  Divider(
-                    color: tokens.panelBorder,
-                    height: AppSpacing.pageWide,
-                  ),
-                  _buildPayloadControls(context, ref, selectedNode, nodes),
-                  Divider(
-                    color: tokens.panelBorder,
-                    height: AppSpacing.pageWide,
-                  ),
-                  _buildUniversalDescriptionSection(context, ref, selectedNode),
-                ],
-              )
-            else
-              _buildPayloadControls(context, ref, selectedNode, nodes),
-            const SizedBox(height: AppSpacing.lg),
-            _buildPrototypeControls(context, ref, selectedNode, nodes),
-          ],
-        ],
+        children: bodyChildren,
       ),
     );
 
@@ -1894,55 +1926,7 @@ class InspectorPanel extends ConsumerWidget {
         }),
         if (node.type == NodeType.frame) ...[
           const SizedBox(height: AppSpacing.sm),
-          Text(
-            '3D TRANSFORM',
-            style: TextStyle(
-              color: tokens.textMuted,
-              fontSize: AppTypography.metadataSize,
-              fontWeight: FontWeight.bold,
-              letterSpacing: AppTypography.inspectorSectionLabelTracking,
-            ),
-          ),
-          const SizedBox(height: AppSpacing.xs),
-          _InspectorNumberInput(
-            label: 'Rotation X',
-            fieldKey: ValueKey('frame-3d-rotation-x-${node.id}'),
-            value:
-                ((node.payload as FramePayload).transform3d?.rotationX ?? 0) *
-                180 /
-                math.pi,
-            onChanged: (degrees) => InspectorPanel._updateFrame3D(
-              ref,
-              node,
-              rotationX: degrees.clamp(-180.0, 180.0) * math.pi / 180,
-            ),
-          ),
-          const SizedBox(height: AppSpacing.xs),
-          _InspectorNumberInput(
-            label: 'Rotation Y',
-            fieldKey: ValueKey('frame-3d-rotation-y-${node.id}'),
-            value:
-                ((node.payload as FramePayload).transform3d?.rotationY ?? 0) *
-                180 /
-                math.pi,
-            onChanged: (degrees) => InspectorPanel._updateFrame3D(
-              ref,
-              node,
-              rotationY: degrees.clamp(-180.0, 180.0) * math.pi / 180,
-            ),
-          ),
-          const SizedBox(height: AppSpacing.xs),
-          _InspectorNumberInput(
-            label: 'Perspective',
-            fieldKey: ValueKey('frame-3d-perspective-${node.id}'),
-            value: (node.payload as FramePayload).transform3d?.perspective ?? 0,
-            onChanged: (value) =>
-                _updateFrame3D(ref, node, perspective: value.clamp(0.0, 0.01)),
-          ),
-          const Padding(
-            padding: EdgeInsets.only(top: AppSpacing.xs),
-            child: Text('3D transform pivots at the Frame center.'),
-          ),
+          _buildFrame3DTransformSection(context, ref, node),
         ],
         const SizedBox(height: AppSpacing.sm),
         Row(
@@ -1995,6 +1979,68 @@ class InspectorPanel extends ConsumerWidget {
               ),
             ),
           ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildFrame3DTransformSection(
+    BuildContext context,
+    WidgetRef ref,
+    CanvasNode node,
+  ) {
+    final tokens = context.appTokens;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '3D TRANSFORM',
+          style: TextStyle(
+            color: tokens.textMuted,
+            fontSize: AppTypography.metadataSize,
+            fontWeight: FontWeight.bold,
+            letterSpacing: AppTypography.inspectorSectionLabelTracking,
+          ),
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        _InspectorNumberInput(
+          label: 'Rotation X',
+          fieldKey: ValueKey('frame-3d-rotation-x-${node.id}'),
+          value:
+              ((node.payload as FramePayload).transform3d?.rotationX ?? 0) *
+              180 /
+              math.pi,
+          onChanged: (degrees) => InspectorPanel._updateFrame3D(
+            ref,
+            node,
+            rotationX: degrees.clamp(-180.0, 180.0) * math.pi / 180,
+          ),
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        _InspectorNumberInput(
+          label: 'Rotation Y',
+          fieldKey: ValueKey('frame-3d-rotation-y-${node.id}'),
+          value:
+              ((node.payload as FramePayload).transform3d?.rotationY ?? 0) *
+              180 /
+              math.pi,
+          onChanged: (degrees) => InspectorPanel._updateFrame3D(
+            ref,
+            node,
+            rotationY: degrees.clamp(-180.0, 180.0) * math.pi / 180,
+          ),
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        _InspectorNumberInput(
+          label: 'Perspective',
+          fieldKey: ValueKey('frame-3d-perspective-${node.id}'),
+          value: (node.payload as FramePayload).transform3d?.perspective ?? 0,
+          onChanged: (value) =>
+              _updateFrame3D(ref, node, perspective: value.clamp(0.0, 0.01)),
+        ),
+        const Padding(
+          padding: EdgeInsets.only(top: AppSpacing.xs),
+          child: Text('3D transform pivots at the Frame center.'),
         ),
       ],
     );
@@ -3202,42 +3248,44 @@ class InspectorPanel extends ConsumerWidget {
             ],
             Divider(color: tokens.panelBorder, height: AppSpacing.pageWide),
           ],
-          Text(
-            'TRANSFORM',
-            style: TextStyle(
-              color: tokens.textMuted,
-              fontSize: AppTypography.metadataSize,
-              fontWeight: FontWeight.bold,
-              letterSpacing: AppTypography.inspectorSectionLabelTracking,
+          if (!embeddedInline) ...[
+            Text(
+              'TRANSFORM',
+              style: TextStyle(
+                color: tokens.textMuted,
+                fontSize: AppTypography.metadataSize,
+                fontWeight: FontWeight.bold,
+                letterSpacing: AppTypography.inspectorSectionLabelTracking,
+              ),
             ),
-          ),
-          const SizedBox(height: AppSpacing.sm),
-          Row(
-            children: [
-              UiButton(
-                variant: UiButtonVariant.outline,
-                size: UiButtonSize.sm,
-                prefix: const Icon(LucideIcons.rotateCw, size: 14),
-                onPressed: () {
-                  final nextRotation =
-                      (node.rotation + (math.pi / 2)) % (2 * math.pi);
-                  ref
-                      .read(documentNodesProvider.notifier)
-                      .updateNode(node.copyWith(rotation: nextRotation));
-                },
-                child: const Text('Rotate 90°'),
-              ),
-              const SizedBox(width: AppSpacing.sm),
-              Text(
-                '${(node.rotation * 180 / math.pi).round()}°',
-                style: TextStyle(
-                  color: tokens.textMuted,
-                  fontSize: AppTypography.metadataSize,
+            const SizedBox(height: AppSpacing.sm),
+            Row(
+              children: [
+                UiButton(
+                  variant: UiButtonVariant.outline,
+                  size: UiButtonSize.sm,
+                  prefix: const Icon(LucideIcons.rotateCw, size: 14),
+                  onPressed: () {
+                    final nextRotation =
+                        (node.rotation + (math.pi / 2)) % (2 * math.pi);
+                    ref
+                        .read(documentNodesProvider.notifier)
+                        .updateNode(node.copyWith(rotation: nextRotation));
+                  },
+                  child: const Text('Rotate 90°'),
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: AppSpacing.lg),
+                const SizedBox(width: AppSpacing.sm),
+                Text(
+                  '${(node.rotation * 180 / math.pi).round()}°',
+                  style: TextStyle(
+                    color: tokens.textMuted,
+                    fontSize: AppTypography.metadataSize,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: AppSpacing.lg),
+          ],
           if (!isLineOrArrow) ...[
             Text(
               'SURFACE & CORNERS',
