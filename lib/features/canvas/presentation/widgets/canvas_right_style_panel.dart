@@ -52,6 +52,7 @@ import 'floating_appearance_popover.dart'
     show FloatingPopoverTrigger, NodeAppearanceAdapter;
 import 'object_context_toolbar.dart' show LineMarkerGlyph;
 import 'shape_preset_popover.dart';
+import 'universal_style_sections.dart';
 
 final myPaintBrushPresetsProvider = sharedMyPaintBrushPresetsProvider;
 
@@ -1630,19 +1631,53 @@ class CanvasRightStylePanel extends ConsumerWidget {
             node: node,
             canEdit: canEdit,
             onUpdateNode: onUpdateNode,
-            advancedBuilder: (_) => Model3DInspectorControls(
-              node: node,
-              payload: payload,
-              embedded: true,
-              onReset: onResetModel3d == null
-                  ? null
-                  : () => onResetModel3d!(node),
-              onRetry: onRetryModel3d == null
-                  ? null
-                  : () => onRetryModel3d!(node),
-              onReplace: onReplaceModel3d == null
-                  ? null
-                  : () => onReplaceModel3d!(node),
+            advancedBuilder: (_) => Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Model3DInspectorControls(
+                  node: node,
+                  payload: payload,
+                  embedded: true,
+                  onReset: onResetModel3d == null
+                      ? null
+                      : () => onResetModel3d!(node),
+                  onRetry: onRetryModel3d == null
+                      ? null
+                      : () => onRetryModel3d!(node),
+                  onReplace: onReplaceModel3d == null
+                      ? null
+                      : () => onReplaceModel3d!(node),
+                ),
+                Divider(
+                  color: tokens.panelBorder,
+                  height: AppSpacing.lg,
+                  thickness: AppBorder.thin,
+                ),
+                SpecialistPayloadStyleSection(
+                  node: node,
+                  enabled: canEdit,
+                  onUpdateNode: onUpdateNode,
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                UniversalEffectsAndBlendSection(
+                  node: node,
+                  enabled: canEdit,
+                  onUpdateNode: onUpdateNode,
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                UniversalFiltersAndGradingSection(
+                  node: node,
+                  enabled: canEdit,
+                  onUpdateNode: onUpdateNode,
+                ),
+                const SizedBox(height: AppSpacing.sm),
+                UniversalSurfaceAndClipSection(
+                  node: node,
+                  enabled: canEdit,
+                  onUpdateNode: onUpdateNode,
+                ),
+              ],
             ),
           ),
         ] else if (allPropertiesInlineBuilder != null ||

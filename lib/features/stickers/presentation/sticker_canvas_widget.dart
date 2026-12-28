@@ -106,11 +106,52 @@ class StickerCanvasNode extends StatelessWidget {
       );
     }
 
+    if (payload.tintColor != null && payload.tintOpacity > 0.001) {
+      content = ColorFiltered(
+        colorFilter: ColorFilter.mode(
+          Color(
+            payload.tintColor!,
+          ).withValues(alpha: payload.tintOpacity.clamp(0.0, 1.0)),
+          BlendMode.srcATop,
+        ),
+        child: content,
+      );
+    }
+
     if (payload.flipX || payload.flipY) {
       content = Transform.scale(
         scaleX: payload.flipX ? -1.0 : 1.0,
         scaleY: payload.flipY ? -1.0 : 1.0,
         child: content,
+      );
+    }
+
+    if (payload.outlineWidth > 0 || payload.shadowEnabled) {
+      content = DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(12),
+          border: payload.outlineWidth > 0
+              ? Border.all(
+                  color: Color(payload.outlineColor),
+                  width: payload.outlineWidth,
+                )
+              : null,
+          boxShadow: payload.shadowEnabled && payload.shadowBlur > 0
+              ? [
+                  BoxShadow(
+                    color: Color(payload.shadowColor),
+                    blurRadius: payload.shadowBlur,
+                    offset: Offset(
+                      payload.shadowOffsetX,
+                      payload.shadowOffsetY,
+                    ),
+                  ),
+                ]
+              : null,
+        ),
+        child: payload.outlineWidth > 0
+            ? Padding(padding: const EdgeInsets.all(4), child: content)
+            : content,
       );
     }
 

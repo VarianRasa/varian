@@ -344,9 +344,15 @@ class ComponentPayload extends NodePayload {
   final List<CanvasNode> templateChildren;
   final Color themeColor;
   final Color backgroundColor;
+  final Color? backgroundGradientEnd;
   final double cornerRadius;
   final double borderWidth;
   final Color borderColor;
+  final bool hasShadow;
+  final Color shadowColor;
+  final double shadowBlur;
+  final double shadowOffsetX;
+  final double shadowOffsetY;
   final bool showBadge;
 
   ComponentPayload({
@@ -370,9 +376,15 @@ class ComponentPayload extends NodePayload {
     this.templateChildren = const [],
     this.themeColor = const Color(0xFF9333EA),
     this.backgroundColor = const Color(0xFF1E1B4B),
+    this.backgroundGradientEnd,
     this.cornerRadius = 8.0,
     this.borderWidth = 1.5,
     this.borderColor = const Color(0xFFA855F7),
+    this.hasShadow = false,
+    this.shadowColor = const Color(0x66000000),
+    this.shadowBlur = 10.0,
+    this.shadowOffsetX = 0.0,
+    this.shadowOffsetY = 4.0,
     this.showBadge = true,
     super.stackiStyle,
   });
@@ -470,11 +482,21 @@ class ComponentPayload extends NodePayload {
       backgroundColor: json['backgroundColor'] != null
           ? Color(json['backgroundColor'] as int)
           : const Color(0xFF1E1B4B),
+      backgroundGradientEnd: json['backgroundGradientEnd'] is num
+          ? Color((json['backgroundGradientEnd'] as num).toInt())
+          : null,
       cornerRadius: (json['cornerRadius'] as num?)?.toDouble() ?? 8.0,
       borderWidth: (json['borderWidth'] as num?)?.toDouble() ?? 1.5,
       borderColor: json['borderColor'] != null
           ? Color(json['borderColor'] as int)
           : const Color(0xFFA855F7),
+      hasShadow: json['hasShadow'] as bool? ?? false,
+      shadowColor: json['shadowColor'] is num
+          ? Color((json['shadowColor'] as num).toInt())
+          : const Color(0x66000000),
+      shadowBlur: (json['shadowBlur'] as num?)?.toDouble() ?? 10.0,
+      shadowOffsetX: (json['shadowOffsetX'] as num?)?.toDouble() ?? 0.0,
+      shadowOffsetY: (json['shadowOffsetY'] as num?)?.toDouble() ?? 4.0,
       showBadge: json['showBadge'] as bool? ?? true,
       stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
@@ -508,9 +530,17 @@ class ComponentPayload extends NodePayload {
         .toList(),
     'themeColor': themeColor.toARGB32(),
     'backgroundColor': backgroundColor.toARGB32(),
+    if (backgroundGradientEnd != null)
+      'backgroundGradientEnd': backgroundGradientEnd!.toARGB32(),
     'cornerRadius': cornerRadius,
     'borderWidth': borderWidth,
     'borderColor': borderColor.toARGB32(),
+    if (hasShadow) 'hasShadow': true,
+    if (shadowColor != const Color(0x66000000))
+      'shadowColor': shadowColor.toARGB32(),
+    if (shadowBlur != 10.0) 'shadowBlur': shadowBlur,
+    if (shadowOffsetX != 0.0) 'shadowOffsetX': shadowOffsetX,
+    if (shadowOffsetY != 4.0) 'shadowOffsetY': shadowOffsetY,
     'showBadge': showBadge,
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
@@ -563,9 +593,17 @@ class ComponentPayload extends NodePayload {
         .toList(growable: false),
     'themeColor': themeColor.toARGB32(),
     'backgroundColor': backgroundColor.toARGB32(),
+    if (backgroundGradientEnd != null)
+      'backgroundGradientEnd': backgroundGradientEnd!.toARGB32(),
     'cornerRadius': cornerRadius,
     'borderWidth': borderWidth,
     'borderColor': borderColor.toARGB32(),
+    if (hasShadow) 'hasShadow': true,
+    if (shadowColor != const Color(0x66000000))
+      'shadowColor': shadowColor.toARGB32(),
+    if (shadowBlur != 10.0) 'shadowBlur': shadowBlur,
+    if (shadowOffsetX != 0.0) 'shadowOffsetX': shadowOffsetX,
+    if (shadowOffsetY != 4.0) 'shadowOffsetY': shadowOffsetY,
     'showBadge': showBadge,
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
@@ -627,9 +665,15 @@ class ComponentPayload extends NodePayload {
     List<CanvasNode>? templateChildren,
     Color? themeColor,
     Color? backgroundColor,
+    Object? backgroundGradientEnd = _sentinel,
     double? cornerRadius,
     double? borderWidth,
     Color? borderColor,
+    bool? hasShadow,
+    Color? shadowColor,
+    double? shadowBlur,
+    double? shadowOffsetX,
+    double? shadowOffsetY,
     bool? showBadge,
     StackiStyle? stackiStyle,
   }) => ComponentPayload(
@@ -655,9 +699,17 @@ class ComponentPayload extends NodePayload {
     templateChildren: templateChildren ?? this.templateChildren,
     themeColor: themeColor ?? this.themeColor,
     backgroundColor: backgroundColor ?? this.backgroundColor,
+    backgroundGradientEnd: backgroundGradientEnd == _sentinel
+        ? this.backgroundGradientEnd
+        : backgroundGradientEnd as Color?,
     cornerRadius: cornerRadius ?? this.cornerRadius,
     borderWidth: borderWidth ?? this.borderWidth,
     borderColor: borderColor ?? this.borderColor,
+    hasShadow: hasShadow ?? this.hasShadow,
+    shadowColor: shadowColor ?? this.shadowColor,
+    shadowBlur: shadowBlur ?? this.shadowBlur,
+    shadowOffsetX: shadowOffsetX ?? this.shadowOffsetX,
+    shadowOffsetY: shadowOffsetY ?? this.shadowOffsetY,
     showBadge: showBadge ?? this.showBadge,
     stackiStyle: stackiStyle ?? this.stackiStyle,
   );

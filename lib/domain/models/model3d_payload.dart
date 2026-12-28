@@ -84,6 +84,11 @@ class Model3DPayload extends NodePayload {
   final List<Model3DAnnotation> annotations;
   final Model3DLightingPreset lightingPreset;
   final List<Model3DSnapshot> snapshots;
+  final int? backgroundColor;
+  final double cornerRadius;
+  final int? borderColor;
+  final double borderWidth;
+  final bool hasShadow;
 
   Model3DPayload({
     this.fileName = 'Model.glb',
@@ -113,6 +118,11 @@ class Model3DPayload extends NodePayload {
     this.annotations = const [],
     this.lightingPreset = Model3DLightingPreset.studio,
     this.snapshots = const [],
+    this.backgroundColor,
+    this.cornerRadius = 12.0,
+    this.borderColor,
+    this.borderWidth = 0.0,
+    this.hasShadow = false,
     Model3DInspectorSelection? inspectorSelection,
     super.stackiStyle,
   }) : inspectorSelection =
@@ -191,6 +201,11 @@ class Model3DPayload extends NodePayload {
         if (raw is Map)
           Model3DSnapshot.fromJson(Map<String, dynamic>.from(raw)),
     ],
+    backgroundColor: (json['backgroundColor'] as num?)?.toInt(),
+    cornerRadius: (json['cornerRadius'] as num?)?.toDouble() ?? 12.0,
+    borderColor: (json['borderColor'] as num?)?.toInt(),
+    borderWidth: (json['borderWidth'] as num?)?.toDouble() ?? 0.0,
+    hasShadow: json['hasShadow'] as bool? ?? false,
     inspectorSelection: _enumValue(
       Model3DInspectorSelection.values,
       json['inspectorSelection'],
@@ -247,6 +262,11 @@ class Model3DPayload extends NodePayload {
     'snapshots': snapshots
         .map((snapshot) => snapshot.toJson())
         .toList(growable: false),
+    if (backgroundColor != null) 'backgroundColor': backgroundColor,
+    if (cornerRadius != 12.0) 'cornerRadius': cornerRadius,
+    if (borderColor != null) 'borderColor': borderColor,
+    if (borderWidth != 0.0) 'borderWidth': borderWidth,
+    if (hasShadow) 'hasShadow': true,
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
@@ -283,6 +303,11 @@ class Model3DPayload extends NodePayload {
     annotations: annotations,
     lightingPreset: lightingPreset,
     snapshots: snapshots,
+    backgroundColor: backgroundColor,
+    cornerRadius: cornerRadius,
+    borderColor: borderColor,
+    borderWidth: borderWidth,
+    hasShadow: hasShadow,
     stackiStyle: stackiStyle,
   );
 
@@ -320,6 +345,11 @@ class Model3DPayload extends NodePayload {
     List<Model3DAnnotation>? annotations,
     Model3DLightingPreset? lightingPreset,
     List<Model3DSnapshot>? snapshots,
+    Object? backgroundColor = _sentinel,
+    double? cornerRadius,
+    Object? borderColor = _sentinel,
+    double? borderWidth,
+    bool? hasShadow,
     StackiStyle? stackiStyle,
   }) {
     final nextRenderMode = renderMode ?? this.renderMode;
@@ -377,6 +407,15 @@ class Model3DPayload extends NodePayload {
       annotations: annotations ?? this.annotations,
       lightingPreset: lightingPreset ?? this.lightingPreset,
       snapshots: snapshots ?? this.snapshots,
+      backgroundColor: backgroundColor == _sentinel
+          ? this.backgroundColor
+          : backgroundColor as int?,
+      cornerRadius: cornerRadius ?? this.cornerRadius,
+      borderColor: borderColor == _sentinel
+          ? this.borderColor
+          : borderColor as int?,
+      borderWidth: borderWidth ?? this.borderWidth,
+      hasShadow: hasShadow ?? this.hasShadow,
       stackiStyle: stackiStyle ?? this.stackiStyle,
     );
   }

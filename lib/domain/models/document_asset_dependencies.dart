@@ -8,6 +8,7 @@ import 'media_timeline.dart';
 import 'model3d_payload.dart';
 import 'node.dart';
 import 'node_payload.dart';
+import 'vector_path_payload.dart';
 
 /// A durable artifact reachable from a canvas node payload.
 ///
@@ -78,6 +79,43 @@ DocumentAssetDependencyClosure collectDocumentAssetDependencies(
     if (!visited.add(node)) return;
     final payload = node.payload;
     switch (payload) {
+      case ShapePayload():
+        if (payload.fillImageAssetId != null ||
+            payload.fillImageArtifactReference != null ||
+            payload.fillImageStoragePath != null) {
+          add(
+            kind: DocumentAssetKind.image,
+            assetId: payload.fillImageAssetId,
+            durableReference:
+                payload.fillImageArtifactReference ??
+                payload.fillImageStoragePath,
+          );
+        }
+      case VectorPathPayload():
+        if (payload.fillImageAssetId != null ||
+            payload.fillImageArtifactReference != null ||
+            payload.fillImageStoragePath != null) {
+          add(
+            kind: DocumentAssetKind.image,
+            assetId: payload.fillImageAssetId,
+            durableReference:
+                payload.fillImageArtifactReference ??
+                payload.fillImageStoragePath,
+          );
+        }
+      case FramePayload():
+        for (final fill in payload.fills ?? const <FrameFill>[]) {
+          if (fill.imageAssetId != null ||
+              fill.imageArtifactReference != null ||
+              fill.imageStoragePath != null) {
+            add(
+              kind: DocumentAssetKind.image,
+              assetId: fill.imageAssetId,
+              durableReference:
+                  fill.imageArtifactReference ?? fill.imageStoragePath,
+            );
+          }
+        }
       case ImagePayload():
         add(
           kind: DocumentAssetKind.image,

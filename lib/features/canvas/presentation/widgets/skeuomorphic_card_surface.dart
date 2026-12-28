@@ -11,6 +11,7 @@ class SkeuomorphicCardSurface extends StatefulWidget {
   final bool selected;
   final double borderRadius;
   final double maxTiltRadians;
+  final bool enabled;
 
   const SkeuomorphicCardSurface({
     super.key,
@@ -18,6 +19,7 @@ class SkeuomorphicCardSurface extends StatefulWidget {
     this.selected = false,
     this.borderRadius = 12.0,
     this.maxTiltRadians = 0.085,
+    this.enabled = true,
   });
 
   @override
@@ -44,6 +46,7 @@ class _SkeuomorphicCardSurfaceState extends State<SkeuomorphicCardSurface> {
 
   @override
   Widget build(BuildContext context) {
+    if (!widget.enabled) return widget.child;
     final disableMotion = MediaQuery.disableAnimationsOf(context);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final tokens = context.appTokens;

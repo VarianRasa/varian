@@ -26,6 +26,14 @@ class StickerPayload extends NodePayload {
   final bool flipX;
   final bool flipY;
   final bool shadowEnabled;
+  final double outlineWidth;
+  final int outlineColor;
+  final int shadowColor;
+  final double shadowBlur;
+  final double shadowOffsetX;
+  final double shadowOffsetY;
+  final int? tintColor;
+  final double tintOpacity;
 
   StickerPayload({
     this.title = 'Sticker',
@@ -45,6 +53,14 @@ class StickerPayload extends NodePayload {
     this.flipX = false,
     this.flipY = false,
     this.shadowEnabled = true,
+    this.outlineWidth = 0.0,
+    this.outlineColor = 0xFFFFFFFF,
+    this.shadowColor = 0x55000000,
+    this.shadowBlur = 8.0,
+    this.shadowOffsetX = 0.0,
+    this.shadowOffsetY = 4.0,
+    this.tintColor,
+    this.tintOpacity = 0.0,
     super.hotspotTargetFrameId,
     super.stackiStyle,
   });
@@ -117,6 +133,14 @@ class StickerPayload extends NodePayload {
     bool? flipX,
     bool? flipY,
     bool? shadowEnabled,
+    double? outlineWidth,
+    int? outlineColor,
+    int? shadowColor,
+    double? shadowBlur,
+    double? shadowOffsetX,
+    double? shadowOffsetY,
+    Object? tintColor = _stickerSentinel,
+    double? tintOpacity,
     Object? hotspotTargetFrameId = _stickerSentinel,
     StackiStyle? stackiStyle,
   }) {
@@ -154,6 +178,16 @@ class StickerPayload extends NodePayload {
       flipX: flipX ?? this.flipX,
       flipY: flipY ?? this.flipY,
       shadowEnabled: shadowEnabled ?? this.shadowEnabled,
+      outlineWidth: outlineWidth ?? this.outlineWidth,
+      outlineColor: outlineColor ?? this.outlineColor,
+      shadowColor: shadowColor ?? this.shadowColor,
+      shadowBlur: shadowBlur ?? this.shadowBlur,
+      shadowOffsetX: shadowOffsetX ?? this.shadowOffsetX,
+      shadowOffsetY: shadowOffsetY ?? this.shadowOffsetY,
+      tintColor: tintColor == _stickerSentinel
+          ? this.tintColor
+          : tintColor as int?,
+      tintOpacity: tintOpacity ?? this.tintOpacity,
       hotspotTargetFrameId: hotspotTargetFrameId == _stickerSentinel
           ? this.hotspotTargetFrameId
           : hotspotTargetFrameId as String?,
@@ -184,6 +218,14 @@ class StickerPayload extends NodePayload {
     'flipX': flipX,
     'flipY': flipY,
     'shadowEnabled': shadowEnabled,
+    if (outlineWidth != 0.0) 'outlineWidth': outlineWidth,
+    if (outlineColor != 0xFFFFFFFF) 'outlineColor': outlineColor,
+    if (shadowColor != 0x55000000) 'shadowColor': shadowColor,
+    if (shadowBlur != 8.0) 'shadowBlur': shadowBlur,
+    if (shadowOffsetX != 0.0) 'shadowOffsetX': shadowOffsetX,
+    if (shadowOffsetY != 4.0) 'shadowOffsetY': shadowOffsetY,
+    if (tintColor != null) 'tintColor': tintColor,
+    if (tintOpacity != 0.0) 'tintOpacity': tintOpacity,
     if (hotspotTargetFrameId != null)
       'hotspotTargetFrameId': hotspotTargetFrameId,
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
@@ -221,6 +263,14 @@ class StickerPayload extends NodePayload {
       flipX: json['flipX'] as bool? ?? false,
       flipY: json['flipY'] as bool? ?? false,
       shadowEnabled: json['shadowEnabled'] as bool? ?? true,
+      outlineWidth: (json['outlineWidth'] as num?)?.toDouble() ?? 0.0,
+      outlineColor: (json['outlineColor'] as num?)?.toInt() ?? 0xFFFFFFFF,
+      shadowColor: (json['shadowColor'] as num?)?.toInt() ?? 0x55000000,
+      shadowBlur: (json['shadowBlur'] as num?)?.toDouble() ?? 8.0,
+      shadowOffsetX: (json['shadowOffsetX'] as num?)?.toDouble() ?? 0.0,
+      shadowOffsetY: (json['shadowOffsetY'] as num?)?.toDouble() ?? 4.0,
+      tintColor: (json['tintColor'] as num?)?.toInt(),
+      tintOpacity: (json['tintOpacity'] as num?)?.toDouble() ?? 0.0,
       hotspotTargetFrameId: json['hotspotTargetFrameId'] as String?,
       stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );

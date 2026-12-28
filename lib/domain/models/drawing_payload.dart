@@ -195,6 +195,9 @@ class DrawingPayload extends NodePayload {
   final Map<String, dynamic>? engineConfigJson;
   final double opacity;
   final bool isSmoothed;
+  final bool hasGlow;
+  final double glowBlur;
+  final Color? glowColor;
   final List<EraserCutout> cutouts;
   final List<int> controlPointIndices;
 
@@ -207,6 +210,9 @@ class DrawingPayload extends NodePayload {
     this.engineConfigJson,
     this.opacity = 1.0,
     this.isSmoothed = true,
+    this.hasGlow = false,
+    this.glowBlur = 10.0,
+    this.glowColor,
     this.cutouts = const [],
     this.controlPointIndices = const [],
     super.stackiStyle,
@@ -243,6 +249,11 @@ class DrawingPayload extends NodePayload {
           : null,
       opacity: (json['opacity'] as num?)?.toDouble() ?? 1.0,
       isSmoothed: json['isSmoothed'] as bool? ?? true,
+      hasGlow: json['hasGlow'] as bool? ?? false,
+      glowBlur: (json['glowBlur'] as num?)?.toDouble() ?? 10.0,
+      glowColor: json['glowColor'] is num
+          ? Color((json['glowColor'] as num).toInt())
+          : null,
       cutouts: rawCutouts
           .map((c) => EraserCutout.fromJson(c as Map<String, dynamic>))
           .toList(),
@@ -262,6 +273,9 @@ class DrawingPayload extends NodePayload {
     if (engineConfigJson != null) 'engineConfig': engineConfigJson,
     'opacity': opacity,
     'isSmoothed': isSmoothed,
+    if (hasGlow) 'hasGlow': true,
+    if (glowBlur != 10.0) 'glowBlur': glowBlur,
+    if (glowColor != null) 'glowColor': glowColor!.toARGB32(),
     'cutouts': cutouts.map((c) => c.toJson()).toList(),
     'controlPointIndices': controlPointIndices,
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
@@ -279,6 +293,9 @@ class DrawingPayload extends NodePayload {
         : Map<String, dynamic>.from(engineConfigJson!),
     opacity: opacity,
     isSmoothed: isSmoothed,
+    hasGlow: hasGlow,
+    glowBlur: glowBlur,
+    glowColor: glowColor,
     cutouts: List.of(cutouts),
     controlPointIndices: List.of(controlPointIndices),
     stackiStyle: stackiStyle,
@@ -298,6 +315,10 @@ class DrawingPayload extends NodePayload {
     bool clearEngineConfig = false,
     double? opacity,
     bool? isSmoothed,
+    bool? hasGlow,
+    double? glowBlur,
+    Color? glowColor,
+    bool clearGlowColor = false,
     List<EraserCutout>? cutouts,
     List<int>? controlPointIndices,
     StackiStyle? stackiStyle,
@@ -313,6 +334,9 @@ class DrawingPayload extends NodePayload {
           : engineConfigJson ?? this.engineConfigJson,
       opacity: opacity ?? this.opacity,
       isSmoothed: isSmoothed ?? this.isSmoothed,
+      hasGlow: hasGlow ?? this.hasGlow,
+      glowBlur: glowBlur ?? this.glowBlur,
+      glowColor: clearGlowColor ? null : (glowColor ?? this.glowColor),
       cutouts: cutouts ?? this.cutouts,
       controlPointIndices: controlPointIndices ?? this.controlPointIndices,
       stackiStyle: stackiStyle ?? this.stackiStyle,

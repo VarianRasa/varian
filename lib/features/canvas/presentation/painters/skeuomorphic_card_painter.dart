@@ -63,10 +63,13 @@ abstract final class SkeuomorphicCardPainter {
     Rect rect, {
     required CanvasRenderTokens renderTokens,
     bool isSelected = false,
+    double? customCornerRadius,
+    bool suppressed = false,
   }) {
-    if (rect.width < 12 || rect.height < 12) return;
+    if (suppressed || rect.width < 12 || rect.height < 12) return;
     final isDark = renderTokens.canvas.computeLuminance() < 0.45;
-    final radius = radiusFor(type, rect.width, rect.height);
+    final radius =
+        customCornerRadius ?? radiusFor(type, rect.width, rect.height);
     final rr = RRect.fromRectAndRadius(rect, Radius.circular(radius));
 
     // Wide soft ambient shadow lifting the physical object off the desk.

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'durable_asset_reference.dart';
 import 'node_payload.dart';
 import 'stacki_style.dart';
 
@@ -161,13 +162,22 @@ class VectorPathPayload extends NodePayload {
   final Color fill;
   final Color stroke;
   final double strokeWidth;
+  final FrameStrokePosition strokeAlign;
   final VectorStrokeCap strokeCap;
   final VectorStrokeJoin strokeJoin;
   final List<double> dashPattern;
   final double dashOffset;
   final bool isGradientFill;
   final FillType gradientType;
+  final double gradientAngle;
   final Color gradientEndColor;
+  final String? fillImageAssetId;
+  final String? fillImageArtifactReference;
+  final String? fillImageStoragePath;
+  final String? fillImageLocalPath;
+  final String? fillImageUrl;
+  final String fillImageFit;
+  final double fillImageOpacity;
   final String? maskNodeId;
   final VectorMaskMode maskMode;
   final List<VectorEffect> effects;
@@ -181,13 +191,22 @@ class VectorPathPayload extends NodePayload {
     this.fill = const Color(0xFFF97316), // Signal Orange
     this.stroke = const Color(0xFFFDBA74),
     this.strokeWidth = 2.0,
+    this.strokeAlign = FrameStrokePosition.center,
     this.strokeCap = VectorStrokeCap.round,
     this.strokeJoin = VectorStrokeJoin.round,
     this.dashPattern = const [],
     this.dashOffset = 0.0,
     this.isGradientFill = false,
     this.gradientType = FillType.linearGradient,
+    this.gradientAngle = 135.0,
     this.gradientEndColor = const Color(0xFFEA580C),
+    this.fillImageAssetId,
+    this.fillImageArtifactReference,
+    this.fillImageStoragePath,
+    this.fillImageLocalPath,
+    this.fillImageUrl,
+    this.fillImageFit = 'cover',
+    this.fillImageOpacity = 1.0,
     this.maskNodeId,
     this.maskMode = VectorMaskMode.alpha,
     this.effects = const [],
@@ -241,6 +260,10 @@ class VectorPathPayload extends NodePayload {
       fill: Color((json['fill'] as num?)?.toInt() ?? 0xFF6366F1),
       stroke: Color((json['stroke'] as num?)?.toInt() ?? 0xFF818CF8),
       strokeWidth: (json['strokeWidth'] as num?)?.toDouble() ?? 2.0,
+      strokeAlign: FrameStrokePosition.values.firstWhere(
+        (e) => e.name == json['strokeAlign'],
+        orElse: () => FrameStrokePosition.center,
+      ),
       strokeCap: VectorStrokeCap.values.firstWhere(
         (e) => e.name == json['strokeCap'],
         orElse: () => VectorStrokeCap.round,
@@ -256,9 +279,23 @@ class VectorPathPayload extends NodePayload {
         (e) => e.name == json['gradientType'],
         orElse: () => FillType.linearGradient,
       ),
+      gradientAngle: _readFiniteNumber(json['gradientAngle']) ?? 135.0,
       gradientEndColor: Color(
         (json['gradientEndColor'] as num?)?.toInt() ?? 0xFFEA580C,
       ),
+      fillImageAssetId: json['fillImageAssetId'] as String?,
+      fillImageArtifactReference: validImageArtifactReference(
+        json['fillImageArtifactReference'] as String?,
+      ),
+      fillImageStoragePath: durableAssetReference(
+        json['fillImageStoragePath'] as String?,
+      ),
+      fillImageLocalPath: null,
+      fillImageUrl: null,
+      fillImageFit: json['fillImageFit'] as String? ?? 'cover',
+      fillImageOpacity: ((json['fillImageOpacity'] as num?)?.toDouble() ?? 1.0)
+          .clamp(0.0, 1.0)
+          .toDouble(),
       maskNodeId: json['maskNodeId'] as String?,
       maskMode: VectorMaskMode.values.firstWhere(
         (value) => value.name == json['maskMode'],
@@ -402,13 +439,25 @@ class VectorPathPayload extends NodePayload {
     'fill': fill.toARGB32(),
     'stroke': stroke.toARGB32(),
     'strokeWidth': strokeWidth,
+    if (strokeAlign != FrameStrokePosition.center)
+      'strokeAlign': strokeAlign.name,
     'strokeCap': strokeCap.name,
     'strokeJoin': strokeJoin.name,
     'dashPattern': dashPattern,
     'dashOffset': dashOffset,
     'isGradientFill': isGradientFill,
     'gradientType': gradientType.name,
+    if (gradientAngle != 135.0) 'gradientAngle': gradientAngle,
     'gradientEndColor': gradientEndColor.toARGB32(),
+    if (fillImageAssetId != null) 'fillImageAssetId': fillImageAssetId,
+    if (validImageArtifactReference(fillImageArtifactReference) != null)
+      'fillImageArtifactReference': validImageArtifactReference(
+        fillImageArtifactReference,
+      ),
+    if (durableAssetReference(fillImageStoragePath) != null)
+      'fillImageStoragePath': durableAssetReference(fillImageStoragePath),
+    if (fillImageFit != 'cover') 'fillImageFit': fillImageFit,
+    if (fillImageOpacity != 1.0) 'fillImageOpacity': fillImageOpacity,
     'maskNodeId': maskNodeId,
     'maskMode': maskMode.name,
     'effects': effects.map((effect) => effect.toJson()).toList(growable: false),
@@ -427,13 +476,22 @@ class VectorPathPayload extends NodePayload {
     fill: fill,
     stroke: stroke,
     strokeWidth: strokeWidth,
+    strokeAlign: strokeAlign,
     strokeCap: strokeCap,
     strokeJoin: strokeJoin,
     dashPattern: List.of(dashPattern),
     dashOffset: dashOffset,
     isGradientFill: isGradientFill,
     gradientType: gradientType,
+    gradientAngle: gradientAngle,
     gradientEndColor: gradientEndColor,
+    fillImageAssetId: fillImageAssetId,
+    fillImageArtifactReference: fillImageArtifactReference,
+    fillImageStoragePath: fillImageStoragePath,
+    fillImageLocalPath: fillImageLocalPath,
+    fillImageUrl: fillImageUrl,
+    fillImageFit: fillImageFit,
+    fillImageOpacity: fillImageOpacity,
     maskNodeId: maskNodeId,
     maskMode: maskMode,
     effects: effects.map((effect) => effect.copyWith()).toList(growable: false),
@@ -453,13 +511,22 @@ class VectorPathPayload extends NodePayload {
     Color? fill,
     Color? stroke,
     double? strokeWidth,
+    FrameStrokePosition? strokeAlign,
     VectorStrokeCap? strokeCap,
     VectorStrokeJoin? strokeJoin,
     List<double>? dashPattern,
     double? dashOffset,
     bool? isGradientFill,
     FillType? gradientType,
+    double? gradientAngle,
     Color? gradientEndColor,
+    Object? fillImageAssetId = _sentinel,
+    Object? fillImageArtifactReference = _sentinel,
+    Object? fillImageStoragePath = _sentinel,
+    Object? fillImageLocalPath = _sentinel,
+    Object? fillImageUrl = _sentinel,
+    String? fillImageFit,
+    double? fillImageOpacity,
     Object? maskNodeId = _sentinel,
     VectorMaskMode? maskMode,
     List<VectorEffect>? effects,
@@ -494,13 +561,32 @@ class VectorPathPayload extends NodePayload {
       fill: fill ?? this.fill,
       stroke: stroke ?? this.stroke,
       strokeWidth: strokeWidth ?? this.strokeWidth,
+      strokeAlign: strokeAlign ?? this.strokeAlign,
       strokeCap: strokeCap ?? this.strokeCap,
       strokeJoin: strokeJoin ?? this.strokeJoin,
       dashPattern: dashPattern ?? this.dashPattern,
       dashOffset: dashOffset ?? this.dashOffset,
       isGradientFill: isGradientFill ?? this.isGradientFill,
       gradientType: gradientType ?? this.gradientType,
+      gradientAngle: gradientAngle ?? this.gradientAngle,
       gradientEndColor: gradientEndColor ?? this.gradientEndColor,
+      fillImageAssetId: fillImageAssetId == _sentinel
+          ? this.fillImageAssetId
+          : fillImageAssetId as String?,
+      fillImageArtifactReference: fillImageArtifactReference == _sentinel
+          ? this.fillImageArtifactReference
+          : fillImageArtifactReference as String?,
+      fillImageStoragePath: fillImageStoragePath == _sentinel
+          ? this.fillImageStoragePath
+          : fillImageStoragePath as String?,
+      fillImageLocalPath: fillImageLocalPath == _sentinel
+          ? this.fillImageLocalPath
+          : fillImageLocalPath as String?,
+      fillImageUrl: fillImageUrl == _sentinel
+          ? this.fillImageUrl
+          : fillImageUrl as String?,
+      fillImageFit: fillImageFit ?? this.fillImageFit,
+      fillImageOpacity: fillImageOpacity ?? this.fillImageOpacity,
       maskNodeId: maskNodeId == _sentinel
           ? this.maskNodeId
           : maskNodeId as String?,

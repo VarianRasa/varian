@@ -11,6 +11,8 @@ import 'package:varian/domain/models/media_timeline.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/features/media/data/transient_media_source_resolver.dart';
 import 'package:varian/features/media/data/transient_media_source_types.dart';
+import 'package:varian/features/media/domain/media_color_filter_builder.dart';
+import 'package:varian/features/media/video_web_style_sync.dart';
 import 'package:varian/features/video_card/data/video_source_policy.dart';
 import 'transient_video_bytes_source.dart';
 import 'package:video_player/video_player.dart' as vp;
@@ -35,6 +37,19 @@ class InlineVideoCardWidget extends StatefulWidget {
   final bool selected;
   final double? externalPlayheadSeconds;
   final bool? externalPlaying;
+  final String fit;
+  final double cornerRadius;
+  final bool frameless;
+  final Color? borderColor;
+  final double borderWidth;
+  final bool hasShadow;
+  final Color shadowColor;
+  final double shadowBlur;
+  final double shadowOffsetX;
+  final double shadowOffsetY;
+  final bool flipHorizontal;
+  final bool flipVertical;
+  final CanvasColorGrading grading;
 
   const InlineVideoCardWidget({
     super.key,
@@ -56,6 +71,19 @@ class InlineVideoCardWidget extends StatefulWidget {
     this.selected = false,
     this.externalPlayheadSeconds,
     this.externalPlaying,
+    this.fit = 'cover',
+    this.cornerRadius = 14.0,
+    this.frameless = false,
+    this.borderColor,
+    this.borderWidth = 0.0,
+    this.hasShadow = false,
+    this.shadowColor = const Color(0x66000000),
+    this.shadowBlur = 12.0,
+    this.shadowOffsetX = 0.0,
+    this.shadowOffsetY = 4.0,
+    this.flipHorizontal = false,
+    this.flipVertical = false,
+    this.grading = CanvasColorGrading.identity,
   });
 
   @override
@@ -643,159 +671,242 @@ class _InlineVideoCardWidgetState extends State<InlineVideoCardWidget> {
     }
   }
 
+  BoxFit _boxFitForVideo() => switch (widget.fit) {
+    'contain' => BoxFit.contain,
+    'fill' => BoxFit.fill,
+    _ => BoxFit.cover,
+  };
+
+  void _syncWebVideoStyles() {
+    if (!kIsWeb) return;
+    final src = _controller?.dataSource;
+    if (src == null || src.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      syncWebVideoElementStyle(
+        sourceUrl: src,
+        cssFilter: MediaColorFilterBuilder.buildCssFilter(widget.grading),
+        objectFit: widget.fit,
+        flipHorizontal: widget.flipHorizontal,
+        flipVertical: widget.flipVertical,
+        borderRadius: widget.cornerRadius,
+      );
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
     final showControls = widget.selected || _hovered;
+    _syncWebVideoStyles();
+
+    Widget videoSurface = _ready && _videoController != null
+        ? Video(
+            controller: _videoController!,
+            fit: _boxFitForVideo(),
+            controls: (_) => const SizedBox.shrink(),
+          )
+        : _ready && _controller != null
+        ? FittedBox(
+            fit: _boxFitForVideo(),
+            clipBehavior: Clip.hardEdge,
+            child: SizedBox(
+              width: _controller!.value.size.width,
+              height: _controller!.value.size.height,
+              child: vp.VideoPlayer(_controller!),
+            ),
+          )
+        : _error != null
+        ? Center(
+            child: Padding(
+              padding: const EdgeInsets.all(AppSpacing.sm),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (widget.onPickVideo != null) ...[
+                      Icon(
+                        LucideIcons.video,
+                        size: 20,
+                        color: tokens.textMuted,
+                      ),
+                      const SizedBox(height: AppSpacing.xs),
+                      UiButton(
+                        key: const ValueKey('video-card-choose-file'),
+                        variant: UiButtonVariant.outline,
+                        size: UiButtonSize.sm,
+                        prefix: const Icon(LucideIcons.folderOpen, size: 13),
+                        onPressed: widget.onPickVideo,
+                        child: const Text('Choose Video File'),
+                      ),
+                    ] else
+                      Text(
+                        _error!,
+                        textAlign: TextAlign.center,
+                        style: Theme.of(
+                          context,
+                        ).textTheme.labelSmall!.copyWith(color: tokens.danger),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          )
+        : const Center(
+            child: UiProgressIndicator(semanticsLabel: 'Loading video'),
+          );
+
+    if (!kIsWeb) {
+      if (widget.flipHorizontal || widget.flipVertical) {
+        videoSurface = Transform.scale(
+          scaleX: widget.flipHorizontal ? -1.0 : 1.0,
+          scaleY: widget.flipVertical ? -1.0 : 1.0,
+          child: videoSurface,
+        );
+      }
+      final filter = MediaColorFilterBuilder.buildImageFilter(widget.grading);
+      if (filter != null) {
+        videoSurface = ImageFiltered(imageFilter: filter, child: videoSurface);
+      }
+    }
+
+    final radius = BorderRadius.circular(widget.cornerRadius);
+
     return MouseRegion(
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() => _hovered = false),
       child: DecoratedBox(
-        decoration: BoxDecoration(color: tokens.videoBackground),
-        child: Stack(
-          fit: StackFit.expand,
-          children: [
-            Positioned.fill(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onDoubleTap: _error != null
-                    ? null
-                    : (widget.onPickVideo ?? widget.onOpenPlayer),
-                onPanUpdate: (details) =>
-                    widget.onDragDelta?.call(details.delta),
-                onSecondaryTapUp: widget.onSecondaryTap == null
-                    ? null
-                    : (details) =>
-                          widget.onSecondaryTap!(details.globalPosition),
-                child: _ready && _videoController != null
-                    ? Video(
-                        controller: _videoController!,
-                        controls: (_) => const SizedBox.shrink(),
-                      )
-                    : _ready && _controller != null
-                    ? FittedBox(
-                        fit: BoxFit.contain,
-                        child: SizedBox(
-                          width: _controller!.value.size.width,
-                          height: _controller!.value.size.height,
-                          child: vp.VideoPlayer(_controller!),
-                        ),
-                      )
-                    : _error != null
-                    ? Center(
-                        child: Padding(
-                          padding: const EdgeInsets.all(AppSpacing.sm),
-                          child: FittedBox(
+        decoration: BoxDecoration(
+          color: widget.frameless ? Colors.transparent : tokens.videoBackground,
+          borderRadius: radius,
+          border: widget.borderWidth > 0
+              ? Border.all(
+                  color: widget.borderColor ?? tokens.panelBorder,
+                  width: widget.borderWidth,
+                )
+              : null,
+          boxShadow: widget.hasShadow
+              ? [
+                  BoxShadow(
+                    color: widget.shadowColor,
+                    blurRadius: widget.shadowBlur,
+                    offset: Offset(widget.shadowOffsetX, widget.shadowOffsetY),
+                  ),
+                ]
+              : null,
+        ),
+        child: ClipRRect(
+          borderRadius: radius,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Positioned.fill(
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onDoubleTap: _error != null
+                      ? null
+                      : (widget.onPickVideo ?? widget.onOpenPlayer),
+                  onPanUpdate: (details) =>
+                      widget.onDragDelta?.call(details.delta),
+                  onSecondaryTapUp: widget.onSecondaryTap == null
+                      ? null
+                      : (details) =>
+                            widget.onSecondaryTap!(details.globalPosition),
+                  child: videoSurface,
+                ),
+              ),
+              if (widget.grading.hasOverlay)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: CustomPaint(
+                      painter: _VideoGradingOverlayPainter(widget.grading),
+                    ),
+                  ),
+                ),
+              if (_ready &&
+                  (_videoController != null || _controller != null) &&
+                  !_controlsHidden)
+                Positioned(
+                  left: AppSpacing.xs + AppSpacing.xxs,
+                  right: AppSpacing.xs + AppSpacing.xxs,
+                  bottom: AppSpacing.xs + AppSpacing.xxs,
+                  child: IgnorePointer(
+                    ignoring: !showControls,
+                    child: AnimatedOpacity(
+                      opacity: showControls ? 1.0 : 0.0,
+                      duration: AppMotion.hover,
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: () {},
+                        onPanUpdate: (_) {},
+                        child: LayoutBuilder(
+                          builder: (context, box) => FittedBox(
                             fit: BoxFit.scaleDown,
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (widget.onPickVideo != null) ...[
-                                  Icon(
-                                    LucideIcons.video,
-                                    size: 20,
-                                    color: tokens.textMuted,
-                                  ),
-                                  const SizedBox(height: AppSpacing.xs),
-                                  UiButton(
-                                    key: const ValueKey(
-                                      'video-card-choose-file',
-                                    ),
-                                    variant: UiButtonVariant.outline,
-                                    size: UiButtonSize.sm,
-                                    prefix: const Icon(
-                                      LucideIcons.folderOpen,
-                                      size: 13,
-                                    ),
-                                    onPressed: widget.onPickVideo,
-                                    child: const Text('Choose Video File'),
-                                  ),
-                                ] else
-                                  Text(
-                                    _error!,
-                                    textAlign: TextAlign.center,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .labelSmall!
-                                        .copyWith(color: tokens.danger),
-                                  ),
-                              ],
+                            child: SizedBox(
+                              width: box.maxWidth.clamp(320.0, double.infinity),
+                              child: _controller == null
+                                  ? _buildCompactWindowsControls(context)
+                                  : _buildPlayerControls(_controller!),
                             ),
                           ),
                         ),
-                      )
-                    : const Center(
-                        child: UiProgressIndicator(
-                          semanticsLabel: 'Loading video',
-                        ),
                       ),
-              ),
-            ),
-            if (_ready &&
-                (_videoController != null || _controller != null) &&
-                !_controlsHidden)
-              Positioned(
-                left: AppSpacing.xs + AppSpacing.xxs,
-                right: AppSpacing.xs + AppSpacing.xxs,
-                bottom: AppSpacing.xs + AppSpacing.xxs,
-                child: IgnorePointer(
-                  ignoring: !showControls,
-                  child: AnimatedOpacity(
-                    opacity: showControls ? 1.0 : 0.0,
-                    duration: AppMotion.hover,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onTap: () {},
-                      onPanUpdate: (_) {},
-                      child: LayoutBuilder(
-                        builder: (context, box) => FittedBox(
-                          fit: BoxFit.scaleDown,
-                          child: SizedBox(
-                            width: box.maxWidth.clamp(320.0, double.infinity),
-                            child: _controller == null
-                                ? _buildCompactWindowsControls(context)
-                                : _buildPlayerControls(_controller!),
+                    ),
+                  ),
+                )
+              else if (_ready &&
+                  (_videoController != null || _controller != null) &&
+                  _controlsHidden)
+                Positioned(
+                  right: AppSpacing.xs + AppSpacing.xxs,
+                  bottom: AppSpacing.xs + AppSpacing.xxs,
+                  child: IgnorePointer(
+                    ignoring: !showControls,
+                    child: AnimatedOpacity(
+                      opacity: showControls ? 1.0 : 0.0,
+                      duration: AppMotion.hover,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: tokens.panelElevated.withValues(alpha: 0.88),
+                          borderRadius: BorderRadius.circular(
+                            AppRadius.control,
                           ),
+                          border: Border.all(color: tokens.panelBorder),
+                        ),
+                        child: UiIconButton(
+                          key: const ValueKey('video-card-show-controls'),
+                          icon: LucideIcons.eye,
+                          tooltip: 'Show controls',
+                          size: UiButtonSize.sm,
+                          onPressed: () =>
+                              setState(() => _controlsHidden = false),
                         ),
                       ),
                     ),
                   ),
                 ),
-              )
-            else if (_ready &&
-                (_videoController != null || _controller != null) &&
-                _controlsHidden)
-              Positioned(
-                right: AppSpacing.xs + AppSpacing.xxs,
-                bottom: AppSpacing.xs + AppSpacing.xxs,
-                child: IgnorePointer(
-                  ignoring: !showControls,
-                  child: AnimatedOpacity(
-                    opacity: showControls ? 1.0 : 0.0,
-                    duration: AppMotion.hover,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: tokens.panelElevated.withValues(alpha: 0.88),
-                        borderRadius: BorderRadius.circular(AppRadius.control),
-                        border: Border.all(color: tokens.panelBorder),
-                      ),
-                      child: UiIconButton(
-                        key: const ValueKey('video-card-show-controls'),
-                        icon: LucideIcons.eye,
-                        tooltip: 'Show controls',
-                        size: UiButtonSize.sm,
-                        onPressed: () =>
-                            setState(() => _controlsHidden = false),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );
   }
+}
+
+class _VideoGradingOverlayPainter extends CustomPainter {
+  final CanvasColorGrading grading;
+
+  const _VideoGradingOverlayPainter(this.grading);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    MediaColorFilterBuilder.paintOverlays(canvas, Offset.zero & size, grading);
+  }
+
+  @override
+  bool shouldRepaint(covariant _VideoGradingOverlayPainter oldDelegate) =>
+      oldDelegate.grading != grading;
 }
 
 /// Compact inline video control bar with slidable duration scrubber and hide toggle.

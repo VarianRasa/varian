@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'inspector_extended_sections.dart';
 import 'planner_card.dart';
+import 'universal_style_sections.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:crypto/crypto.dart';
@@ -992,6 +993,42 @@ class InspectorPanel extends ConsumerWidget {
           )
         else
           _buildPayloadControls(context, ref, selectedNode, nodes),
+        Divider(color: tokens.panelBorder, height: AppSpacing.pageWide),
+        SpecialistPayloadStyleSection(
+          node: selectedNode,
+          enabled: !_liveMutationBlocked() && !selectedNode.locked,
+          onUpdateNode: (updated) {
+            if (_liveMutationBlocked() || selectedNode.locked) return;
+            ref.read(documentNodesProvider.notifier).updateNode(updated);
+          },
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        UniversalEffectsAndBlendSection(
+          node: selectedNode,
+          enabled: !_liveMutationBlocked() && !selectedNode.locked,
+          onUpdateNode: (updated) {
+            if (_liveMutationBlocked() || selectedNode.locked) return;
+            ref.read(documentNodesProvider.notifier).updateNode(updated);
+          },
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        UniversalFiltersAndGradingSection(
+          node: selectedNode,
+          enabled: !_liveMutationBlocked() && !selectedNode.locked,
+          onUpdateNode: (updated) {
+            if (_liveMutationBlocked() || selectedNode.locked) return;
+            ref.read(documentNodesProvider.notifier).updateNode(updated);
+          },
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        UniversalSurfaceAndClipSection(
+          node: selectedNode,
+          enabled: !_liveMutationBlocked() && !selectedNode.locked,
+          onUpdateNode: (updated) {
+            if (_liveMutationBlocked() || selectedNode.locked) return;
+            ref.read(documentNodesProvider.notifier).updateNode(updated);
+          },
+        ),
         const SizedBox(height: AppSpacing.lg),
         _buildPrototypeControls(context, ref, selectedNode, nodes),
       ],
@@ -1251,17 +1288,21 @@ class InspectorPanel extends ConsumerWidget {
         ),
         const SizedBox(height: AppSpacing.sm),
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            ExcludeSemantics(
-              child: Text(
-                'Show Description',
-                style: TextStyle(
-                  color: tokens.textMuted,
-                  fontSize: AppTypography.metadataSize,
+            Expanded(
+              child: ExcludeSemantics(
+                child: Text(
+                  'Show Description',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: tokens.textMuted,
+                    fontSize: AppTypography.metadataSize,
+                  ),
                 ),
               ),
             ),
+            const SizedBox(width: AppSpacing.xs),
             UiSwitch(
               key: const ValueKey('inspector-universal-show-description'),
               semanticsLabel: 'Show Description',
@@ -1283,15 +1324,19 @@ class InspectorPanel extends ConsumerWidget {
         ),
         const SizedBox(height: AppSpacing.sm),
         Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(
-              'Placement',
-              style: TextStyle(
-                color: tokens.textMuted,
-                fontSize: AppTypography.metadataSize,
+            Expanded(
+              child: Text(
+                'Placement',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: tokens.textMuted,
+                  fontSize: AppTypography.metadataSize,
+                ),
               ),
             ),
+            const SizedBox(width: AppSpacing.xs),
             UiButton(
               key: const ValueKey('inspector-universal-description-placement'),
               variant: UiButtonVariant.outline,
@@ -3316,6 +3361,7 @@ class InspectorPanel extends ConsumerWidget {
                   (FillType.linearGradient, 'Linear Gradient'),
                   (FillType.radialGradient, 'Radial Gradient'),
                   (FillType.angularGradient, 'Angular Gradient'),
+                  (FillType.image, 'Image Fill'),
                 ],
                 onChanged: (value) {
                   ref
@@ -3332,7 +3378,102 @@ class InspectorPanel extends ConsumerWidget {
                       );
                 },
               ),
-              if (payload.fillType != FillType.solid) ...[
+              if (payload.fillType == FillType.image) ...[
+                const SizedBox(height: AppSpacing.sm),
+                Row(
+                  children: [
+                    Expanded(
+                      child: UiButton(
+                        key: const ValueKey('shape-pick-fill-image'),
+                        variant: UiButtonVariant.outline,
+                        size: UiButtonSize.sm,
+                        prefix: const Icon(LucideIcons.image, size: 13),
+                        onPressed: (_liveMutationBlocked() || node.locked)
+                            ? null
+                            : () => _pickShapeFillImage(
+                                context,
+                                ref,
+                                node,
+                                payload,
+                              ),
+                        child: Text(
+                          (payload.fillImageArtifactReference != null ||
+                                  payload.fillImageStoragePath != null ||
+                                  payload.fillImageUrl != null ||
+                                  payload.fillImageLocalPath != null)
+                              ? 'Replace Image'
+                              : 'Choose Image',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                    if (payload.fillImageArtifactReference != null ||
+                        payload.fillImageStoragePath != null ||
+                        payload.fillImageUrl != null ||
+                        payload.fillImageLocalPath != null) ...[
+                      const SizedBox(width: AppSpacing.xs),
+                      UiIconButton(
+                        key: const ValueKey('shape-clear-fill-image'),
+                        icon: LucideIcons.x,
+                        tooltip: 'Clear image fill',
+                        size: UiButtonSize.sm,
+                        onPressed: (_liveMutationBlocked() || node.locked)
+                            ? null
+                            : () {
+                                ref
+                                    .read(documentNodesProvider.notifier)
+                                    .updateNode(
+                                      node.copyWith(
+                                        payload: payload.copyWith(
+                                          fillType: FillType.solid,
+                                          fillImageAssetId: null,
+                                          fillImageArtifactReference: null,
+                                          fillImageStoragePath: null,
+                                          fillImageLocalPath: null,
+                                          fillImageUrl: null,
+                                        ),
+                                      ),
+                                    );
+                              },
+                      ),
+                    ],
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
+                _InspectorSelect<String>(
+                  label: 'Image Fit',
+                  value: payload.fillImageFit,
+                  options: const [
+                    ('cover', 'Fill (Cover)'),
+                    ('contain', 'Fit (Contain)'),
+                    ('fill', 'Stretch'),
+                    ('tile', 'Tile'),
+                  ],
+                  onChanged: (value) {
+                    ref
+                        .read(documentNodesProvider.notifier)
+                        .updateNode(
+                          node.copyWith(
+                            payload: payload.copyWith(fillImageFit: value),
+                          ),
+                        );
+                  },
+                ),
+                const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
+                _buildNumberInput('Image Opacity', payload.fillImageOpacity, (
+                  val,
+                ) {
+                  ref
+                      .read(documentNodesProvider.notifier)
+                      .updateNode(
+                        node.copyWith(
+                          payload: payload.copyWith(
+                            fillImageOpacity: val.clamp(0.0, 1.0),
+                          ),
+                        ),
+                      );
+                }),
+              ] else if (payload.fillType != FillType.solid) ...[
                 const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
                 _buildColorPickerTile(
                   context,
@@ -3349,6 +3490,62 @@ class InspectorPanel extends ConsumerWidget {
                           ),
                         );
                   },
+                ),
+                const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
+                _buildNumberInput('Gradient Angle', payload.fillGradientAngle, (
+                  val,
+                ) {
+                  ref
+                      .read(documentNodesProvider.notifier)
+                      .updateNode(
+                        node.copyWith(
+                          payload: payload.copyWith(
+                            fillGradientAngle: val % 360.0,
+                          ),
+                        ),
+                      );
+                }),
+                const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _buildColorPickerTile(
+                        context,
+                        'Midpoint Color',
+                        payload.fillGradientMidColor ?? Colors.transparent,
+                        (newColor) {
+                          ref
+                              .read(documentNodesProvider.notifier)
+                              .updateNode(
+                                node.copyWith(
+                                  payload: payload.copyWith(
+                                    fillGradientMidColor: newColor,
+                                  ),
+                                ),
+                              );
+                        },
+                      ),
+                    ),
+                    if (payload.fillGradientMidColor != null) ...[
+                      const SizedBox(width: AppSpacing.xs),
+                      UiIconButton(
+                        icon: LucideIcons.x,
+                        tooltip: 'Clear midpoint stop',
+                        size: UiButtonSize.sm,
+                        onPressed: () {
+                          ref
+                              .read(documentNodesProvider.notifier)
+                              .updateNode(
+                                node.copyWith(
+                                  payload: payload.copyWith(
+                                    fillGradientMidColor: null,
+                                  ),
+                                ),
+                              );
+                        },
+                      ),
+                    ],
+                  ],
                 ),
               ],
               const SizedBox(height: AppSpacing.sm),
@@ -3863,6 +4060,63 @@ class InspectorPanel extends ConsumerWidget {
                       );
                 },
               ),
+              const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
+              _InspectorSelect<FrameStrokePosition>(
+                label: 'Stroke Align',
+                value: payload.strokeAlign,
+                options: const [
+                  (FrameStrokePosition.inside, 'Inside'),
+                  (FrameStrokePosition.center, 'Center'),
+                  (FrameStrokePosition.outside, 'Outside'),
+                ],
+                onChanged: (value) {
+                  ref
+                      .read(documentNodesProvider.notifier)
+                      .updateNode(
+                        node.copyWith(
+                          payload: payload.copyWith(strokeAlign: value),
+                        ),
+                      );
+                },
+              ),
+              const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
+              _InspectorSelect<StrokeCap>(
+                label: 'Stroke Cap',
+                value: payload.strokeCap,
+                options: const [
+                  (StrokeCap.round, 'Round'),
+                  (StrokeCap.butt, 'Butt'),
+                  (StrokeCap.square, 'Square'),
+                ],
+                onChanged: (value) {
+                  ref
+                      .read(documentNodesProvider.notifier)
+                      .updateNode(
+                        node.copyWith(
+                          payload: payload.copyWith(strokeCap: value),
+                        ),
+                      );
+                },
+              ),
+              const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
+              _InspectorSelect<StrokeJoin>(
+                label: 'Stroke Join',
+                value: payload.strokeJoin,
+                options: const [
+                  (StrokeJoin.round, 'Round'),
+                  (StrokeJoin.miter, 'Miter'),
+                  (StrokeJoin.bevel, 'Bevel'),
+                ],
+                onChanged: (value) {
+                  ref
+                      .read(documentNodesProvider.notifier)
+                      .updateNode(
+                        node.copyWith(
+                          payload: payload.copyWith(strokeJoin: value),
+                        ),
+                      );
+                },
+              ),
             ],
           ],
           if (supportsRichShape) ...[
@@ -3929,6 +4183,18 @@ class InspectorPanel extends ConsumerWidget {
                       node.copyWith(
                         payload: payload.copyWith(
                           shadowBlur: val.clamp(0.0, 100.0),
+                        ),
+                      ),
+                    );
+              }),
+              const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
+              _buildNumberInput('Shadow Spread', payload.shadowSpread, (val) {
+                ref
+                    .read(documentNodesProvider.notifier)
+                    .updateNode(
+                      node.copyWith(
+                        payload: payload.copyWith(
+                          shadowSpread: val.clamp(-40.0, 40.0),
                         ),
                       ),
                     );
@@ -4062,6 +4328,66 @@ class InspectorPanel extends ConsumerWidget {
                         ),
                       );
                 },
+              ),
+              const SizedBox(height: AppSpacing.sm),
+              _InspectorSelect<int>(
+                label: 'Label Weight',
+                value: payload.labelFontWeight,
+                options: const [
+                  (400, 'Regular (400)'),
+                  (500, 'Medium (500)'),
+                  (600, 'SemiBold (600)'),
+                  (700, 'Bold (700)'),
+                ],
+                onChanged: (value) {
+                  ref
+                      .read(documentNodesProvider.notifier)
+                      .updateNode(
+                        node.copyWith(
+                          payload: payload.copyWith(labelFontWeight: value),
+                        ),
+                      );
+                },
+              ),
+              const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
+              Row(
+                children: [
+                  Expanded(
+                    child: _buildNumberInput(
+                      'Line H',
+                      payload.labelLineHeight,
+                      (val) {
+                        ref
+                            .read(documentNodesProvider.notifier)
+                            .updateNode(
+                              node.copyWith(
+                                payload: payload.copyWith(
+                                  labelLineHeight: val.clamp(0.8, 3.0),
+                                ),
+                              ),
+                            );
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                  Expanded(
+                    child: _buildNumberInput(
+                      'Tracking',
+                      payload.labelLetterSpacing,
+                      (val) {
+                        ref
+                            .read(documentNodesProvider.notifier)
+                            .updateNode(
+                              node.copyWith(
+                                payload: payload.copyWith(
+                                  labelLetterSpacing: val.clamp(-4.0, 20.0),
+                                ),
+                              ),
+                            );
+                      },
+                    ),
+                  ),
+                ],
               ),
             ],
             if (isDiamond) ...[
@@ -4433,7 +4759,90 @@ class InspectorPanel extends ConsumerWidget {
                     );
               },
             ),
+            const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
+            _buildNumberInput('Gradient Angle', payload.gradientAngle, (val) {
+              ref
+                  .read(documentNodesProvider.notifier)
+                  .updateNode(
+                    node.copyWith(
+                      payload: payload.copyWith(gradientAngle: val % 360.0),
+                    ),
+                  );
+            }),
           ],
+          const SizedBox(height: AppSpacing.sm),
+          _InspectorSelect<FrameStrokePosition>(
+            label: 'Stroke Align',
+            value: payload.strokeAlign,
+            options: const [
+              (FrameStrokePosition.inside, 'Inside'),
+              (FrameStrokePosition.center, 'Center'),
+              (FrameStrokePosition.outside, 'Outside'),
+            ],
+            onChanged: (value) {
+              ref
+                  .read(documentNodesProvider.notifier)
+                  .updateNode(
+                    node.copyWith(
+                      payload: payload.copyWith(strokeAlign: value),
+                    ),
+                  );
+            },
+          ),
+          const SizedBox(height: AppSpacing.sm),
+          Row(
+            children: [
+              Expanded(
+                child: UiButton(
+                  key: const ValueKey('vector-pick-fill-image'),
+                  variant: UiButtonVariant.outline,
+                  size: UiButtonSize.sm,
+                  prefix: const Icon(LucideIcons.image, size: 13),
+                  onPressed: (_liveMutationBlocked() || node.locked)
+                      ? null
+                      : () => _pickVectorFillImage(context, ref, node, payload),
+                  child: Text(
+                    (payload.fillImageArtifactReference != null ||
+                            payload.fillImageStoragePath != null ||
+                            payload.fillImageUrl != null ||
+                            payload.fillImageLocalPath != null)
+                        ? 'Replace Fill Image'
+                        : 'Image Fill',
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ),
+              if (payload.fillImageArtifactReference != null ||
+                  payload.fillImageStoragePath != null ||
+                  payload.fillImageUrl != null ||
+                  payload.fillImageLocalPath != null) ...[
+                const SizedBox(width: AppSpacing.xs),
+                UiIconButton(
+                  icon: LucideIcons.x,
+                  tooltip: 'Clear vector image fill',
+                  size: UiButtonSize.sm,
+                  onPressed: (_liveMutationBlocked() || node.locked)
+                      ? null
+                      : () {
+                          ref
+                              .read(documentNodesProvider.notifier)
+                              .updateNode(
+                                node.copyWith(
+                                  payload: payload.copyWith(
+                                    gradientType: FillType.solid,
+                                    fillImageAssetId: null,
+                                    fillImageArtifactReference: null,
+                                    fillImageStoragePath: null,
+                                    fillImageLocalPath: null,
+                                    fillImageUrl: null,
+                                  ),
+                                ),
+                              );
+                        },
+                ),
+              ],
+            ],
+          ),
           const SizedBox(height: AppSpacing.md),
           SizedBox(
             width: double.infinity,
@@ -4712,17 +5121,21 @@ class InspectorPanel extends ConsumerWidget {
           }),
           const SizedBox(height: AppSpacing.sm),
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              ExcludeSemantics(
-                child: Text(
-                  'Smooth Stroke Curves',
-                  style: TextStyle(
-                    color: tokens.text,
-                    fontSize: AppTypography.labelSize,
+              Expanded(
+                child: ExcludeSemantics(
+                  child: Text(
+                    'Smooth Stroke Curves',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: tokens.text,
+                      fontSize: AppTypography.labelSize,
+                    ),
                   ),
                 ),
               ),
+              const SizedBox(width: AppSpacing.xs),
               Transform.scale(
                 scale: 0.8,
                 child: UiSwitch(
@@ -4756,7 +5169,11 @@ class InspectorPanel extends ConsumerWidget {
       return Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          Wrap(
+            spacing: AppSpacing.xs,
+            runSpacing: AppSpacing.xxs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            alignment: WrapAlignment.spaceBetween,
             children: [
               Text(
                 'ANNOTATION LAYER',
@@ -4767,7 +5184,6 @@ class InspectorPanel extends ConsumerWidget {
                   letterSpacing: AppTypography.inspectorSectionLabelTracking,
                 ),
               ),
-              const Spacer(),
               Container(
                 padding: const EdgeInsets.symmetric(
                   horizontal: AppSpacing.xs + AppSpacing.xxs,
@@ -4808,17 +5224,21 @@ class InspectorPanel extends ConsumerWidget {
             child: Column(
               children: [
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    ExcludeSemantics(
-                      child: Text(
-                        'Corner Badge',
-                        style: TextStyle(
-                          color: tokens.textMuted,
-                          fontSize: AppTypography.metadataSize,
+                    Expanded(
+                      child: ExcludeSemantics(
+                        child: Text(
+                          'Corner Badge',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: tokens.textMuted,
+                            fontSize: AppTypography.metadataSize,
+                          ),
                         ),
                       ),
                     ),
+                    const SizedBox(width: AppSpacing.xs),
                     UiSwitch(
                       semanticsLabel: 'Corner Badge',
                       value: payload.showCornerBadge,
@@ -4840,17 +5260,21 @@ class InspectorPanel extends ConsumerWidget {
                   height: AppSpacing.sm,
                 ),
                 Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    ExcludeSemantics(
-                      child: Text(
-                        'Leader Tooltips',
-                        style: TextStyle(
-                          color: tokens.textMuted,
-                          fontSize: AppTypography.metadataSize,
+                    Expanded(
+                      child: ExcludeSemantics(
+                        child: Text(
+                          'Leader Tooltips',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: tokens.textMuted,
+                            fontSize: AppTypography.metadataSize,
+                          ),
                         ),
                       ),
                     ),
+                    const SizedBox(width: AppSpacing.xs),
                     UiSwitch(
                       semanticsLabel: 'Leader Tooltips',
                       value: payload.showLeaderLines,
@@ -5886,15 +6310,19 @@ class InspectorPanel extends ConsumerWidget {
           ),
           const SizedBox(height: AppSpacing.sm),
           Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                'Playback Speed',
-                style: TextStyle(
-                  color: tokens.textMuted,
-                  fontSize: AppTypography.metadataSize,
+              Expanded(
+                child: Text(
+                  'Playback Speed',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: tokens.textMuted,
+                    fontSize: AppTypography.metadataSize,
+                  ),
                 ),
               ),
+              const SizedBox(width: AppSpacing.xs),
               UiButton(
                 key: const ValueKey('inspector-audio-speed'),
                 variant: UiButtonVariant.outline,
@@ -7773,6 +8201,192 @@ class InspectorPanel extends ConsumerWidget {
     return '$h:$m:$s';
   }
 
+  Future<void> _pickShapeFillImage(
+    BuildContext context,
+    WidgetRef ref,
+    CanvasNode node,
+    ShapePayload payload,
+  ) async {
+    final operationGeneration = _beginArtifactOperation();
+    final sync = ref.read(supabaseSyncServiceProvider);
+    final accountId = sync.currentUserId;
+    final picker = AssetService(sync);
+    final result = await picker.pickImage(projectId: projectId);
+    if (result == null ||
+        _currentReplacementNode(
+              ref: ref,
+              capturedNode: node,
+              generation: operationGeneration,
+              accountId: accountId,
+            ) ==
+            null) {
+      return;
+    }
+    final bytes = result.bytes;
+    final imageReference = bytes == null || bytes.isEmpty
+        ? null
+        : validImageArtifactReference(
+            (await _imageStore(
+              ref,
+            ).save(bytes, fileName: result.name)).reference,
+          );
+    if (_currentReplacementNode(
+          ref: ref,
+          capturedNode: node,
+          generation: operationGeneration,
+          accountId: accountId,
+        ) ==
+        null) {
+      return;
+    }
+    final storagePath = _validatedImageStoragePath(ref, result.storagePath);
+    if (imageReference == null && storagePath == null) {
+      if (context.mounted) {
+        showUiToast(
+          context,
+          'The selected image could not be stored.',
+          variant: UiToastVariant.error,
+        );
+      }
+      return;
+    }
+    if (bytes != null && bytes.isNotEmpty && imageReference != null) {
+      await _cache().decodeAndCacheBytes(imageReference, bytes);
+    }
+    if (!context.mounted) return;
+    final current = _currentReplacementNode(
+      ref: ref,
+      capturedNode: node,
+      generation: operationGeneration,
+      accountId: accountId,
+    );
+    if (current == null || current.payload is! ShapePayload) return;
+    final currentPayload = current.payload as ShapePayload;
+    final assetId = _mediaAssetId(
+      ref,
+      current,
+      currentPayload.fillImageAssetId,
+    );
+    _upsertDocumentAsset(
+      ref,
+      assetId: assetId,
+      kind: DocumentAssetKind.image,
+      name: result.name,
+      mimeType: result.detectedMimeType,
+      artifactReference: imageReference,
+      storagePath: storagePath,
+      declaredSize: result.size,
+      bytes: bytes,
+    );
+    ref
+        .read(documentNodesProvider.notifier)
+        .updateNode(
+          current.copyWith(
+            payload: currentPayload.copyWith(
+              fillType: FillType.image,
+              fillImageAssetId: assetId,
+              fillImageArtifactReference: imageReference,
+              fillImageStoragePath: storagePath,
+              fillImageLocalPath: null,
+              fillImageUrl: null,
+            ),
+          ),
+        );
+  }
+
+  Future<void> _pickVectorFillImage(
+    BuildContext context,
+    WidgetRef ref,
+    CanvasNode node,
+    VectorPathPayload payload,
+  ) async {
+    final operationGeneration = _beginArtifactOperation();
+    final sync = ref.read(supabaseSyncServiceProvider);
+    final accountId = sync.currentUserId;
+    final picker = AssetService(sync);
+    final result = await picker.pickImage(projectId: projectId);
+    if (result == null ||
+        _currentReplacementNode(
+              ref: ref,
+              capturedNode: node,
+              generation: operationGeneration,
+              accountId: accountId,
+            ) ==
+            null) {
+      return;
+    }
+    final bytes = result.bytes;
+    final imageReference = bytes == null || bytes.isEmpty
+        ? null
+        : validImageArtifactReference(
+            (await _imageStore(
+              ref,
+            ).save(bytes, fileName: result.name)).reference,
+          );
+    if (_currentReplacementNode(
+          ref: ref,
+          capturedNode: node,
+          generation: operationGeneration,
+          accountId: accountId,
+        ) ==
+        null) {
+      return;
+    }
+    final storagePath = _validatedImageStoragePath(ref, result.storagePath);
+    if (imageReference == null && storagePath == null) {
+      if (context.mounted) {
+        showUiToast(
+          context,
+          'The selected image could not be stored.',
+          variant: UiToastVariant.error,
+        );
+      }
+      return;
+    }
+    if (bytes != null && bytes.isNotEmpty && imageReference != null) {
+      await _cache().decodeAndCacheBytes(imageReference, bytes);
+    }
+    if (!context.mounted) return;
+    final current = _currentReplacementNode(
+      ref: ref,
+      capturedNode: node,
+      generation: operationGeneration,
+      accountId: accountId,
+    );
+    if (current == null || current.payload is! VectorPathPayload) return;
+    final currentPayload = current.payload as VectorPathPayload;
+    final assetId = _mediaAssetId(
+      ref,
+      current,
+      currentPayload.fillImageAssetId,
+    );
+    _upsertDocumentAsset(
+      ref,
+      assetId: assetId,
+      kind: DocumentAssetKind.image,
+      name: result.name,
+      mimeType: result.detectedMimeType,
+      artifactReference: imageReference,
+      storagePath: storagePath,
+      declaredSize: result.size,
+      bytes: bytes,
+    );
+    ref
+        .read(documentNodesProvider.notifier)
+        .updateNode(
+          current.copyWith(
+            payload: currentPayload.copyWith(
+              gradientType: FillType.image,
+              fillImageAssetId: assetId,
+              fillImageArtifactReference: imageReference,
+              fillImageStoragePath: storagePath,
+              fillImageLocalPath: null,
+              fillImageUrl: null,
+            ),
+          ),
+        );
+  }
+
   Future<void> _replaceImage(
     BuildContext context,
     WidgetRef ref,
@@ -8090,6 +8704,9 @@ class InspectorPanel extends ConsumerWidget {
       ImageAdjustmentType.temperature => (-1.0, 1.0),
       ImageAdjustmentType.highlights => (-1.0, 1.0),
       ImageAdjustmentType.shadows => (-1.0, 1.0),
+      ImageAdjustmentType.hue => (-180.0, 180.0),
+      ImageAdjustmentType.sharpness => (0.0, 2.0),
+      ImageAdjustmentType.vignette => (0.0, 1.0),
       ImageAdjustmentType.grayscale => (0.0, 1.0),
       ImageAdjustmentType.sepia => (0.0, 1.0),
       ImageAdjustmentType.invert => (0.0, 1.0),
@@ -8107,6 +8724,9 @@ class InspectorPanel extends ConsumerWidget {
       ImageAdjustmentType.temperature => 'Temperature',
       ImageAdjustmentType.highlights => 'Highlights',
       ImageAdjustmentType.shadows => 'Shadows',
+      ImageAdjustmentType.hue => 'Hue',
+      ImageAdjustmentType.sharpness => 'Sharpness',
+      ImageAdjustmentType.vignette => 'Vignette',
       ImageAdjustmentType.grayscale => 'Grayscale',
       ImageAdjustmentType.sepia => 'Sepia',
       ImageAdjustmentType.invert => 'Invert',
@@ -8124,6 +8744,9 @@ class InspectorPanel extends ConsumerWidget {
       ImageAdjustmentType.temperature => 0.0,
       ImageAdjustmentType.highlights => 0.0,
       ImageAdjustmentType.shadows => 0.0,
+      ImageAdjustmentType.hue => 0.0,
+      ImageAdjustmentType.sharpness => 0.0,
+      ImageAdjustmentType.vignette => 0.0,
       ImageAdjustmentType.grayscale => 1.0,
       ImageAdjustmentType.sepia => 1.0,
       ImageAdjustmentType.invert => 1.0,
@@ -8262,20 +8885,30 @@ class InspectorPanel extends ConsumerWidget {
             Expanded(
               child: UiButton(
                 variant: UiButtonVariant.outline,
+                size: UiButtonSize.sm,
                 prefix: const Icon(LucideIcons.arrowUpToLine, size: 14),
                 onPressed: () => _replaceImage(context, ref, node, payload),
-                child: Text(hasImageSource ? 'Replace' : 'Choose image'),
+                child: Text(
+                  hasImageSource ? 'Replace' : 'Choose image',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
             ),
             const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
             Expanded(
               child: UiButton(
                 variant: UiButtonVariant.outline,
+                size: UiButtonSize.sm,
                 prefix: const Icon(LucideIcons.crop, size: 14),
                 onPressed: hasImageSource
                     ? () => _openImageCropDialog(context, ref, node, payload)
                     : null,
-                child: const Text('Crop'),
+                child: const Text(
+                  'Crop',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
             ),
           ],
@@ -8283,23 +8916,23 @@ class InspectorPanel extends ConsumerWidget {
         const SizedBox(height: AppSpacing.xs + AppSpacing.xxs),
 
         // Transform Buttons: Rotate 90, Flip H, Flip V
-        Row(
+        Wrap(
+          spacing: AppSpacing.xs + AppSpacing.xxs,
+          runSpacing: AppSpacing.xs,
           children: [
-            Expanded(
-              child: UiButton(
-                variant: UiButtonVariant.outline,
-                prefix: const Icon(LucideIcons.rotateCw, size: 14),
-                onPressed: () {
-                  final newRotation =
-                      (node.rotation + (math.pi / 2)) % (2 * math.pi);
-                  ref
-                      .read(documentNodesProvider.notifier)
-                      .updateNode(node.copyWith(rotation: newRotation));
-                },
-                child: const Text('Rotate'),
-              ),
+            UiButton(
+              variant: UiButtonVariant.outline,
+              size: UiButtonSize.sm,
+              prefix: const Icon(LucideIcons.rotateCw, size: 14),
+              onPressed: () {
+                final newRotation =
+                    (node.rotation + (math.pi / 2)) % (2 * math.pi);
+                ref
+                    .read(documentNodesProvider.notifier)
+                    .updateNode(node.copyWith(rotation: newRotation));
+              },
+              child: const Text('Rotate'),
             ),
-            const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
             UiButton(
               variant: payload.flipHorizontal
                   ? UiButtonVariant.primary
@@ -8319,7 +8952,6 @@ class InspectorPanel extends ConsumerWidget {
               },
               child: const Text('Flip H'),
             ),
-            const SizedBox(width: AppSpacing.xs + AppSpacing.xxs),
             UiButton(
               variant: payload.flipVertical
                   ? UiButtonVariant.primary

@@ -21,6 +21,7 @@ import 'package:varian/domain/models/rich_text.dart';
 import 'package:varian/domain/models/table_formula.dart';
 import 'package:varian/domain/models/vector_path_payload.dart';
 import 'package:varian/features/charts/presentation/chart_canvas_painter.dart';
+import 'package:varian/features/media/domain/media_color_filter_builder.dart';
 import 'package:varian/features/canvas/domain/code_block_highlighter.dart';
 import 'package:varian/features/canvas/domain/text_on_path.dart';
 import 'package:varian/features/canvas/domain/canvas_node_hit_geometry.dart';
@@ -111,6 +112,7 @@ class NodePainter {
     List<CanvasNode> frameAncestors = const [],
     int nestedDepth = 0,
     StackiStyle? stackiStyleOverride,
+    bool applyStackiBoxStyle = true,
     double textZoomScale = 1.0,
     MoodboardPeekState moodboardPeekState = const MoodboardPeekState.idle(),
     bool isSelected = false,
@@ -174,7 +176,8 @@ class NodePainter {
     // clip/blend/filter/opacity-on-this-node below (children paint
     // through their own paint() calls). Falls through to the bare
     // body switch with box effects disabled.
-    final isContents = StackiStylePainter.isContents(stackiStyle);
+    final isContents =
+        !applyStackiBoxStyle || StackiStylePainter.isContents(stackiStyle);
     final nodeBox = Size(node.width, node.height);
     if (!isContents) {
       StackiStylePainter.applyTransform(
@@ -216,7 +219,7 @@ class NodePainter {
     }
 
     final double effectiveOpacity = isContents
-        ? 1.0
+        ? node.opacity.clamp(0.0, 1.0)
         : (node.opacity * StackiStylePainter.opacityOf(stackiStyle)).clamp(
             0.0,
             1.0,
@@ -244,6 +247,25 @@ class NodePainter {
     final isSkeuomorphicCard =
         !isMoodboard &&
         SkeuomorphicCardPainter.isSkeuomorphicCardType(node.type);
+    final skeuomorphicSuppressed = switch (payload) {
+      VideoPayload p => p.frameless,
+      AudioPayload p => p.frameless,
+      EmbedPayload p => p.frameless,
+      StickyNotePayload p => !p.hasShadow,
+      CodeBlockPayload p => !p.hasShadow,
+      _ => false,
+    };
+    final skeuomorphicCustomRadius = switch (payload) {
+      VideoPayload p => p.cornerRadius,
+      AudioPayload p => p.cornerRadius,
+      EmbedPayload p => p.cornerRadius,
+      StickyNotePayload p => p.cornerRadius,
+      CodeBlockPayload p => p.cornerRadius,
+      FlipCardPayload p => p.cornerRadius,
+      ActionButtonPayload p => p.cornerRadius,
+      ColorSwatchPayload p => p.cornerRadius,
+      _ => null,
+    };
     final nodeLocalRect = Rect.fromLTWH(0, 0, node.width, node.height);
     if (isSkeuomorphicCard) {
       SkeuomorphicCardPainter.paintCardBacking3D(
@@ -252,6 +274,8 @@ class NodePainter {
         nodeLocalRect,
         renderTokens: renderTokens,
         isSelected: isSelected,
+        customCornerRadius: skeuomorphicCustomRadius,
+        suppressed: skeuomorphicSuppressed,
       );
     }
 
@@ -262,6 +286,7 @@ class NodePainter {
           node,
           renderTokens: renderTokens,
           backdropColor: backdropColor,
+          imageCache: cache,
         );
         break;
       case NodeType.ellipse:
@@ -270,6 +295,7 @@ class NodePainter {
           node,
           renderTokens: renderTokens,
           backdropColor: backdropColor,
+          imageCache: cache,
         );
         break;
       case NodeType.line:
@@ -311,6 +337,7 @@ class NodePainter {
           stackiStyle: stackiStyle,
           isSelected: isSelected,
           showEditorGuides: showEditorGuides,
+          imageCache: cache,
         );
         break;
       case NodeType.diamond:
@@ -319,6 +346,7 @@ class NodePainter {
           node,
           renderTokens: renderTokens,
           backdropColor: backdropColor,
+          imageCache: cache,
         );
         break;
       case NodeType.cylinder:
@@ -345,7 +373,7 @@ class NodePainter {
         );
         break;
       case NodeType.vectorPath:
-        _paintVectorPath(canvas, node);
+        _paintVectorPath(canvas, node, imageCache: cache);
         break;
       case NodeType.component:
         _paintComponent(
@@ -490,7 +518,7 @@ class NodePainter {
         break;
     }
 
-    if (isSkeuomorphicCard) {
+    if (isSkeuomorphicCard && !skeuomorphicSuppressed) {
       SkeuomorphicCardPainter.paintBevelOverlay3D(
         canvas,
         node.type,
@@ -498,6 +526,10 @@ class NodePainter {
         renderTokens: renderTokens,
         isSelected: isSelected,
       );
+    }
+
+    if (!isContents) {
+      StackiStylePainter.paintVignetteAndTint(canvas, stackiStyle, nodeBox);
     }
 
     // Paint universal node pins if present (on any node type)
@@ -727,7 +759,166 @@ class NodePainter {
     }
   }
 
-  static void _paintVectorPath(Canvas canvas, CanvasNode node) {
+  static (Alignment, Alignment) _gradientAlignments(double angleDegrees) {
+    final rad = angleDegrees * pi / 180.0;
+    final dx = cos(rad);
+    final dy = sin(rad);
+    return (Alignment(-dx, -dy), Alignment(dx, dy));
+  }
+
+  static FontWeight _fontWeightFromInt(int weight) => switch (weight) {
+    <= 150 => FontWeight.w100,
+    <= 250 => FontWeight.w200,
+    <= 350 => FontWeight.w300,
+    <= 450 => FontWeight.w400,
+    <= 550 => FontWeight.w500,
+    <= 650 => FontWeight.w600,
+    <= 750 => FontWeight.w700,
+    <= 850 => FontWeight.w800,
+    _ => FontWeight.w900,
+  };
+
+  static BoxFit _boxFitFromName(String fit) => switch (fit) {
+    'contain' => BoxFit.contain,
+    'fill' => BoxFit.fill,
+    'fitWidth' => BoxFit.fitWidth,
+    'fitHeight' => BoxFit.fitHeight,
+    _ => BoxFit.cover,
+  };
+
+  static void _paintImageFillInPath(
+    Canvas canvas,
+    Path clipPath,
+    Rect bounds, {
+    required CanvasImageCache cache,
+    String? localPath,
+    String? url,
+    String? storagePath,
+    String fit = 'cover',
+    double opacity = 1.0,
+    BlendMode blendMode = BlendMode.srcOver,
+  }) {
+    if (bounds.isEmpty || opacity <= 0.001) return;
+    final sourceKey = (localPath != null && localPath.isNotEmpty)
+        ? localPath
+        : (url != null && url.isNotEmpty)
+        ? url
+        : (storagePath != null && storagePath.isNotEmpty)
+        ? storagePath
+        : null;
+    if (sourceKey == null) return;
+    final image = cache.getImage(sourceKey);
+    if (image == null) return;
+    canvas.save();
+    canvas.clipPath(clipPath);
+    final paint = Paint()
+      ..isAntiAlias = true
+      ..filterQuality = FilterQuality.medium
+      ..blendMode = blendMode
+      ..color = Color.fromRGBO(255, 255, 255, opacity.clamp(0.0, 1.0));
+    if (fit == 'tile') {
+      paint.shader = ui.ImageShader(
+        image,
+        TileMode.repeated,
+        TileMode.repeated,
+        Matrix4.identity().storage,
+      );
+      canvas.drawRect(bounds, paint);
+    } else {
+      final srcSize = Size(image.width.toDouble(), image.height.toDouble());
+      final fitted = applyBoxFit(_boxFitFromName(fit), srcSize, bounds.size);
+      final srcRect = Alignment.center.inscribe(
+        fitted.source,
+        Offset.zero & srcSize,
+      );
+      final dstRect = Alignment.center.inscribe(fitted.destination, bounds);
+      canvas.drawImageRect(image, srcRect, dstRect, paint);
+    }
+    canvas.restore();
+  }
+
+  static void _paintShapeStrokeWithOptions(
+    Canvas canvas,
+    Path path,
+    Rect bounds,
+    ShapePayload payload, {
+    required int seed,
+  }) {
+    if (payload.strokeWidth <= 0) return;
+    final strokePaint = Paint()
+      ..color = payload.stroke
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = payload.strokeWidth
+      ..strokeCap = payload.strokeCap
+      ..strokeJoin = payload.strokeJoin;
+
+    void drawPathStroke(Path targetPath, Paint p) {
+      if (payload.customDashPattern.length >= 2 &&
+          payload.customDashPattern[0] > 0 &&
+          payload.customDashPattern[1] > 0) {
+        final dashPath = Path();
+        for (final metric in targetPath.computeMetrics()) {
+          var dist = 0.0;
+          var idx = 0;
+          while (dist < metric.length) {
+            final segLen = payload
+                .customDashPattern[idx % payload.customDashPattern.length];
+            if (segLen <= 0) break;
+            final next = min(dist + segLen, metric.length);
+            if (idx.isEven) {
+              dashPath.addPath(metric.extractPath(dist, next), Offset.zero);
+            }
+            dist = next;
+            idx++;
+          }
+        }
+        canvas.drawPath(dashPath, p);
+      } else {
+        _paintStyledPath(
+          canvas,
+          targetPath,
+          p,
+          payload.strokeStyle,
+          seed: seed,
+        );
+      }
+    }
+
+    switch (payload.strokeAlign) {
+      case FrameStrokePosition.inside:
+        canvas.save();
+        canvas.clipPath(path);
+        drawPathStroke(
+          path,
+          strokePaint..strokeWidth = payload.strokeWidth * 2,
+        );
+        canvas.restore();
+        break;
+      case FrameStrokePosition.outside:
+        canvas.save();
+        final outerBounds = bounds.inflate(payload.strokeWidth * 2 + 8);
+        final outsideClip = Path()
+          ..fillType = PathFillType.evenOdd
+          ..addRect(outerBounds)
+          ..addPath(path, Offset.zero);
+        canvas.clipPath(outsideClip);
+        drawPathStroke(
+          path,
+          strokePaint..strokeWidth = payload.strokeWidth * 2,
+        );
+        canvas.restore();
+        break;
+      case FrameStrokePosition.center:
+        drawPathStroke(path, strokePaint);
+        break;
+    }
+  }
+
+  static void _paintVectorPath(
+    Canvas canvas,
+    CanvasNode node, {
+    CanvasImageCache? imageCache,
+  }) {
     final payload = node.payload as VectorPathPayload;
     final subpaths = payload.allSubpaths;
     if (subpaths.isEmpty) return;
@@ -776,26 +967,41 @@ class NodePainter {
       }
     }
     if (payload.allSubpaths.isNotEmpty) {
+      final bounds = Rect.fromLTWH(0, 0, node.width, node.height);
       final fillPaint = Paint()..style = PaintingStyle.fill;
-      if (payload.isGradientFill) {
+      if (payload.isGradientFill && payload.gradientType != FillType.image) {
         final colors = [payload.fill, payload.gradientEndColor];
+        final (begin, end) = _gradientAlignments(payload.gradientAngle);
         fillPaint.shader = switch (payload.gradientType) {
           FillType.radialGradient => RadialGradient(
             colors: colors,
-          ).createShader(Rect.fromLTWH(0, 0, node.width, node.height)),
+          ).createShader(bounds),
           FillType.angularGradient => SweepGradient(
             colors: colors,
-          ).createShader(Rect.fromLTWH(0, 0, node.width, node.height)),
+          ).createShader(bounds),
           _ => LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
+            begin: begin,
+            end: end,
             colors: colors,
-          ).createShader(Rect.fromLTWH(0, 0, node.width, node.height)),
+          ).createShader(bounds),
         };
       } else {
         fillPaint.color = payload.fill;
       }
       canvas.drawPath(fillPath, fillPaint);
+      if (payload.gradientType == FillType.image && imageCache != null) {
+        _paintImageFillInPath(
+          canvas,
+          fillPath,
+          bounds,
+          cache: imageCache,
+          localPath: payload.fillImageLocalPath,
+          url: payload.fillImageUrl,
+          storagePath: payload.fillImageStoragePath,
+          fit: payload.fillImageFit,
+          opacity: payload.fillImageOpacity,
+        );
+      }
     }
 
     if (payload.strokeWidth > 0) {
@@ -956,9 +1162,26 @@ class NodePainter {
       Radius.circular(payload.cornerRadius),
     );
 
-    final bgPaint = Paint()
-      ..color = resolvedBackground ?? payload.backgroundColor
-      ..style = PaintingStyle.fill;
+    if (payload.hasShadow && payload.shadowBlur > 0) {
+      canvas.drawRRect(
+        rrect.shift(Offset(payload.shadowOffsetX, payload.shadowOffsetY)),
+        Paint()
+          ..color = payload.shadowColor
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, payload.shadowBlur),
+      );
+    }
+
+    final bgColor = resolvedBackground ?? payload.backgroundColor;
+    final bgPaint = Paint()..style = PaintingStyle.fill;
+    if (payload.backgroundGradientEnd != null) {
+      bgPaint.shader = LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [bgColor, payload.backgroundGradientEnd!],
+      ).createShader(rect);
+    } else {
+      bgPaint.color = bgColor;
+    }
     canvas.drawRRect(rrect, bgPaint);
 
     final borderColor =
@@ -1461,6 +1684,36 @@ class NodePainter {
     final safeScale = scale.isFinite && scale > 0 ? scale : 1.0;
 
     void drawGeometry() {
+      if (payload.hasGlow &&
+          payload.glowBlur > 0 &&
+          payload.points.length > 1) {
+        final glowPath = Path()
+          ..moveTo(
+            payload.points.first.dx * safeScale,
+            payload.points.first.dy * safeScale,
+          );
+        for (var i = 1; i < payload.points.length; i++) {
+          glowPath.lineTo(
+            payload.points[i].dx * safeScale,
+            payload.points[i].dy * safeScale,
+          );
+        }
+        canvas.drawPath(
+          glowPath,
+          Paint()
+            ..color = (payload.glowColor ?? payload.strokeColor).withValues(
+              alpha: (0.65 * payload.opacity).clamp(0.0, 1.0),
+            )
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = (payload.strokeWidth + 4.0) * safeScale
+            ..strokeCap = StrokeCap.round
+            ..strokeJoin = StrokeJoin.round
+            ..maskFilter = MaskFilter.blur(
+              BlurStyle.normal,
+              payload.glowBlur * safeScale,
+            ),
+        );
+      }
       paintBrushStroke(
         canvas,
         points: payload.points,
@@ -1629,17 +1882,21 @@ class NodePainter {
     final textPainter = TextPainter(
       text: TextSpan(
         text: payload.label,
-        style: _resolveTextStyle(
-          fontFamily: payload.labelFontFamily,
-          fontSize: payload.labelFontSize,
-          fontWeight: FontWeight.w500,
-          fontStyle: FontStyle.normal,
-          color: _shapeLabelInkFor(
-            payload,
-            renderTokens,
-            backdropColor: backdropColor,
-          ),
-        ),
+        style:
+            _resolveTextStyle(
+              fontFamily: payload.labelFontFamily,
+              fontSize: payload.labelFontSize,
+              fontWeight: _fontWeightFromInt(payload.labelFontWeight),
+              fontStyle: FontStyle.normal,
+              color: _shapeLabelInkFor(
+                payload,
+                renderTokens,
+                backdropColor: backdropColor,
+              ),
+            ).copyWith(
+              height: payload.labelLineHeight,
+              letterSpacing: payload.labelLetterSpacing,
+            ),
       ),
       textAlign: payload.labelTextAlign,
       textDirection: TextDirection.ltr,
@@ -1658,6 +1915,7 @@ class NodePainter {
     CanvasNode node, {
     CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
     Color? backdropColor,
+    CanvasImageCache? imageCache,
   }) {
     final payload = node.payload as ShapePayload;
     if (_paintDiagramShape(
@@ -1672,54 +1930,83 @@ class NodePainter {
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
     final rrect = CanvasNodeHitGeometry.shapeRectangleRRect(node, payload);
 
-    // Drop Shadow
-    if (payload.hasShadow && payload.shadowBlur > 0) {
-      final shadowPaint = Paint()
-        ..color = payload.shadowColor
-        ..maskFilter = MaskFilter.blur(BlurStyle.normal, payload.shadowBlur);
+    // Drop Shadow (with optional spread)
+    if (payload.hasShadow &&
+        (payload.shadowBlur > 0 || payload.shadowSpread != 0)) {
+      final shadowPaint = Paint()..color = payload.shadowColor;
+      if (payload.shadowBlur > 0) {
+        shadowPaint.maskFilter = MaskFilter.blur(
+          BlurStyle.normal,
+          payload.shadowBlur,
+        );
+      }
+      final spreadRRect = payload.shadowSpread != 0
+          ? rrect.inflate(payload.shadowSpread)
+          : rrect;
       canvas.drawRRect(
-        rrect.shift(Offset(payload.shadowOffsetX, payload.shadowOffsetY)),
+        spreadRRect.shift(Offset(payload.shadowOffsetX, payload.shadowOffsetY)),
         shadowPaint,
       );
     }
 
-    // Fill (Solid, Linear Gradient, Radial Gradient) with Fill Opacity
+    // Fill (Solid, Linear/Radial/Angular Gradient, or Image Fill)
     final effectiveFillColor = payload.fill.withValues(
       alpha: (payload.fill.a * payload.fillOpacity).clamp(0.0, 1.0),
     );
+    final endColor = (payload.fillGradientEnd ?? payload.fill).withValues(
+      alpha: ((payload.fillGradientEnd ?? payload.fill).a * payload.fillOpacity)
+          .clamp(0.0, 1.0),
+    );
+    final gradientColors = payload.fillGradientMidColor != null
+        ? [
+            effectiveFillColor,
+            payload.fillGradientMidColor!.withValues(
+              alpha: (payload.fillGradientMidColor!.a * payload.fillOpacity)
+                  .clamp(0.0, 1.0),
+            ),
+            endColor,
+          ]
+        : [effectiveFillColor, endColor];
+    final (gradBegin, gradEnd) = _gradientAlignments(payload.fillGradientAngle);
     final fillPaint = Paint()..style = PaintingStyle.fill;
 
     if (payload.fillType == FillType.linearGradient &&
         payload.fillGradientEnd != null) {
-      final endColor = payload.fillGradientEnd!.withValues(
-        alpha: (payload.fillGradientEnd!.a * payload.fillOpacity).clamp(
-          0.0,
-          1.0,
-        ),
-      );
       fillPaint.shader = LinearGradient(
-        begin: Alignment.topLeft,
-        end: Alignment.bottomRight,
-        colors: [effectiveFillColor, endColor],
+        begin: gradBegin,
+        end: gradEnd,
+        colors: gradientColors,
       ).createShader(rect);
     } else if (payload.fillType == FillType.radialGradient &&
         payload.fillGradientEnd != null) {
-      final endColor = payload.fillGradientEnd!.withValues(
-        alpha: (payload.fillGradientEnd!.a * payload.fillOpacity).clamp(
-          0.0,
-          1.0,
-        ),
-      );
       fillPaint.shader = RadialGradient(
         center: Alignment.center,
         radius: 0.8,
-        colors: [effectiveFillColor, endColor],
+        colors: gradientColors,
+      ).createShader(rect);
+    } else if (payload.fillType == FillType.angularGradient &&
+        payload.fillGradientEnd != null) {
+      fillPaint.shader = SweepGradient(
+        colors: [...gradientColors, effectiveFillColor],
       ).createShader(rect);
     } else {
       fillPaint.color = effectiveFillColor;
     }
     canvas.drawRRect(rrect, fillPaint);
     final rectPath = Path()..addRRect(rrect);
+    if (payload.fillType == FillType.image && imageCache != null) {
+      _paintImageFillInPath(
+        canvas,
+        rectPath,
+        rect,
+        cache: imageCache,
+        localPath: payload.fillImageLocalPath,
+        url: payload.fillImageUrl,
+        storagePath: payload.fillImageStoragePath,
+        fit: payload.fillImageFit,
+        opacity: payload.fillImageOpacity,
+      );
+    }
     if (payload.patternFill) {
       _paintPatternFill(
         canvas,
@@ -1730,20 +2017,14 @@ class NodePainter {
       );
     }
 
-    // Stroke
-    if (payload.strokeWidth > 0) {
-      final strokePaint = Paint()
-        ..color = payload.stroke
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = payload.strokeWidth;
-      _paintStyledPath(
-        canvas,
-        rectPath,
-        strokePaint,
-        payload.strokeStyle,
-        seed: node.id.hashCode,
-      );
-    }
+    // Stroke (with align, cap, join, custom dash)
+    _paintShapeStrokeWithOptions(
+      canvas,
+      rectPath,
+      rect,
+      payload,
+      seed: node.id.hashCode,
+    );
 
     // Embedded Text Label (if present)
     _paintShapeLabel(
@@ -1760,6 +2041,7 @@ class NodePainter {
     CanvasNode node, {
     CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
     Color? backdropColor,
+    CanvasImageCache? imageCache,
   }) {
     final payload = node.payload as ShapePayload;
     if (_paintDiagramShape(
@@ -1791,28 +2073,53 @@ class NodePainter {
       alpha: ((payload.fillGradientEnd ?? payload.fill).a * payload.fillOpacity)
           .clamp(0.0, 1.0),
     );
+    final (gradBegin, gradEnd) = _gradientAlignments(payload.fillGradientAngle);
+    final colors = payload.fillGradientMidColor != null
+        ? [
+            fillStart,
+            payload.fillGradientMidColor!.withValues(
+              alpha: (payload.fillGradientMidColor!.a * payload.fillOpacity)
+                  .clamp(0.0, 1.0),
+            ),
+            fillEnd,
+          ]
+        : [fillStart, fillEnd];
     final fillPaint = Paint()..style = PaintingStyle.fill;
     switch (payload.fillType) {
       case FillType.linearGradient:
         fillPaint.shader = LinearGradient(
-          colors: [fillStart, fillEnd],
+          begin: gradBegin,
+          end: gradEnd,
+          colors: colors,
         ).createShader(rect);
         break;
       case FillType.radialGradient:
-        fillPaint.shader = RadialGradient(
-          colors: [fillStart, fillEnd],
-        ).createShader(rect);
+        fillPaint.shader = RadialGradient(colors: colors).createShader(rect);
         break;
       case FillType.angularGradient:
         fillPaint.shader = SweepGradient(
-          colors: [fillStart, fillEnd, fillStart],
+          colors: [...colors, fillStart],
         ).createShader(rect);
         break;
       case FillType.solid:
+      case FillType.image:
         fillPaint.color = fillStart;
         break;
     }
     canvas.drawPath(path, fillPaint);
+    if (payload.fillType == FillType.image && imageCache != null) {
+      _paintImageFillInPath(
+        canvas,
+        path,
+        rect,
+        cache: imageCache,
+        localPath: payload.fillImageLocalPath,
+        url: payload.fillImageUrl,
+        storagePath: payload.fillImageStoragePath,
+        fit: payload.fillImageFit,
+        opacity: payload.fillImageOpacity,
+      );
+    }
     if (payload.patternFill) {
       _paintPatternFill(
         canvas,
@@ -1823,19 +2130,13 @@ class NodePainter {
       );
     }
 
-    if (payload.strokeWidth > 0) {
-      final strokePaint = Paint()
-        ..color = payload.stroke
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = payload.strokeWidth;
-      _paintStyledPath(
-        canvas,
-        path,
-        strokePaint,
-        payload.strokeStyle,
-        seed: node.id.hashCode,
-      );
-    }
+    _paintShapeStrokeWithOptions(
+      canvas,
+      path,
+      rect,
+      payload,
+      seed: node.id.hashCode,
+    );
 
     _paintShapeLabel(
       canvas,
@@ -2076,20 +2377,35 @@ class NodePainter {
   static void _paintStickyNote(Canvas canvas, CanvasNode node) {
     final payload = node.payload as StickyNotePayload;
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
+    final rrect = RRect.fromRectAndRadius(
+      rect,
+      Radius.circular(payload.cornerRadius),
+    );
 
-    final shadowPaint = Paint()
-      ..color = Colors.black.withValues(alpha: 0.25)
-      ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4.0);
-    canvas.drawRect(rect.shift(const Offset(2, 4)), shadowPaint);
+    if (payload.hasShadow) {
+      final shadowPaint = Paint()
+        ..color = Colors.black.withValues(alpha: 0.25)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4.0);
+      canvas.drawRRect(rrect.shift(const Offset(2, 4)), shadowPaint);
+    }
 
     final bgPaint = Paint()
       ..color = payload.backgroundColor
       ..style = PaintingStyle.fill;
-    canvas.drawRect(rect, bgPaint);
+    canvas.drawRRect(rrect, bgPaint);
 
-    if (payload.backgroundColor.a < 0.9) {
-      canvas.drawRect(
-        rect,
+    if (payload.borderWidth > 0) {
+      canvas.drawRRect(
+        rrect,
+        Paint()
+          ..color =
+              payload.borderColor ?? payload.textColor.withValues(alpha: 0.6)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = payload.borderWidth,
+      );
+    } else if (payload.backgroundColor.a < 0.9) {
+      canvas.drawRRect(
+        rrect,
         Paint()
           ..color = payload.textColor.withValues(alpha: 0.85)
           ..style = PaintingStyle.stroke
@@ -2558,12 +2874,24 @@ class NodePainter {
       strokePainter.paint(canvas, Offset(strokeOffsetX, offsetY));
     }
 
+    Paint? gradientForeground;
+    if (payload.gradientEndColor != null) {
+      final (gradBegin, gradEnd) = _gradientAlignments(payload.gradientAngle);
+      gradientForeground = Paint()
+        ..shader = LinearGradient(
+          begin: gradBegin,
+          end: gradEnd,
+          colors: [payload.color, payload.gradientEndColor!],
+        ).createShader(Rect.fromLTWH(0, 0, node.width, node.height));
+    }
+
     final fillStyle = _resolveTextStyle(
       fontFamily: payload.fontFamily,
       fontSize: payload.fontSize,
       fontWeight: payload.fontWeight,
       fontStyle: payload.fontStyle,
       color: payload.color,
+      foreground: gradientForeground,
       height: payload.lineHeight,
       letterSpacing: payload.letterSpacing,
       decoration: decoration,
@@ -3293,6 +3621,7 @@ class NodePainter {
     CanvasNode node, {
     CanvasRenderTokens renderTokens = CanvasRenderTokens.dark,
     Color? backdropColor,
+    CanvasImageCache? imageCache,
   }) {
     final payload = node.payload as ShapePayload;
     if (_paintDiagramShape(
@@ -3326,12 +3655,13 @@ class NodePainter {
       alpha: ((payload.fillGradientEnd ?? payload.fill).a * payload.fillOpacity)
           .clamp(0.0, 1.0),
     );
+    final (gradBegin, gradEnd) = _gradientAlignments(payload.fillGradientAngle);
     final fillPaint = Paint()..style = PaintingStyle.fill;
     switch (payload.fillType) {
       case FillType.linearGradient:
         fillPaint.shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
+          begin: gradBegin,
+          end: gradEnd,
           colors: [fillStart, fillEnd],
         ).createShader(rect);
         break;
@@ -3346,10 +3676,24 @@ class NodePainter {
         ).createShader(rect);
         break;
       case FillType.solid:
+      case FillType.image:
         fillPaint.color = fillStart;
         break;
     }
     canvas.drawPath(path, fillPaint);
+    if (payload.fillType == FillType.image && imageCache != null) {
+      _paintImageFillInPath(
+        canvas,
+        path,
+        rect,
+        cache: imageCache,
+        localPath: payload.fillImageLocalPath,
+        url: payload.fillImageUrl,
+        storagePath: payload.fillImageStoragePath,
+        fit: payload.fillImageFit,
+        opacity: payload.fillImageOpacity,
+      );
+    }
     if (payload.patternFill) {
       _paintPatternFill(
         canvas,
@@ -3859,6 +4203,7 @@ class NodePainter {
     StackiStyle? stackiStyle,
     bool isSelected = false,
     bool showEditorGuides = true,
+    CanvasImageCache? imageCache,
   }) {
     final payload = node.payload as FramePayload;
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
@@ -3924,16 +4269,33 @@ class NodePainter {
     }
 
     // Paint fills in stored order; canonical lists retain legacy fallback.
+    final frameClipPath = Path()..addRRect(rrect);
     for (final fill in payload.effectiveFills) {
       if (!fill.visible || fill.opacity <= 0) continue;
+      if (fill.hasImageSource && imageCache != null) {
+        _paintImageFillInPath(
+          canvas,
+          frameClipPath,
+          rect,
+          cache: imageCache,
+          localPath: fill.imageLocalPath,
+          url: fill.imageUrl,
+          storagePath: fill.imageStoragePath,
+          fit: fill.imageFit,
+          opacity: fill.opacity,
+          blendMode: _frameBlendMode(fill.blendMode),
+        );
+        continue;
+      }
       final fillPaint = Paint()
         ..style = PaintingStyle.fill
         ..blendMode = _frameBlendMode(fill.blendMode)
         ..color = fill.color.withValues(alpha: fill.opacity.clamp(0.0, 1.0));
       if (fill.gradientEnd != null) {
+        final (begin, end) = _gradientAlignments(fill.gradientAngle);
         fillPaint.shader = LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
+          begin: begin,
+          end: end,
           colors: [
             fill.color.withValues(alpha: fill.opacity.clamp(0.0, 1.0)),
             fill.gradientEnd!.withValues(alpha: fill.opacity.clamp(0.0, 1.0)),
@@ -5763,6 +6125,12 @@ class NodePainter {
           opacity,
           0,
         ];
+      case ImageAdjustmentType.hue:
+        return MediaColorFilterBuilder.hueRotateMatrix(amount);
+      case ImageAdjustmentType.sharpness:
+        return MediaColorFilterBuilder.sharpnessMatrix(amount);
+      case ImageAdjustmentType.vignette:
+        return null;
       case ImageAdjustmentType.blur:
         return null;
     }
@@ -6324,26 +6692,50 @@ class NodePainter {
   }) {
     final payload = node.payload as VideoPayload;
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
-    // Machined cinema monitor bezel with recessed glass screen well.
-    SkeuomorphicCardPainter.paintMachinedChassis(
-      canvas,
+    final outerRRect = RRect.fromRectAndRadius(
       rect,
-      radius: 14.0,
-      baseColor: const Color(0xFF1E293B),
-      isDark: true,
-      drawScrews: true,
-      screwInset: 7.5,
-      screwRadius: 2.3,
+      Radius.circular(payload.cornerRadius),
     );
-    final screenWell = rect.deflate(6.0);
-    final rrect = RRect.fromRectAndRadius(screenWell, const Radius.circular(8));
-    SkeuomorphicCardPainter.paintRecessedWell(
-      canvas,
-      screenWell,
-      radius: 8.0,
-      fillColor: const Color(0xFF090F1A),
-      isDark: true,
-    );
+    if (payload.hasShadow && payload.shadowBlur > 0) {
+      canvas.drawRRect(
+        outerRRect.shift(Offset(payload.shadowOffsetX, payload.shadowOffsetY)),
+        Paint()
+          ..color = payload.shadowColor
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, payload.shadowBlur),
+      );
+    }
+
+    final Rect screenWell;
+    final RRect rrect;
+    if (payload.frameless) {
+      screenWell = rect;
+      rrect = outerRRect;
+      canvas.drawRRect(rrect, Paint()..color = const Color(0xFF090F1A));
+    } else {
+      // Machined cinema monitor bezel with recessed glass screen well.
+      SkeuomorphicCardPainter.paintMachinedChassis(
+        canvas,
+        rect,
+        radius: payload.cornerRadius,
+        baseColor: const Color(0xFF1E293B),
+        isDark: true,
+        drawScrews: true,
+        screwInset: 7.5,
+        screwRadius: 2.3,
+      );
+      screenWell = rect.deflate(6.0);
+      rrect = RRect.fromRectAndRadius(
+        screenWell,
+        Radius.circular(max(0.0, payload.cornerRadius - 6.0)),
+      );
+      SkeuomorphicCardPainter.paintRecessedWell(
+        canvas,
+        screenWell,
+        radius: max(0.0, payload.cornerRadius - 6.0),
+        fillColor: const Color(0xFF090F1A),
+        isDark: true,
+      );
+    }
 
     ui.Image? poster;
     final posterKey =
@@ -6370,15 +6762,57 @@ class NodePainter {
     if (poster != null) {
       canvas.save();
       canvas.clipRRect(rrect);
+      if (payload.flipHorizontal || payload.flipVertical) {
+        canvas.translate(screenWell.center.dx, screenWell.center.dy);
+        canvas.scale(
+          payload.flipHorizontal ? -1.0 : 1.0,
+          payload.flipVertical ? -1.0 : 1.0,
+        );
+        canvas.translate(-screenWell.center.dx, -screenWell.center.dy);
+      }
       final src = Rect.fromLTWH(
         0,
         0,
         poster.width.toDouble(),
         poster.height.toDouble(),
       );
-      final dst = _applyBoxFit('cover', src.size, rect.size);
-      canvas.drawImageRect(poster, src, dst, Paint());
+      final dst = _applyBoxFit(
+        payload.fit,
+        src.size,
+        screenWell.size,
+      ).shift(screenWell.topLeft);
+      final posterPaint = Paint();
+      final gradingMatrix = MediaColorFilterBuilder.buildMatrix(
+        payload.grading,
+      );
+      if (gradingMatrix != null) {
+        posterPaint.colorFilter = ColorFilter.matrix(gradingMatrix);
+      }
+      if (payload.grading.blur > 0.01) {
+        final sigma = payload.grading.blur / 2.0;
+        posterPaint.imageFilter = ui.ImageFilter.blur(
+          sigmaX: sigma,
+          sigmaY: sigma,
+        );
+      }
+      canvas.drawImageRect(poster, src, dst, posterPaint);
+      MediaColorFilterBuilder.paintOverlays(
+        canvas,
+        screenWell,
+        payload.grading,
+        clipRRect: rrect,
+      );
       canvas.restore();
+    }
+
+    if (payload.borderWidth > 0) {
+      canvas.drawRRect(
+        outerRRect,
+        Paint()
+          ..color = payload.borderColor ?? const Color(0xFF64748B)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = payload.borderWidth,
+      );
     }
 
     if (payload.sourceError != null && payload.sourceError!.isNotEmpty) {
@@ -6456,17 +6890,46 @@ class NodePainter {
   static void _paintAudioCard(Canvas canvas, CanvasNode node) {
     final payload = node.payload as AudioPayload;
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
-    SkeuomorphicCardPainter.paintMachinedChassis(
-      canvas,
+    final bgColor = payload.backgroundColor ?? const Color(0xFF1E222A);
+    final accent = payload.accentColor ?? const Color(0xFF10B981);
+    final waveColor = payload.waveformColor ?? accent;
+    final textColor = payload.textColor ?? const Color(0xFFF1F5F9);
+    final rrect = RRect.fromRectAndRadius(
       rect,
-      radius: 14.0,
-      baseColor: const Color(0xFF1E222A),
-      isDark: true,
-      drawScrews: true,
-      screwInset: 8.0,
-      screwRadius: 2.5,
-      rimTint: const Color(0xFF10B981).withValues(alpha: 0.45),
+      Radius.circular(payload.cornerRadius),
     );
+    if (payload.hasShadow) {
+      canvas.drawRRect(
+        rrect.shift(const Offset(0, 4)),
+        Paint()
+          ..color = const Color(0x66000000)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 12),
+      );
+    }
+    if (payload.frameless) {
+      canvas.drawRRect(rrect, Paint()..color = bgColor);
+    } else {
+      SkeuomorphicCardPainter.paintMachinedChassis(
+        canvas,
+        rect,
+        radius: payload.cornerRadius,
+        baseColor: bgColor,
+        isDark: bgColor.computeLuminance() < 0.45,
+        drawScrews: true,
+        screwInset: 8.0,
+        screwRadius: 2.5,
+        rimTint: accent.withValues(alpha: 0.45),
+      );
+    }
+    if (payload.borderWidth > 0) {
+      canvas.drawRRect(
+        rrect,
+        Paint()
+          ..color = payload.borderColor ?? accent
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = payload.borderWidth,
+      );
+    }
 
     const barCount = 14;
     final startX = max(14.0, node.width - (barCount * 7.0) - 20.0);
@@ -6493,9 +6956,7 @@ class NodePainter {
       SkeuomorphicCardPainter.paintGlossyCapsuleBar(
         canvas,
         barRect,
-        color: i >= barCount - 3
-            ? const Color(0xFFF59E0B)
-            : const Color(0xFF10B981),
+        color: i >= barCount - 3 ? const Color(0xFFF59E0B) : waveColor,
         radius: 2.0,
       );
     }
@@ -6504,12 +6965,12 @@ class NodePainter {
       canvas,
       const Offset(20, 22),
       3.5,
-      const Color(0xFF10B981),
+      accent,
     );
     final trackSpan = TextSpan(
       text: payload.trackName,
-      style: const TextStyle(
-        color: Color(0xFFF1F5F9),
+      style: TextStyle(
+        color: textColor,
         fontSize: 12,
         fontWeight: FontWeight.w700,
       ),
@@ -6682,10 +7143,19 @@ class NodePainter {
     SkeuomorphicCardPainter.paintMachinedChassis(
       canvas,
       rect,
-      radius: 10.0,
+      radius: payload.cornerRadius,
       baseColor: footerBg,
       isDark: isDark,
     );
+    if (payload.borderWidth > 0) {
+      canvas.drawRRect(
+        RRect.fromRectAndRadius(rect, Radius.circular(payload.cornerRadius)),
+        Paint()
+          ..color = payload.borderColor ?? primaryInk.withValues(alpha: 0.4)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = payload.borderWidth,
+      );
+    }
 
     // Recessed glossy lacquered color sample pocket.
     final chipRect = Rect.fromLTWH(
@@ -6901,17 +7371,39 @@ class NodePainter {
   static void _paintAnnotatedImage(Canvas canvas, CanvasNode node) {
     final payload = node.payload as AnnotatedImagePayload;
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
-    final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(6));
+    final rrect = RRect.fromRectAndRadius(
+      rect,
+      Radius.circular(payload.cornerRadius),
+    );
+
+    if (payload.hasShadow && payload.shadowBlur > 0) {
+      canvas.drawRRect(
+        rrect.shift(const Offset(0, 4)),
+        Paint()
+          ..color = payload.shadowColor
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, payload.shadowBlur),
+      );
+    }
 
     // Base background & container border
     canvas.drawRRect(rrect, Paint()..color = const Color(0xFF1E293B));
-    canvas.drawRRect(
-      rrect,
-      Paint()
-        ..color = const Color(0xFF64748B)
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.2,
-    );
+    if (payload.strokeWidth > 0) {
+      canvas.drawRRect(
+        rrect,
+        Paint()
+          ..color = payload.strokeColor ?? const Color(0xFF64748B)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = payload.strokeWidth,
+      );
+    }
+    if (payload.grading.hasOverlay) {
+      MediaColorFilterBuilder.paintOverlays(
+        canvas,
+        rect,
+        payload.grading,
+        clipRRect: rrect,
+      );
+    }
 
     const span = TextSpan(
       text: '📷 Annotated Visual Layer',
@@ -9397,25 +9889,79 @@ class NodePainter {
     };
   }
 
+  static (Color base, Color headerTop, Color headerBottom, bool isDark)
+  _codeBlockThemePalette(String theme) => switch (theme) {
+    'light' => (
+      const Color(0xFFF8FAFC),
+      const Color(0xFFE2E8F0),
+      const Color(0xFFF1F5F9),
+      false,
+    ),
+    'nord' => (
+      const Color(0xFF2E3440),
+      const Color(0xFF3B4252),
+      const Color(0xFF2E3440),
+      true,
+    ),
+    'dracula' => (
+      const Color(0xFF282A36),
+      const Color(0xFF44475A),
+      const Color(0xFF282A36),
+      true,
+    ),
+    'monokai' => (
+      const Color(0xFF272822),
+      const Color(0xFF3E3D32),
+      const Color(0xFF272822),
+      true,
+    ),
+    'blueprint' => (
+      const Color(0xFF10205F),
+      const Color(0xFF1A3280),
+      const Color(0xFF10205F),
+      true,
+    ),
+    _ => (
+      const Color(0xFF1E293B),
+      const Color(0xFF334155),
+      const Color(0xFF1E293B),
+      true,
+    ),
+  };
+
   static void _paintCodeBlock(Canvas canvas, CanvasNode node) {
     final payload = node.payload is CodeBlockPayload
         ? node.payload as CodeBlockPayload
         : CodeBlockPayload();
 
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
-    final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(14));
+    final rrect = RRect.fromRectAndRadius(
+      rect,
+      Radius.circular(payload.cornerRadius),
+    );
+    final (baseColor, headerTop, headerBottom, isDarkTheme) =
+        _codeBlockThemePalette(payload.codeTheme);
 
-    // Machined anodized dark-slate terminal enclosure with corner hex screws.
+    // Machined terminal enclosure with themed surface.
     SkeuomorphicCardPainter.paintMachinedChassis(
       canvas,
       rect,
-      radius: 14.0,
-      baseColor: const Color(0xFF1E293B),
-      isDark: true,
+      radius: payload.cornerRadius,
+      baseColor: baseColor,
+      isDark: isDarkTheme,
       drawScrews: true,
       screwInset: 8.5,
       screwRadius: 2.6,
     );
+    if (payload.borderWidth > 0) {
+      canvas.drawRRect(
+        rrect,
+        Paint()
+          ..color = payload.borderColor ?? const Color(0xFF6366F1)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = payload.borderWidth,
+      );
+    }
 
     canvas.save();
     canvas.clipRRect(rrect);
@@ -9425,10 +9971,10 @@ class NodePainter {
     canvas.drawRect(
       headerRect,
       Paint()
-        ..shader = const LinearGradient(
+        ..shader = LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          colors: [Color(0xFF334155), Color(0xFF1E293B)],
+          colors: [headerTop, headerBottom],
         ).createShader(headerRect),
     );
 
@@ -9646,14 +10192,17 @@ class NodePainter {
         : FlipCardPayload();
 
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
-    final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(12));
+    final rrect = RRect.fromRectAndRadius(
+      rect,
+      Radius.circular(payload.cornerRadius),
+    );
     final fillColor = payload.isFlipped
         ? payload.backColor
         : payload.frontColor;
     final isDarkCard = fillColor.computeLuminance() <= 0.5;
-    final textColor = isDarkCard
-        ? const Color(0xFFF8FAFC)
-        : const Color(0xFF0F172A);
+    final textColor =
+        payload.textColor ??
+        (isDarkCard ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A));
 
     // Visible back card peeking subtly behind the front card like a real flashcard.
     final underCardColor = payload.isFlipped
@@ -9661,7 +10210,7 @@ class NodePainter {
         : payload.backColor;
     final underRect = Rect.fromLTWH(2, 4, max(0, node.width - 4), node.height);
     canvas.drawRRect(
-      RRect.fromRectAndRadius(underRect, const Radius.circular(12)),
+      RRect.fromRectAndRadius(underRect, Radius.circular(payload.cornerRadius)),
       Paint()..color = Color.lerp(underCardColor, Colors.black, 0.22)!,
     );
 
@@ -9669,11 +10218,20 @@ class NodePainter {
     SkeuomorphicCardPainter.paintMachinedChassis(
       canvas,
       rect,
-      radius: 12.0,
+      radius: payload.cornerRadius,
       baseColor: fillColor,
       isDark: isDarkCard,
       rimTint: textColor.withValues(alpha: 0.20),
     );
+    if (payload.borderWidth > 0) {
+      canvas.drawRRect(
+        rrect,
+        Paint()
+          ..color = payload.borderColor ?? textColor.withValues(alpha: 0.4)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = payload.borderWidth,
+      );
+    }
 
     canvas.save();
     canvas.clipRRect(rrect);
@@ -9759,7 +10317,7 @@ class NodePainter {
         text: displayText,
         style: TextStyle(
           color: textColor,
-          fontSize: 15,
+          fontSize: payload.fontSize,
           fontWeight: FontWeight.w600,
           height: 1.35,
         ),
@@ -9796,11 +10354,13 @@ class NodePainter {
         : ActionButtonPayload();
 
     final rect = Rect.fromLTWH(0, 0, node.width, node.height);
-    final radius = min(node.height / 2, 16.0);
+    final radius = min(node.height / 2, payload.cornerRadius);
     final rrect = RRect.fromRectAndRadius(rect, Radius.circular(radius));
-    final fgColor = payload.accentColor.computeLuminance() > 0.55
-        ? const Color(0xFF0F172A)
-        : Colors.white;
+    final fgColor =
+        payload.textColor ??
+        (payload.accentColor.computeLuminance() > 0.55
+            ? const Color(0xFF0F172A)
+            : Colors.white);
 
     // Recessed mechanical switch collar housing around the tactile keycap.
     final collarRect = rect.inflate(3.0);
@@ -9816,14 +10376,35 @@ class NodePainter {
       isDark: true,
     );
 
-    // Physical extruded 3D domed push-button keycap.
-    SkeuomorphicCardPainter.paintRaisedKeycap(
-      canvas,
-      rect.deflate(0.5),
-      radius: radius,
-      color: payload.accentColor,
-      skirtHeight: 4.5,
-    );
+    // Physical extruded 3D domed push-button keycap (or gradient fill).
+    if (payload.gradientEndColor != null) {
+      canvas.drawRRect(
+        rrect,
+        Paint()
+          ..shader = LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [payload.accentColor, payload.gradientEndColor!],
+          ).createShader(rect),
+      );
+    } else {
+      SkeuomorphicCardPainter.paintRaisedKeycap(
+        canvas,
+        rect.deflate(0.5),
+        radius: radius,
+        color: payload.accentColor,
+        skirtHeight: 4.5,
+      );
+    }
+    if (payload.borderWidth > 0) {
+      canvas.drawRRect(
+        rrect,
+        Paint()
+          ..color = payload.borderColor ?? fgColor.withValues(alpha: 0.45)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = payload.borderWidth,
+      );
+    }
 
     canvas.save();
     canvas.clipRRect(rrect);
@@ -9853,7 +10434,7 @@ class NodePainter {
         text: labelText,
         style: TextStyle(
           color: fgColor,
-          fontSize: 13.5,
+          fontSize: payload.fontSize,
           fontWeight: FontWeight.w700,
           letterSpacing: 0.1,
         ),
@@ -11367,9 +11948,9 @@ class NodePainter {
     final rrect = RRect.fromRectAndRadius(rect, const Radius.circular(16));
 
     final isDark = renderTokens.canvas.computeLuminance() < 0.35;
-    final boardSurface = isDark
-        ? const Color(0xFF1B2330)
-        : const Color(0xFFECEAE4);
+    final boardSurface =
+        payload.backgroundColor ??
+        (isDark ? const Color(0xFF1B2330) : const Color(0xFFECEAE4));
     final headerSurface = isDark
         ? const Color(0xFF273142)
         : const Color(0xFFE2DDD3);
@@ -11498,16 +12079,18 @@ class NodePainter {
         ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 9.0),
     );
 
-    final baseSliceColors = <Color>[
-      const Color(0xFF334155),
-      const Color(0xFF1E3A5F),
-      const Color(0xFF0F766E),
-      const Color(0xFFD97706),
-      const Color(0xFFBE123C),
-      const Color(0xFF475569),
-      const Color(0xFF7C3AED),
-      const Color(0xFF059669),
-    ];
+    final baseSliceColors = payload.segmentColors.isNotEmpty
+        ? payload.segmentColors
+        : const <Color>[
+            Color(0xFF334155),
+            Color(0xFF1E3A5F),
+            Color(0xFF0F766E),
+            Color(0xFFD97706),
+            Color(0xFFBE123C),
+            Color(0xFF475569),
+            Color(0xFF7C3AED),
+            Color(0xFF059669),
+          ];
 
     final segments = payload.segments;
     final sliceCount = segments.length;

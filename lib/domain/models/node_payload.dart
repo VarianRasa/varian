@@ -274,6 +274,8 @@ class TextPayload extends NodePayload {
   final Color? backgroundColor;
   final double backgroundRadius;
   final double backgroundPadding;
+  final Color? gradientEndColor;
+  final double gradientAngle;
 
   TextPayload({
     this.text = 'Hello Canvas',
@@ -309,6 +311,8 @@ class TextPayload extends NodePayload {
     this.backgroundColor,
     this.backgroundRadius = 4.0,
     this.backgroundPadding = 8.0,
+    this.gradientEndColor,
+    this.gradientAngle = 90.0,
     super.stackiStyle,
   }) : textPathNormalOffset = textPathNormalOffset.isFinite
            ? textPathNormalOffset.clamp(-10000.0, 10000.0).toDouble()
@@ -400,6 +404,10 @@ class TextPayload extends NodePayload {
           : null,
       backgroundRadius: (json['backgroundRadius'] as num?)?.toDouble() ?? 4.0,
       backgroundPadding: (json['backgroundPadding'] as num?)?.toDouble() ?? 8.0,
+      gradientEndColor: json['gradientEndColor'] is num
+          ? Color((json['gradientEndColor'] as num).toInt())
+          : null,
+      gradientAngle: (json['gradientAngle'] as num?)?.toDouble() ?? 90.0,
       stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
@@ -457,6 +465,9 @@ class TextPayload extends NodePayload {
     'backgroundColor': backgroundColor?.toARGB32(),
     'backgroundRadius': backgroundRadius,
     'backgroundPadding': backgroundPadding,
+    if (gradientEndColor != null)
+      'gradientEndColor': gradientEndColor!.toARGB32(),
+    if (gradientAngle != 90.0) 'gradientAngle': gradientAngle,
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
@@ -503,6 +514,8 @@ class TextPayload extends NodePayload {
     backgroundColor: backgroundColor,
     backgroundRadius: backgroundRadius,
     backgroundPadding: backgroundPadding,
+    gradientEndColor: gradientEndColor,
+    gradientAngle: gradientAngle,
 
     stackiStyle: stackiStyle,
   );
@@ -548,6 +561,9 @@ class TextPayload extends NodePayload {
     bool clearBackgroundColor = false,
     double? backgroundRadius,
     double? backgroundPadding,
+    Color? gradientEndColor,
+    bool clearGradientEndColor = false,
+    double? gradientAngle,
     StackiStyle? stackiStyle,
   }) {
     return TextPayload(
@@ -589,6 +605,10 @@ class TextPayload extends NodePayload {
           : (backgroundColor ?? this.backgroundColor),
       backgroundRadius: backgroundRadius ?? this.backgroundRadius,
       backgroundPadding: backgroundPadding ?? this.backgroundPadding,
+      gradientEndColor: clearGradientEndColor
+          ? null
+          : (gradientEndColor ?? this.gradientEndColor),
+      gradientAngle: gradientAngle ?? this.gradientAngle,
     );
   }
 
@@ -603,6 +623,10 @@ class StickyNotePayload extends NodePayload {
   final String fontFamily;
   final TextAlign textAlign;
   final List<RichTextBlock>? blocks;
+  final double cornerRadius;
+  final Color? borderColor;
+  final double borderWidth;
+  final bool hasShadow;
 
   StickyNotePayload({
     this.text = 'Note...',
@@ -612,6 +636,10 @@ class StickyNotePayload extends NodePayload {
     this.fontFamily = 'Inter',
     this.textAlign = TextAlign.left,
     this.blocks,
+    this.cornerRadius = 6.0,
+    this.borderColor,
+    this.borderWidth = 0.0,
+    this.hasShadow = true,
     super.stackiStyle,
   });
 
@@ -631,6 +659,12 @@ class StickyNotePayload extends NodePayload {
       blocks: (json['blocks'] as List<dynamic>?)
           ?.map((b) => RichTextBlock.fromJson(b as Map<String, dynamic>))
           .toList(),
+      cornerRadius: (json['cornerRadius'] as num?)?.toDouble() ?? 6.0,
+      borderColor: json['borderColor'] is num
+          ? Color((json['borderColor'] as num).toInt())
+          : null,
+      borderWidth: (json['borderWidth'] as num?)?.toDouble() ?? 0.0,
+      hasShadow: json['hasShadow'] as bool? ?? true,
       stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
   }
@@ -644,6 +678,10 @@ class StickyNotePayload extends NodePayload {
     'fontFamily': fontFamily,
     'textAlign': textAlign.name,
     'blocks': blocks?.map((b) => b.toJson()).toList(),
+    if (cornerRadius != 6.0) 'cornerRadius': cornerRadius,
+    if (borderColor != null) 'borderColor': borderColor!.toARGB32(),
+    if (borderWidth != 0.0) 'borderWidth': borderWidth,
+    if (!hasShadow) 'hasShadow': false,
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
@@ -656,6 +694,10 @@ class StickyNotePayload extends NodePayload {
     fontFamily: fontFamily,
     textAlign: textAlign,
     blocks: blocks == null ? null : List<RichTextBlock>.from(blocks!),
+    cornerRadius: cornerRadius,
+    borderColor: borderColor,
+    borderWidth: borderWidth,
+    hasShadow: hasShadow,
 
     stackiStyle: stackiStyle,
   );
@@ -672,6 +714,10 @@ class StickyNotePayload extends NodePayload {
     String? fontFamily,
     TextAlign? textAlign,
     List<RichTextBlock>? blocks,
+    double? cornerRadius,
+    Color? borderColor,
+    double? borderWidth,
+    bool? hasShadow,
     StackiStyle? stackiStyle,
   }) {
     return StickyNotePayload(
@@ -683,6 +729,10 @@ class StickyNotePayload extends NodePayload {
       fontFamily: fontFamily ?? this.fontFamily,
       textAlign: textAlign ?? this.textAlign,
       blocks: blocks ?? this.blocks,
+      cornerRadius: cornerRadius ?? this.cornerRadius,
+      borderColor: borderColor ?? this.borderColor,
+      borderWidth: borderWidth ?? this.borderWidth,
+      hasShadow: hasShadow ?? this.hasShadow,
     );
   }
 }
@@ -693,18 +743,32 @@ enum LineMarker { none, arrow, circle, diamond, square }
 
 enum LineRouting { straight, orthogonal, curved }
 
-enum FillType { solid, linearGradient, radialGradient, angularGradient }
+enum FillType { solid, linearGradient, radialGradient, angularGradient, image }
 
 class ShapePayload extends NodePayload {
   final Color fill;
   final Color? fillGradientEnd;
+  final Color? fillGradientMidColor;
+  final double fillGradientAngle;
   final FillType fillType;
   final double fillOpacity;
   final bool patternFill;
+  final String? fillImageAssetId;
+  final String? fillImageArtifactReference;
+  final String? fillImageStoragePath;
+  final String? fillImageLocalPath;
+  final String? fillImageUrl;
+  final String fillImageFit; // 'cover', 'contain', 'fill', 'tile'
+  final double fillImageOpacity;
   final Color stroke;
   final double strokeWidth;
   final double lastStrokeWidth;
+  final FrameStrokePosition strokeAlign;
+  final StrokeCap strokeCap;
+  final StrokeJoin strokeJoin;
+  final List<double> customDashPattern;
   final double cornerRadius;
+  final double cornerSmoothing;
   final bool independentCorners;
   final double topLeftRadius;
   final double topRightRadius;
@@ -714,12 +778,16 @@ class ShapePayload extends NodePayload {
   final bool hasShadow;
   final Color shadowColor;
   final double shadowBlur;
+  final double shadowSpread;
   final double shadowOffsetX;
   final double shadowOffsetY;
   final String label;
   final Color labelColor;
   final double labelFontSize;
   final String labelFontFamily;
+  final int labelFontWeight;
+  final double labelLineHeight;
+  final double labelLetterSpacing;
   final TextAlign labelTextAlign;
   final double labelPosition;
   final double labelOffset;
@@ -769,13 +837,27 @@ class ShapePayload extends NodePayload {
   ShapePayload({
     this.fill = const Color(0xFF2563EB), // Retro Slate Cobalt
     this.fillGradientEnd,
+    this.fillGradientMidColor,
+    this.fillGradientAngle = 135.0,
     this.fillType = FillType.solid,
     this.fillOpacity = 1.0,
     this.patternFill = false,
+    this.fillImageAssetId,
+    this.fillImageArtifactReference,
+    this.fillImageStoragePath,
+    this.fillImageLocalPath,
+    this.fillImageUrl,
+    this.fillImageFit = 'cover',
+    this.fillImageOpacity = 1.0,
     this.stroke = const Color(0xFF60A5FA),
     this.strokeWidth = 2.0,
     this.lastStrokeWidth = 2.0,
+    this.strokeAlign = FrameStrokePosition.center,
+    this.strokeCap = StrokeCap.round,
+    this.strokeJoin = StrokeJoin.round,
+    List<double> customDashPattern = const [],
     this.cornerRadius = 4.0, // Tactile Braun corner
+    this.cornerSmoothing = 0.0,
     this.independentCorners = false,
     double? topLeftRadius,
     double? topRightRadius,
@@ -785,12 +867,16 @@ class ShapePayload extends NodePayload {
     this.hasShadow = false,
     this.shadowColor = const Color(0x66000000),
     this.shadowBlur = 8.0,
+    this.shadowSpread = 0.0,
     this.shadowOffsetX = 0.0,
     this.shadowOffsetY = 4.0,
     this.label = '',
     this.labelColor = Colors.white,
     this.labelFontSize = 14.0,
     this.labelFontFamily = 'Inter',
+    this.labelFontWeight = 500,
+    this.labelLineHeight = 1.25,
+    this.labelLetterSpacing = 0.0,
     this.labelTextAlign = TextAlign.center,
     double labelPosition = 0.5,
     double labelOffset = 12.0,
@@ -828,7 +914,8 @@ class ShapePayload extends NodePayload {
     this.rawDrawioStyle,
     this.rawDrawioCellXml,
     super.stackiStyle,
-  }) : orthogonalWaypoints = List<Offset>.unmodifiable(orthogonalWaypoints),
+  }) : customDashPattern = List<double>.unmodifiable(customDashPattern),
+       orthogonalWaypoints = List<Offset>.unmodifiable(orthogonalWaypoints),
        startBindingAnchor = _normalizeBindingAnchor(startBindingAnchor),
        endBindingAnchor = _normalizeBindingAnchor(endBindingAnchor),
        labelPosition = _normalizeLabelPosition(labelPosition),
@@ -847,12 +934,31 @@ class ShapePayload extends NodePayload {
       fillGradientEnd: json['fillGradientEnd'] != null
           ? Color((json['fillGradientEnd'] as num).toInt())
           : null,
+      fillGradientMidColor: json['fillGradientMidColor'] != null
+          ? Color((json['fillGradientMidColor'] as num).toInt())
+          : null,
+      fillGradientAngle:
+          (json['fillGradientAngle'] as num?)?.toDouble() ?? 135.0,
       fillType: FillType.values.firstWhere(
         (e) => e.name == fillTypeName,
         orElse: () => FillType.solid,
       ),
       fillOpacity: (json['fillOpacity'] as num?)?.toDouble() ?? 1.0,
       patternFill: json['patternFill'] == true,
+      fillImageAssetId: json['fillImageAssetId'] as String?,
+      fillImageArtifactReference: validImageArtifactReference(
+        json['fillImageArtifactReference'] as String?,
+      ),
+      fillImageStoragePath: durableAssetReference(
+        json['fillImageStoragePath'] as String?,
+      ),
+      // Runtime-only delivery paths/URLs are stripped on restore.
+      fillImageLocalPath: null,
+      fillImageUrl: null,
+      fillImageFit: json['fillImageFit'] as String? ?? 'cover',
+      fillImageOpacity: ((json['fillImageOpacity'] as num?)?.toDouble() ?? 1.0)
+          .clamp(0.0, 1.0)
+          .toDouble(),
       stroke: Color((json['stroke'] as num?)?.toInt() ?? 0xFF818CF8),
       strokeWidth: (json['strokeWidth'] as num?)?.toDouble() ?? 2.0,
       lastStrokeWidth:
@@ -860,7 +966,29 @@ class ShapePayload extends NodePayload {
           (((json['strokeWidth'] as num?)?.toDouble() ?? 0) > 0
               ? (json['strokeWidth'] as num).toDouble()
               : 2.0),
+      strokeAlign: FrameStrokePosition.values.firstWhere(
+        (e) => e.name == json['strokeAlign'],
+        orElse: () => FrameStrokePosition.center,
+      ),
+      strokeCap: StrokeCap.values.firstWhere(
+        (e) => e.name == json['strokeCap'],
+        orElse: () => StrokeCap.round,
+      ),
+      strokeJoin: StrokeJoin.values.firstWhere(
+        (e) => e.name == json['strokeJoin'],
+        orElse: () => StrokeJoin.round,
+      ),
+      customDashPattern:
+          (json['customDashPattern'] as List<dynamic>? ?? const [])
+              .whereType<num>()
+              .map((v) => v.toDouble())
+              .where((v) => v.isFinite && v >= 0)
+              .take(32)
+              .toList(growable: false),
       cornerRadius: uniformRadius,
+      cornerSmoothing: ((json['cornerSmoothing'] as num?)?.toDouble() ?? 0.0)
+          .clamp(0.0, 1.0)
+          .toDouble(),
       independentCorners: json['independentCorners'] as bool? ?? false,
       topLeftRadius:
           (json['topLeftRadius'] as num?)?.toDouble() ?? uniformRadius,
@@ -877,12 +1005,23 @@ class ShapePayload extends NodePayload {
       hasShadow: json['hasShadow'] as bool? ?? false,
       shadowColor: Color((json['shadowColor'] as num?)?.toInt() ?? 0x66000000),
       shadowBlur: (json['shadowBlur'] as num?)?.toDouble() ?? 8.0,
+      shadowSpread: (json['shadowSpread'] as num?)?.toDouble() ?? 0.0,
       shadowOffsetX: (json['shadowOffsetX'] as num?)?.toDouble() ?? 0.0,
       shadowOffsetY: (json['shadowOffsetY'] as num?)?.toDouble() ?? 4.0,
       label: json['label'] as String? ?? '',
       labelColor: Color((json['labelColor'] as num?)?.toInt() ?? 0xFFFFFFFF),
       labelFontSize: (json['labelFontSize'] as num?)?.toDouble() ?? 14.0,
       labelFontFamily: json['labelFontFamily'] as String? ?? 'Inter',
+      labelFontWeight: ((json['labelFontWeight'] as num?)?.toInt() ?? 500)
+          .clamp(100, 900)
+          .toInt(),
+      labelLineHeight: ((json['labelLineHeight'] as num?)?.toDouble() ?? 1.25)
+          .clamp(0.8, 3.0)
+          .toDouble(),
+      labelLetterSpacing:
+          ((json['labelLetterSpacing'] as num?)?.toDouble() ?? 0.0)
+              .clamp(-5.0, 24.0)
+              .toDouble(),
       labelTextAlign: TextAlign.values.firstWhere(
         (e) => e.name == json['labelTextAlign'],
         orElse: () => TextAlign.center,
@@ -964,13 +1103,31 @@ class ShapePayload extends NodePayload {
   Map<String, dynamic> toJson() => {
     'fill': fill.toARGB32(),
     'fillGradientEnd': fillGradientEnd?.toARGB32(),
+    if (fillGradientMidColor != null)
+      'fillGradientMidColor': fillGradientMidColor!.toARGB32(),
+    if (fillGradientAngle != 135.0) 'fillGradientAngle': fillGradientAngle,
     'fillType': fillType.name,
     'fillOpacity': fillOpacity,
     if (patternFill) 'patternFill': true,
+    if (fillImageAssetId != null) 'fillImageAssetId': fillImageAssetId,
+    if (validImageArtifactReference(fillImageArtifactReference) != null)
+      'fillImageArtifactReference': validImageArtifactReference(
+        fillImageArtifactReference,
+      ),
+    if (durableAssetReference(fillImageStoragePath) != null)
+      'fillImageStoragePath': durableAssetReference(fillImageStoragePath),
+    if (fillImageFit != 'cover') 'fillImageFit': fillImageFit,
+    if (fillImageOpacity != 1.0) 'fillImageOpacity': fillImageOpacity,
     'stroke': stroke.toARGB32(),
     'strokeWidth': strokeWidth,
     'lastStrokeWidth': lastStrokeWidth,
+    if (strokeAlign != FrameStrokePosition.center)
+      'strokeAlign': strokeAlign.name,
+    if (strokeCap != StrokeCap.round) 'strokeCap': strokeCap.name,
+    if (strokeJoin != StrokeJoin.round) 'strokeJoin': strokeJoin.name,
+    if (customDashPattern.isNotEmpty) 'customDashPattern': customDashPattern,
     'cornerRadius': cornerRadius,
+    if (cornerSmoothing != 0.0) 'cornerSmoothing': cornerSmoothing,
     'independentCorners': independentCorners,
     'topLeftRadius': topLeftRadius,
     'topRightRadius': topRightRadius,
@@ -980,12 +1137,16 @@ class ShapePayload extends NodePayload {
     'hasShadow': hasShadow,
     'shadowColor': shadowColor.toARGB32(),
     'shadowBlur': shadowBlur,
+    if (shadowSpread != 0.0) 'shadowSpread': shadowSpread,
     'shadowOffsetX': shadowOffsetX,
     'shadowOffsetY': shadowOffsetY,
     'label': label,
     'labelColor': labelColor.toARGB32(),
     'labelFontSize': labelFontSize,
     if (labelFontFamily != 'Inter') 'labelFontFamily': labelFontFamily,
+    if (labelFontWeight != 500) 'labelFontWeight': labelFontWeight,
+    if (labelLineHeight != 1.25) 'labelLineHeight': labelLineHeight,
+    if (labelLetterSpacing != 0.0) 'labelLetterSpacing': labelLetterSpacing,
     if (labelTextAlign != TextAlign.center)
       'labelTextAlign': labelTextAlign.name,
     'labelPosition': labelPosition,
@@ -1040,13 +1201,27 @@ class ShapePayload extends NodePayload {
   ShapePayload clone() => ShapePayload(
     fill: fill,
     fillGradientEnd: fillGradientEnd,
+    fillGradientMidColor: fillGradientMidColor,
+    fillGradientAngle: fillGradientAngle,
     fillType: fillType,
     fillOpacity: fillOpacity,
     patternFill: patternFill,
+    fillImageAssetId: fillImageAssetId,
+    fillImageArtifactReference: fillImageArtifactReference,
+    fillImageStoragePath: fillImageStoragePath,
+    fillImageLocalPath: fillImageLocalPath,
+    fillImageUrl: fillImageUrl,
+    fillImageFit: fillImageFit,
+    fillImageOpacity: fillImageOpacity,
     stroke: stroke,
     strokeWidth: strokeWidth,
     lastStrokeWidth: lastStrokeWidth,
+    strokeAlign: strokeAlign,
+    strokeCap: strokeCap,
+    strokeJoin: strokeJoin,
+    customDashPattern: customDashPattern,
     cornerRadius: cornerRadius,
+    cornerSmoothing: cornerSmoothing,
     independentCorners: independentCorners,
     topLeftRadius: topLeftRadius,
     topRightRadius: topRightRadius,
@@ -1056,12 +1231,16 @@ class ShapePayload extends NodePayload {
     hasShadow: hasShadow,
     shadowColor: shadowColor,
     shadowBlur: shadowBlur,
+    shadowSpread: shadowSpread,
     shadowOffsetX: shadowOffsetX,
     shadowOffsetY: shadowOffsetY,
     label: label,
     labelColor: labelColor,
     labelFontSize: labelFontSize,
     labelFontFamily: labelFontFamily,
+    labelFontWeight: labelFontWeight,
+    labelLineHeight: labelLineHeight,
+    labelLetterSpacing: labelLetterSpacing,
     labelTextAlign: labelTextAlign,
     labelPosition: labelPosition,
     labelOffset: labelOffset,
@@ -1109,13 +1288,27 @@ class ShapePayload extends NodePayload {
   ShapePayload copyWith({
     Color? fill,
     Color? fillGradientEnd,
+    Object? fillGradientMidColor = _bindingSentinel,
+    double? fillGradientAngle,
     FillType? fillType,
     double? fillOpacity,
     bool? patternFill,
+    Object? fillImageAssetId = _bindingSentinel,
+    Object? fillImageArtifactReference = _bindingSentinel,
+    Object? fillImageStoragePath = _bindingSentinel,
+    Object? fillImageLocalPath = _bindingSentinel,
+    Object? fillImageUrl = _bindingSentinel,
+    String? fillImageFit,
+    double? fillImageOpacity,
     Color? stroke,
     double? strokeWidth,
     double? lastStrokeWidth,
+    FrameStrokePosition? strokeAlign,
+    StrokeCap? strokeCap,
+    StrokeJoin? strokeJoin,
+    List<double>? customDashPattern,
     double? cornerRadius,
+    double? cornerSmoothing,
     bool? independentCorners,
     double? topLeftRadius,
     double? topRightRadius,
@@ -1125,12 +1318,16 @@ class ShapePayload extends NodePayload {
     bool? hasShadow,
     Color? shadowColor,
     double? shadowBlur,
+    double? shadowSpread,
     double? shadowOffsetX,
     double? shadowOffsetY,
     String? label,
     Color? labelColor,
     double? labelFontSize,
     String? labelFontFamily,
+    int? labelFontWeight,
+    double? labelLineHeight,
+    double? labelLetterSpacing,
     TextAlign? labelTextAlign,
     double? labelPosition,
     double? labelOffset,
@@ -1174,13 +1371,40 @@ class ShapePayload extends NodePayload {
       stackiStyle: stackiStyle ?? this.stackiStyle,
       fill: fill ?? this.fill,
       fillGradientEnd: fillGradientEnd ?? this.fillGradientEnd,
+      fillGradientMidColor: identical(fillGradientMidColor, _bindingSentinel)
+          ? this.fillGradientMidColor
+          : fillGradientMidColor as Color?,
+      fillGradientAngle: fillGradientAngle ?? this.fillGradientAngle,
       fillType: fillType ?? this.fillType,
       fillOpacity: fillOpacity ?? this.fillOpacity,
       patternFill: patternFill ?? this.patternFill,
+      fillImageAssetId: identical(fillImageAssetId, _bindingSentinel)
+          ? this.fillImageAssetId
+          : fillImageAssetId as String?,
+      fillImageArtifactReference:
+          identical(fillImageArtifactReference, _bindingSentinel)
+          ? this.fillImageArtifactReference
+          : fillImageArtifactReference as String?,
+      fillImageStoragePath: identical(fillImageStoragePath, _bindingSentinel)
+          ? this.fillImageStoragePath
+          : fillImageStoragePath as String?,
+      fillImageLocalPath: identical(fillImageLocalPath, _bindingSentinel)
+          ? this.fillImageLocalPath
+          : fillImageLocalPath as String?,
+      fillImageUrl: identical(fillImageUrl, _bindingSentinel)
+          ? this.fillImageUrl
+          : fillImageUrl as String?,
+      fillImageFit: fillImageFit ?? this.fillImageFit,
+      fillImageOpacity: fillImageOpacity ?? this.fillImageOpacity,
       stroke: stroke ?? this.stroke,
       strokeWidth: strokeWidth ?? this.strokeWidth,
       lastStrokeWidth: lastStrokeWidth ?? this.lastStrokeWidth,
+      strokeAlign: strokeAlign ?? this.strokeAlign,
+      strokeCap: strokeCap ?? this.strokeCap,
+      strokeJoin: strokeJoin ?? this.strokeJoin,
+      customDashPattern: customDashPattern ?? this.customDashPattern,
       cornerRadius: nextCornerRadius,
+      cornerSmoothing: cornerSmoothing ?? this.cornerSmoothing,
       independentCorners: independentCorners ?? this.independentCorners,
       topLeftRadius:
           topLeftRadius ??
@@ -1198,12 +1422,16 @@ class ShapePayload extends NodePayload {
       hasShadow: hasShadow ?? this.hasShadow,
       shadowColor: shadowColor ?? this.shadowColor,
       shadowBlur: shadowBlur ?? this.shadowBlur,
+      shadowSpread: shadowSpread ?? this.shadowSpread,
       shadowOffsetX: shadowOffsetX ?? this.shadowOffsetX,
       shadowOffsetY: shadowOffsetY ?? this.shadowOffsetY,
       label: label ?? this.label,
       labelColor: labelColor ?? this.labelColor,
       labelFontSize: labelFontSize ?? this.labelFontSize,
       labelFontFamily: labelFontFamily ?? this.labelFontFamily,
+      labelFontWeight: labelFontWeight ?? this.labelFontWeight,
+      labelLineHeight: labelLineHeight ?? this.labelLineHeight,
+      labelLetterSpacing: labelLetterSpacing ?? this.labelLetterSpacing,
       labelTextAlign: labelTextAlign ?? this.labelTextAlign,
       labelPosition: labelPosition ?? this.labelPosition,
       labelOffset: labelOffset ?? this.labelOffset,
@@ -1774,6 +2002,13 @@ enum DeckSlideTransition {
 class FrameFill {
   final Color color;
   final Color? gradientEnd;
+  final double gradientAngle;
+  final String? imageAssetId;
+  final String? imageArtifactReference;
+  final String? imageStoragePath;
+  final String? imageLocalPath;
+  final String? imageUrl;
+  final String imageFit;
   final double opacity;
   final bool visible;
   final String blendMode;
@@ -1782,15 +2017,72 @@ class FrameFill {
   const FrameFill({
     required this.color,
     this.gradientEnd,
+    this.gradientAngle = 135.0,
+    this.imageAssetId,
+    this.imageArtifactReference,
+    this.imageStoragePath,
+    this.imageLocalPath,
+    this.imageUrl,
+    this.imageFit = 'cover',
     this.opacity = 1,
     this.visible = true,
     this.blendMode = 'normal',
     this.tokenId,
   });
 
+  bool get hasImageSource =>
+      (imageArtifactReference?.trim().isNotEmpty ?? false) ||
+      (imageStoragePath?.trim().isNotEmpty ?? false) ||
+      (imageLocalPath?.trim().isNotEmpty ?? false) ||
+      (imageUrl?.trim().isNotEmpty ?? false);
+
+  FrameFill copyWith({
+    Color? color,
+    Color? gradientEnd,
+    double? gradientAngle,
+    String? imageAssetId,
+    String? imageArtifactReference,
+    String? imageStoragePath,
+    String? imageLocalPath,
+    String? imageUrl,
+    bool clearImageLocalPath = false,
+    bool clearImageUrl = false,
+    String? imageFit,
+    double? opacity,
+    bool? visible,
+    String? blendMode,
+    String? tokenId,
+  }) => FrameFill(
+    color: color ?? this.color,
+    gradientEnd: gradientEnd ?? this.gradientEnd,
+    gradientAngle: gradientAngle ?? this.gradientAngle,
+    imageAssetId: imageAssetId ?? this.imageAssetId,
+    imageArtifactReference:
+        imageArtifactReference ?? this.imageArtifactReference,
+    imageStoragePath: imageStoragePath ?? this.imageStoragePath,
+    imageLocalPath: clearImageLocalPath
+        ? null
+        : (imageLocalPath ?? this.imageLocalPath),
+    imageUrl: clearImageUrl ? null : (imageUrl ?? this.imageUrl),
+    imageFit: imageFit ?? this.imageFit,
+    opacity: opacity ?? this.opacity,
+    visible: visible ?? this.visible,
+    blendMode: blendMode ?? this.blendMode,
+    tokenId: tokenId ?? this.tokenId,
+  );
+
   Map<String, dynamic> toJson() => {
     'color': color.toARGB32(),
     if (gradientEnd != null) 'gradientEnd': gradientEnd!.toARGB32(),
+    if (gradientAngle != 135.0) 'gradientAngle': gradientAngle,
+    if (imageAssetId != null) 'imageAssetId': imageAssetId,
+    if (validImageArtifactReference(imageArtifactReference) != null)
+      'imageArtifactReference': validImageArtifactReference(
+        imageArtifactReference,
+      ),
+    if (durableAssetReference(imageStoragePath) != null)
+      'imageStoragePath': durableAssetReference(imageStoragePath),
+    if (imageFit != 'cover') 'imageFit': imageFit,
     'opacity': opacity,
     'visible': visible,
     'blendMode': blendMode,
@@ -1802,6 +2094,17 @@ class FrameFill {
     gradientEnd: json['gradientEnd'] == null
         ? null
         : Color((json['gradientEnd'] as num).toInt()),
+    gradientAngle: (json['gradientAngle'] as num?)?.toDouble() ?? 135.0,
+    imageAssetId: json['imageAssetId'] as String?,
+    imageArtifactReference: validImageArtifactReference(
+      json['imageArtifactReference'] as String?,
+    ),
+    imageStoragePath: durableAssetReference(
+      json['imageStoragePath'] as String?,
+    ),
+    imageLocalPath: null,
+    imageUrl: null,
+    imageFit: json['imageFit'] as String? ?? 'cover',
     opacity: _clampFrameGrid(
       (json['opacity'] as num?)?.toDouble() ?? 1,
       0,
@@ -3321,6 +3624,10 @@ class EmbedPayload extends NodePayload {
   final bool showDescription;
   final String descriptionPlacement;
   final String? thumbnailUrl;
+  final double cornerRadius;
+  final Color? borderColor;
+  final double borderWidth;
+  final bool frameless;
 
   EmbedPayload({
     this.provider = 'YouTube',
@@ -3330,6 +3637,10 @@ class EmbedPayload extends NodePayload {
     this.showDescription = false,
     this.descriptionPlacement = 'outside',
     this.thumbnailUrl,
+    this.cornerRadius = 14.0,
+    this.borderColor,
+    this.borderWidth = 0.0,
+    this.frameless = false,
     super.stackiStyle,
   });
 
@@ -3343,6 +3654,12 @@ class EmbedPayload extends NodePayload {
         ? 'inside'
         : 'outside',
     thumbnailUrl: json['thumbnailUrl'] as String?,
+    cornerRadius: (json['cornerRadius'] as num?)?.toDouble() ?? 14.0,
+    borderColor: json['borderColor'] is num
+        ? Color((json['borderColor'] as num).toInt())
+        : null,
+    borderWidth: (json['borderWidth'] as num?)?.toDouble() ?? 0.0,
+    frameless: json['frameless'] as bool? ?? false,
     stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
   );
 
@@ -3356,6 +3673,10 @@ class EmbedPayload extends NodePayload {
     if (descriptionPlacement != 'outside')
       'descriptionPlacement': descriptionPlacement,
     'thumbnailUrl': thumbnailUrl,
+    if (cornerRadius != 14.0) 'cornerRadius': cornerRadius,
+    if (borderColor != null) 'borderColor': borderColor!.toARGB32(),
+    if (borderWidth != 0.0) 'borderWidth': borderWidth,
+    if (frameless) 'frameless': true,
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
@@ -3368,6 +3689,10 @@ class EmbedPayload extends NodePayload {
     showDescription: showDescription,
     descriptionPlacement: descriptionPlacement,
     thumbnailUrl: thumbnailUrl,
+    cornerRadius: cornerRadius,
+    borderColor: borderColor,
+    borderWidth: borderWidth,
+    frameless: frameless,
 
     stackiStyle: stackiStyle,
   );
@@ -3385,6 +3710,10 @@ class EmbedPayload extends NodePayload {
     bool? showDescription,
     String? descriptionPlacement,
     String? thumbnailUrl,
+    double? cornerRadius,
+    Color? borderColor,
+    double? borderWidth,
+    bool? frameless,
     StackiStyle? stackiStyle,
   }) {
     return EmbedPayload(
@@ -3396,6 +3725,10 @@ class EmbedPayload extends NodePayload {
       showDescription: showDescription ?? this.showDescription,
       descriptionPlacement: descriptionPlacement ?? this.descriptionPlacement,
       thumbnailUrl: thumbnailUrl ?? this.thumbnailUrl,
+      cornerRadius: cornerRadius ?? this.cornerRadius,
+      borderColor: borderColor ?? this.borderColor,
+      borderWidth: borderWidth ?? this.borderWidth,
+      frameless: frameless ?? this.frameless,
     );
   }
 }
@@ -3792,6 +4125,19 @@ class VideoPayload extends NodePayload {
   final String? sourceError;
   final bool isTemporary;
   final MediaTimeline? mediaTimeline;
+  final String fit; // 'cover', 'contain', 'fill'
+  final double cornerRadius;
+  final bool frameless;
+  final Color? borderColor;
+  final double borderWidth;
+  final bool hasShadow;
+  final Color shadowColor;
+  final double shadowBlur;
+  final double shadowOffsetX;
+  final double shadowOffsetY;
+  final bool flipHorizontal;
+  final bool flipVertical;
+  final CanvasColorGrading grading;
 
   VideoPayload({
     this.title = 'Video Showcase',
@@ -3817,6 +4163,19 @@ class VideoPayload extends NodePayload {
     this.sourceError,
     this.isTemporary = false,
     this.mediaTimeline,
+    this.fit = 'cover',
+    this.cornerRadius = 14.0,
+    this.frameless = false,
+    this.borderColor,
+    this.borderWidth = 0.0,
+    this.hasShadow = false,
+    this.shadowColor = const Color(0x66000000),
+    this.shadowBlur = 12.0,
+    this.shadowOffsetX = 0.0,
+    this.shadowOffsetY = 4.0,
+    this.flipHorizontal = false,
+    this.flipVertical = false,
+    this.grading = CanvasColorGrading.identity,
     super.stackiStyle,
   });
 
@@ -3858,6 +4217,27 @@ class VideoPayload extends NodePayload {
             Map<String, dynamic>.from(json['mediaTimeline'] as Map),
           )
         : null,
+    fit: json['fit'] as String? ?? 'cover',
+    cornerRadius: (json['cornerRadius'] as num?)?.toDouble() ?? 14.0,
+    frameless: json['frameless'] as bool? ?? false,
+    borderColor: json['borderColor'] is num
+        ? Color((json['borderColor'] as num).toInt())
+        : null,
+    borderWidth: (json['borderWidth'] as num?)?.toDouble() ?? 0.0,
+    hasShadow: json['hasShadow'] as bool? ?? false,
+    shadowColor: json['shadowColor'] is num
+        ? Color((json['shadowColor'] as num).toInt())
+        : const Color(0x66000000),
+    shadowBlur: (json['shadowBlur'] as num?)?.toDouble() ?? 12.0,
+    shadowOffsetX: (json['shadowOffsetX'] as num?)?.toDouble() ?? 0.0,
+    shadowOffsetY: (json['shadowOffsetY'] as num?)?.toDouble() ?? 4.0,
+    flipHorizontal: json['flipHorizontal'] as bool? ?? false,
+    flipVertical: json['flipVertical'] as bool? ?? false,
+    grading: json['grading'] is Map
+        ? CanvasColorGrading.fromJson(
+            Map<String, dynamic>.from(json['grading'] as Map),
+          )
+        : CanvasColorGrading.identity,
     stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
   );
 
@@ -3885,6 +4265,20 @@ class VideoPayload extends NodePayload {
     'videoWidth': videoWidth,
     'videoHeight': videoHeight,
     'mediaTimeline': mediaTimeline?.toPersistenceJson(),
+    if (fit != 'cover') 'fit': fit,
+    if (cornerRadius != 14.0) 'cornerRadius': cornerRadius,
+    if (frameless) 'frameless': true,
+    if (borderColor != null) 'borderColor': borderColor!.toARGB32(),
+    if (borderWidth != 0.0) 'borderWidth': borderWidth,
+    if (hasShadow) 'hasShadow': true,
+    if (shadowColor != const Color(0x66000000))
+      'shadowColor': shadowColor.toARGB32(),
+    if (shadowBlur != 12.0) 'shadowBlur': shadowBlur,
+    if (shadowOffsetX != 0.0) 'shadowOffsetX': shadowOffsetX,
+    if (shadowOffsetY != 4.0) 'shadowOffsetY': shadowOffsetY,
+    if (flipHorizontal) 'flipHorizontal': true,
+    if (flipVertical) 'flipVertical': true,
+    if (!grading.isIdentity) 'grading': grading.toJson(),
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
@@ -3913,6 +4307,19 @@ class VideoPayload extends NodePayload {
     sourceError: sourceError,
     isTemporary: isTemporary,
     mediaTimeline: mediaTimeline,
+    fit: fit,
+    cornerRadius: cornerRadius,
+    frameless: frameless,
+    borderColor: borderColor,
+    borderWidth: borderWidth,
+    hasShadow: hasShadow,
+    shadowColor: shadowColor,
+    shadowBlur: shadowBlur,
+    shadowOffsetX: shadowOffsetX,
+    shadowOffsetY: shadowOffsetY,
+    flipHorizontal: flipHorizontal,
+    flipVertical: flipVertical,
+    grading: grading,
 
     stackiStyle: stackiStyle,
   );
@@ -3948,6 +4355,19 @@ class VideoPayload extends NodePayload {
     String? sourceError,
     bool? isTemporary,
     Object? mediaTimeline = _sentinel,
+    String? fit,
+    double? cornerRadius,
+    bool? frameless,
+    Object? borderColor = _sentinel,
+    double? borderWidth,
+    bool? hasShadow,
+    Color? shadowColor,
+    double? shadowBlur,
+    double? shadowOffsetX,
+    double? shadowOffsetY,
+    bool? flipHorizontal,
+    bool? flipVertical,
+    CanvasColorGrading? grading,
     StackiStyle? stackiStyle,
   }) {
     return VideoPayload(
@@ -3987,6 +4407,21 @@ class VideoPayload extends NodePayload {
       mediaTimeline: mediaTimeline == _sentinel
           ? this.mediaTimeline
           : mediaTimeline as MediaTimeline?,
+      fit: fit ?? this.fit,
+      cornerRadius: cornerRadius ?? this.cornerRadius,
+      frameless: frameless ?? this.frameless,
+      borderColor: borderColor == _sentinel
+          ? this.borderColor
+          : borderColor as Color?,
+      borderWidth: borderWidth ?? this.borderWidth,
+      hasShadow: hasShadow ?? this.hasShadow,
+      shadowColor: shadowColor ?? this.shadowColor,
+      shadowBlur: shadowBlur ?? this.shadowBlur,
+      shadowOffsetX: shadowOffsetX ?? this.shadowOffsetX,
+      shadowOffsetY: shadowOffsetY ?? this.shadowOffsetY,
+      flipHorizontal: flipHorizontal ?? this.flipHorizontal,
+      flipVertical: flipVertical ?? this.flipVertical,
+      grading: grading ?? this.grading,
     );
   }
 
@@ -4017,6 +4452,15 @@ class AudioPayload extends NodePayload {
   final bool isLooping;
   final double playbackSpeed;
   final MediaTimeline? mediaTimeline;
+  final Color? backgroundColor;
+  final Color? accentColor;
+  final Color? waveformColor;
+  final Color? textColor;
+  final double cornerRadius;
+  final Color? borderColor;
+  final double borderWidth;
+  final bool hasShadow;
+  final bool frameless;
 
   AudioPayload({
     this.trackName = 'Audio Voiceover / BGM',
@@ -4035,6 +4479,15 @@ class AudioPayload extends NodePayload {
     this.isLooping = false,
     this.playbackSpeed = 1.0,
     this.mediaTimeline,
+    this.backgroundColor,
+    this.accentColor,
+    this.waveformColor,
+    this.textColor,
+    this.cornerRadius = 14.0,
+    this.borderColor,
+    this.borderWidth = 0.0,
+    this.hasShadow = false,
+    this.frameless = false,
     super.stackiStyle,
   });
 
@@ -4073,6 +4526,25 @@ class AudioPayload extends NodePayload {
             Map<String, dynamic>.from(json['mediaTimeline'] as Map),
           )
         : null,
+    backgroundColor: json['backgroundColor'] is num
+        ? Color((json['backgroundColor'] as num).toInt())
+        : null,
+    accentColor: json['accentColor'] is num
+        ? Color((json['accentColor'] as num).toInt())
+        : null,
+    waveformColor: json['waveformColor'] is num
+        ? Color((json['waveformColor'] as num).toInt())
+        : null,
+    textColor: json['textColor'] is num
+        ? Color((json['textColor'] as num).toInt())
+        : null,
+    cornerRadius: (json['cornerRadius'] as num?)?.toDouble() ?? 14.0,
+    borderColor: json['borderColor'] is num
+        ? Color((json['borderColor'] as num).toInt())
+        : null,
+    borderWidth: (json['borderWidth'] as num?)?.toDouble() ?? 0.0,
+    hasShadow: json['hasShadow'] as bool? ?? false,
+    frameless: json['frameless'] as bool? ?? false,
     stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
   );
 
@@ -4095,6 +4567,15 @@ class AudioPayload extends NodePayload {
     'playbackSpeed': playbackSpeed,
     // Audio paths, playback state, and signed/runtime URLs are transient.
     'mediaTimeline': mediaTimeline?.toPersistenceJson(),
+    if (backgroundColor != null) 'backgroundColor': backgroundColor!.toARGB32(),
+    if (accentColor != null) 'accentColor': accentColor!.toARGB32(),
+    if (waveformColor != null) 'waveformColor': waveformColor!.toARGB32(),
+    if (textColor != null) 'textColor': textColor!.toARGB32(),
+    if (cornerRadius != 14.0) 'cornerRadius': cornerRadius,
+    if (borderColor != null) 'borderColor': borderColor!.toARGB32(),
+    if (borderWidth != 0.0) 'borderWidth': borderWidth,
+    if (hasShadow) 'hasShadow': true,
+    if (frameless) 'frameless': true,
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
 
@@ -4116,6 +4597,15 @@ class AudioPayload extends NodePayload {
     isLooping: isLooping,
     playbackSpeed: playbackSpeed,
     mediaTimeline: mediaTimeline,
+    backgroundColor: backgroundColor,
+    accentColor: accentColor,
+    waveformColor: waveformColor,
+    textColor: textColor,
+    cornerRadius: cornerRadius,
+    borderColor: borderColor,
+    borderWidth: borderWidth,
+    hasShadow: hasShadow,
+    frameless: frameless,
 
     stackiStyle: stackiStyle,
   );
@@ -4141,6 +4631,15 @@ class AudioPayload extends NodePayload {
     bool? isLooping,
     double? playbackSpeed,
     Object? mediaTimeline = _sentinel,
+    Object? backgroundColor = _sentinel,
+    Object? accentColor = _sentinel,
+    Object? waveformColor = _sentinel,
+    Object? textColor = _sentinel,
+    double? cornerRadius,
+    Object? borderColor = _sentinel,
+    double? borderWidth,
+    bool? hasShadow,
+    bool? frameless,
     StackiStyle? stackiStyle,
   }) {
     return AudioPayload(
@@ -4161,6 +4660,23 @@ class AudioPayload extends NodePayload {
           : validMediaArtifactReference(audioArtifactReference as String?),
       audioPath: audioPath == _sentinel ? this.audioPath : audioPath as String?,
       audioUrl: audioUrl == _sentinel ? this.audioUrl : audioUrl as String?,
+      backgroundColor: backgroundColor == _sentinel
+          ? this.backgroundColor
+          : backgroundColor as Color?,
+      accentColor: accentColor == _sentinel
+          ? this.accentColor
+          : accentColor as Color?,
+      waveformColor: waveformColor == _sentinel
+          ? this.waveformColor
+          : waveformColor as Color?,
+      textColor: textColor == _sentinel ? this.textColor : textColor as Color?,
+      cornerRadius: cornerRadius ?? this.cornerRadius,
+      borderColor: borderColor == _sentinel
+          ? this.borderColor
+          : borderColor as Color?,
+      borderWidth: borderWidth ?? this.borderWidth,
+      hasShadow: hasShadow ?? this.hasShadow,
+      frameless: frameless ?? this.frameless,
       isPlaying: isPlaying ?? this.isPlaying,
       isLooping: isLooping ?? this.isLooping,
       playbackSpeed: playbackSpeed ?? this.playbackSpeed,
@@ -4281,12 +4797,20 @@ class ColorSwatchPayload extends NodePayload {
   final String label;
   final Color color;
   final String colorHex;
+  final double cornerRadius;
+  final Color? borderColor;
+  final double borderWidth;
+  final bool showHexLabel;
   final Map<String, Map<String, dynamic>> morphSnapshots;
 
   ColorSwatchPayload({
     this.label = 'Brand Accent',
     this.color = const Color(0xFFF97316),
     this.colorHex = '#F97316',
+    this.cornerRadius = 10.0,
+    this.borderColor,
+    this.borderWidth = 0.0,
+    this.showHexLabel = true,
     this.morphSnapshots = const {},
     super.stackiStyle,
   });
@@ -4296,6 +4820,12 @@ class ColorSwatchPayload extends NodePayload {
         label: json['label'] as String? ?? 'Color Swatch',
         color: Color((json['color'] as num?)?.toInt() ?? 0xFFF97316),
         colorHex: json['colorHex'] as String? ?? '#F97316',
+        cornerRadius: (json['cornerRadius'] as num?)?.toDouble() ?? 10.0,
+        borderColor: json['borderColor'] is num
+            ? Color((json['borderColor'] as num).toInt())
+            : null,
+        borderWidth: (json['borderWidth'] as num?)?.toDouble() ?? 0.0,
+        showHexLabel: json['showHexLabel'] as bool? ?? true,
         morphSnapshots: NodePayload.readMorphSnapshots(json['morphSnapshots']),
         stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
       );
@@ -4305,6 +4835,10 @@ class ColorSwatchPayload extends NodePayload {
     'label': label,
     'color': color.toARGB32(),
     'colorHex': colorHex,
+    if (cornerRadius != 10.0) 'cornerRadius': cornerRadius,
+    if (borderColor != null) 'borderColor': borderColor!.toARGB32(),
+    if (borderWidth != 0.0) 'borderWidth': borderWidth,
+    if (!showHexLabel) 'showHexLabel': false,
     if (morphSnapshots.isNotEmpty) 'morphSnapshots': morphSnapshots,
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
@@ -4314,6 +4848,10 @@ class ColorSwatchPayload extends NodePayload {
     label: label,
     color: color,
     colorHex: colorHex,
+    cornerRadius: cornerRadius,
+    borderColor: borderColor,
+    borderWidth: borderWidth,
+    showHexLabel: showHexLabel,
     morphSnapshots: Map.unmodifiable({
       for (final e in morphSnapshots.entries)
         e.key: Map<String, dynamic>.from(e.value),
@@ -4321,14 +4859,31 @@ class ColorSwatchPayload extends NodePayload {
     stackiStyle: stackiStyle,
   );
 
-  @override
-  ColorSwatchPayload withStackiStyle(StackiStyle style) => ColorSwatchPayload(
-    label: label,
-    color: color,
-    colorHex: colorHex,
-    morphSnapshots: morphSnapshots,
-    stackiStyle: style,
+  ColorSwatchPayload copyWith({
+    String? label,
+    Color? color,
+    String? colorHex,
+    double? cornerRadius,
+    Color? borderColor,
+    double? borderWidth,
+    bool? showHexLabel,
+    Map<String, Map<String, dynamic>>? morphSnapshots,
+    StackiStyle? stackiStyle,
+  }) => ColorSwatchPayload(
+    label: label ?? this.label,
+    color: color ?? this.color,
+    colorHex: colorHex ?? this.colorHex,
+    cornerRadius: cornerRadius ?? this.cornerRadius,
+    borderColor: borderColor ?? this.borderColor,
+    borderWidth: borderWidth ?? this.borderWidth,
+    showHexLabel: showHexLabel ?? this.showHexLabel,
+    morphSnapshots: morphSnapshots ?? this.morphSnapshots,
+    stackiStyle: stackiStyle ?? this.stackiStyle,
   );
+
+  @override
+  ColorSwatchPayload withStackiStyle(StackiStyle style) =>
+      copyWith(stackiStyle: style);
 }
 
 // -------------------------------------------------------------
@@ -4541,6 +5096,16 @@ class AnnotatedImagePayload extends NodePayload {
   final List<ImageAnnotationPin> pins;
   final bool showCornerBadge;
   final bool showLeaderLines;
+  final String fit;
+  final double cornerRadius;
+  final Color? strokeColor;
+  final double strokeWidth;
+  final bool hasShadow;
+  final Color shadowColor;
+  final double shadowBlur;
+  final bool flipHorizontal;
+  final bool flipVertical;
+  final CanvasColorGrading grading;
 
   AnnotatedImagePayload({
     this.assetId,
@@ -4549,6 +5114,16 @@ class AnnotatedImagePayload extends NodePayload {
     this.pins = const [],
     this.showCornerBadge = true,
     this.showLeaderLines = true,
+    this.fit = 'cover',
+    this.cornerRadius = 6.0,
+    this.strokeColor,
+    this.strokeWidth = 1.2,
+    this.hasShadow = false,
+    this.shadowColor = const Color(0x66000000),
+    this.shadowBlur = 8.0,
+    this.flipHorizontal = false,
+    this.flipVertical = false,
+    this.grading = CanvasColorGrading.identity,
 
     super.stackiStyle,
   });
@@ -4560,6 +5135,16 @@ class AnnotatedImagePayload extends NodePayload {
     List<ImageAnnotationPin>? pins,
     bool? showCornerBadge,
     bool? showLeaderLines,
+    String? fit,
+    double? cornerRadius,
+    Color? strokeColor,
+    double? strokeWidth,
+    bool? hasShadow,
+    Color? shadowColor,
+    double? shadowBlur,
+    bool? flipHorizontal,
+    bool? flipVertical,
+    CanvasColorGrading? grading,
 
     StackiStyle? stackiStyle,
   }) {
@@ -4571,6 +5156,16 @@ class AnnotatedImagePayload extends NodePayload {
       pins: pins ?? this.pins,
       showCornerBadge: showCornerBadge ?? this.showCornerBadge,
       showLeaderLines: showLeaderLines ?? this.showLeaderLines,
+      fit: fit ?? this.fit,
+      cornerRadius: cornerRadius ?? this.cornerRadius,
+      strokeColor: strokeColor ?? this.strokeColor,
+      strokeWidth: strokeWidth ?? this.strokeWidth,
+      hasShadow: hasShadow ?? this.hasShadow,
+      shadowColor: shadowColor ?? this.shadowColor,
+      shadowBlur: shadowBlur ?? this.shadowBlur,
+      flipHorizontal: flipHorizontal ?? this.flipHorizontal,
+      flipVertical: flipVertical ?? this.flipVertical,
+      grading: grading ?? this.grading,
 
       stackiStyle: stackiStyle ?? this.stackiStyle,
     );
@@ -4598,6 +5193,24 @@ class AnnotatedImagePayload extends NodePayload {
             const [],
         showCornerBadge: json['showCornerBadge'] as bool? ?? true,
         showLeaderLines: json['showLeaderLines'] as bool? ?? true,
+        fit: json['fit'] as String? ?? 'cover',
+        cornerRadius: (json['cornerRadius'] as num?)?.toDouble() ?? 6.0,
+        strokeColor: json['strokeColor'] is num
+            ? Color((json['strokeColor'] as num).toInt())
+            : null,
+        strokeWidth: (json['strokeWidth'] as num?)?.toDouble() ?? 1.2,
+        hasShadow: json['hasShadow'] as bool? ?? false,
+        shadowColor: json['shadowColor'] is num
+            ? Color((json['shadowColor'] as num).toInt())
+            : const Color(0x66000000),
+        shadowBlur: (json['shadowBlur'] as num?)?.toDouble() ?? 8.0,
+        flipHorizontal: json['flipHorizontal'] as bool? ?? false,
+        flipVertical: json['flipVertical'] as bool? ?? false,
+        grading: json['grading'] is Map
+            ? CanvasColorGrading.fromJson(
+                Map<String, dynamic>.from(json['grading'] as Map),
+              )
+            : CanvasColorGrading.identity,
 
         stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
       );
@@ -4612,6 +5225,17 @@ class AnnotatedImagePayload extends NodePayload {
     'pins': pins.map((p) => p.toJson()).toList(),
     'showCornerBadge': showCornerBadge,
     'showLeaderLines': showLeaderLines,
+    if (fit != 'cover') 'fit': fit,
+    if (cornerRadius != 6.0) 'cornerRadius': cornerRadius,
+    if (strokeColor != null) 'strokeColor': strokeColor!.toARGB32(),
+    if (strokeWidth != 1.2) 'strokeWidth': strokeWidth,
+    if (hasShadow) 'hasShadow': true,
+    if (shadowColor != const Color(0x66000000))
+      'shadowColor': shadowColor.toARGB32(),
+    if (shadowBlur != 8.0) 'shadowBlur': shadowBlur,
+    if (flipHorizontal) 'flipHorizontal': true,
+    if (flipVertical) 'flipVertical': true,
+    if (!grading.isIdentity) 'grading': grading.toJson(),
 
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
   };
@@ -4625,6 +5249,17 @@ class AnnotatedImagePayload extends NodePayload {
     'pins': pins.map((p) => p.toJson()).toList(),
     'showCornerBadge': showCornerBadge,
     'showLeaderLines': showLeaderLines,
+    if (fit != 'cover') 'fit': fit,
+    if (cornerRadius != 6.0) 'cornerRadius': cornerRadius,
+    if (strokeColor != null) 'strokeColor': strokeColor!.toARGB32(),
+    if (strokeWidth != 1.2) 'strokeWidth': strokeWidth,
+    if (hasShadow) 'hasShadow': true,
+    if (shadowColor != const Color(0x66000000))
+      'shadowColor': shadowColor.toARGB32(),
+    if (shadowBlur != 8.0) 'shadowBlur': shadowBlur,
+    if (flipHorizontal) 'flipHorizontal': true,
+    if (flipVertical) 'flipVertical': true,
+    if (!grading.isIdentity) 'grading': grading.toJson(),
   };
 
   @override
@@ -4635,6 +5270,16 @@ class AnnotatedImagePayload extends NodePayload {
     pins: List<ImageAnnotationPin>.from(pins),
     showCornerBadge: showCornerBadge,
     showLeaderLines: showLeaderLines,
+    fit: fit,
+    cornerRadius: cornerRadius,
+    strokeColor: strokeColor,
+    strokeWidth: strokeWidth,
+    hasShadow: hasShadow,
+    shadowColor: shadowColor,
+    shadowBlur: shadowBlur,
+    flipHorizontal: flipHorizontal,
+    flipVertical: flipVertical,
+    grading: grading,
 
     stackiStyle: stackiStyle,
   );
@@ -4975,11 +5620,17 @@ class NestedBoardPayload extends NodePayload {
   final List<CanvasEdge> subEdges;
   final List<String> tags;
   final Color backgroundColor;
+  final Color? backgroundGradientEnd;
   final Color borderColor;
   final Color accentColor;
+  final Color? titleColor;
   final double borderWidth;
   final double cornerRadius;
   final bool hasShadow;
+  final Color shadowColor;
+  final double shadowBlur;
+  final double shadowOffsetX;
+  final double shadowOffsetY;
   final bool showGridPreview;
   final String iconEmoji;
 
@@ -4993,11 +5644,17 @@ class NestedBoardPayload extends NodePayload {
     this.subEdges = const [],
     this.tags = const [],
     this.backgroundColor = const Color(0xFF1E1B4B),
+    this.backgroundGradientEnd,
     this.borderColor = const Color(0xFF818CF8),
     this.accentColor = const Color(0xFFA5B4FC),
+    this.titleColor,
     this.borderWidth = 1.5,
     this.cornerRadius = 8.0,
     this.hasShadow = true,
+    this.shadowColor = const Color(0x66000000),
+    this.shadowBlur = 12.0,
+    this.shadowOffsetX = 0.0,
+    this.shadowOffsetY = 4.0,
     this.showGridPreview = true,
     this.iconEmoji = '🗂',
 
@@ -5039,15 +5696,27 @@ class NestedBoardPayload extends NodePayload {
       backgroundColor: json['backgroundColor'] != null
           ? Color(json['backgroundColor'] as int)
           : const Color(0xFF1E1B4B),
+      backgroundGradientEnd: json['backgroundGradientEnd'] is num
+          ? Color((json['backgroundGradientEnd'] as num).toInt())
+          : null,
       borderColor: json['borderColor'] != null
           ? Color(json['borderColor'] as int)
           : const Color(0xFF818CF8),
       accentColor: json['accentColor'] != null
           ? Color(json['accentColor'] as int)
           : const Color(0xFFA5B4FC),
+      titleColor: json['titleColor'] is num
+          ? Color((json['titleColor'] as num).toInt())
+          : null,
       borderWidth: (json['borderWidth'] as num?)?.toDouble() ?? 1.5,
       cornerRadius: (json['cornerRadius'] as num?)?.toDouble() ?? 8.0,
       hasShadow: json['hasShadow'] as bool? ?? true,
+      shadowColor: json['shadowColor'] is num
+          ? Color((json['shadowColor'] as num).toInt())
+          : const Color(0x66000000),
+      shadowBlur: (json['shadowBlur'] as num?)?.toDouble() ?? 12.0,
+      shadowOffsetX: (json['shadowOffsetX'] as num?)?.toDouble() ?? 0.0,
+      shadowOffsetY: (json['shadowOffsetY'] as num?)?.toDouble() ?? 4.0,
       showGridPreview: json['showGridPreview'] as bool? ?? true,
       iconEmoji: json['iconEmoji'] as String? ?? '🗂',
 
@@ -5066,11 +5735,19 @@ class NestedBoardPayload extends NodePayload {
     'subEdges': subEdges.map((e) => e.toJson()).toList(),
     'tags': tags,
     'backgroundColor': backgroundColor.toARGB32(),
+    if (backgroundGradientEnd != null)
+      'backgroundGradientEnd': backgroundGradientEnd!.toARGB32(),
     'borderColor': borderColor.toARGB32(),
     'accentColor': accentColor.toARGB32(),
+    if (titleColor != null) 'titleColor': titleColor!.toARGB32(),
     'borderWidth': borderWidth,
     'cornerRadius': cornerRadius,
     'hasShadow': hasShadow,
+    if (shadowColor != const Color(0x66000000))
+      'shadowColor': shadowColor.toARGB32(),
+    if (shadowBlur != 12.0) 'shadowBlur': shadowBlur,
+    if (shadowOffsetX != 0.0) 'shadowOffsetX': shadowOffsetX,
+    if (shadowOffsetY != 4.0) 'shadowOffsetY': shadowOffsetY,
     'showGridPreview': showGridPreview,
     'iconEmoji': iconEmoji,
 
@@ -5090,11 +5767,19 @@ class NestedBoardPayload extends NodePayload {
     'subEdges': subEdges.map((edge) => edge.toJson()).toList(growable: false),
     'tags': tags,
     'backgroundColor': backgroundColor.toARGB32(),
+    if (backgroundGradientEnd != null)
+      'backgroundGradientEnd': backgroundGradientEnd!.toARGB32(),
     'borderColor': borderColor.toARGB32(),
     'accentColor': accentColor.toARGB32(),
+    if (titleColor != null) 'titleColor': titleColor!.toARGB32(),
     'borderWidth': borderWidth,
     'cornerRadius': cornerRadius,
     'hasShadow': hasShadow,
+    if (shadowColor != const Color(0x66000000))
+      'shadowColor': shadowColor.toARGB32(),
+    if (shadowBlur != 12.0) 'shadowBlur': shadowBlur,
+    if (shadowOffsetX != 0.0) 'shadowOffsetX': shadowOffsetX,
+    if (shadowOffsetY != 4.0) 'shadowOffsetY': shadowOffsetY,
     'showGridPreview': showGridPreview,
     'iconEmoji': iconEmoji,
   };
@@ -5112,11 +5797,17 @@ class NestedBoardPayload extends NodePayload {
     subEdges: subEdges.map((e) => e.copyWith()).toList(),
     tags: List<String>.from(tags),
     backgroundColor: backgroundColor,
+    backgroundGradientEnd: backgroundGradientEnd,
     borderColor: borderColor,
     accentColor: accentColor,
+    titleColor: titleColor,
     borderWidth: borderWidth,
     cornerRadius: cornerRadius,
     hasShadow: hasShadow,
+    shadowColor: shadowColor,
+    shadowBlur: shadowBlur,
+    shadowOffsetX: shadowOffsetX,
+    shadowOffsetY: shadowOffsetY,
     showGridPreview: showGridPreview,
     iconEmoji: iconEmoji,
 
@@ -5132,11 +5823,18 @@ class NestedBoardPayload extends NodePayload {
     List<CanvasEdge>? subEdges,
     List<String>? tags,
     Color? backgroundColor,
+    Color? backgroundGradientEnd,
+    bool clearBackgroundGradientEnd = false,
     Color? borderColor,
     Color? accentColor,
+    Color? titleColor,
     double? borderWidth,
     double? cornerRadius,
     bool? hasShadow,
+    Color? shadowColor,
+    double? shadowBlur,
+    double? shadowOffsetX,
+    double? shadowOffsetY,
     bool? showGridPreview,
     String? iconEmoji,
 
@@ -5155,11 +5853,19 @@ class NestedBoardPayload extends NodePayload {
       subEdges: subEdges ?? this.subEdges,
       tags: tags ?? this.tags,
       backgroundColor: backgroundColor ?? this.backgroundColor,
+      backgroundGradientEnd: clearBackgroundGradientEnd
+          ? null
+          : (backgroundGradientEnd ?? this.backgroundGradientEnd),
       borderColor: borderColor ?? this.borderColor,
       accentColor: accentColor ?? this.accentColor,
+      titleColor: titleColor ?? this.titleColor,
       borderWidth: borderWidth ?? this.borderWidth,
       cornerRadius: cornerRadius ?? this.cornerRadius,
       hasShadow: hasShadow ?? this.hasShadow,
+      shadowColor: shadowColor ?? this.shadowColor,
+      shadowBlur: shadowBlur ?? this.shadowBlur,
+      shadowOffsetX: shadowOffsetX ?? this.shadowOffsetX,
+      shadowOffsetY: shadowOffsetY ?? this.shadowOffsetY,
       showGridPreview: showGridPreview ?? this.showGridPreview,
       iconEmoji: iconEmoji ?? this.iconEmoji,
 
@@ -6700,6 +7406,13 @@ class CodeBlockPayload extends NodePayload {
   final String language;
   final String title;
   final bool showLineNumbers;
+  final String
+  codeTheme; // 'dark', 'light', 'nord', 'dracula', 'monokai', 'blueprint'
+  final double fontSize;
+  final double cornerRadius;
+  final Color? borderColor;
+  final double borderWidth;
+  final bool hasShadow;
   final Map<String, Map<String, dynamic>> morphSnapshots;
 
   CodeBlockPayload({
@@ -6707,6 +7420,12 @@ class CodeBlockPayload extends NodePayload {
     this.language = 'dart',
     this.title = 'Code Block',
     this.showLineNumbers = true,
+    this.codeTheme = 'dark',
+    this.fontSize = 12.0,
+    this.cornerRadius = 14.0,
+    this.borderColor,
+    this.borderWidth = 0.0,
+    this.hasShadow = true,
     this.morphSnapshots = const {},
     super.hotspotTargetFrameId,
     super.stackiStyle,
@@ -6725,6 +7444,18 @@ class CodeBlockPayload extends NodePayload {
           : 'dart',
       title: rawTitle is String ? rawTitle : 'Code Block',
       showLineNumbers: rawShowLineNumbers is bool ? rawShowLineNumbers : true,
+      codeTheme: json['codeTheme'] is String
+          ? json['codeTheme'] as String
+          : 'dark',
+      fontSize: ((json['fontSize'] as num?)?.toDouble() ?? 12.0)
+          .clamp(8.0, 28.0)
+          .toDouble(),
+      cornerRadius: (json['cornerRadius'] as num?)?.toDouble() ?? 14.0,
+      borderColor: json['borderColor'] is num
+          ? Color((json['borderColor'] as num).toInt())
+          : null,
+      borderWidth: (json['borderWidth'] as num?)?.toDouble() ?? 0.0,
+      hasShadow: json['hasShadow'] as bool? ?? true,
       morphSnapshots: NodePayload.readMorphSnapshots(json['morphSnapshots']),
       hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
       stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
@@ -6737,6 +7468,12 @@ class CodeBlockPayload extends NodePayload {
     'language': language,
     'title': title,
     'showLineNumbers': showLineNumbers,
+    if (codeTheme != 'dark') 'codeTheme': codeTheme,
+    if (fontSize != 12.0) 'fontSize': fontSize,
+    if (cornerRadius != 14.0) 'cornerRadius': cornerRadius,
+    if (borderColor != null) 'borderColor': borderColor!.toARGB32(),
+    if (borderWidth != 0.0) 'borderWidth': borderWidth,
+    if (!hasShadow) 'hasShadow': false,
     if (morphSnapshots.isNotEmpty) 'morphSnapshots': morphSnapshots,
     if (hotspotTargetFrameId != null)
       'hotspotTargetFrameId': hotspotTargetFrameId,
@@ -6749,6 +7486,12 @@ class CodeBlockPayload extends NodePayload {
     language: language,
     title: title,
     showLineNumbers: showLineNumbers,
+    codeTheme: codeTheme,
+    fontSize: fontSize,
+    cornerRadius: cornerRadius,
+    borderColor: borderColor,
+    borderWidth: borderWidth,
+    hasShadow: hasShadow,
     morphSnapshots: Map.unmodifiable({
       for (final e in morphSnapshots.entries)
         e.key: Map<String, dynamic>.from(e.value),
@@ -6766,6 +7509,12 @@ class CodeBlockPayload extends NodePayload {
     String? language,
     String? title,
     bool? showLineNumbers,
+    String? codeTheme,
+    double? fontSize,
+    double? cornerRadius,
+    Color? borderColor,
+    double? borderWidth,
+    bool? hasShadow,
     Map<String, Map<String, dynamic>>? morphSnapshots,
     String? hotspotTargetFrameId,
     StackiStyle? stackiStyle,
@@ -6775,6 +7524,12 @@ class CodeBlockPayload extends NodePayload {
     language: language ?? this.language,
     title: title ?? this.title,
     showLineNumbers: showLineNumbers ?? this.showLineNumbers,
+    codeTheme: codeTheme ?? this.codeTheme,
+    fontSize: fontSize ?? this.fontSize,
+    cornerRadius: cornerRadius ?? this.cornerRadius,
+    borderColor: borderColor ?? this.borderColor,
+    borderWidth: borderWidth ?? this.borderWidth,
+    hasShadow: hasShadow ?? this.hasShadow,
     morphSnapshots: morphSnapshots ?? this.morphSnapshots,
     hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
   );
@@ -6786,6 +7541,11 @@ class FlipCardPayload extends NodePayload {
   final bool isFlipped;
   final Color frontColor;
   final Color backColor;
+  final Color? textColor;
+  final double cornerRadius;
+  final Color? borderColor;
+  final double borderWidth;
+  final double fontSize;
 
   FlipCardPayload({
     this.frontText = 'Front',
@@ -6793,6 +7553,11 @@ class FlipCardPayload extends NodePayload {
     this.isFlipped = false,
     this.frontColor = const Color(0xFFFEF08A),
     this.backColor = const Color(0xFFDBEAFE),
+    this.textColor,
+    this.cornerRadius = 12.0,
+    this.borderColor,
+    this.borderWidth = 0.0,
+    this.fontSize = 15.0,
     super.hotspotTargetFrameId,
     super.stackiStyle,
   });
@@ -6814,6 +7579,17 @@ class FlipCardPayload extends NodePayload {
       backColor: rawBackColor is num && rawBackColor.isFinite
           ? Color(rawBackColor.toInt())
           : const Color(0xFFDBEAFE),
+      textColor: json['textColor'] is num
+          ? Color((json['textColor'] as num).toInt())
+          : null,
+      cornerRadius: (json['cornerRadius'] as num?)?.toDouble() ?? 12.0,
+      borderColor: json['borderColor'] is num
+          ? Color((json['borderColor'] as num).toInt())
+          : null,
+      borderWidth: (json['borderWidth'] as num?)?.toDouble() ?? 0.0,
+      fontSize: ((json['fontSize'] as num?)?.toDouble() ?? 15.0)
+          .clamp(10.0, 48.0)
+          .toDouble(),
       hotspotTargetFrameId: rawHotspot is String ? rawHotspot : null,
       stackiStyle: NodePayload.readStackiStyle(json['stackiStyle']),
     );
@@ -6826,6 +7602,11 @@ class FlipCardPayload extends NodePayload {
     'isFlipped': isFlipped,
     'frontColor': frontColor.toARGB32(),
     'backColor': backColor.toARGB32(),
+    if (textColor != null) 'textColor': textColor!.toARGB32(),
+    if (cornerRadius != 12.0) 'cornerRadius': cornerRadius,
+    if (borderColor != null) 'borderColor': borderColor!.toARGB32(),
+    if (borderWidth != 0.0) 'borderWidth': borderWidth,
+    if (fontSize != 15.0) 'fontSize': fontSize,
     if (hotspotTargetFrameId != null)
       'hotspotTargetFrameId': hotspotTargetFrameId,
     if (stackiStyle != null) 'stackiStyle': stackiStyle!.toJson(),
@@ -6838,6 +7619,11 @@ class FlipCardPayload extends NodePayload {
     isFlipped: isFlipped,
     frontColor: frontColor,
     backColor: backColor,
+    textColor: textColor,
+    cornerRadius: cornerRadius,
+    borderColor: borderColor,
+    borderWidth: borderWidth,
+    fontSize: fontSize,
     hotspotTargetFrameId: hotspotTargetFrameId,
     stackiStyle: stackiStyle,
   );
@@ -6852,6 +7638,11 @@ class FlipCardPayload extends NodePayload {
     bool? isFlipped,
     Color? frontColor,
     Color? backColor,
+    Color? textColor,
+    double? cornerRadius,
+    Color? borderColor,
+    double? borderWidth,
+    double? fontSize,
     String? hotspotTargetFrameId,
     StackiStyle? stackiStyle,
   }) => FlipCardPayload(
@@ -6860,6 +7651,11 @@ class FlipCardPayload extends NodePayload {
     isFlipped: isFlipped ?? this.isFlipped,
     frontColor: frontColor ?? this.frontColor,
     backColor: backColor ?? this.backColor,
+    textColor: textColor ?? this.textColor,
+    cornerRadius: cornerRadius ?? this.cornerRadius,
+    borderColor: borderColor ?? this.borderColor,
+    borderWidth: borderWidth ?? this.borderWidth,
+    fontSize: fontSize ?? this.fontSize,
     hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
     stackiStyle: stackiStyle ?? this.stackiStyle,
   );
@@ -6915,6 +7711,12 @@ class ActionButtonPayload extends NodePayload {
   final CanvasActionButtonType actionType;
   final String? targetId;
   final Color accentColor;
+  final Color? textColor;
+  final Color? gradientEndColor;
+  final double cornerRadius;
+  final Color? borderColor;
+  final double borderWidth;
+  final double fontSize;
   final List<ActionButtonStep> additionalActions;
   final Map<String, Map<String, dynamic>> morphSnapshots;
 
@@ -6925,6 +7727,12 @@ class ActionButtonPayload extends NodePayload {
     this.actionType = CanvasActionButtonType.jumpToFrame,
     this.targetId,
     this.accentColor = const Color(0xFF2563EB),
+    this.textColor,
+    this.gradientEndColor,
+    this.cornerRadius = 16.0,
+    this.borderColor,
+    this.borderWidth = 0.0,
+    this.fontSize = 13.5,
     List<ActionButtonStep> additionalActions = const [],
     this.morphSnapshots = const {},
     super.hotspotTargetFrameId,
@@ -6952,6 +7760,20 @@ class ActionButtonPayload extends NodePayload {
       accentColor: rawAccentColor is num && rawAccentColor.isFinite
           ? Color(rawAccentColor.toInt())
           : const Color(0xFF2563EB),
+      textColor: json['textColor'] is num
+          ? Color((json['textColor'] as num).toInt())
+          : null,
+      gradientEndColor: json['gradientEndColor'] is num
+          ? Color((json['gradientEndColor'] as num).toInt())
+          : null,
+      cornerRadius: (json['cornerRadius'] as num?)?.toDouble() ?? 16.0,
+      borderColor: json['borderColor'] is num
+          ? Color((json['borderColor'] as num).toInt())
+          : null,
+      borderWidth: (json['borderWidth'] as num?)?.toDouble() ?? 0.0,
+      fontSize: ((json['fontSize'] as num?)?.toDouble() ?? 13.5)
+          .clamp(10.0, 32.0)
+          .toDouble(),
       additionalActions: rawAdditionalActions is List
           ? rawAdditionalActions
                 .whereType<Map>()
@@ -6974,6 +7796,13 @@ class ActionButtonPayload extends NodePayload {
     'actionType': actionType.name,
     if (targetId != null) 'targetId': targetId,
     'accentColor': accentColor.toARGB32(),
+    if (textColor != null) 'textColor': textColor!.toARGB32(),
+    if (gradientEndColor != null)
+      'gradientEndColor': gradientEndColor!.toARGB32(),
+    if (cornerRadius != 16.0) 'cornerRadius': cornerRadius,
+    if (borderColor != null) 'borderColor': borderColor!.toARGB32(),
+    if (borderWidth != 0.0) 'borderWidth': borderWidth,
+    if (fontSize != 13.5) 'fontSize': fontSize,
     if (additionalActions.isNotEmpty)
       'additionalActions': additionalActions
           .map((action) => action.toJson())
@@ -6990,6 +7819,12 @@ class ActionButtonPayload extends NodePayload {
     actionType: actionType,
     targetId: targetId,
     accentColor: accentColor,
+    textColor: textColor,
+    gradientEndColor: gradientEndColor,
+    cornerRadius: cornerRadius,
+    borderColor: borderColor,
+    borderWidth: borderWidth,
+    fontSize: fontSize,
     additionalActions: additionalActions
         .map((action) => action.clone())
         .toList(growable: false),
@@ -7010,6 +7845,13 @@ class ActionButtonPayload extends NodePayload {
     CanvasActionButtonType? actionType,
     Object? targetId = _unset,
     Color? accentColor,
+    Color? textColor,
+    Color? gradientEndColor,
+    bool clearGradientEndColor = false,
+    double? cornerRadius,
+    Color? borderColor,
+    double? borderWidth,
+    double? fontSize,
     List<ActionButtonStep>? additionalActions,
     Map<String, Map<String, dynamic>>? morphSnapshots,
     String? hotspotTargetFrameId,
@@ -7019,6 +7861,14 @@ class ActionButtonPayload extends NodePayload {
     actionType: actionType ?? this.actionType,
     targetId: targetId == _unset ? this.targetId : targetId as String?,
     accentColor: accentColor ?? this.accentColor,
+    textColor: textColor ?? this.textColor,
+    gradientEndColor: clearGradientEndColor
+        ? null
+        : (gradientEndColor ?? this.gradientEndColor),
+    cornerRadius: cornerRadius ?? this.cornerRadius,
+    borderColor: borderColor ?? this.borderColor,
+    borderWidth: borderWidth ?? this.borderWidth,
+    fontSize: fontSize ?? this.fontSize,
     additionalActions: additionalActions ?? this.additionalActions,
     morphSnapshots: morphSnapshots ?? this.morphSnapshots,
     hotspotTargetFrameId: hotspotTargetFrameId ?? this.hotspotTargetFrameId,
@@ -7997,6 +8847,9 @@ class SpinnerWheelPayload extends NodePayload {
 
   final String title;
   final List<String> segments;
+  final List<Color> segmentColors;
+  final Color? backgroundColor;
+  final Color? pointerColor;
   final int? selectedIndex;
   final double spinAngleRadians;
   final double spinDurationSeconds;
@@ -8006,6 +8859,9 @@ class SpinnerWheelPayload extends NodePayload {
   SpinnerWheelPayload({
     this.title = 'Spinner Wheel',
     List<String>? segments,
+    List<Color> segmentColors = const [],
+    this.backgroundColor,
+    this.pointerColor,
     int? selectedIndex,
     double spinAngleRadians = 0.0,
     double spinDurationSeconds = 3.0,
@@ -8016,6 +8872,7 @@ class SpinnerWheelPayload extends NodePayload {
   }) : segments = List<String>.unmodifiable(
          segments == null || segments.isEmpty ? defaultSegments : segments,
        ),
+       segmentColors = List<Color>.unmodifiable(segmentColors),
        selectedIndex = _normalizeIndex(
          selectedIndex,
          segments == null || segments.isEmpty
@@ -8068,11 +8925,25 @@ class SpinnerWheelPayload extends NodePayload {
           if (entry is String && entry.isNotEmpty) entry,
     ];
 
+    final rawColors = json['segmentColors'];
+    final parsedColors = <Color>[
+      if (rawColors is List)
+        for (final entry in rawColors)
+          if (entry is num && entry.isFinite) Color(entry.toInt()),
+    ];
+
     return SpinnerWheelPayload(
       title: rawTitle is String && rawTitle.isNotEmpty
           ? rawTitle
           : 'Spinner Wheel',
       segments: parsedSegments.isEmpty ? null : parsedSegments,
+      segmentColors: parsedColors,
+      backgroundColor: json['backgroundColor'] is num
+          ? Color((json['backgroundColor'] as num).toInt())
+          : null,
+      pointerColor: json['pointerColor'] is num
+          ? Color((json['pointerColor'] as num).toInt())
+          : null,
       selectedIndex: rawSelectedIndex is num && rawSelectedIndex.isFinite
           ? rawSelectedIndex.toInt()
           : null,
@@ -8093,6 +8964,10 @@ class SpinnerWheelPayload extends NodePayload {
   Map<String, dynamic> toJson() => {
     'title': title,
     'segments': List<String>.from(segments),
+    if (segmentColors.isNotEmpty)
+      'segmentColors': segmentColors.map((c) => c.toARGB32()).toList(),
+    if (backgroundColor != null) 'backgroundColor': backgroundColor!.toARGB32(),
+    if (pointerColor != null) 'pointerColor': pointerColor!.toARGB32(),
     if (selectedIndex != null) 'selectedIndex': selectedIndex,
     'spinAngleRadians': spinAngleRadians,
     'spinDurationSeconds': spinDurationSeconds,
@@ -8107,6 +8982,9 @@ class SpinnerWheelPayload extends NodePayload {
   SpinnerWheelPayload clone() => SpinnerWheelPayload(
     title: title,
     segments: List<String>.from(segments),
+    segmentColors: List<Color>.from(segmentColors),
+    backgroundColor: backgroundColor,
+    pointerColor: pointerColor,
     selectedIndex: selectedIndex,
     spinAngleRadians: spinAngleRadians,
     spinDurationSeconds: spinDurationSeconds,
@@ -8123,6 +9001,9 @@ class SpinnerWheelPayload extends NodePayload {
   SpinnerWheelPayload copyWith({
     String? title,
     List<String>? segments,
+    List<Color>? segmentColors,
+    Color? backgroundColor,
+    Color? pointerColor,
     int? selectedIndex,
     bool clearSelectedIndex = false,
     double? spinAngleRadians,
@@ -8134,6 +9015,9 @@ class SpinnerWheelPayload extends NodePayload {
   }) => SpinnerWheelPayload(
     title: title ?? this.title,
     segments: segments ?? List<String>.from(this.segments),
+    segmentColors: segmentColors ?? List<Color>.from(this.segmentColors),
+    backgroundColor: backgroundColor ?? this.backgroundColor,
+    pointerColor: pointerColor ?? this.pointerColor,
     selectedIndex: clearSelectedIndex
         ? null
         : (selectedIndex ?? this.selectedIndex),

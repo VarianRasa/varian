@@ -12710,12 +12710,26 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             opacity: node.opacity,
             child: SkeuomorphicCardSurface(
               selected: selected,
-              borderRadius: 14.0,
+              enabled: !payload.frameless,
+              borderRadius: payload.cornerRadius,
               child: InlineVideoCardWidget(
                 selected: selected,
                 loop: payload.isLooping,
                 externalPlayheadSeconds: externalPlayheadSeconds,
                 externalPlaying: externalPlaying,
+                fit: payload.fit,
+                cornerRadius: payload.cornerRadius,
+                frameless: payload.frameless,
+                borderColor: payload.borderColor,
+                borderWidth: payload.borderWidth,
+                hasShadow: payload.hasShadow,
+                shadowColor: payload.shadowColor,
+                shadowBlur: payload.shadowBlur,
+                shadowOffsetX: payload.shadowOffsetX,
+                shadowOffsetY: payload.shadowOffsetY,
+                flipHorizontal: payload.flipHorizontal,
+                flipVertical: payload.flipVertical,
+                grading: payload.grading,
                 onLoopChanged: (loop) {
                   if (!_canMutateCanvas || _stackiInspectBlocksMutation) return;
                   final current = ref
@@ -12874,6 +12888,7 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
             zoom: viewport.zoom,
             imageCache: _imageCache,
             stackiStyleOverride: stackiStyle,
+            applyStackiBoxStyle: false,
             textZoomScale: textZoomScale,
             moodboardPeekState:
                 node.type == NodeType.nestedBoard &&
@@ -12905,6 +12920,69 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
         imageFilter: stackiFilter,
         child: styledChild,
       );
+    }
+    final stackiBackdrop = isContents
+        ? null
+        : StackiStylePainter.backdropFilterFor(stackiStyle);
+    if (stackiBackdrop != null) {
+      styledChild = ClipRRect(
+        borderRadius: BorderRadius.circular(
+          stackiStyle.borderRadius > 0
+              ? stackiStyle.borderRadius * viewport.zoom
+              : 0,
+        ),
+        child: BackdropFilter(filter: stackiBackdrop, child: styledChild),
+      );
+    }
+    final hasGradingOverlay =
+        !isContents && (stackiStyle.canvasGrading?.hasOverlay ?? false);
+    if (hasGradingOverlay) {
+      styledChild = Stack(
+        fit: StackFit.passthrough,
+        children: [
+          styledChild,
+          Positioned.fill(
+            child: IgnorePointer(
+              child: CustomPaint(
+                painter: _StackiGradingOverlayPainter(
+                  style: stackiStyle,
+                  box: nodeBox,
+                  zoom: viewport.zoom,
+                ),
+              ),
+            ),
+          ),
+        ],
+      );
+    }
+    // Forward parent GroupPayload universal opacity, blend mode, and filters.
+    final parentGroupNode = node.parentId == null
+        ? null
+        : nodeMap[node.parentId!];
+    if (parentGroupNode != null && parentGroupNode.payload is GroupPayload) {
+      final groupStyle = parentGroupNode.payload.effectiveStackiStyle;
+      final groupFilter = StackiStylePainter.filterFor(groupStyle);
+      if (groupFilter != null) {
+        styledChild = ImageFiltered(
+          imageFilter: groupFilter,
+          child: styledChild,
+        );
+      }
+      final groupBlend = StackiStylePainter.blendModeFor(groupStyle);
+      if (groupBlend != null) {
+        styledChild = _StackiBlendChild(
+          blendMode: groupBlend,
+          box: nodeBox,
+          zoom: viewport.zoom,
+          child: styledChild,
+        );
+      }
+      final groupOpacity =
+          (parentGroupNode.opacity * StackiStylePainter.opacityOf(groupStyle))
+              .clamp(0.0, 1.0);
+      if (groupOpacity < 1.0) {
+        styledChild = Opacity(opacity: groupOpacity, child: styledChild);
+      }
     }
     final stackiBlend = isContents
         ? null
@@ -39601,6 +39679,7 @@ class _CanvasNodeLayerPainter extends CustomPainter {
   final double zoom;
   final CanvasImageCache imageCache;
   final StackiStyle? stackiStyleOverride;
+  final bool applyStackiBoxStyle;
   final double textZoomScale;
   final ValueListenable<MoodboardPeekState>? moodboardPeekState;
 
@@ -39612,6 +39691,7 @@ class _CanvasNodeLayerPainter extends CustomPainter {
     required this.zoom,
     required this.imageCache,
     this.stackiStyleOverride,
+    this.applyStackiBoxStyle = true,
     this.textZoomScale = 1.0,
     this.moodboardPeekState,
   }) : super(repaint: moodboardPeekState);
@@ -39629,6 +39709,7 @@ class _CanvasNodeLayerPainter extends CustomPainter {
       designTokens: designTokens,
       imageCache: imageCache,
       stackiStyleOverride: stackiStyleOverride,
+      applyStackiBoxStyle: applyStackiBoxStyle,
       textZoomScale: textZoomScale,
       moodboardPeekState:
           moodboardPeekState?.value ?? const MoodboardPeekState.idle(),
@@ -39644,10 +39725,37 @@ class _CanvasNodeLayerPainter extends CustomPainter {
         oldDelegate.designTokens != designTokens ||
         oldDelegate.zoom != zoom ||
         oldDelegate.stackiStyleOverride != stackiStyleOverride ||
+        oldDelegate.applyStackiBoxStyle != applyStackiBoxStyle ||
         oldDelegate.textZoomScale != textZoomScale ||
         oldDelegate.moodboardPeekState != moodboardPeekState ||
         !identical(oldDelegate.imageCache, imageCache);
   }
+}
+
+class _StackiGradingOverlayPainter extends CustomPainter {
+  final StackiStyle style;
+  final Size box;
+  final double zoom;
+
+  const _StackiGradingOverlayPainter({
+    required this.style,
+    required this.box,
+    required this.zoom,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.scale(zoom, zoom);
+    StackiStylePainter.paintVignetteAndTint(canvas, style, box);
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _StackiGradingOverlayPainter oldDelegate) =>
+      oldDelegate.style != style ||
+      oldDelegate.box != box ||
+      oldDelegate.zoom != zoom;
 }
 
 /// Fixed-path clipper for a precomputed Stacki clip path (screen space).

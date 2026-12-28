@@ -5,6 +5,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/stacki_style.dart';
+import 'package:varian/features/media/domain/media_color_filter_builder.dart';
 import '../../utils/canvas_image_cache.dart';
 
 /// Translates the durable [StackiStyle] store into canvas rendering.
@@ -1664,8 +1665,9 @@ final class StackiStylePainter {
     return shadows;
   }
 
-  /// SaveLayer filter for the typed filter functions, or null when no
-  /// function maps. Blur radius and color matrix compose in order.
+  /// SaveLayer filter for the typed filter functions and optional
+  /// [StackiStyle.canvasGrading], or null when no function maps.
+  /// Blur radius and color matrices compose in order.
   /// `drop-shadow` has no ImageFilter mapping (it paints in
   /// [paintUnderlay] instead).
   static ui.ImageFilter? filterFor(StackiStyle style) {
@@ -1679,16 +1681,61 @@ final class StackiStylePainter {
     }
     final raw = style.filterCss;
     if (result == null && raw != null && raw.isNotEmpty) {
-      // Legacy raw CSS: only blur() is safely mappable without a parser.
       final blur = _blurFromCss(raw);
       if (blur != null) {
-        // Spec sigma (batch 7): CSS blur radius r → σ = r/2, matching
-        // the shadow mask conversion above.
+        final sigma = blur / 2;
+        result = ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma);
+      }
+    }
+    final grading = style.canvasGrading;
+    if (grading != null && !grading.isIdentity) {
+      final gradingFilter = MediaColorFilterBuilder.buildImageFilter(grading);
+      if (gradingFilter != null) {
+        result = result == null
+            ? gradingFilter
+            : ui.ImageFilter.compose(outer: gradingFilter, inner: result);
+      }
+    }
+    return result;
+  }
+
+  /// Backdrop blur / glass ImageFilter for [StackiStyle.backdropFilterFunctions],
+  /// or null when none is set.
+  static ui.ImageFilter? backdropFilterFor(StackiStyle style) {
+    ui.ImageFilter? result;
+    for (final fn in style.backdropFilterFunctions) {
+      final mapped = _mapFilterFunction(fn);
+      if (mapped == null) continue;
+      result = result == null
+          ? mapped
+          : ui.ImageFilter.compose(outer: mapped, inner: result);
+    }
+    if (result == null &&
+        style.backdropFilterCss != null &&
+        style.backdropFilterCss!.isNotEmpty) {
+      final blur = _blurFromCss(style.backdropFilterCss!);
+      if (blur != null && blur > 0) {
         final sigma = blur / 2;
         result = ui.ImageFilter.blur(sigmaX: sigma, sigmaY: sigma);
       }
     }
     return result;
+  }
+
+  /// Paints canvas-grading tint and radial vignette overlays inside [box].
+  static void paintVignetteAndTint(Canvas canvas, StackiStyle style, Size box) {
+    final grading = style.canvasGrading;
+    if (grading == null || !grading.hasOverlay) return;
+    final rect = Offset.zero & box;
+    final radius = style.borderRadius > 0
+        ? RRect.fromRectAndRadius(rect, Radius.circular(style.borderRadius))
+        : null;
+    MediaColorFilterBuilder.paintOverlays(
+      canvas,
+      rect,
+      grading,
+      clipRRect: radius,
+    );
   }
 
   static double? _blurFromCss(String css) {
@@ -1700,46 +1747,37 @@ final class StackiStylePainter {
   static ui.ImageFilter? _mapFilterFunction(StackiFilterFunction fn) {
     switch (fn.function) {
       case 'blur':
-        // Spec sigma (batch 7): CSS blur radius → σ = radius/2.
         final s = (fn.amount.clamp(0, 1000) / 2).toDouble();
         return s <= 0 ? null : ui.ImageFilter.blur(sigmaX: s, sigmaY: s);
       case 'brightness':
-        return ui.ImageFilter.matrix(
-          Float64List.fromList(_brightnessMatrix(fn.amount.clamp(0, 10))),
-        );
+        return ColorFilter.matrix(_brightnessMatrix(fn.amount.clamp(0, 10)));
       case 'contrast':
-        return ui.ImageFilter.matrix(
-          Float64List.fromList(_contrastMatrix(fn.amount.clamp(0, 10))),
+        return ColorFilter.matrix(
+          MediaColorFilterBuilder.contrastMatrix(fn.amount.clamp(0, 10)),
         );
       case 'grayscale':
-        return ui.ImageFilter.matrix(
-          Float64List.fromList(_grayscaleMatrix(fn.amount.clamp(0, 1))),
+        return ColorFilter.matrix(
+          MediaColorFilterBuilder.grayscaleMatrix(fn.amount.clamp(0, 1)),
         );
       case 'sepia':
-        return ui.ImageFilter.matrix(
-          Float64List.fromList(_sepiaMatrix(fn.amount.clamp(0, 1))),
+        return ColorFilter.matrix(
+          MediaColorFilterBuilder.sepiaMatrix(fn.amount.clamp(0, 1)),
         );
       case 'invert':
-        return ui.ImageFilter.matrix(
-          Float64List.fromList(_invertMatrix(fn.amount.clamp(0, 1))),
+        return ColorFilter.matrix(
+          MediaColorFilterBuilder.invertMatrix(fn.amount.clamp(0, 1)),
         );
       case 'saturate':
-        return ui.ImageFilter.matrix(
-          Float64List.fromList(_saturateMatrix(fn.amount.clamp(0, 10))),
+        return ColorFilter.matrix(
+          MediaColorFilterBuilder.saturationMatrix(fn.amount.clamp(0, 10)),
         );
       case 'hue-rotate':
-        return ui.ImageFilter.matrix(
-          Float64List.fromList(_hueRotateMatrix(fn.amount * math.pi / 180)),
+        return ColorFilter.matrix(
+          MediaColorFilterBuilder.hueRotateMatrix(fn.amount),
         );
       case 'opacity':
-        final a = fn.amount.clamp(0, 1).toDouble();
-        return ui.ImageFilter.matrix(
-          Float64List.fromList([
-            a, 0, 0, 0, 0, //
-            0, a, 0, 0, 0, //
-            0, 0, a, 0, 0, //
-            0, 0, 0, 1, 0,
-          ]),
+        return ColorFilter.matrix(
+          MediaColorFilterBuilder.opacityMatrix(fn.amount),
         );
       default:
         return null;
@@ -1752,80 +1790,6 @@ final class StackiStylePainter {
     0, 0, k, 0, 0, //
     0, 0, 0, 1, 0,
   ];
-
-  static List<double> _contrastMatrix(double k) {
-    final t = (1 - k) * 127.5;
-    return [
-      k, 0, 0, t, 0, //
-      0, k, 0, t, 0, //
-      0, 0, k, t, 0, //
-      0, 0, 0, 1, 0,
-    ];
-  }
-
-  static List<double> _grayscaleMatrix(double k) {
-    const lum = [0.2126, 0.7152, 0.0722];
-    final inv = 1 - k;
-    return [
-      inv + k * lum[0], k * lum[1], k * lum[2], 0, 0, //
-      k * lum[0], inv + k * lum[1], k * lum[2], 0, 0, //
-      k * lum[0], k * lum[1], inv + k * lum[2], 0, 0, //
-      0, 0, 0, 1, 0,
-    ];
-  }
-
-  static List<double> _sepiaMatrix(double k) {
-    final inv = 1 - k;
-    return [
-      inv + k * 0.393, k * 0.769, k * 0.189, 0, 0, //
-      k * 0.349, inv + k * 0.686, k * 0.131, 0, 0, //
-      0, 0, 0, 1, 0, //
-      0, 0, 0, 1, 0,
-    ];
-  }
-
-  static List<double> _invertMatrix(double k) {
-    final a = 1 - 2 * k;
-    final t = 255 * k;
-    return [
-      a, 0, 0, 0, t, //
-      0, a, 0, t, 0, //
-      0, 0, a, t, 0, //
-      0, 0, 0, 1, 0,
-    ];
-  }
-
-  static List<double> _saturateMatrix(double s) {
-    return [
-      0.213 + 0.787 * s, 0.715 - 0.715 * s, 0.072 - 0.072 * s, 0, 0, //
-      0.213 - 0.213 * s, 0.715 + 0.285 * s, 0.072 - 0.072 * s, 0, 0, //
-      0.213 - 0.213 * s, 0.715 - 0.715 * s, 0.072 + 0.787 * s, 0, 0, //
-      0, 0, 0, 1, 0,
-    ];
-  }
-
-  static List<double> _hueRotateMatrix(double rad) {
-    final c = math.cos(rad);
-    final s = math.sin(rad);
-    return [
-      0.213 + c * 0.787 - s * 0.213,
-      0.715 - c * 0.715 - s * 0.715,
-      0.072 - c * 0.072 + s * 0.072,
-      0,
-      0, //
-      0.213 - c * 0.213 + s * 0.213,
-      0.715 + c * 0.285 + s * 0.715,
-      0.072 - c * 0.072 - s * 0.072,
-      0,
-      0, //
-      0.213 - c * 0.213 - s * 0.213,
-      0.715 - c * 0.715 + s * 0.285 + s * 0.715,
-      0.072 + c * 0.072 + s * 0.787,
-      0,
-      0, //
-      0, 0, 0, 1, 0,
-    ];
-  }
 
   /// Applies a parsed CSS transform subset (translate/scale/rotate/skew)
   /// about the box center. Unknown functions are ignored.

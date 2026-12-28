@@ -8,7 +8,9 @@ import 'package:shadcn_flutter/shadcn_flutter.dart' show LucideIcons;
 
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
+import 'package:varian/domain/models/component_payload.dart';
 import 'package:varian/domain/models/drawing_payload.dart';
+import 'package:varian/domain/models/model3d_payload.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
 import 'package:varian/domain/models/vector_path_payload.dart';
@@ -40,6 +42,15 @@ class NodeAppearanceAdapter {
     if (p is ColorSwatchPayload) return p.color;
     if (p is FlipCardPayload) return p.isFlipped ? p.backColor : p.frontColor;
     if (p is VectorPathPayload) return p.fill;
+    if (p is AudioPayload) return p.backgroundColor;
+    if (p is ComponentPayload) return p.backgroundColor;
+    if (p is ActionButtonPayload) return p.accentColor;
+    if (p is SpinnerWheelPayload) return p.backgroundColor;
+    if (p is Model3DPayload) {
+      return p.backgroundColor != null
+          ? Color(p.backgroundColor!)
+          : const Color(0xFF0F172A);
+    }
     return null;
   }
 
@@ -76,6 +87,22 @@ class NodeAppearanceAdapter {
     if (p is NestedBoardPayload) return p.borderColor;
     if (p is TablePayload) return p.borderColor;
     if (p is DocumentPayload) return p.borderColor;
+    if (p is VideoPayload) return p.borderColor;
+    if (p is AudioPayload) return p.borderColor;
+    if (p is AnnotatedImagePayload) return p.strokeColor;
+    if (p is StickyNotePayload) return p.borderColor;
+    if (p is CodeBlockPayload) return p.borderColor;
+    if (p is FlipCardPayload) return p.borderColor;
+    if (p is ActionButtonPayload) return p.borderColor;
+    if (p is ColorSwatchPayload) return p.borderColor;
+    if (p is EmbedPayload) return p.borderColor;
+    if (p is ComponentPayload) return p.borderColor;
+    if (p is StickerPayload) return Color(p.outlineColor);
+    if (p is Model3DPayload) {
+      return p.borderColor != null
+          ? Color(p.borderColor!)
+          : const Color(0xFFCBD5E1);
+    }
     return null;
   }
 
@@ -90,6 +117,18 @@ class NodeAppearanceAdapter {
     if (p is DrawingPayload) return p.strokeWidth;
     if (p is VectorPathPayload) return p.strokeWidth;
     if (p is FramePayload) return p.borderWidth;
+    if (p is VideoPayload) return p.borderWidth;
+    if (p is AudioPayload) return p.borderWidth;
+    if (p is AnnotatedImagePayload) return p.strokeWidth;
+    if (p is StickyNotePayload) return p.borderWidth;
+    if (p is CodeBlockPayload) return p.borderWidth;
+    if (p is FlipCardPayload) return p.borderWidth;
+    if (p is ActionButtonPayload) return p.borderWidth;
+    if (p is ColorSwatchPayload) return p.borderWidth;
+    if (p is EmbedPayload) return p.borderWidth;
+    if (p is ComponentPayload) return p.borderWidth;
+    if (p is StickerPayload) return p.outlineWidth;
+    if (p is Model3DPayload) return p.borderWidth;
     return null;
   }
 
@@ -113,6 +152,17 @@ class NodeAppearanceAdapter {
     if (p is NestedBoardPayload) return p.cornerRadius;
     if (p is TablePayload) return p.cornerRadius;
     if (p is TodoListPayload) return p.cornerRadius;
+    if (p is VideoPayload) return p.cornerRadius;
+    if (p is AudioPayload) return p.cornerRadius;
+    if (p is AnnotatedImagePayload) return p.cornerRadius;
+    if (p is StickyNotePayload) return p.cornerRadius;
+    if (p is CodeBlockPayload) return p.cornerRadius;
+    if (p is FlipCardPayload) return p.cornerRadius;
+    if (p is ActionButtonPayload) return p.cornerRadius;
+    if (p is ColorSwatchPayload) return p.cornerRadius;
+    if (p is EmbedPayload) return p.cornerRadius;
+    if (p is ComponentPayload) return p.cornerRadius;
+    if (p is Model3DPayload) return p.cornerRadius;
     return null;
   }
 
@@ -153,7 +203,15 @@ class NodeAppearanceAdapter {
     return p is ShapePayload ||
         p is FramePayload ||
         p is ImagePayload ||
-        p is FilePayload;
+        p is FilePayload ||
+        p is VideoPayload ||
+        p is AudioPayload ||
+        p is AnnotatedImagePayload ||
+        p is StickyNotePayload ||
+        p is CodeBlockPayload ||
+        p is ComponentPayload ||
+        p is StickerPayload ||
+        p is Model3DPayload;
   }
 
   bool get hasShadow {
@@ -162,6 +220,14 @@ class NodeAppearanceAdapter {
     if (p is FramePayload) return p.hasShadow;
     if (p is ImagePayload) return p.hasShadow;
     if (p is FilePayload) return p.hasShadow;
+    if (p is VideoPayload) return p.hasShadow;
+    if (p is AudioPayload) return p.hasShadow;
+    if (p is AnnotatedImagePayload) return p.hasShadow;
+    if (p is StickyNotePayload) return p.hasShadow;
+    if (p is CodeBlockPayload) return p.hasShadow;
+    if (p is ComponentPayload) return p.hasShadow;
+    if (p is StickerPayload) return p.shadowEnabled;
+    if (p is Model3DPayload) return p.hasShadow;
     return false;
   }
 
@@ -171,6 +237,10 @@ class NodeAppearanceAdapter {
     if (p is FramePayload) return p.shadowColor;
     if (p is ImagePayload) return p.shadowColor;
     if (p is FilePayload) return p.shadowColor;
+    if (p is VideoPayload) return p.shadowColor;
+    if (p is AnnotatedImagePayload) return p.shadowColor;
+    if (p is ComponentPayload) return p.shadowColor;
+    if (p is StickerPayload) return Color(p.shadowColor);
     return null;
   }
 
@@ -180,6 +250,10 @@ class NodeAppearanceAdapter {
     if (p is FramePayload) return p.shadowBlur;
     if (p is ImagePayload) return p.shadowBlur;
     if (p is FilePayload) return p.shadowBlur;
+    if (p is VideoPayload) return p.shadowBlur;
+    if (p is AnnotatedImagePayload) return p.shadowBlur;
+    if (p is ComponentPayload) return p.shadowBlur;
+    if (p is StickerPayload) return p.shadowBlur;
     return null;
   }
 
@@ -188,19 +262,35 @@ class NodeAppearanceAdapter {
     if (p is ShapePayload) return (p.shadowOffsetX, p.shadowOffsetY);
     if (p is FramePayload) return (p.shadowOffsetX, p.shadowOffsetY);
     if (p is ImagePayload) return (p.shadowOffsetX, p.shadowOffsetY);
+    if (p is VideoPayload) return (p.shadowOffsetX, p.shadowOffsetY);
+    if (p is ComponentPayload) return (p.shadowOffsetX, p.shadowOffsetY);
+    if (p is StickerPayload) return (p.shadowOffsetX, p.shadowOffsetY);
     if (p is FilePayload) return (0.0, 0.0);
     return null;
   }
 
-  bool get supportsFlip => node.payload is ImagePayload;
+  bool get supportsFlip =>
+      node.payload is ImagePayload ||
+      node.payload is VideoPayload ||
+      node.payload is AnnotatedImagePayload ||
+      node.payload is StickerPayload;
+
   bool get flipH {
     final p = node.payload;
-    return p is ImagePayload ? p.flipHorizontal : false;
+    if (p is ImagePayload) return p.flipHorizontal;
+    if (p is VideoPayload) return p.flipHorizontal;
+    if (p is AnnotatedImagePayload) return p.flipHorizontal;
+    if (p is StickerPayload) return p.flipX;
+    return false;
   }
 
   bool get flipV {
     final p = node.payload;
-    return p is ImagePayload ? p.flipVertical : false;
+    if (p is ImagePayload) return p.flipVertical;
+    if (p is VideoPayload) return p.flipVertical;
+    if (p is AnnotatedImagePayload) return p.flipVertical;
+    if (p is StickerPayload) return p.flipY;
+    return false;
   }
 
   bool get supportsTypography =>
@@ -264,7 +354,7 @@ class NodeAppearanceAdapter {
       final hex =
           '#${c.toARGB32().toRadixString(16).padLeft(8, '0').substring(2).toUpperCase()}';
       return node.copyWith(
-        payload: ColorSwatchPayload(label: p.label, color: c, colorHex: hex),
+        payload: p.copyWith(color: c, colorHex: hex),
       );
     }
     if (p is FlipCardPayload) {
@@ -276,6 +366,26 @@ class NodeAppearanceAdapter {
     }
     if (p is VectorPathPayload) {
       return node.copyWith(payload: p.copyWith(fill: c));
+    }
+    if (p is AudioPayload) {
+      return node.copyWith(payload: p.copyWith(backgroundColor: c));
+    }
+    if (p is ComponentPayload) {
+      return node.copyWith(payload: p.copyWith(backgroundColor: c));
+    }
+    if (p is ActionButtonPayload) {
+      return node.copyWith(payload: p.copyWith(accentColor: c));
+    }
+    if (p is SpinnerWheelPayload) {
+      return node.copyWith(payload: p.copyWith(backgroundColor: c));
+    }
+    if (p is Model3DPayload) {
+      return node.copyWith(
+        payload: p.copyWith(
+          backgroundColor: c.toARGB32(),
+          transparentBackground: false,
+        ),
+      );
     }
     return node;
   }
@@ -307,6 +417,42 @@ class NodeAppearanceAdapter {
     if (p is DocumentPayload) {
       return node.copyWith(payload: p.copyWith(borderColor: c));
     }
+    if (p is VideoPayload) {
+      return node.copyWith(payload: p.copyWith(borderColor: c));
+    }
+    if (p is AudioPayload) {
+      return node.copyWith(payload: p.copyWith(borderColor: c));
+    }
+    if (p is AnnotatedImagePayload) {
+      return node.copyWith(payload: p.copyWith(strokeColor: c));
+    }
+    if (p is StickyNotePayload) {
+      return node.copyWith(payload: p.copyWith(borderColor: c));
+    }
+    if (p is CodeBlockPayload) {
+      return node.copyWith(payload: p.copyWith(borderColor: c));
+    }
+    if (p is FlipCardPayload) {
+      return node.copyWith(payload: p.copyWith(borderColor: c));
+    }
+    if (p is ActionButtonPayload) {
+      return node.copyWith(payload: p.copyWith(borderColor: c));
+    }
+    if (p is ColorSwatchPayload) {
+      return node.copyWith(payload: p.copyWith(borderColor: c));
+    }
+    if (p is EmbedPayload) {
+      return node.copyWith(payload: p.copyWith(borderColor: c));
+    }
+    if (p is ComponentPayload) {
+      return node.copyWith(payload: p.copyWith(borderColor: c));
+    }
+    if (p is StickerPayload) {
+      return node.copyWith(payload: p.copyWith(outlineColor: c.toARGB32()));
+    }
+    if (p is Model3DPayload) {
+      return node.copyWith(payload: p.copyWith(borderColor: c.toARGB32()));
+    }
     return node;
   }
 
@@ -328,6 +474,44 @@ class NodeAppearanceAdapter {
       return node.copyWith(payload: p.copyWith(strokeWidth: clamped));
     }
     if (p is FramePayload) {
+      return node.copyWith(payload: p.copyWith(borderWidth: clamped));
+    }
+    if (p is VideoPayload) {
+      return node.copyWith(payload: p.copyWith(borderWidth: clamped));
+    }
+    if (p is AudioPayload) {
+      return node.copyWith(payload: p.copyWith(borderWidth: clamped));
+    }
+    if (p is AnnotatedImagePayload) {
+      return node.copyWith(payload: p.copyWith(strokeWidth: clamped));
+    }
+    if (p is StickyNotePayload) {
+      return node.copyWith(payload: p.copyWith(borderWidth: clamped));
+    }
+    if (p is CodeBlockPayload) {
+      return node.copyWith(payload: p.copyWith(borderWidth: clamped));
+    }
+    if (p is FlipCardPayload) {
+      return node.copyWith(payload: p.copyWith(borderWidth: clamped));
+    }
+    if (p is ActionButtonPayload) {
+      return node.copyWith(payload: p.copyWith(borderWidth: clamped));
+    }
+    if (p is ColorSwatchPayload) {
+      return node.copyWith(payload: p.copyWith(borderWidth: clamped));
+    }
+    if (p is EmbedPayload) {
+      return node.copyWith(payload: p.copyWith(borderWidth: clamped));
+    }
+    if (p is ComponentPayload) {
+      return node.copyWith(payload: p.copyWith(borderWidth: clamped));
+    }
+    if (p is StickerPayload) {
+      return node.copyWith(
+        payload: p.copyWith(outlineWidth: clamped.clamp(0.0, 24.0).toDouble()),
+      );
+    }
+    if (p is Model3DPayload) {
       return node.copyWith(payload: p.copyWith(borderWidth: clamped));
     }
     return node;
@@ -377,6 +561,39 @@ class NodeAppearanceAdapter {
       return node.copyWith(payload: p.copyWith(cornerRadius: clamped));
     }
     if (p is TodoListPayload) {
+      return node.copyWith(payload: p.copyWith(cornerRadius: clamped));
+    }
+    if (p is VideoPayload) {
+      return node.copyWith(payload: p.copyWith(cornerRadius: clamped));
+    }
+    if (p is AudioPayload) {
+      return node.copyWith(payload: p.copyWith(cornerRadius: clamped));
+    }
+    if (p is AnnotatedImagePayload) {
+      return node.copyWith(payload: p.copyWith(cornerRadius: clamped));
+    }
+    if (p is StickyNotePayload) {
+      return node.copyWith(payload: p.copyWith(cornerRadius: clamped));
+    }
+    if (p is CodeBlockPayload) {
+      return node.copyWith(payload: p.copyWith(cornerRadius: clamped));
+    }
+    if (p is FlipCardPayload) {
+      return node.copyWith(payload: p.copyWith(cornerRadius: clamped));
+    }
+    if (p is ActionButtonPayload) {
+      return node.copyWith(payload: p.copyWith(cornerRadius: clamped));
+    }
+    if (p is ColorSwatchPayload) {
+      return node.copyWith(payload: p.copyWith(cornerRadius: clamped));
+    }
+    if (p is EmbedPayload) {
+      return node.copyWith(payload: p.copyWith(cornerRadius: clamped));
+    }
+    if (p is ComponentPayload) {
+      return node.copyWith(payload: p.copyWith(cornerRadius: clamped));
+    }
+    if (p is Model3DPayload) {
       return node.copyWith(payload: p.copyWith(cornerRadius: clamped));
     }
     return node;
@@ -430,6 +647,94 @@ class NodeAppearanceAdapter {
           shadowColor: color,
           shadowBlur: blur,
         ),
+      );
+    }
+    if (p is VideoPayload) {
+      return node.copyWith(
+        payload: p.copyWith(
+          hasShadow: hasShadow,
+          shadowColor: color,
+          shadowBlur: blur,
+          shadowOffsetX: offsetX,
+          shadowOffsetY: offsetY,
+        ),
+      );
+    }
+    if (p is AudioPayload) {
+      return node.copyWith(payload: p.copyWith(hasShadow: hasShadow));
+    }
+    if (p is AnnotatedImagePayload) {
+      return node.copyWith(
+        payload: p.copyWith(
+          hasShadow: hasShadow,
+          shadowColor: color,
+          shadowBlur: blur,
+        ),
+      );
+    }
+    if (p is StickyNotePayload) {
+      return node.copyWith(payload: p.copyWith(hasShadow: hasShadow));
+    }
+    if (p is CodeBlockPayload) {
+      return node.copyWith(payload: p.copyWith(hasShadow: hasShadow));
+    }
+    if (p is ComponentPayload) {
+      return node.copyWith(
+        payload: p.copyWith(
+          hasShadow: hasShadow,
+          shadowColor: color,
+          shadowBlur: blur,
+          shadowOffsetX: offsetX,
+          shadowOffsetY: offsetY,
+        ),
+      );
+    }
+    if (p is StickerPayload) {
+      return node.copyWith(
+        payload: p.copyWith(
+          shadowEnabled: hasShadow,
+          shadowColor: color?.toARGB32(),
+          shadowBlur: blur,
+          shadowOffsetX: offsetX,
+          shadowOffsetY: offsetY,
+        ),
+      );
+    }
+    if (p is Model3DPayload) {
+      return node.copyWith(payload: p.copyWith(hasShadow: hasShadow));
+    }
+    return node;
+  }
+
+  CanvasNode withFlip({bool? flipH, bool? flipV}) {
+    final p = node.payload;
+    if (p is ImagePayload) {
+      return node.copyWith(
+        payload: p.copyWith(
+          flipHorizontal: flipH ?? p.flipHorizontal,
+          flipVertical: flipV ?? p.flipVertical,
+        ),
+      );
+    }
+    if (p is VideoPayload) {
+      return node.copyWith(
+        payload: p.copyWith(
+          flipHorizontal: flipH ?? p.flipHorizontal,
+          flipVertical: flipV ?? p.flipVertical,
+        ),
+      );
+    }
+    if (p is AnnotatedImagePayload) {
+      return node.copyWith(
+        payload: p.copyWith(
+          flipHorizontal: flipH ?? p.flipHorizontal,
+          flipVertical: flipV ?? p.flipVertical,
+        ),
+      );
+    }
+    if (p is StickerPayload) {
+      return node.copyWith(
+        payload: p.copyWith(flipX: flipH ?? p.flipX, flipY: flipV ?? p.flipY),
       );
     }
     return node;
@@ -774,13 +1079,8 @@ class _FigmaAppearancePopoverState
                               size: UiButtonSize.sm,
                               selected: adapter.flipH,
                               onPressed: () {
-                                final p = node.payload as ImagePayload;
                                 widget.onUpdateNode(
-                                  node.copyWith(
-                                    payload: p.copyWith(
-                                      flipHorizontal: !p.flipHorizontal,
-                                    ),
-                                  ),
+                                  adapter.withFlip(flipH: !adapter.flipH),
                                 );
                               },
                             ),
@@ -791,13 +1091,8 @@ class _FigmaAppearancePopoverState
                               size: UiButtonSize.sm,
                               selected: adapter.flipV,
                               onPressed: () {
-                                final p = node.payload as ImagePayload;
                                 widget.onUpdateNode(
-                                  node.copyWith(
-                                    payload: p.copyWith(
-                                      flipVertical: !p.flipVertical,
-                                    ),
-                                  ),
+                                  adapter.withFlip(flipV: !adapter.flipV),
                                 );
                               },
                             ),
@@ -1250,6 +1545,7 @@ class _FigmaAppearancePopoverState
                                     FillType.linearGradient => 'Linear',
                                     FillType.radialGradient => 'Radial',
                                     FillType.angularGradient => 'Angular',
+                                    FillType.image => 'Image',
                                   },
                                   selected: payload.fillType == ft,
                                   onTap: () => widget.onUpdateNode(

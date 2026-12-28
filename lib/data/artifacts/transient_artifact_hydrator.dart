@@ -7,6 +7,7 @@ import '../../domain/models/media_timeline.dart';
 import '../../domain/models/model3d_payload.dart';
 import '../../domain/models/node.dart';
 import '../../domain/models/node_payload.dart';
+import '../../domain/models/vector_path_payload.dart';
 import '../../features/ai/data/image_artifact_store.dart';
 import '../../features/ai/data/video_artifact_store.dart';
 import '../../features/assets/data/file_artifact_store.dart';
@@ -131,6 +132,123 @@ class TransientArtifactHydrator {
     String? projectId,
     String? accountId,
   }) async {
+    if (payload is ShapePayload) {
+      final reference = validImageArtifactReference(
+        payload.fillImageArtifactReference,
+      );
+      if (reference != null) {
+        final artifact = await _safeImageHydrate(reference);
+        if (_hasImageDelivery(artifact)) {
+          payload = payload.copyWith(
+            fillImageLocalPath: artifact!.path,
+            fillImageUrl: artifact.url,
+          );
+        }
+      }
+      if ((payload.fillImageLocalPath?.trim().isEmpty ?? true) &&
+          (payload.fillImageUrl?.trim().isEmpty ?? true) &&
+          payload.fillImageStoragePath != null) {
+        final bytes = await _readStorageBytes(
+          payload.fillImageStoragePath,
+          projectId: projectId,
+          accountId: accountId,
+          maxBytes: _maxImageBytes,
+        );
+        final artifact = bytes == null
+            ? null
+            : await _safeImageSave(bytes, fileName: 'shape_fill.png');
+        if (_hasImageDelivery(artifact)) {
+          payload = payload.copyWith(
+            fillImageLocalPath: artifact!.path,
+            fillImageUrl: artifact.url,
+          );
+        }
+      }
+    }
+
+    if (payload is VectorPathPayload) {
+      final reference = validImageArtifactReference(
+        payload.fillImageArtifactReference,
+      );
+      if (reference != null) {
+        final artifact = await _safeImageHydrate(reference);
+        if (_hasImageDelivery(artifact)) {
+          payload = payload.copyWith(
+            fillImageLocalPath: artifact!.path,
+            fillImageUrl: artifact.url,
+          );
+        }
+      }
+      if ((payload.fillImageLocalPath?.trim().isEmpty ?? true) &&
+          (payload.fillImageUrl?.trim().isEmpty ?? true) &&
+          payload.fillImageStoragePath != null) {
+        final bytes = await _readStorageBytes(
+          payload.fillImageStoragePath,
+          projectId: projectId,
+          accountId: accountId,
+          maxBytes: _maxImageBytes,
+        );
+        final artifact = bytes == null
+            ? null
+            : await _safeImageSave(bytes, fileName: 'vector_fill.png');
+        if (_hasImageDelivery(artifact)) {
+          payload = payload.copyWith(
+            fillImageLocalPath: artifact!.path,
+            fillImageUrl: artifact.url,
+          );
+        }
+      }
+    }
+
+    if (payload is FramePayload && payload.fills != null) {
+      var changed = false;
+      final hydratedFills = <FrameFill>[];
+      for (final fill in payload.fills!) {
+        var nextFill = fill;
+        final reference = validImageArtifactReference(
+          fill.imageArtifactReference,
+        );
+        if (reference != null) {
+          final artifact = await _safeImageHydrate(reference);
+          if (_hasImageDelivery(artifact)) {
+            nextFill = nextFill.copyWith(
+              imageLocalPath: artifact!.path,
+              imageUrl: artifact.url,
+              clearImageLocalPath: artifact.path == null,
+              clearImageUrl: artifact.url == null,
+            );
+            changed = true;
+          }
+        }
+        if ((nextFill.imageLocalPath?.trim().isEmpty ?? true) &&
+            (nextFill.imageUrl?.trim().isEmpty ?? true) &&
+            nextFill.imageStoragePath != null) {
+          final bytes = await _readStorageBytes(
+            nextFill.imageStoragePath,
+            projectId: projectId,
+            accountId: accountId,
+            maxBytes: _maxImageBytes,
+          );
+          final artifact = bytes == null
+              ? null
+              : await _safeImageSave(bytes, fileName: 'frame_fill.png');
+          if (_hasImageDelivery(artifact)) {
+            nextFill = nextFill.copyWith(
+              imageLocalPath: artifact!.path,
+              imageUrl: artifact.url,
+              clearImageLocalPath: artifact.path == null,
+              clearImageUrl: artifact.url == null,
+            );
+            changed = true;
+          }
+        }
+        hydratedFills.add(nextFill);
+      }
+      if (changed) {
+        payload = payload.copyWith(fills: hydratedFills);
+      }
+    }
+
     if (payload is ImagePayload) {
       final reference = validImageArtifactReference(
         payload.imageArtifactReference,

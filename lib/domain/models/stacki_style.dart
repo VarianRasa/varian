@@ -1,5 +1,9 @@
 import 'dart:ui';
 
+import 'canvas_color_grading.dart';
+
+export 'canvas_color_grading.dart';
+
 /// Durable Stacki-style CSS store for a canvas node (`Â§5.12.3 / Â§5.13 /
 /// Â§5.15` of the Stacki feature study).
 ///
@@ -1545,6 +1549,7 @@ class StackiStyle {
   final String? backdropFilterCss;
   final List<StackiFilterFunction> filterFunctions;
   final List<StackiFilterFunction> backdropFilterFunctions;
+  final CanvasColorGrading? canvasGrading;
   final String? clipCss;
   final StackiClipMode clipMode;
   final List<double> clipPolygonPoints;
@@ -1703,6 +1708,7 @@ class StackiStyle {
     this.backdropFilterCss,
     this.filterFunctions = const [],
     this.backdropFilterFunctions = const [],
+    this.canvasGrading,
     this.clipCss,
     this.clipMode = StackiClipMode.none,
     this.clipPolygonPoints = const [],
@@ -1948,6 +1954,7 @@ class StackiStyle {
         'backdropFilterFunctions',
         (s) => s.backdropFilterFunctions,
       ),
+      canvasGrading: pick('canvasGrading', (s) => s.canvasGrading),
       clipCss: pick('clipCss', (s) => s.clipCss),
       clipMode: pick('clipMode', (s) => s.clipMode),
       clipPolygonPoints: pick('clipPolygonPoints', (s) => s.clipPolygonPoints),
@@ -2176,6 +2183,7 @@ class StackiStyle {
       backdropFilterFunctions: o.backdropFilterFunctions.isNotEmpty
           ? o.backdropFilterFunctions
           : null,
+      canvasGrading: o.canvasGrading ?? canvasGrading,
       clipCss: o.clipCss ?? clipCss,
       clipMode: o.clipMode != StackiClipMode.none ? o.clipMode : null,
       clipPolygonPoints: o.clipPolygonPoints.isNotEmpty
@@ -2817,6 +2825,7 @@ class StackiStyle {
     Object? backdropFilterCss = _unset,
     List<StackiFilterFunction>? filterFunctions,
     List<StackiFilterFunction>? backdropFilterFunctions,
+    Object? canvasGrading = _unset,
     Object? clipCss = _unset,
     StackiClipMode? clipMode,
     List<double>? clipPolygonPoints,
@@ -3053,6 +3062,9 @@ class StackiStyle {
     filterFunctions: filterFunctions ?? this.filterFunctions,
     backdropFilterFunctions:
         backdropFilterFunctions ?? this.backdropFilterFunctions,
+    canvasGrading: canvasGrading == _unset
+        ? this.canvasGrading
+        : canvasGrading as CanvasColorGrading?,
     clipCss: clipCss == _unset ? this.clipCss : clipCss as String?,
     clipMode: clipMode ?? this.clipMode,
     clipPolygonPoints: clipPolygonPoints ?? this.clipPolygonPoints,
@@ -3230,6 +3242,8 @@ class StackiStyle {
     'backdropFilterFunctions': backdropFilterFunctions
         .map((f) => f.toJson())
         .toList(),
+    if (canvasGrading != null && !canvasGrading!.isIdentity)
+      'canvasGrading': canvasGrading!.toJson(),
     'clipCss': ?clipCss,
     'clipMode': clipMode.name,
     'clipPolygonPoints': clipPolygonPoints,
@@ -3609,6 +3623,11 @@ class StackiStyle {
         json['backdropFilterFunctions'],
         StackiFilterFunction.fromJson,
       ),
+      canvasGrading: json['canvasGrading'] is Map
+          ? CanvasColorGrading.fromJson(
+              Map<String, dynamic>.from(json['canvasGrading'] as Map),
+            )
+          : null,
       clipCss: safeCssValue(json['clipCss']),
       clipMode: enumOf(
         StackiClipMode.values,
@@ -4631,6 +4650,7 @@ class StackiStyle {
       _listEquals(other.clipPolygonPoints, clipPolygonPoints) &&
       _listEquals(other.filterFunctions, filterFunctions) &&
       _listEquals(other.backdropFilterFunctions, backdropFilterFunctions) &&
+      other.canvasGrading == canvasGrading &&
       _listEquals(other.customProperties, customProperties) &&
       _mapEquals(other.variableBindings, variableBindings) &&
       _mapEquals(other.variableModeOverrides, variableModeOverrides) &&
@@ -4645,6 +4665,7 @@ class StackiStyle {
     Object.hashAll(clipPolygonPoints),
     Object.hashAll(filterFunctions),
     Object.hashAll(backdropFilterFunctions),
+    canvasGrading,
     Object.hashAll(customProperties),
     _orderedMapHash(variableBindings),
     _orderedMapHash(variableModeOverrides),
