@@ -2,12 +2,13 @@ import 'package:flutter/material.dart';
 
 import 'selection_mask.dart';
 
-enum RasterEditKind { bucketFill, smudge, blur, transform }
+enum RasterEditKind { bucketFill, smudge, blur, transform, liquify, filter }
 
 /// A compact, replayable edit. Pixel buffers stay out of CanvasDocument JSON.
 class RasterEditOperation {
   final String id;
   final RasterEditKind kind;
+  final String? layerId;
   final Offset seedPoint;
   final List<Offset> points;
   final Rect? bounds;
@@ -24,6 +25,7 @@ class RasterEditOperation {
   const RasterEditOperation({
     required this.id,
     required this.kind,
+    this.layerId,
     this.seedPoint = Offset.zero,
     this.points = const [],
     this.bounds,
@@ -41,11 +43,13 @@ class RasterEditOperation {
   factory RasterEditOperation.bucketFill({
     required Offset seedPoint,
     required Color color,
+    String? layerId,
     double tolerance = 24.0,
     SelectionMask? selection,
   }) => RasterEditOperation(
     id: 'raster_fill_${DateTime.now().microsecondsSinceEpoch}',
     kind: RasterEditKind.bucketFill,
+    layerId: layerId,
     seedPoint: seedPoint,
     color: color,
     tolerance: tolerance,
@@ -55,11 +59,13 @@ class RasterEditOperation {
   factory RasterEditOperation.smudge({
     required List<Offset> points,
     required double radius,
+    String? layerId,
     double strength = 0.65,
     SelectionMask? selection,
   }) => RasterEditOperation(
     id: 'raster_smudge_${DateTime.now().microsecondsSinceEpoch}',
     kind: RasterEditKind.smudge,
+    layerId: layerId,
     points: List.unmodifiable(points),
     radius: radius,
     strength: strength,
@@ -69,11 +75,13 @@ class RasterEditOperation {
   factory RasterEditOperation.blur({
     required List<Offset> points,
     required double radius,
+    String? layerId,
     double strength = 0.65,
     SelectionMask? selection,
   }) => RasterEditOperation(
     id: 'raster_blur_${DateTime.now().microsecondsSinceEpoch}',
     kind: RasterEditKind.blur,
+    layerId: layerId,
     points: List.unmodifiable(points),
     radius: radius,
     strength: strength,
@@ -82,6 +90,7 @@ class RasterEditOperation {
 
   factory RasterEditOperation.transform({
     required Rect bounds,
+    String? layerId,
     Offset translation = Offset.zero,
     double scale = 1.0,
     double rotation = 0.0,
@@ -91,6 +100,7 @@ class RasterEditOperation {
   }) => RasterEditOperation(
     id: 'raster_transform_${DateTime.now().microsecondsSinceEpoch}',
     kind: RasterEditKind.transform,
+    layerId: layerId,
     points: [translation],
     bounds: bounds,
     scale: scale,
@@ -100,11 +110,44 @@ class RasterEditOperation {
     selection: selection,
   );
 
+  factory RasterEditOperation.liquify({
+    String? layerId,
+    List<Offset> points = const [],
+    double radius = 24.0,
+    double strength = 0.65,
+    SelectionMask? selection,
+  }) => RasterEditOperation(
+    id: 'raster_liquify_${DateTime.now().microsecondsSinceEpoch}',
+    kind: RasterEditKind.liquify,
+    layerId: layerId,
+    points: List.unmodifiable(points),
+    radius: radius,
+    strength: strength,
+    selection: selection,
+  );
+
+  factory RasterEditOperation.filter({
+    String? layerId,
+    double radius = 4.0,
+    double strength = 0.5,
+    double rotation = 0.0,
+    SelectionMask? selection,
+  }) => RasterEditOperation(
+    id: 'raster_filter_${DateTime.now().microsecondsSinceEpoch}',
+    kind: RasterEditKind.filter,
+    layerId: layerId,
+    radius: radius,
+    strength: strength,
+    rotation: rotation,
+    selection: selection,
+  );
+
   Offset get translation => points.isEmpty ? Offset.zero : points.first;
 
   Map<String, dynamic> toJson() => {
     'id': id,
     'kind': kind.name,
+    if (layerId != null) 'layerId': layerId,
     'seed': {'x': seedPoint.dx, 'y': seedPoint.dy},
     'points': points.map((point) => {'x': point.dx, 'y': point.dy}).toList(),
     'bounds': bounds == null
@@ -161,6 +204,7 @@ class RasterEditOperation {
         (value) => value.name == json['kind'],
         orElse: () => RasterEditKind.bucketFill,
       ),
+      layerId: json['layerId'] as String?,
       seedPoint: readOffset(json['seed'], Offset.zero),
       points: parsedPoints,
       bounds: parsedBounds,

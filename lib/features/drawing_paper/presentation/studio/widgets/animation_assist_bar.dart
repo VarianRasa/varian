@@ -6,7 +6,10 @@ import 'package:shadcn_flutter/shadcn_flutter.dart' as shadcn;
 import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
+import 'package:varian/features/canvas/state/document_nodes_provider.dart';
+import 'package:varian/features/canvas/state/motion_timeline_provider.dart';
 import 'package:varian/features/drawing_paper/domain/services/animation_export_service.dart';
+import 'package:varian/features/drawing_paper/domain/services/drawing_studio_bridge_service.dart';
 import 'package:varian/features/drawing_paper/state/drawing_paper_provider.dart';
 import 'package:varian/features/export/data/export_file_saver.dart';
 
@@ -14,8 +17,13 @@ import 'package:varian/features/export/data/export_file_saver.dart';
 /// as sequential animation frames with live Onion Skinning and FPS playback.
 class AnimationAssistBar extends ConsumerStatefulWidget {
   final DrawingPaperPayload initialPayload;
+  final VoidCallback? onSentToMotion;
 
-  const AnimationAssistBar({super.key, required this.initialPayload});
+  const AnimationAssistBar({
+    super.key,
+    required this.initialPayload,
+    this.onSentToMotion,
+  });
 
   @override
   ConsumerState<AnimationAssistBar> createState() => _AnimationAssistBarState();
@@ -157,6 +165,15 @@ class _AnimationAssistBarState extends ConsumerState<AnimationAssistBar> {
           ),
           const SizedBox(width: AppSpacing.sm),
           UiButton(
+            key: const ValueKey('animation-send-to-motion-btn'),
+            size: UiButtonSize.sm,
+            variant: UiButtonVariant.secondary,
+            prefix: const Icon(shadcn.LucideIcons.clapperboard, size: 13),
+            onPressed: () => _sendToMotion(context, state),
+            child: const Text('Send to Motion'),
+          ),
+          const SizedBox(width: 4),
+          UiButton(
             key: const ValueKey('animation-export-gif-btn'),
             size: UiButtonSize.sm,
             variant: UiButtonVariant.outline,
@@ -182,6 +199,35 @@ class _AnimationAssistBarState extends ConsumerState<AnimationAssistBar> {
           ),
         ],
       ),
+    );
+  }
+
+  Future<void> _sendToMotion(
+    BuildContext context,
+    DrawingStudioState state,
+  ) async {
+    final result =
+        await DrawingStudioBridgeService.exportAnimationToMotionTimeline(
+          payload: state.payload,
+          animationFps: state.animationFps,
+          nodesNotifier: ref.read(documentNodesProvider.notifier),
+          motionNotifier: ref.read(motionTimelineProvider.notifier),
+          currentMotionState: ref.read(motionTimelineProvider),
+        );
+    widget.onSentToMotion?.call();
+    if (!context.mounted) return;
+    if (result.isEmpty) {
+      showUiToast(
+        context,
+        'No drawable animation frames available to send.',
+        variant: UiToastVariant.info,
+      );
+      return;
+    }
+    showUiToast(
+      context,
+      'Sent ${result.frameNodes.length} cel frame(s) to Motion Studio (${result.fps}fps).',
+      variant: UiToastVariant.success,
     );
   }
 

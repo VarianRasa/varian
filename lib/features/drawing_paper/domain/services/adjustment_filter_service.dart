@@ -1,11 +1,21 @@
 import 'dart:math' as math;
+import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:varian/domain/models/drawing_paper_payload.dart';
 
-/// Shared color-matrix and image-filter math for non-destructive adjustment
-/// layers across live canvas painting and raster export.
+/// A single color stop in a multi-stop Gradient Map lookup table.
+@immutable
+class GradientMapStop {
+  final double position;
+  final Color color;
+
+  const GradientMapStop(this.position, this.color);
+}
+
+/// Shared color-matrix, 256-entry LUT, and image-filter math for non-destructive
+/// adjustment layers across live canvas painting and raster export.
 abstract final class AdjustmentFilterService {
   static String labelFor(AdjustmentFilterType type) => switch (type) {
     AdjustmentFilterType.brightnessContrast => 'Brightness / Contrast',
@@ -57,6 +67,318 @@ abstract final class AdjustmentFilterService {
           'amount': 1.0,
         },
       };
+
+  /// Builds an exact 256-entry monotone cubic Hermite (Fritsch-Carlson) spline
+  /// lookup table mapping input `[0..255]` to output `[0..255]`.
+  ///
+  /// When [controlPoints] is omitted or empty, derives a canonical 5-point
+  /// tonal curve from [shadows], [midtones], and [highlights] (each in
+  /// `[-1.0, 1.0]`). All-zero tonal parameters yield the exact identity LUT.
+  static Uint8List buildCurvesLut({
+    List<Offset>? controlPoints,
+    double shadows = 0.0,
+    double midtones = 0.0,
+    double highlights = 0.0,
+  }) {
+    final List<Offset> pts;
+    if (controlPoints != null && controlPoints.isNotEmpty) {
+      pts = _normalizeCurvePoints(controlPoints);
+    } else {
+      final s = shadows.clamp(-1.0, 1.0);
+      final m = midtones.clamp(-1.0, 1.0);
+      final h = highlights.clamp(-1.0, 1.0);
+      if (s.abs() < 1e-6 && m.abs() < 1e-6 && h.abs() < 1e-6) {
+        return Uint8List.fromList(List<int>.generate(256, (i) => i));
+      }
+      pts = _normalizeCurvePoints([
+        Offset(0.0, s > 0 ? (s * 0.20).clamp(0.0, 1.0) : 0.0),
+        Offset(0.25, (0.25 + s * 0.24).clamp(0.0, 1.0)),
+        Offset(0.50, (0.50 + m * 0.28).clamp(0.0, 1.0)),
+        Offset(0.75, (0.75 + h * 0.24).clamp(0.0, 1.0)),
+        Offset(1.0, h < 0 ? (1.0 + h * 0.20).clamp(0.0, 1.0) : 1.0),
+      ]);
+    }
+
+    final lut = Uint8List(256);
+    if (pts.length == 1) {
+      final constant = (pts.first.dy * 255.0).round().clamp(0, 255);
+      lut.fillRange(0, 256, constant);
+      return lut;
+    }
+
+    final n = pts.length;
+    final hStep = List<double>.filled(n - 1, 0.0);
+    final delta = List<double>.filled(n - 1, 0.0);
+    for (int k = 0; k < n - 1; k++) {
+      hStep[k] = pts[k + 1].dx - pts[k].dx;
+      delta[k] = hStep[k] > 1e-9 ? (pts[k + 1].dy - pts[k].dy) / hStep[k] : 0.0;
+    }
+
+    // Fritsch-Carlson tangent initialization.
+    final mTan = List<double>.filled(n, 0.0);
+    mTan[0] = delta[0];
+    mTan[n - 1] = delta[n - 2];
+    for (int k = 1; k < n - 1; k++) {
+      if (delta[k - 1] * delta[k] <= 0.0) {
+        mTan[k] = 0.0;
+      } else {
+        mTan[k] = 0.5 * (delta[k - 1] + delta[k]);
+      }
+    }
+
+    // Enforce monotonicity so spline segments never overshoot control points.
+    for (int k = 0; k < n - 1; k++) {
+      final dk = delta[k];
+      if (dk.abs() < 1e-12) {
+        mTan[k] = 0.0;
+        mTan[k + 1] = 0.0;
+        continue;
+      }
+      final alpha = mTan[k] / dk;
+      final beta = mTan[k + 1] / dk;
+      final sqSum = alpha * alpha + beta * beta;
+      if (sqSum > 9.0) {
+        final tau = 3.0 / math.sqrt(sqSum);
+        mTan[k] = tau * alpha * dk;
+        mTan[k + 1] = tau * beta * dk;
+      }
+    }
+
+    var seg = 0;
+    for (int i = 0; i < 256; i++) {
+      final x = i / 255.0;
+      double y;
+      if (x <= pts.first.dx) {
+        y = pts.first.dy;
+      } else if (x >= pts.last.dx) {
+        y = pts.last.dy;
+      } else {
+        while (seg < n - 2 && x > pts[seg + 1].dx) {
+          seg++;
+        }
+        final hk = hStep[seg];
+        final t = hk > 1e-9 ? ((x - pts[seg].dx) / hk).clamp(0.0, 1.0) : 0.0;
+        final t2 = t * t;
+        final t3 = t2 * t;
+        final h00 = 2.0 * t3 - 3.0 * t2 + 1.0;
+        final h10 = t3 - 2.0 * t2 + t;
+        final h01 = -2.0 * t3 + 3.0 * t2;
+        final h11 = t3 - t2;
+        y =
+            h00 * pts[seg].dy +
+            h10 * hk * mTan[seg] +
+            h01 * pts[seg + 1].dy +
+            h11 * hk * mTan[seg + 1];
+      }
+      lut[i] = (y * 255.0).round().clamp(0, 255);
+    }
+    return lut;
+  }
+
+  /// Builds a 256-entry RGB lookup table (`Uint8List(256 * 3)`) mapping
+  /// luminance `[0..255]` through either explicit multi-stop [stops] or one of
+  /// [gradientMapPresets].
+  static Uint8List buildGradientMapLut({
+    int presetIndex = 0,
+    List<GradientMapStop>? stops,
+  }) {
+    final List<GradientMapStop> resolvedStops;
+    if (stops != null && stops.isNotEmpty) {
+      resolvedStops = List<GradientMapStop>.from(stops)
+        ..sort((a, b) => a.position.compareTo(b.position));
+    } else {
+      final clampedIdx = presetIndex.clamp(0, gradientMapPresets.length - 1);
+      final (_, shadow, mid, high) = gradientMapPresets[clampedIdx];
+      resolvedStops = [
+        GradientMapStop(0.0, shadow),
+        GradientMapStop(0.5, mid),
+        GradientMapStop(1.0, high),
+      ];
+    }
+
+    final lut = Uint8List(256 * 3);
+    if (resolvedStops.length == 1) {
+      final c = resolvedStops.first.color;
+      final r = (c.r * 255.0).round().clamp(0, 255);
+      final g = (c.g * 255.0).round().clamp(0, 255);
+      final b = (c.b * 255.0).round().clamp(0, 255);
+      for (int i = 0; i < 256; i++) {
+        lut[i * 3] = r;
+        lut[i * 3 + 1] = g;
+        lut[i * 3 + 2] = b;
+      }
+      return lut;
+    }
+
+    var seg = 0;
+    for (int i = 0; i < 256; i++) {
+      final lum = i / 255.0;
+      double rOut;
+      double gOut;
+      double bOut;
+
+      if (lum <= resolvedStops.first.position) {
+        final c = resolvedStops.first.color;
+        rOut = c.r * 255.0;
+        gOut = c.g * 255.0;
+        bOut = c.b * 255.0;
+      } else if (lum >= resolvedStops.last.position) {
+        final c = resolvedStops.last.color;
+        rOut = c.r * 255.0;
+        gOut = c.g * 255.0;
+        bOut = c.b * 255.0;
+      } else {
+        while (seg < resolvedStops.length - 2 &&
+            lum > resolvedStops[seg + 1].position) {
+          seg++;
+        }
+        final a = resolvedStops[seg];
+        final b = resolvedStops[seg + 1];
+        final span = b.position - a.position;
+        final t = span > 1e-9
+            ? ((lum - a.position) / span).clamp(0.0, 1.0)
+            : 0.0;
+        rOut = (a.color.r + (b.color.r - a.color.r) * t) * 255.0;
+        gOut = (a.color.g + (b.color.g - a.color.g) * t) * 255.0;
+        bOut = (a.color.b + (b.color.b - a.color.b) * t) * 255.0;
+      }
+
+      lut[i * 3] = rOut.round().clamp(0, 255);
+      lut[i * 3 + 1] = gOut.round().clamp(0, 255);
+      lut[i * 3 + 2] = bOut.round().clamp(0, 255);
+    }
+    return lut;
+  }
+
+  /// Applies exact 256-entry Curves LUTs (master and/or per-channel RGB) to
+  /// straight RGBA8 pixel bytes in place.
+  static void applyCurvesToRgbaBytes(
+    List<int> rgba, {
+    Uint8List? masterLut,
+    Uint8List? redLut,
+    Uint8List? greenLut,
+    Uint8List? blueLut,
+    List<Offset>? controlPoints,
+    double shadows = 0.0,
+    double midtones = 0.0,
+    double highlights = 0.0,
+    double strength = 1.0,
+  }) {
+    final s = strength.clamp(0.0, 1.0);
+    if (s <= 0.0001) return;
+
+    final effectiveMaster =
+        masterLut ??
+        ((redLut == null && greenLut == null && blueLut == null)
+            ? buildCurvesLut(
+                controlPoints: controlPoints,
+                shadows: shadows,
+                midtones: midtones,
+                highlights: highlights,
+              )
+            : null);
+
+    for (int i = 0; i + 3 < rgba.length; i += 4) {
+      if (rgba[i + 3] == 0) continue;
+      final origR = rgba[i].clamp(0, 255);
+      final origG = rgba[i + 1].clamp(0, 255);
+      final origB = rgba[i + 2].clamp(0, 255);
+
+      var mappedR = effectiveMaster != null ? effectiveMaster[origR] : origR;
+      var mappedG = effectiveMaster != null ? effectiveMaster[origG] : origG;
+      var mappedB = effectiveMaster != null ? effectiveMaster[origB] : origB;
+
+      if (redLut != null) mappedR = redLut[mappedR];
+      if (greenLut != null) mappedG = greenLut[mappedG];
+      if (blueLut != null) mappedB = blueLut[mappedB];
+
+      if (s >= 0.999) {
+        rgba[i] = mappedR;
+        rgba[i + 1] = mappedG;
+        rgba[i + 2] = mappedB;
+      } else {
+        rgba[i] = (origR + (mappedR - origR) * s).round().clamp(0, 255);
+        rgba[i + 1] = (origG + (mappedG - origG) * s).round().clamp(0, 255);
+        rgba[i + 2] = (origB + (mappedB - origB) * s).round().clamp(0, 255);
+      }
+    }
+  }
+
+  /// Applies a 256-entry multi-stop Gradient Map LUT directly to RGBA8 pixels.
+  static void applyGradientMapToRgbaBytes(
+    List<int> rgba, {
+    required int presetIndex,
+    List<GradientMapStop>? stops,
+    double strength = 1.0,
+  }) {
+    final s = strength.clamp(0.0, 1.0);
+    if (s <= 0.0001) return;
+    final lut = buildGradientMapLut(presetIndex: presetIndex, stops: stops);
+
+    for (int i = 0; i + 3 < rgba.length; i += 4) {
+      if (rgba[i + 3] == 0) continue;
+      final r = rgba[i];
+      final g = rgba[i + 1];
+      final b = rgba[i + 2];
+      final lum = (0.2126 * r + 0.7152 * g + 0.0722 * b).round().clamp(0, 255);
+      final lutOffset = lum * 3;
+      final mrOut = lut[lutOffset];
+      final mgOut = lut[lutOffset + 1];
+      final mbOut = lut[lutOffset + 2];
+      if (s >= 0.999) {
+        rgba[i] = mrOut;
+        rgba[i + 1] = mgOut;
+        rgba[i + 2] = mbOut;
+      } else {
+        rgba[i] = (r + (mrOut - r) * s).round().clamp(0, 255);
+        rgba[i + 1] = (g + (mgOut - g) * s).round().clamp(0, 255);
+        rgba[i + 2] = (b + (mbOut - b) * s).round().clamp(0, 255);
+      }
+    }
+  }
+
+  /// Applies any pixel-wise [AdjustmentFilterType] to RGBA8 bytes, routing
+  /// [AdjustmentFilterType.curves] and [AdjustmentFilterType.gradientMap]
+  /// through exact 256-entry LUTs and other filters through [matrixFor].
+  static void applyAdjustmentToRgbaBytes(
+    List<int> rgba, {
+    required AdjustmentFilterType type,
+    required Map<String, double> params,
+    double strength = 1.0,
+    List<Offset>? curveControlPoints,
+    List<GradientMapStop>? gradientStops,
+  }) {
+    final s = strength.clamp(0.0, 1.0);
+    if (s <= 0.0001) return;
+
+    switch (type) {
+      case AdjustmentFilterType.curves:
+        applyCurvesToRgbaBytes(
+          rgba,
+          controlPoints: curveControlPoints,
+          shadows: (params['shadows'] ?? 0.0).clamp(-1.0, 1.0),
+          midtones: (params['midtones'] ?? 0.0).clamp(-1.0, 1.0),
+          highlights: (params['highlights'] ?? 0.0).clamp(-1.0, 1.0),
+          strength: s,
+        );
+        return;
+      case AdjustmentFilterType.gradientMap:
+        final amount = ((params['amount'] ?? 1.0) * s).clamp(0.0, 1.0);
+        applyGradientMapToRgbaBytes(
+          rgba,
+          presetIndex: (params['preset'] ?? 0.0).round(),
+          stops: gradientStops,
+          strength: amount,
+        );
+        return;
+      case AdjustmentFilterType.gaussianBlur:
+        // Spatial blur requires 2D dimensions and is handled by StudioFilterService.
+        return;
+      default:
+        final matrix = matrixFor(type, params, strength: s);
+        applyMatrixToRgbaBytes(rgba, matrix);
+    }
+  }
 
   /// Returns a Flutter [ImageFilter] for an adjustment layer, or null if no-op.
   static ui.ImageFilter? imageFilterForLayer(DrawingLayer layer) {
@@ -165,53 +487,26 @@ abstract final class AdjustmentFilterService {
     }
   }
 
-  /// Applies a 3-stop artist Gradient Map LUT directly to RGBA8 pixel bytes.
-  static void applyGradientMapToRgbaBytes(
-    List<int> rgba, {
-    required int presetIndex,
-    double strength = 1.0,
-  }) {
-    final s = strength.clamp(0.0, 1.0);
-    if (s <= 0.0001) return;
-    final clampedIdx = presetIndex.clamp(0, gradientMapPresets.length - 1);
-    final (_, shadow, mid, high) = gradientMapPresets[clampedIdx];
-    final sr = shadow.r * 255.0;
-    final sg = shadow.g * 255.0;
-    final sb = shadow.b * 255.0;
-    final mr = mid.r * 255.0;
-    final mg = mid.g * 255.0;
-    final mb = mid.b * 255.0;
-    final hr = high.r * 255.0;
-    final hg = high.g * 255.0;
-    final hb = high.b * 255.0;
-
-    for (int i = 0; i + 3 < rgba.length; i += 4) {
-      if (rgba[i + 3] == 0) continue;
-      final r = rgba[i].toDouble();
-      final g = rgba[i + 1].toDouble();
-      final b = rgba[i + 2].toDouble();
-      final lum = ((0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0).clamp(
-        0.0,
-        1.0,
-      );
-      final double mrOut;
-      final double mgOut;
-      final double mbOut;
-      if (lum <= 0.5) {
-        final t = lum * 2.0;
-        mrOut = sr + (mr - sr) * t;
-        mgOut = sg + (mg - sg) * t;
-        mbOut = sb + (mb - sb) * t;
+  static List<Offset> _normalizeCurvePoints(List<Offset> raw) {
+    final sorted =
+        raw
+            .map(
+              (p) => Offset(
+                p.dx.clamp(0.0, 1.0).toDouble(),
+                p.dy.clamp(0.0, 1.0).toDouble(),
+              ),
+            )
+            .toList()
+          ..sort((a, b) => a.dx.compareTo(b.dx));
+    final deduped = <Offset>[];
+    for (final pt in sorted) {
+      if (deduped.isNotEmpty && (pt.dx - deduped.last.dx).abs() < 1e-5) {
+        deduped[deduped.length - 1] = pt;
       } else {
-        final t = (lum - 0.5) * 2.0;
-        mrOut = mr + (hr - mr) * t;
-        mgOut = mg + (hg - mg) * t;
-        mbOut = mb + (hb - mb) * t;
+        deduped.add(pt);
       }
-      rgba[i] = (r + (mrOut - r) * s).round().clamp(0, 255);
-      rgba[i + 1] = (g + (mgOut - g) * s).round().clamp(0, 255);
-      rgba[i + 2] = (b + (mbOut - b) * s).round().clamp(0, 255);
     }
+    return deduped;
   }
 
   static List<double> _gradientMapMatrix({

@@ -963,6 +963,8 @@ class DrawingLayer {
   final LayerEffects effects;
   final String? imageDataBase64;
   final Rect? imageBounds;
+  final String? rasterBackingRef;
+  final String? rasterBackingBase64;
 
   const DrawingLayer({
     required this.id,
@@ -989,7 +991,13 @@ class DrawingLayer {
     this.effects = const LayerEffects(),
     this.imageDataBase64,
     this.imageBounds,
+    this.rasterBackingRef,
+    this.rasterBackingBase64,
   });
+
+  bool get hasRasterBacking =>
+      (rasterBackingRef?.isNotEmpty ?? false) ||
+      (rasterBackingBase64?.isNotEmpty ?? false);
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -1024,6 +1032,10 @@ class DrawingLayer {
         'w': imageBounds!.width,
         'h': imageBounds!.height,
       },
+    if (rasterBackingRef != null && rasterBackingRef!.isNotEmpty)
+      'rasterBackingRef': rasterBackingRef,
+    if (rasterBackingBase64 != null && rasterBackingBase64!.isNotEmpty)
+      'rasterBackingBase64': rasterBackingBase64,
   };
 
   factory DrawingLayer.fromJson(Map<String, dynamic> json) => DrawingLayer(
@@ -1097,6 +1109,8 @@ class DrawingLayer {
             ((json['imageBounds'] as Map)['h'] as num?)?.toDouble() ?? 100.0,
           )
         : null,
+    rasterBackingRef: json['rasterBackingRef'] as String?,
+    rasterBackingBase64: json['rasterBackingBase64'] as String?,
   );
 
   DrawingLayer clone() => DrawingLayer(
@@ -1130,6 +1144,8 @@ class DrawingLayer {
     effects: effects,
     imageDataBase64: imageDataBase64,
     imageBounds: imageBounds,
+    rasterBackingRef: rasterBackingRef,
+    rasterBackingBase64: rasterBackingBase64,
   );
 
   DrawingLayer copyWith({
@@ -1157,6 +1173,8 @@ class DrawingLayer {
     LayerEffects? effects,
     Object? imageDataBase64 = _unset,
     Object? imageBounds = _unset,
+    Object? rasterBackingRef = _unset,
+    Object? rasterBackingBase64 = _unset,
   }) => DrawingLayer(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -1186,6 +1204,12 @@ class DrawingLayer {
     imageBounds: imageBounds == _unset
         ? this.imageBounds
         : imageBounds as Rect?,
+    rasterBackingRef: rasterBackingRef == _unset
+        ? this.rasterBackingRef
+        : rasterBackingRef as String?,
+    rasterBackingBase64: rasterBackingBase64 == _unset
+        ? this.rasterBackingBase64
+        : rasterBackingBase64 as String?,
   );
 }
 

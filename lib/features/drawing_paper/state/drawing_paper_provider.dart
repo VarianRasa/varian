@@ -19,7 +19,9 @@ import 'package:varian/features/drawing_paper/domain/services/brush_engines/unif
 import 'package:varian/features/drawing_paper/domain/services/brush_engines/saier_capy_engine.dart';
 import 'package:varian/features/drawing_paper/domain/services/drawing_paper_renderer.dart';
 import 'package:varian/features/drawing_paper/domain/services/flood_fill_service.dart';
+import 'package:varian/features/drawing_paper/domain/services/layer_compositor_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/my_paint_brush_catalog.dart';
+import 'package:varian/features/drawing_paper/domain/services/raster_asset_store.dart';
 import 'package:varian/features/drawing_paper/domain/services/ruler_assist_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/studio_filter_service.dart';
 import 'package:varian/features/drawing_paper/domain/services/studio_item_selection_service.dart';
@@ -372,15 +374,48 @@ class DrawingStudioState {
   }
 }
 
+class _LayerTileDiff {
+  final String layerId;
+  final int width;
+  final int height;
+  final Map<RasterTileKey, Uint8List?> beforeTiles;
+  final Map<RasterTileKey, Uint8List?> afterTiles;
+
+  const _LayerTileDiff({
+    required this.layerId,
+    required this.width,
+    required this.height,
+    required this.beforeTiles,
+    required this.afterTiles,
+  });
+
+  int get tileCount => beforeTiles.length;
+}
+
+class _UndoHistoryEntry {
+  final DrawingPaperPayload payload;
+  final _LayerTileDiff? tileDiff;
+
+  const _UndoHistoryEntry({required this.payload, this.tileDiff});
+}
+
 class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
-  final List<DrawingPaperPayload> _undoStack = [];
-  final List<DrawingPaperPayload> _redoStack = [];
-  final List<RasterSurface?> _undoRasterStack = [];
-  final List<RasterSurface?> _redoRasterStack = [];
+  final List<_UndoHistoryEntry> _undoEntries = [];
+  final List<_UndoHistoryEntry> _redoEntries = [];
+  final Map<String, TiledRasterSurface> _layerTiledSurfaces = {};
+  final Map<String, String?> _layerBackingSignatures = {};
+  final RasterAssetStore _rasterAssetStore;
   final TimelapseRecorder timelapseRecorder = TimelapseRecorder();
   DrawingPaperPayload? _itemGestureInitialPayload;
-  RasterSurface? _itemGestureInitialRaster;
-  RasterSurface? _liquifyPreStrokeRaster;
+  String? _liquifyLayerId;
+  DrawingPaperPayload? _liquifyBeforePayload;
+  RasterSurface? _liquifyPreStrokeLayerSurface;
+  RasterSurface? _liquifyWorkingLayerSurface;
+  Map<RasterTileKey, Uint8List?> _liquifyBeforeTiles = {};
+  Set<RasterTileKey> _liquifyDirtyTileKeys = {};
+  List<Offset> _liquifyPoints = [];
+  double _liquifyMaxRadius = 0.0;
+  bool _liquifyChanged = false;
   TiledRasterSurface? _tiledCache;
   bool _itemGestureChanged = false;
   bool _itemGestureAffectsRaster = false;
@@ -389,6 +424,22 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
 
   /// Number of strokes composited via the O(1) incremental raster fast-path.
   int get incrementalCompositeCount => _incrementalCompositeCount;
+
+  /// Per-layer sparse 64x64 tiled raster backing surfaces currently cached in memory.
+  Map<String, TiledRasterSurface> get layerTiledSurfaces =>
+      Map.unmodifiable(_layerTiledSurfaces);
+
+  /// Returns the cached [TiledRasterSurface] for [layerId], if materialized.
+  TiledRasterSurface? tiledSurfaceForLayer(String layerId) =>
+      _layerTiledSurfaces[layerId];
+
+  /// Number of undo stack entries storing sparse tile-diff snapshots.
+  int get tileDiffUndoEntryCount =>
+      _undoEntries.where((entry) => entry.tileDiff != null).length;
+
+  /// Number of tiles recorded in the most recent undo entry (0 if non-tile-diff).
+  int get lastUndoTileDiffCount =>
+      _undoEntries.isEmpty ? 0 : (_undoEntries.last.tileDiff?.tileCount ?? 0);
 
   /// Returns the sparse 64x64 dirty-tile cache aligned to the current raster
   /// preview surface so edits only re-composite mutated tiles.
@@ -403,24 +454,27 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
     return _tiledCache;
   }
 
-  DrawingStudioNotifier(DrawingPaperPayload initialPayload)
-    : super(
-        (() {
-          final pagePayload = initialPayload.copyWith(studioPages: const []);
-          final preview = _buildPreviewRaster(pagePayload);
-          return DrawingStudioState(
-            payload: pagePayload,
-            rasterSurface: preview.surface,
-            rasterPreviewScale: preview.scale,
-            activeLayerIndex: pagePayload.activeLayerIndex,
-            rulers: pagePayload.rulers,
-            selection: pagePayload.activeSelection,
-            selectedItems: const [],
-            stabilizer: pagePayload.stabilizerStrength,
-            enableTaper: pagePayload.enableTaper,
-          );
-        })(),
-      ) {
+  DrawingStudioNotifier(
+    DrawingPaperPayload initialPayload, {
+    RasterAssetStore? rasterAssetStore,
+  }) : _rasterAssetStore = rasterAssetStore ?? createDefaultRasterAssetStore(),
+       super(
+         (() {
+           final pagePayload = initialPayload.copyWith(studioPages: const []);
+           final preview = _buildPreviewRaster(pagePayload);
+           return DrawingStudioState(
+             payload: pagePayload,
+             rasterSurface: preview.surface,
+             rasterPreviewScale: preview.scale,
+             activeLayerIndex: pagePayload.activeLayerIndex,
+             rulers: pagePayload.rulers,
+             selection: pagePayload.activeSelection,
+             selectedItems: const [],
+             stabilizer: pagePayload.stabilizerStrength,
+             enableTaper: pagePayload.enableTaper,
+           );
+         })(),
+       ) {
     timelapseRecorder.start();
     timelapseRecorder.captureStep(
       action: 'Initial Open',
@@ -430,11 +484,13 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
 
   void replacePayload(DrawingPaperPayload nextPayload) {
     final pagePayload = nextPayload.copyWith(studioPages: const []);
+    _undoEntries.clear();
+    _redoEntries.clear();
+    _layerTiledSurfaces.clear();
+    _layerBackingSignatures.clear();
+    _resetLiquifySession();
+    _tiledCache = null;
     final preview = _buildPreviewRaster(pagePayload);
-    _undoStack.clear();
-    _redoStack.clear();
-    _undoRasterStack.clear();
-    _redoRasterStack.clear();
     state = state.copyWith(
       payload: pagePayload,
       rasterSurface: preview.surface,
@@ -458,57 +514,380 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
     );
   }
 
-  void _recordHistory(String action) {
-    _undoStack.add(state.payload.clone());
-    _undoRasterStack.add(state.rasterSurface?.clone());
-    if (_undoStack.length > 50) {
-      _undoStack.removeAt(0);
-      _undoRasterStack.removeAt(0);
+  /// Hydrates any layer whose durable pixels are stored by `rasterBackingRef`
+  /// in [RasterAssetStore] without an inline `rasterBackingBase64`.
+  Future<void> hydrateLayerRasterBackings() async {
+    final scale = state.rasterPreviewScale > 0 ? state.rasterPreviewScale : 1.0;
+    final w = max(1, (state.payload.pixelWidth * scale).round());
+    final h = max(1, (state.payload.pixelHeight * scale).round());
+    var hydratedAny = false;
+    final updatedLayers = List<DrawingLayer>.from(state.payload.layers);
+    for (int i = 0; i < updatedLayers.length; i++) {
+      final layer = updatedLayers[i];
+      if ((layer.rasterBackingBase64?.isNotEmpty ?? false) ||
+          (layer.rasterBackingRef?.isEmpty ?? true)) {
+        continue;
+      }
+      try {
+        final bytes = await _rasterAssetStore.read(layer.rasterBackingRef!);
+        if (bytes == null || bytes.isEmpty) continue;
+        final decoded = LayerCompositorService.decodePngToSurface(bytes);
+        if (decoded == null) continue;
+        final RasterSurface aligned;
+        if (decoded.width == w && decoded.height == h) {
+          aligned = decoded;
+        } else {
+          aligned = RasterSurface(width: w, height: h);
+          LayerCompositorService.paintRasterBacking(
+            aligned,
+            overrideSurface: decoded,
+          );
+        }
+        final base64Png = base64Encode(bytes);
+        _layerTiledSurfaces[layer.id] = TiledRasterSurface.fromRasterSurface(
+          aligned,
+        );
+        _layerBackingSignatures[layer.id] = base64Png;
+        updatedLayers[i] = layer.copyWith(rasterBackingBase64: base64Png);
+        hydratedAny = true;
+      } catch (_) {
+        // Ignore missing or unreadable raster store entries safely.
+      }
     }
-    _redoStack.clear();
-    _redoRasterStack.clear();
+    if (!hydratedAny) return;
+    final nextPayload = state.payload.copyWith(
+      layers: updatedLayers,
+      rasterRevision: state.payload.rasterRevision + 1,
+    );
+    final preview = _compositePayload(nextPayload);
+    _tiledCache = null;
+    state = state.copyWith(
+      payload: nextPayload,
+      rasterSurface: preview.surface,
+      rasterPreviewScale: preview.scale,
+    );
+  }
+
+  void _recordHistory(
+    String action, {
+    DrawingPaperPayload? beforePayload,
+    _LayerTileDiff? tileDiff,
+  }) {
+    _undoEntries.add(
+      _UndoHistoryEntry(
+        payload: (beforePayload ?? state.payload).clone(),
+        tileDiff: tileDiff,
+      ),
+    );
+    if (_undoEntries.length > 50) {
+      _undoEntries.removeAt(0);
+    }
+    _redoEntries.clear();
 
     timelapseRecorder.captureStep(action: action, layers: state.payload.layers);
 
     state = state.copyWith(
-      undoCount: _undoStack.length,
-      redoCount: _redoStack.length,
+      undoCount: _undoEntries.length,
+      redoCount: _redoEntries.length,
     );
   }
 
+  DrawingLayer? _findLayerById(DrawingPaperPayload payload, String layerId) {
+    for (final layer in payload.layers) {
+      if (layer.id == layerId) return layer;
+    }
+    return null;
+  }
+
+  void _syncLayerCachesWithPayload(DrawingPaperPayload target) {
+    final ids = <String>{};
+    for (final layer in target.layers) {
+      ids.add(layer.id);
+      if (_layerBackingSignatures.containsKey(layer.id) &&
+          _layerBackingSignatures[layer.id] != layer.rasterBackingBase64) {
+        _layerTiledSurfaces.remove(layer.id);
+        _layerBackingSignatures.remove(layer.id);
+      }
+    }
+    _layerTiledSurfaces.removeWhere((id, _) => !ids.contains(id));
+    _layerBackingSignatures.removeWhere((id, _) => !ids.contains(id));
+  }
+
+  TiledRasterSurface _ensureLayerTiledSurface(
+    DrawingLayer layer, {
+    required int width,
+    required int height,
+    required double scale,
+  }) {
+    final existing = _layerTiledSurfaces[layer.id];
+    final hasMatchingCache =
+        existing != null &&
+        existing.width == width &&
+        existing.height == height &&
+        _layerBackingSignatures[layer.id] == layer.rasterBackingBase64;
+    final hasUnbakedContent =
+        layer.strokes.isNotEmpty ||
+        layer.gradients.isNotEmpty ||
+        (layer.imageDataBase64?.isNotEmpty ?? false);
+    if (hasMatchingCache && !hasUnbakedContent) {
+      return existing;
+    }
+    final baseSurface = LayerCompositorService.renderLayerBaseToSurface(
+      layer,
+      width: width,
+      height: height,
+      scale: scale,
+      overrideBackingSurface: hasMatchingCache ? existing.flatten() : null,
+    );
+    final tiled = TiledRasterSurface.fromRasterSurface(baseSurface);
+    _layerTiledSurfaces[layer.id] = tiled;
+    _layerBackingSignatures[layer.id] = layer.rasterBackingBase64;
+    return tiled;
+  }
+
+  Iterable<RasterTileKey> _allTileKeys(int width, int height) sync* {
+    const tileSize = TiledRasterSurface.tileSize;
+    final tilesX = (width + tileSize - 1) ~/ tileSize;
+    final tilesY = (height + tileSize - 1) ~/ tileSize;
+    for (int ty = 0; ty < tilesY; ty++) {
+      for (int tx = 0; tx < tilesX; tx++) {
+        yield RasterTileKey(tx, ty);
+      }
+    }
+  }
+
+  Iterable<RasterTileKey> _tileKeysForRect(
+    Rect rect,
+    int width,
+    int height,
+  ) sync* {
+    const tileSize = TiledRasterSurface.tileSize;
+    final maxTx = (width - 1) ~/ tileSize;
+    final maxTy = (height - 1) ~/ tileSize;
+    final minTx = (rect.left.floor() ~/ tileSize).clamp(0, maxTx);
+    final minTy = (rect.top.floor() ~/ tileSize).clamp(0, maxTy);
+    final endTx = (rect.right.ceil() ~/ tileSize).clamp(0, maxTx);
+    final endTy = (rect.bottom.ceil() ~/ tileSize).clamp(0, maxTy);
+    for (int ty = minTy; ty <= endTy; ty++) {
+      for (int tx = minTx; tx <= endTx; tx++) {
+        yield RasterTileKey(tx, ty);
+      }
+    }
+  }
+
+  Uint8List? _extractTileBytes(RasterSurface surface, RasterTileKey key) {
+    const tileSize = TiledRasterSurface.tileSize;
+    const bpp = 4;
+    final x0 = key.tx * tileSize;
+    final y0 = key.ty * tileSize;
+    final xEnd = min(x0 + tileSize, surface.width);
+    final yEnd = min(y0 + tileSize, surface.height);
+    final src = surface.pixels;
+    final w = surface.width;
+
+    var hasAlpha = false;
+    for (int y = y0; y < yEnd && !hasAlpha; y++) {
+      final rowStart = (y * w + x0) * bpp;
+      for (int x = x0; x < xEnd; x++) {
+        if (src[rowStart + (x - x0) * bpp + 3] != 0) {
+          hasAlpha = true;
+          break;
+        }
+      }
+    }
+    if (!hasAlpha) return null;
+
+    final tile = Uint8List(tileSize * tileSize * bpp);
+    final copyBytes = (xEnd - x0) * bpp;
+    for (int y = y0; y < yEnd; y++) {
+      final ly = y - y0;
+      final srcRow = (y * w + x0) * bpp;
+      final dstRow = ly * tileSize * bpp;
+      tile.setRange(dstRow, dstRow + copyBytes, src, srcRow);
+    }
+    return tile;
+  }
+
+  bool _tileBytesEqual(Uint8List? a, Uint8List? b) {
+    if (identical(a, b)) return true;
+    if (a == null || b == null || a.length != b.length) return false;
+    for (int i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  ({
+    Map<RasterTileKey, Uint8List?> beforeTiles,
+    Map<RasterTileKey, Uint8List?> afterTiles,
+  })
+  _diffAndApplyToTiled(
+    TiledRasterSurface tiled,
+    RasterSurface nextSurface, {
+    Iterable<RasterTileKey>? candidateKeys,
+  }) {
+    final keys = (candidateKeys ?? _allTileKeys(tiled.width, tiled.height))
+        .toList(growable: false);
+    final currentSnap = tiled.snapshotTiles(keys);
+    final beforeTiles = <RasterTileKey, Uint8List?>{};
+    final afterTiles = <RasterTileKey, Uint8List?>{};
+    for (final key in keys) {
+      final nextTile = _extractTileBytes(nextSurface, key);
+      if (!_tileBytesEqual(currentSnap[key], nextTile)) {
+        beforeTiles[key] = currentSnap[key];
+        afterTiles[key] = nextTile;
+      }
+    }
+    if (afterTiles.isNotEmpty) {
+      tiled.restoreTiles(afterTiles);
+      tiled.consumeDirtyTiles();
+    }
+    return (beforeTiles: beforeTiles, afterTiles: afterTiles);
+  }
+
+  DrawingLayer _bakeLayerTiledBacking(
+    DrawingLayer layer,
+    TiledRasterSurface tiled, {
+    required int nextRevision,
+  }) {
+    final flattened = tiled.flatten();
+    final pngBytes = LayerCompositorService.encodeSurfaceToPng(flattened);
+    final base64Png = base64Encode(pngBytes);
+    final docId = state.payload.rasterDocumentId.trim();
+    final ref = docId.isEmpty
+        ? null
+        : 'raster://$docId/layer/${layer.id}/v$nextRevision';
+    if (ref != null) {
+      unawaited(_persistLayerRasterBytes(ref, pngBytes));
+    }
+    _layerBackingSignatures[layer.id] = base64Png;
+    return layer.copyWith(
+      rasterBackingRef: ref,
+      rasterBackingBase64: base64Png,
+      strokes: const [],
+      gradients: const [],
+      imageDataBase64: null,
+      imageBounds: null,
+    );
+  }
+
+  Future<void> _persistLayerRasterBytes(String ref, Uint8List pngBytes) async {
+    try {
+      await _rasterAssetStore.write(ref, pngBytes);
+    } catch (_) {
+      // Keep inline rasterBackingBase64 durable even if platform store fails.
+    }
+  }
+
+  ({RasterSurface surface, double scale}) _compositePayload(
+    DrawingPaperPayload payload, {
+    Map<String, RasterSurface>? extraOverrides,
+  }) {
+    final overrides = <String, RasterSurface>{};
+    for (final layer in payload.layers) {
+      if (extraOverrides != null && extraOverrides.containsKey(layer.id)) {
+        overrides[layer.id] = extraOverrides[layer.id]!;
+        continue;
+      }
+      if (!layer.hasRasterBacking) continue;
+      final cached = _layerTiledSurfaces[layer.id];
+      if (cached != null &&
+          _layerBackingSignatures[layer.id] == layer.rasterBackingBase64) {
+        overrides[layer.id] = cached.flatten();
+      }
+    }
+    return DrawingPaperRenderer.buildRasterPreview(
+      payload,
+      maxDimension: null,
+      layerBackingOverrides: overrides.isEmpty ? null : overrides,
+    );
+  }
+
+  void _resetLiquifySession() {
+    _liquifyLayerId = null;
+    _liquifyBeforePayload = null;
+    _liquifyPreStrokeLayerSurface = null;
+    _liquifyWorkingLayerSurface = null;
+    _liquifyBeforeTiles = {};
+    _liquifyDirtyTileKeys = {};
+    _liquifyPoints = [];
+    _liquifyMaxRadius = 0.0;
+    _liquifyChanged = false;
+  }
+
   void undo() {
-    if (_undoStack.isEmpty) return;
-    final prev = _undoStack.removeLast();
-    final prevRaster = _undoRasterStack.isNotEmpty
-        ? _undoRasterStack.removeLast()
-        : null;
-    _redoStack.add(state.payload.clone());
-    _redoRasterStack.add(state.rasterSurface?.clone());
+    if (_undoEntries.isEmpty) return;
+    _resetLiquifySession();
+    final entry = _undoEntries.removeLast();
+    final prev = entry.payload;
+    final diff = entry.tileDiff;
+    _redoEntries.add(
+      _UndoHistoryEntry(payload: state.payload.clone(), tileDiff: diff),
+    );
+    if (diff != null) {
+      final tiled = _layerTiledSurfaces.putIfAbsent(
+        diff.layerId,
+        () => TiledRasterSurface(width: diff.width, height: diff.height),
+      );
+      tiled.restoreTiles(diff.beforeTiles);
+      tiled.consumeDirtyTiles();
+      final prevLayer = _findLayerById(prev, diff.layerId);
+      if (prevLayer != null && prevLayer.hasRasterBacking) {
+        _layerBackingSignatures[diff.layerId] = prevLayer.rasterBackingBase64;
+      } else {
+        _layerBackingSignatures.remove(diff.layerId);
+      }
+    } else {
+      _syncLayerCachesWithPayload(prev);
+    }
+    _tiledCache = null;
+    final preview = _compositePayload(prev);
     state = state.copyWith(
       payload: prev,
-      rasterSurface: prevRaster,
+      rasterSurface: preview.surface,
+      rasterPreviewScale: preview.scale,
       activeLayerIndex: _normalizeLayerIndex(prev, prev.activeLayerIndex),
       selectedItems: _validItemSelection(prev, state.selectedItems),
-      undoCount: _undoStack.length,
-      redoCount: _redoStack.length,
+      undoCount: _undoEntries.length,
+      redoCount: _redoEntries.length,
     );
   }
 
   void redo() {
-    if (_redoStack.isEmpty) return;
-    final next = _redoStack.removeLast();
-    final nextRaster = _redoRasterStack.isNotEmpty
-        ? _redoRasterStack.removeLast()
-        : null;
-    _undoStack.add(state.payload.clone());
-    _undoRasterStack.add(state.rasterSurface?.clone());
+    if (_redoEntries.isEmpty) return;
+    _resetLiquifySession();
+    final entry = _redoEntries.removeLast();
+    final next = entry.payload;
+    final diff = entry.tileDiff;
+    _undoEntries.add(
+      _UndoHistoryEntry(payload: state.payload.clone(), tileDiff: diff),
+    );
+    if (diff != null) {
+      final tiled = _layerTiledSurfaces.putIfAbsent(
+        diff.layerId,
+        () => TiledRasterSurface(width: diff.width, height: diff.height),
+      );
+      tiled.restoreTiles(diff.afterTiles);
+      tiled.consumeDirtyTiles();
+      final nextLayer = _findLayerById(next, diff.layerId);
+      if (nextLayer != null && nextLayer.hasRasterBacking) {
+        _layerBackingSignatures[diff.layerId] = nextLayer.rasterBackingBase64;
+      } else {
+        _layerBackingSignatures.remove(diff.layerId);
+      }
+    } else {
+      _syncLayerCachesWithPayload(next);
+    }
+    _tiledCache = null;
+    final preview = _compositePayload(next);
     state = state.copyWith(
       payload: next,
-      rasterSurface: nextRaster,
+      rasterSurface: preview.surface,
+      rasterPreviewScale: preview.scale,
       activeLayerIndex: _normalizeLayerIndex(next, next.activeLayerIndex),
       selectedItems: _validItemSelection(next, state.selectedItems),
-      undoCount: _undoStack.length,
-      redoCount: _redoStack.length,
+      undoCount: _undoEntries.length,
+      redoCount: _redoEntries.length,
     );
   }
 
@@ -713,37 +1092,78 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
     return true;
   }
 
-  /// Reference-aware flood fill honoring any layer flagged `isReference`.
+  /// Reference-aware flood fill honoring any layer flagged `isReference`,
+  /// baked into the active layer's durable tiled raster backing.
   int applyReferenceBucketFill(Offset paperPos) {
+    if (state.payload.layers.isEmpty) return 0;
+    final idx = _normalizeLayerIndex(state.payload, state.activeLayerIndex);
+    final layer = state.payload.layers[idx];
+    if (layer.type == LayerType.folder ||
+        layer.type == LayerType.adjustment ||
+        !_isLayerEditable(state.payload, layer)) {
+      return 0;
+    }
     final sampleSurface = _referenceCompositeSurface() ?? state.rasterSurface;
-    final targetSurface = state.rasterSurface?.clone();
-    if (sampleSurface == null || targetSurface == null) return 0;
+    final currentRaster = state.rasterSurface;
+    if (sampleSurface == null || currentRaster == null) return 0;
     final scale = state.rasterPreviewScale > 0 ? state.rasterPreviewScale : 1.0;
+    final layerTiled = _ensureLayerTiledSurface(
+      layer,
+      width: currentRaster.width,
+      height: currentRaster.height,
+      scale: scale,
+    );
+    final layerSurface = layerTiled.flatten();
     final scaledSeed = Offset(paperPos.dx * scale, paperPos.dy * scale);
     final filled = FloodFillService.fillRegionPixels(
       sampleSurface: sampleSurface,
-      targetSurface: targetSurface,
+      targetSurface: layerSurface,
       seed: scaledSeed,
       fillColor: state.primaryColor,
       tolerance: state.selectionTolerance,
       opacity: state.brushOpacity,
     );
     if (filled <= 0) return 0;
-    _recordHistory('Reference Bucket Fill');
-    _tiledCache = TiledRasterSurface.fromRasterSurface(targetSurface);
+
+    final beforePayload = state.payload.clone();
+    final diffResult = _diffAndApplyToTiled(layerTiled, layerSurface);
+    final nextRevision = state.payload.rasterRevision + 1;
+    final layers = List<DrawingLayer>.from(state.payload.layers);
+    layers[idx] = _bakeLayerTiledBacking(
+      layer,
+      layerTiled,
+      nextRevision: nextRevision,
+    );
     final op = RasterEditOperation.bucketFill(
+      layerId: layer.id,
       seedPoint: paperPos,
       color: state.primaryColor,
       selection: state.selection,
     );
-    state = state.copyWith(
-      rasterSurface: targetSurface,
-      payload: state.payload.copyWith(
-        rasterOperations: List<RasterEditOperation>.from(
-          state.payload.rasterOperations,
-        )..add(op),
-        rasterRevision: state.payload.rasterRevision + 1,
+    final nextPayload = state.payload.copyWith(
+      layers: layers,
+      rasterOperations: List<RasterEditOperation>.from(
+        state.payload.rasterOperations,
+      )..add(op),
+      rasterRevision: nextRevision,
+    );
+    _recordHistory(
+      'Reference Bucket Fill',
+      beforePayload: beforePayload,
+      tileDiff: _LayerTileDiff(
+        layerId: layer.id,
+        width: layerTiled.width,
+        height: layerTiled.height,
+        beforeTiles: diffResult.beforeTiles,
+        afterTiles: diffResult.afterTiles,
       ),
+    );
+    final preview = _compositePayload(nextPayload);
+    _tiledCache = null;
+    state = state.copyWith(
+      rasterSurface: preview.surface,
+      rasterPreviewScale: preview.scale,
+      payload: nextPayload,
     );
     return filled;
   }
@@ -795,30 +1215,93 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
     addStrokeToActiveLayer(stroke);
   }
 
-  /// Interactive on-canvas Liquify brush lifecycle.
+  /// Interactive on-canvas Liquify brush lifecycle routed onto the active
+  /// layer's sparse [TiledRasterSurface] with sparse tile-diff undo and
+  /// durable per-layer PNG persistence on commit.
   void beginLiquifyStroke() {
-    _liquifyPreStrokeRaster = state.rasterSurface?.clone();
-    if (_liquifyPreStrokeRaster != null) {
-      _recordHistory('Liquify: ${state.liquifyMode.label}');
+    _resetLiquifySession();
+    if (state.payload.layers.isEmpty || state.rasterSurface == null) return;
+    final idx = _normalizeLayerIndex(state.payload, state.activeLayerIndex);
+    final layer = state.payload.layers[idx];
+    if (layer.type == LayerType.folder ||
+        layer.type == LayerType.adjustment ||
+        !_isLayerEditable(state.payload, layer)) {
+      return;
     }
+    final scale = state.rasterPreviewScale > 0 ? state.rasterPreviewScale : 1.0;
+    final tiled = _ensureLayerTiledSurface(
+      layer,
+      width: state.rasterSurface!.width,
+      height: state.rasterSurface!.height,
+      scale: scale,
+    );
+    final flattened = tiled.flatten();
+    _liquifyLayerId = layer.id;
+    _liquifyBeforePayload = state.payload.clone();
+    _liquifyWorkingLayerSurface = flattened;
+    _liquifyPreStrokeLayerSurface = flattened.clone();
+    _liquifyBeforeTiles = {};
+    _liquifyDirtyTileKeys = {};
+    _liquifyPoints = [];
+    _liquifyMaxRadius = 0.0;
+    _liquifyChanged = false;
   }
 
   void applyLiquifyStep(Offset paperPos, Offset delta) {
-    final current = state.rasterSurface;
-    if (current == null) return;
+    if (_liquifyWorkingLayerSurface == null || _liquifyLayerId == null) {
+      beginLiquifyStroke();
+    }
+    final layerId = _liquifyLayerId;
+    final working = _liquifyWorkingLayerSurface;
+    final tiled = layerId == null ? null : _layerTiledSurfaces[layerId];
+    if (layerId == null || working == null || tiled == null) return;
+
     final scale = state.rasterPreviewScale > 0 ? state.rasterPreviewScale : 1.0;
+    final center = paperPos * scale;
+    final radius = max(10.0, state.brushSize * 2.2 * scale);
+    final affectedKeys = _tileKeysForRect(
+      Rect.fromCircle(center: center, radius: radius + 2.0),
+      working.width,
+      working.height,
+    ).toList(growable: false);
+
+    final missingKeys = affectedKeys
+        .where((key) => !_liquifyBeforeTiles.containsKey(key))
+        .toList(growable: false);
+    if (missingKeys.isNotEmpty) {
+      _liquifyBeforeTiles.addAll(tiled.snapshotTiles(missingKeys));
+    }
+
     final updated = TransformWarpService.applyLiquifyDab(
-      current,
+      working,
       mode: state.liquifyMode,
-      center: paperPos * scale,
+      center: center,
       delta: delta * scale,
-      radius: max(10.0, state.brushSize * 2.2 * scale),
+      radius: radius,
       strength: state.liquifyStrength,
-      originalSnapshot: _liquifyPreStrokeRaster,
+      originalSnapshot: _liquifyPreStrokeLayerSurface,
     );
-    _tiledCache = TiledRasterSurface.fromRasterSurface(updated);
+    final stepDiff = _diffAndApplyToTiled(
+      tiled,
+      updated,
+      candidateKeys: affectedKeys,
+    );
+    _liquifyWorkingLayerSurface = updated;
+    _liquifyPoints.add(paperPos);
+    _liquifyMaxRadius = max(_liquifyMaxRadius, radius / scale);
+    if (stepDiff.afterTiles.isNotEmpty) {
+      _liquifyDirtyTileKeys.addAll(stepDiff.afterTiles.keys);
+      _liquifyChanged = true;
+    }
+
+    final preview = _compositePayload(
+      state.payload,
+      extraOverrides: {layerId: updated},
+    );
+    _tiledCache = null;
     state = state.copyWith(
-      rasterSurface: updated,
+      rasterSurface: preview.surface,
+      rasterPreviewScale: preview.scale,
       payload: state.payload.copyWith(
         rasterRevision: state.payload.rasterRevision + 1,
       ),
@@ -826,7 +1309,71 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
   }
 
   void commitLiquifyStroke() {
-    _liquifyPreStrokeRaster = null;
+    final layerId = _liquifyLayerId;
+    final beforePayload = _liquifyBeforePayload;
+    final dirtyKeys = Set<RasterTileKey>.of(_liquifyDirtyTileKeys);
+    final allBeforeTiles = Map<RasterTileKey, Uint8List?>.of(
+      _liquifyBeforeTiles,
+    );
+    final points = List<Offset>.of(_liquifyPoints);
+    final maxRadius = _liquifyMaxRadius;
+    final changed = _liquifyChanged;
+    _resetLiquifySession();
+
+    if (!changed ||
+        layerId == null ||
+        beforePayload == null ||
+        dirtyKeys.isEmpty) {
+      return;
+    }
+    final tiled = _layerTiledSurfaces[layerId];
+    if (tiled == null) return;
+    final idx = state.payload.layers.indexWhere((l) => l.id == layerId);
+    if (idx == -1) return;
+
+    final trimmedBeforeTiles = <RasterTileKey, Uint8List?>{
+      for (final key in dirtyKeys) key: allBeforeTiles[key],
+    };
+    final afterTiles = tiled.snapshotTiles(dirtyKeys);
+    final nextRevision = state.payload.rasterRevision + 1;
+    final layers = List<DrawingLayer>.from(state.payload.layers);
+    layers[idx] = _bakeLayerTiledBacking(
+      layers[idx],
+      tiled,
+      nextRevision: nextRevision,
+    );
+    final op = RasterEditOperation.liquify(
+      layerId: layerId,
+      points: points,
+      radius: maxRadius > 0 ? maxRadius : state.brushSize * 2.2,
+      strength: state.liquifyStrength,
+      selection: state.selection,
+    );
+    final nextPayload = state.payload.copyWith(
+      layers: layers,
+      rasterOperations: List<RasterEditOperation>.from(
+        state.payload.rasterOperations,
+      )..add(op),
+      rasterRevision: nextRevision,
+    );
+    _recordHistory(
+      'Liquify: ${state.liquifyMode.label}',
+      beforePayload: beforePayload,
+      tileDiff: _LayerTileDiff(
+        layerId: layerId,
+        width: tiled.width,
+        height: tiled.height,
+        beforeTiles: trimmedBeforeTiles,
+        afterTiles: afterTiles,
+      ),
+    );
+    final preview = _compositePayload(nextPayload);
+    _tiledCache = null;
+    state = state.copyWith(
+      payload: nextPayload,
+      rasterSurface: preview.surface,
+      rasterPreviewScale: preview.scale,
+    );
   }
 
   /// Commits a Perspective 4-corner or 3x3 Mesh Warp transform onto the active layer.
@@ -1035,6 +1582,13 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
         .toList();
     if (visible.length <= 1) return;
     _recordHistory('Flatten Visible Layers');
+    final hasRasterData = visible.any(
+      (l) =>
+          l.hasRasterBacking ||
+          (l.imageDataBase64?.isNotEmpty ?? false) ||
+          l.gradients.isNotEmpty ||
+          l.type == LayerType.adjustment,
+    );
     final mergedStrokes = <DrawingStroke>[];
     final mergedShapes = <VectorShapeObject>[];
     final mergedTexts = <TextObjectData>[];
@@ -1045,16 +1599,45 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
       mergedShapes.addAll(layer.shapes);
       mergedTexts.addAll(layer.texts);
     }
-    final flattened = DrawingLayer(
-      id: 'layer_flat_${DateTime.now().microsecondsSinceEpoch}',
-      name: 'Flattened Layer',
-      type: LayerType.raster,
-      strokes: mergedStrokes,
-      shapes: mergedShapes,
-      texts: mergedTexts,
-    );
+    final flatId = 'layer_flat_${DateTime.now().microsecondsSinceEpoch}';
+    DrawingLayer flattened;
+    if (hasRasterData && state.rasterSurface != null) {
+      final baked = _compositePayload(
+        state.payload.copyWith(paperColor: Colors.transparent),
+      ).surface;
+      final flatTiled = TiledRasterSurface.fromRasterSurface(baked);
+      _layerTiledSurfaces
+        ..clear()
+        ..[flatId] = flatTiled;
+      _layerBackingSignatures.clear();
+      flattened = _bakeLayerTiledBacking(
+        DrawingLayer(
+          id: flatId,
+          name: 'Flattened Layer',
+          type: LayerType.raster,
+          shapes: mergedShapes,
+          texts: mergedTexts,
+        ),
+        flatTiled,
+        nextRevision: state.payload.rasterRevision + 1,
+      );
+    } else {
+      _layerTiledSurfaces.clear();
+      _layerBackingSignatures.clear();
+      flattened = DrawingLayer(
+        id: flatId,
+        name: 'Flattened Layer',
+        type: LayerType.raster,
+        strokes: mergedStrokes,
+        shapes: mergedShapes,
+        texts: mergedTexts,
+      );
+    }
     state = state.copyWith(
-      payload: state.payload.copyWith(layers: [flattened]),
+      payload: state.payload.copyWith(
+        layers: [flattened],
+        rasterRevision: state.payload.rasterRevision + 1,
+      ),
       activeLayerIndex: 0,
       editingMask: false,
     );
@@ -1109,7 +1692,9 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
   }
 
   /// Applies a real pixel filter (blur, sharpen, noise, halftone, liquify, etc.)
-  /// onto the active raster surface preview and records undo history.
+  /// onto the active layer's sparse [TiledRasterSurface], persists the baked
+  /// per-layer raster PNG into [DrawingLayer] (and [RasterAssetStore] when a
+  /// `rasterDocumentId` exists), and records a sparse tile-diff undo entry.
   void applyRasterFilter(
     StudioRasterFilterKind kind, {
     double strength = 0.5,
@@ -1119,22 +1704,73 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
     Offset liquifyDelta = Offset.zero,
   }) {
     final current = state.rasterSurface;
-    if (current == null) return;
-    _recordHistory('Filter: ${kind.label}');
+    if (current == null || state.payload.layers.isEmpty) return;
+    final idx = _normalizeLayerIndex(state.payload, state.activeLayerIndex);
+    final target = state.payload.layers[idx];
+    if (target.type == LayerType.folder ||
+        target.type == LayerType.adjustment ||
+        !_isLayerEditable(state.payload, target)) {
+      return;
+    }
+    final scale = state.rasterPreviewScale > 0 ? state.rasterPreviewScale : 1.0;
+    final tiled = _ensureLayerTiledSurface(
+      target,
+      width: current.width,
+      height: current.height,
+      scale: scale,
+    );
+    final beforeSurface = tiled.flatten();
     final filtered = StudioFilterService.apply(
-      current,
+      beforeSurface,
       kind,
       strength: strength,
       radius: radius,
       angleDeg: angleDeg,
-      liquifyCenter: liquifyCenter,
-      liquifyDelta: liquifyDelta,
+      liquifyCenter: liquifyCenter == null ? null : liquifyCenter * scale,
+      liquifyDelta: liquifyDelta * scale,
     );
-    state = state.copyWith(
-      rasterSurface: filtered,
-      payload: state.payload.copyWith(
-        rasterRevision: state.payload.rasterRevision + 1,
+    final diffResult = _diffAndApplyToTiled(tiled, filtered);
+    if (diffResult.afterTiles.isEmpty) return;
+
+    final beforePayload = state.payload.clone();
+    final nextRevision = state.payload.rasterRevision + 1;
+    final layers = List<DrawingLayer>.from(state.payload.layers);
+    layers[idx] = _bakeLayerTiledBacking(
+      target,
+      tiled,
+      nextRevision: nextRevision,
+    );
+    final op = RasterEditOperation.filter(
+      layerId: target.id,
+      radius: radius,
+      strength: strength,
+      rotation: angleDeg,
+      selection: state.selection,
+    );
+    final nextPayload = state.payload.copyWith(
+      layers: layers,
+      rasterOperations: List<RasterEditOperation>.from(
+        state.payload.rasterOperations,
+      )..add(op),
+      rasterRevision: nextRevision,
+    );
+    _recordHistory(
+      'Filter: ${kind.label}',
+      beforePayload: beforePayload,
+      tileDiff: _LayerTileDiff(
+        layerId: target.id,
+        width: tiled.width,
+        height: tiled.height,
+        beforeTiles: diffResult.beforeTiles,
+        afterTiles: diffResult.afterTiles,
       ),
+    );
+    final preview = _compositePayload(nextPayload);
+    _tiledCache = null;
+    state = state.copyWith(
+      rasterSurface: preview.surface,
+      rasterPreviewScale: preview.scale,
+      payload: nextPayload,
     );
   }
 
@@ -1721,62 +2357,199 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
 
   int applyRasterOperation(RasterEditOperation operation) {
     if (state.payload.layers.isEmpty) return 0;
-    final layer = state.activeLayer;
-    if (layer == null ||
-        layer.type == LayerType.folder ||
+    final idx = _normalizeLayerIndex(state.payload, state.activeLayerIndex);
+    final layer = state.payload.layers[idx];
+    if (layer.type == LayerType.folder ||
+        layer.type == LayerType.adjustment ||
         !_isLayerEditable(state.payload, layer)) {
       return 0;
     }
-    final raster = state.rasterSurface?.clone();
-    if (raster == null) return 0;
+    final compositeRaster = state.rasterSurface;
+    if (compositeRaster == null) return 0;
+    final scale = state.rasterPreviewScale > 0 ? state.rasterPreviewScale : 1.0;
 
-    final engine = RasterCanvasEngine(raster);
-    final scaledSelection = _scaleSelection(
-      operation.selection,
-      state.rasterPreviewScale,
+    final tiled = _ensureLayerTiledSurface(
+      layer,
+      width: compositeRaster.width,
+      height: compositeRaster.height,
+      scale: scale,
     );
-    final changed = switch (operation.kind) {
-      RasterEditKind.bucketFill => engine.bucketFill(
-        seedPoint: operation.seedPoint * state.rasterPreviewScale,
-        color: operation.color,
-        tolerance: operation.tolerance,
-        selection: scaledSelection,
-      ),
-      RasterEditKind.smudge => engine.smudge(
-        points: operation.points
-            .map((point) => point * state.rasterPreviewScale)
-            .toList(),
-        radius: operation.radius * state.rasterPreviewScale,
-        strength: operation.strength,
-        selection: scaledSelection,
-      ),
-      RasterEditKind.blur => engine.blur(
-        points: operation.points
-            .map((point) => point * state.rasterPreviewScale)
-            .toList(),
-        radius: operation.radius * state.rasterPreviewScale,
-        strength: operation.strength,
-        selection: scaledSelection,
-      ),
-      RasterEditKind.transform => engine.transform(
-        bounds: _scaleRect(operation.bounds!, state.rasterPreviewScale),
-        translation: operation.translation * state.rasterPreviewScale,
-        scale: operation.scale,
-        rotation: operation.rotation,
-        flipH: operation.flipH,
-        flipV: operation.flipV,
-        selection: scaledSelection,
-      ),
-    };
+    final layerSurface = tiled.flatten();
+    final layerEngine = RasterCanvasEngine(layerSurface);
+    final scaledSelection = _scaleSelection(operation.selection, scale);
+
+    late int changed;
+    Iterable<RasterTileKey>? candidateKeys;
+    switch (operation.kind) {
+      case RasterEditKind.bucketFill:
+        final workComposite = compositeRaster.clone();
+        changed = RasterCanvasEngine(workComposite).bucketFill(
+          seedPoint: operation.seedPoint * scale,
+          color: operation.color,
+          tolerance: operation.tolerance,
+          selection: scaledSelection,
+        );
+        if (changed > 0) {
+          final beforePx = compositeRaster.pixels;
+          final afterPx = workComposite.pixels;
+          final argb = operation.color.toARGB32();
+          final fr = (argb >> 16) & 0xff;
+          final fg = (argb >> 8) & 0xff;
+          final fb = argb & 0xff;
+          final fa = (argb >> 24) & 0xff;
+          final dstPx = layerSurface.pixels;
+          for (int i = 0; i < afterPx.length; i += 4) {
+            if (afterPx[i] != beforePx[i] ||
+                afterPx[i + 1] != beforePx[i + 1] ||
+                afterPx[i + 2] != beforePx[i + 2] ||
+                afterPx[i + 3] != beforePx[i + 3]) {
+              dstPx[i] = fr;
+              dstPx[i + 1] = fg;
+              dstPx[i + 2] = fb;
+              dstPx[i + 3] = fa;
+            }
+          }
+        }
+      case RasterEditKind.smudge:
+        changed = layerEngine.smudge(
+          points: operation.points.map((point) => point * scale).toList(),
+          radius: operation.radius * scale,
+          strength: operation.strength,
+          selection: scaledSelection,
+        );
+        if (operation.points.isNotEmpty) {
+          final pts = operation.points.map((p) => p * scale);
+          final pad = operation.radius * scale + 4.0;
+          var bounds = Rect.fromCircle(center: pts.first, radius: pad);
+          for (final pt in pts.skip(1)) {
+            bounds = bounds.expandToInclude(
+              Rect.fromCircle(center: pt, radius: pad),
+            );
+          }
+          candidateKeys = _tileKeysForRect(
+            bounds,
+            layerSurface.width,
+            layerSurface.height,
+          );
+        }
+      case RasterEditKind.blur:
+        changed = layerEngine.blur(
+          points: operation.points.map((point) => point * scale).toList(),
+          radius: operation.radius * scale,
+          strength: operation.strength,
+          selection: scaledSelection,
+        );
+        if (operation.points.isNotEmpty) {
+          final pts = operation.points.map((p) => p * scale);
+          final pad = operation.radius * scale + 4.0;
+          var bounds = Rect.fromCircle(center: pts.first, radius: pad);
+          for (final pt in pts.skip(1)) {
+            bounds = bounds.expandToInclude(
+              Rect.fromCircle(center: pt, radius: pad),
+            );
+          }
+          candidateKeys = _tileKeysForRect(
+            bounds,
+            layerSurface.width,
+            layerSurface.height,
+          );
+        }
+      case RasterEditKind.transform:
+        if (operation.bounds == null) return 0;
+        changed = layerEngine.transform(
+          bounds: _scaleRect(operation.bounds!, scale),
+          translation: operation.translation * scale,
+          scale: operation.scale,
+          rotation: operation.rotation,
+          flipH: operation.flipH,
+          flipV: operation.flipV,
+          selection: scaledSelection,
+        );
+      case RasterEditKind.liquify:
+        if (operation.points.length < 2) return 0;
+        var current = layerSurface;
+        final radius = max(10.0, operation.radius * scale);
+        for (int i = 1; i < operation.points.length; i++) {
+          final prevPt = operation.points[i - 1] * scale;
+          final currPt = operation.points[i] * scale;
+          current = TransformWarpService.applyLiquifyDab(
+            current,
+            mode: state.liquifyMode,
+            center: currPt,
+            delta: currPt - prevPt,
+            radius: radius,
+            strength: operation.strength,
+          );
+        }
+        layerSurface.pixels.setAll(0, current.pixels);
+        changed = operation.points.length;
+      case RasterEditKind.filter:
+        final filtered = StudioFilterService.apply(
+          layerSurface,
+          StudioRasterFilterKind.gaussianBlur,
+          strength: operation.strength,
+          radius: operation.radius,
+          angleDeg: operation.rotation,
+        );
+        layerSurface.pixels.setAll(0, filtered.pixels);
+        changed = 1;
+    }
     if (changed == 0) return 0;
 
-    _recordHistory('Raster ${operation.kind.name}');
-    state = state.copyWith(
-      payload: state.payload.copyWith(
-        rasterRevision: state.payload.rasterRevision + 1,
-        rasterOperations: [...state.payload.rasterOperations, operation],
+    final diffResult = _diffAndApplyToTiled(
+      tiled,
+      layerSurface,
+      candidateKeys: candidateKeys,
+    );
+    final beforePayload = state.payload.clone();
+    final nextRevision = state.payload.rasterRevision + 1;
+    final layers = List<DrawingLayer>.from(state.payload.layers);
+    layers[idx] = _bakeLayerTiledBacking(
+      layer,
+      tiled,
+      nextRevision: nextRevision,
+    );
+    final taggedOperation = operation.layerId == layer.id
+        ? operation
+        : RasterEditOperation(
+            id: operation.id,
+            kind: operation.kind,
+            layerId: layer.id,
+            seedPoint: operation.seedPoint,
+            points: operation.points,
+            bounds: operation.bounds,
+            color: operation.color,
+            tolerance: operation.tolerance,
+            radius: operation.radius,
+            strength: operation.strength,
+            scale: operation.scale,
+            rotation: operation.rotation,
+            flipH: operation.flipH,
+            flipV: operation.flipV,
+            selection: operation.selection,
+          );
+    final nextPayload = state.payload.copyWith(
+      layers: layers,
+      rasterRevision: nextRevision,
+      rasterOperations: [...state.payload.rasterOperations, taggedOperation],
+    );
+    _recordHistory(
+      'Raster ${operation.kind.name}',
+      beforePayload: beforePayload,
+      tileDiff: _LayerTileDiff(
+        layerId: layer.id,
+        width: tiled.width,
+        height: tiled.height,
+        beforeTiles: diffResult.beforeTiles,
+        afterTiles: diffResult.afterTiles,
       ),
-      rasterSurface: raster,
+    );
+    final preview = _compositePayload(nextPayload);
+    _tiledCache = null;
+    state = state.copyWith(
+      payload: nextPayload,
+      rasterSurface: preview.surface,
+      rasterPreviewScale: preview.scale,
     );
     return changed;
   }
@@ -1801,7 +2574,8 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
   );
 
   void _rebuildRasterPreview() {
-    final preview = _buildPreviewRaster(state.payload);
+    final preview = _compositePayload(state.payload);
+    _tiledCache = null;
     state = state.copyWith(
       rasterSurface: preview.surface,
       rasterPreviewScale: preview.scale,
@@ -1833,8 +2607,10 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
   void removeLayer(int index) {
     if (state.payload.layers.length <= 1) return;
     _recordHistory('Delete Layer');
-    final layers = List<DrawingLayer>.from(state.payload.layers)
-      ..removeAt(index);
+    final layers = List<DrawingLayer>.from(state.payload.layers);
+    final removed = layers.removeAt(index);
+    _layerTiledSurfaces.remove(removed.id);
+    _layerBackingSignatures.remove(removed.id);
     final nextIdx = index.clamp(0, layers.length - 1);
     state = state.copyWith(
       payload: state.payload.copyWith(layers: layers),
@@ -1875,10 +2651,19 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
     if (index < 0 || index >= state.payload.layers.length) return;
     _recordHistory('Duplicate Layer');
     final source = state.payload.layers[index].clone();
+    final duplicateId = 'layer_${DateTime.now().microsecondsSinceEpoch}';
     final duplicate = source.copyWith(
-      id: 'layer_${DateTime.now().microsecondsSinceEpoch}',
+      id: duplicateId,
       name: '${source.name} Copy',
+      rasterBackingRef: null,
     );
+    final cached = _layerTiledSurfaces[source.id];
+    if (cached != null) {
+      _layerTiledSurfaces[duplicateId] = TiledRasterSurface.fromRasterSurface(
+        cached.flatten(),
+      );
+      _layerBackingSignatures[duplicateId] = duplicate.rasterBackingBase64;
+    }
     final layers = List<DrawingLayer>.from(state.payload.layers)
       ..insert(index, duplicate);
     state = state.copyWith(
@@ -1892,7 +2677,19 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
     if (index < 0 || index >= state.payload.layers.length) return;
     _recordHistory('Clear Layer');
     final layers = List<DrawingLayer>.from(state.payload.layers);
-    layers[index] = layers[index].copyWith(strokes: [], shapes: [], texts: []);
+    final clearedLayerId = layers[index].id;
+    layers[index] = layers[index].copyWith(
+      strokes: [],
+      shapes: [],
+      texts: [],
+      gradients: [],
+      imageDataBase64: null,
+      imageBounds: null,
+      rasterBackingRef: null,
+      rasterBackingBase64: null,
+    );
+    _layerTiledSurfaces.remove(clearedLayerId);
+    _layerBackingSignatures.remove(clearedLayerId);
     state = state.copyWith(
       payload: state.payload.copyWith(
         layers: layers,
@@ -1909,22 +2706,71 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
     final layers = List<DrawingLayer>.from(state.payload.layers);
     final upper = layers[index];
     final lower = layers[index + 1];
+    final hasRasterData =
+        upper.hasRasterBacking ||
+        lower.hasRasterBacking ||
+        (upper.imageDataBase64?.isNotEmpty ?? false) ||
+        (lower.imageDataBase64?.isNotEmpty ?? false) ||
+        upper.gradients.isNotEmpty ||
+        lower.gradients.isNotEmpty;
 
-    final mergedStrokes = List<DrawingStroke>.from(lower.strokes)
-      ..addAll(upper.strokes);
     final mergedShapes = List<VectorShapeObject>.from(lower.shapes)
       ..addAll(upper.shapes);
     final mergedTexts = List<TextObjectData>.from(lower.texts)
       ..addAll(upper.texts);
-    layers[index + 1] = lower.copyWith(
-      strokes: mergedStrokes,
-      shapes: mergedShapes,
-      texts: mergedTexts,
-    );
+
+    if (hasRasterData && state.rasterSurface != null) {
+      final scale = state.rasterPreviewScale > 0
+          ? state.rasterPreviewScale
+          : 1.0;
+      final w = state.rasterSurface!.width;
+      final h = state.rasterSurface!.height;
+      final lowerSurface = LayerCompositorService.renderLayerToSurface(
+        lower,
+        width: w,
+        height: h,
+        scale: scale,
+        overrideBackingSurface: _layerTiledSurfaces[lower.id]?.flatten(),
+      );
+      final upperSurface = LayerCompositorService.renderLayerToSurface(
+        upper,
+        width: w,
+        height: h,
+        scale: scale,
+        overrideBackingSurface: _layerTiledSurfaces[upper.id]?.flatten(),
+      );
+      LayerCompositorService.compositeSurface(
+        source: upperSurface,
+        destination: lowerSurface,
+        blendMode: upper.blendMode,
+        opacity: upper.opacity,
+        clipAlphaMask: upper.clipToBelow ? lowerSurface.pixels : null,
+      );
+      final mergedTiled = TiledRasterSurface.fromRasterSurface(lowerSurface);
+      _layerTiledSurfaces[lower.id] = mergedTiled;
+      _layerTiledSurfaces.remove(upper.id);
+      _layerBackingSignatures.remove(upper.id);
+      layers[index + 1] = _bakeLayerTiledBacking(
+        lower.copyWith(shapes: mergedShapes, texts: mergedTexts),
+        mergedTiled,
+        nextRevision: state.payload.rasterRevision + 1,
+      );
+    } else {
+      final mergedStrokes = List<DrawingStroke>.from(lower.strokes)
+        ..addAll(upper.strokes);
+      layers[index + 1] = lower.copyWith(
+        strokes: mergedStrokes,
+        shapes: mergedShapes,
+        texts: mergedTexts,
+      );
+    }
     layers.removeAt(index);
 
     state = state.copyWith(
-      payload: state.payload.copyWith(layers: layers),
+      payload: state.payload.copyWith(
+        layers: layers,
+        rasterRevision: state.payload.rasterRevision + 1,
+      ),
       activeLayerIndex: index.clamp(0, layers.length - 1),
     );
     _rebuildRasterPreview();
@@ -2245,7 +3091,6 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
       return;
     }
     _itemGestureInitialPayload = state.payload.clone();
-    _itemGestureInitialRaster = state.rasterSurface?.clone();
     _itemGestureChanged = false;
   }
 
@@ -2261,7 +3106,6 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
       _rebuildRasterPreview();
     }
     _itemGestureInitialPayload = null;
-    _itemGestureInitialRaster = null;
     _itemGestureChanged = false;
     _itemGestureAffectsRaster = false;
   }
@@ -2300,19 +3144,16 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
       return;
     }
     if (_itemGestureChanged) return;
-    _undoStack.add(initialPayload);
-    _undoRasterStack.add(_itemGestureInitialRaster?.clone());
-    if (_undoStack.length > 50) {
-      _undoStack.removeAt(0);
-      _undoRasterStack.removeAt(0);
+    _undoEntries.add(_UndoHistoryEntry(payload: initialPayload));
+    if (_undoEntries.length > 50) {
+      _undoEntries.removeAt(0);
     }
-    _redoStack.clear();
-    _redoRasterStack.clear();
+    _redoEntries.clear();
     timelapseRecorder.captureStep(action: action, layers: state.payload.layers);
     _itemGestureChanged = true;
     state = state.copyWith(
-      undoCount: _undoStack.length,
-      redoCount: _redoStack.length,
+      undoCount: _undoEntries.length,
+      redoCount: _redoEntries.length,
     );
   }
 
@@ -2562,6 +3403,9 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
       rasterRevision: state.payload.rasterRevision + 1,
       activeSelection: null,
     );
+    _layerTiledSurfaces.clear();
+    _layerBackingSignatures.clear();
+    _tiledCache = null;
     final preview = _buildPreviewRaster(nextPayload);
     state = state.copyWith(
       payload: nextPayload,
@@ -2577,6 +3421,9 @@ class DrawingStudioNotifier extends StateNotifier<DrawingStudioState> {
     final nextPayload = imported.copyWith(
       rasterRevision: state.payload.rasterRevision + 1,
     );
+    _layerTiledSurfaces.clear();
+    _layerBackingSignatures.clear();
+    _tiledCache = null;
     final preview = _buildPreviewRaster(nextPayload);
     state = state.copyWith(
       payload: nextPayload,

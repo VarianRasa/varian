@@ -84,6 +84,33 @@ class StudioCanvasPainter extends CustomPainter {
     this.freeTransformBounds,
   });
 
+  /// Returns true when the canvas should paint the pre-composited [rasterImage]
+  /// instead of the pure-vector layer stack.
+  static bool shouldUseRasterImage(
+    DrawingPaperPayload payload, {
+    required bool hasRasterImage,
+    bool animationAssistEnabled = false,
+  }) {
+    if (animationAssistEnabled || !hasRasterImage) return false;
+    final hasNativeStrokes = DrawingPaperRenderer.hasBrushStudioStrokes(
+      payload,
+    );
+    final hasEmbeddedImages = payload.layers.any(
+      (l) => l.visible && (l.imageDataBase64?.isNotEmpty ?? false),
+    );
+    final hasLayerEffects = payload.layers.any(
+      (l) => l.visible && l.effects.isActive,
+    );
+    final hasRasterBacking = payload.layers.any(
+      (l) => l.visible && l.hasRasterBacking,
+    );
+    return payload.rasterOperations.isNotEmpty ||
+        hasNativeStrokes ||
+        hasEmbeddedImages ||
+        hasLayerEffects ||
+        hasRasterBacking;
+  }
+
   @override
   void paint(Canvas canvas, Size size) {
     // 1. Center transform
@@ -123,22 +150,11 @@ class StudioCanvasPainter extends CustomPainter {
     canvas.save();
     canvas.clipRect(paperRect);
 
-    final hasNativeStrokes = DrawingPaperRenderer.hasBrushStudioStrokes(
+    final useRasterImage = shouldUseRasterImage(
       payload,
+      hasRasterImage: rasterImage != null,
+      animationAssistEnabled: animationAssistEnabled,
     );
-    final hasEmbeddedImages = payload.layers.any(
-      (l) => l.visible && (l.imageDataBase64?.isNotEmpty ?? false),
-    );
-    final hasLayerEffects = payload.layers.any(
-      (l) => l.visible && l.effects.isActive,
-    );
-    final useRasterImage =
-        !animationAssistEnabled &&
-        rasterImage != null &&
-        (payload.rasterOperations.isNotEmpty ||
-            hasNativeStrokes ||
-            hasEmbeddedImages ||
-            hasLayerEffects);
     if (useRasterImage) {
       final sourceRect = Rect.fromLTWH(
         0,
@@ -293,38 +309,23 @@ class StudioCanvasPainter extends CustomPainter {
     }
     DrawingPaperRenderer.paintOverlays(canvas, payload);
 
+    final clampedActiveIdx = payload.layers.isEmpty
+        ? 0
+        : activeLayerIndex.clamp(0, payload.layers.length - 1);
     final activeLayer = payload.layers.isEmpty
         ? null
-        : payload.layers[activeLayerIndex.clamp(0, payload.layers.length - 1)];
-    if (activeLayer != null && activeLayer.visible && activePoints.isNotEmpty) {
-      final previewGroups = RulerAssistService.expandSymmetryPointLists(
-        activePoints,
-        rulers,
+        : payload.layers[clampedActiveIdx];
+    if (activeLayer != null &&
+        FocusStudioItemCatalog.isLayerVisible(payload, activeLayer) &&
+        activeLayer.type != LayerType.folder &&
+        activeLayer.type != LayerType.adjustment &&
+        activePoints.isNotEmpty) {
+      _paintLiveStrokeWithLayerCompositing(
+        canvas,
+        paperRect: paperRect,
+        activeLayer: activeLayer,
+        activeIdx: clampedActiveIdx,
       );
-      for (int g = 0; g < previewGroups.length; g++) {
-        final liveStroke = DrawingStroke(
-          id: '${activeStrokeId ?? 'live_stroke'}_$g',
-          brush: activeBrush,
-          color: activeColor,
-          size: activeSize,
-          opacity: activeOpacity,
-          points: previewGroups[g],
-          isEraser: isEraser,
-        );
-        if (!isEraser && activeEngineConfig != null) {
-          // Avoid deep JSON serialization + re-parsing on every PointerMove frame.
-          UnifiedBrushEngine.paintStroke(
-            canvas,
-            liveStroke,
-            activeEngineConfig!,
-            paperColor: payload.paperColor,
-            layerOpacity: activeLayer.opacity,
-            zoom: zoom,
-          );
-        } else {
-          _paintStroke(canvas, liveStroke, activeLayer.opacity);
-        }
-      }
     }
 
     // Live Gradient Tool drag preview line + fill preview
@@ -406,6 +407,105 @@ class StudioCanvasPainter extends CustomPainter {
           ..style = PaintingStyle.stroke
           ..strokeWidth = 2.0 / zoom,
       );
+    }
+
+    canvas.restore();
+  }
+
+  DrawingLayer? _findClipBaseLayer(int activeIdx) {
+    for (int i = activeIdx + 1; i < payload.layers.length; i++) {
+      final candidate = payload.layers[i];
+      if (!FocusStudioItemCatalog.isLayerVisible(payload, candidate) ||
+          candidate.type == LayerType.folder ||
+          candidate.type == LayerType.adjustment) {
+        continue;
+      }
+      if (!candidate.clipToBelow) return candidate;
+    }
+    return null;
+  }
+
+  bool _canBuildVectorSilhouette(DrawingLayer layer) {
+    final hasRasterOnly =
+        (layer.hasRasterBacking ||
+            (layer.imageDataBase64?.isNotEmpty ?? false)) &&
+        layer.strokes.isEmpty &&
+        layer.gradients.isEmpty;
+    return !hasRasterOnly;
+  }
+
+  void _paintLiveStrokeWithLayerCompositing(
+    Canvas canvas, {
+    required Rect paperRect,
+    required DrawingLayer activeLayer,
+    required int activeIdx,
+  }) {
+    final previewGroups = RulerAssistService.expandSymmetryPointLists(
+      activePoints,
+      rulers,
+    );
+    final clipBaseLayer = activeLayer.clipToBelow
+        ? _findClipBaseLayer(activeIdx)
+        : null;
+    final applyAlphaLockMask =
+        !isEraser &&
+        activeLayer.alphaLocked &&
+        _canBuildVectorSilhouette(activeLayer);
+    final applyClipBaseMask =
+        !isEraser &&
+        activeLayer.clipToBelow &&
+        clipBaseLayer != null &&
+        _canBuildVectorSilhouette(clipBaseLayer);
+    final needsLayerSave =
+        activeLayer.blendMode != BlendMode.srcOver ||
+        applyAlphaLockMask ||
+        applyClipBaseMask;
+
+    void drawLiveGroups() {
+      for (int g = 0; g < previewGroups.length; g++) {
+        final liveStroke = DrawingStroke(
+          id: '${activeStrokeId ?? 'live_stroke'}_$g',
+          brush: activeBrush,
+          color: activeColor,
+          size: activeSize,
+          opacity: activeOpacity,
+          points: previewGroups[g],
+          isEraser: isEraser,
+        );
+        if (!isEraser && activeEngineConfig != null) {
+          // Avoid deep JSON serialization + re-parsing on every PointerMove frame.
+          UnifiedBrushEngine.paintStroke(
+            canvas,
+            liveStroke,
+            activeEngineConfig!,
+            paperColor: payload.paperColor,
+            layerOpacity: activeLayer.opacity,
+            zoom: zoom,
+          );
+        } else {
+          _paintStroke(canvas, liveStroke, activeLayer.opacity);
+        }
+      }
+    }
+
+    if (!needsLayerSave) {
+      drawLiveGroups();
+      return;
+    }
+
+    canvas.saveLayer(paperRect, Paint()..blendMode = activeLayer.blendMode);
+    drawLiveGroups();
+
+    if (applyAlphaLockMask) {
+      canvas.saveLayer(paperRect, Paint()..blendMode = BlendMode.dstIn);
+      _paintLayerContents(canvas, activeLayer, paperRect);
+      canvas.restore();
+    }
+
+    if (applyClipBaseMask) {
+      canvas.saveLayer(paperRect, Paint()..blendMode = BlendMode.dstIn);
+      _paintLayerContents(canvas, clipBaseLayer, paperRect);
+      canvas.restore();
     }
 
     canvas.restore();
