@@ -1576,6 +1576,7 @@ ${emitNode(root, 4)}
     MotionEasing.spring => 'cubic-bezier(0.175, 0.885, 0.32, 1.1)',
     MotionEasing.bounce => 'cubic-bezier(0.34, 1.56, 0.64, 1)',
     MotionEasing.step => 'steps(1, end)',
+    MotionEasing.cubicBezier => 'cubic-bezier(0.42, 0, 0.58, 1)',
   };
 
   static String _framerEase(MotionEasing e) => switch (e) {

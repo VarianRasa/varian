@@ -33,6 +33,8 @@ class InlineVideoCardWidget extends StatefulWidget {
   final bool loop;
   final ValueChanged<bool>? onLoopChanged;
   final bool selected;
+  final double? externalPlayheadSeconds;
+  final bool? externalPlaying;
 
   const InlineVideoCardWidget({
     super.key,
@@ -52,6 +54,8 @@ class InlineVideoCardWidget extends StatefulWidget {
     this.loop = true,
     this.onLoopChanged,
     this.selected = false,
+    this.externalPlayheadSeconds,
+    this.externalPlaying,
   });
 
   @override
@@ -313,6 +317,7 @@ class _InlineVideoCardWidgetState extends State<InlineVideoCardWidget> {
       }
       createdController?.addListener(_handleVideoTick);
       setState(() => _ready = true);
+      unawaited(_syncExternalPlayback(forceSeek: true));
     } catch (_) {
       await _disposeRuntime(
         controller: createdController,
@@ -464,6 +469,78 @@ class _InlineVideoCardWidgetState extends State<InlineVideoCardWidget> {
           ),
         );
       }
+    }
+    if (oldWidget.externalPlayheadSeconds != widget.externalPlayheadSeconds ||
+        oldWidget.externalPlaying != widget.externalPlaying) {
+      unawaited(_syncExternalPlayback());
+    }
+  }
+
+  Future<void> _syncExternalPlayback({bool forceSeek = false}) async {
+    if (!_ready || _error != null) return;
+    final extPlayhead = widget.externalPlayheadSeconds;
+    final extPlaying = widget.externalPlaying;
+    if (extPlayhead == null && extPlaying == null) return;
+
+    final trimStartMs = widget.timeline?.trimStartMs ?? 0;
+    final trimEndMs = widget.timeline?.trimEndMs ?? 0;
+    final driftThresholdMs = extPlaying == true ? 120 : 30;
+
+    Duration clampTarget(int rawMs, Duration totalDuration) {
+      final totalMs = totalDuration.inMilliseconds;
+      final upperMs = trimEndMs > 0
+          ? (totalMs > 0 && trimEndMs > totalMs ? totalMs : trimEndMs)
+          : totalMs;
+      if (upperMs > 0) {
+        return Duration(milliseconds: rawMs.clamp(0, upperMs));
+      }
+      return Duration(milliseconds: rawMs < 0 ? 0 : rawMs);
+    }
+
+    try {
+      final player = _player;
+      if (player != null) {
+        if (extPlayhead != null && extPlayhead.isFinite) {
+          final rawMs = (extPlayhead * 1000).round() + trimStartMs;
+          final target = clampTarget(rawMs, _winDuration);
+          if (forceSeek ||
+              (_winPosition.inMilliseconds - target.inMilliseconds).abs() >
+                  driftThresholdMs) {
+            await player.seek(target);
+          }
+        }
+        if (extPlaying != null) {
+          if (extPlaying && !_winPlaying) {
+            await player.play();
+          } else if (!extPlaying && _winPlaying) {
+            await player.pause();
+          }
+        }
+        return;
+      }
+
+      final controller = _controller;
+      if (controller != null && controller.value.isInitialized) {
+        if (extPlayhead != null && extPlayhead.isFinite) {
+          final rawMs = (extPlayhead * 1000).round() + trimStartMs;
+          final target = clampTarget(rawMs, controller.value.duration);
+          if (forceSeek ||
+              (controller.value.position.inMilliseconds - target.inMilliseconds)
+                      .abs() >
+                  driftThresholdMs) {
+            await controller.seekTo(target);
+          }
+        }
+        if (extPlaying != null) {
+          if (extPlaying && !controller.value.isPlaying) {
+            await controller.play();
+          } else if (!extPlaying && controller.value.isPlaying) {
+            await controller.pause();
+          }
+        }
+      }
+    } catch (_) {
+      // Ignore transient platform video sync errors when disposing or switching sources.
     }
   }
 

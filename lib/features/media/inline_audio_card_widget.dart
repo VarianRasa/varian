@@ -29,6 +29,8 @@ class InlineAudioCardWidget extends StatefulWidget {
   final VoidCallback? onOpenPlayer;
   final VoidCallback? onTap;
   final VoidCallback? onSecondaryTap;
+  final double? externalPlayheadSeconds;
+  final bool? externalPlaying;
 
   const InlineAudioCardWidget({
     super.key,
@@ -48,6 +50,8 @@ class InlineAudioCardWidget extends StatefulWidget {
     this.onOpenPlayer,
     this.onTap,
     this.onSecondaryTap,
+    this.externalPlayheadSeconds,
+    this.externalPlaying,
   });
 
   @override
@@ -61,6 +65,7 @@ class _InlineAudioCardWidgetState extends State<InlineAudioCardWidget> {
   TransientMediaSource? _resolvedSource;
   bool _muted = false;
   double _volume = 1;
+  bool _sourceReady = false;
 
   @override
   void initState() {
@@ -126,8 +131,11 @@ class _InlineAudioCardWidgetState extends State<InlineAudioCardWidget> {
         await _player.setUrl(source);
       }
       await _applyTimelineSettings();
+      _sourceReady = true;
       _positionSubscription = _player.positionStream.listen(_enforceTrim);
+      await _syncExternalPlayback(forceSeek: true);
     } catch (error) {
+      _sourceReady = false;
       if (mounted) setState(() => _error = error.toString());
     }
   }
@@ -141,12 +149,51 @@ class _InlineAudioCardWidgetState extends State<InlineAudioCardWidget> {
         oldWidget.audioArtifactReference != widget.audioArtifactReference ||
         oldWidget.sourceResolver != widget.sourceResolver) {
       _error = null;
+      _sourceReady = false;
       _player.stop();
       _init();
-    } else if (oldWidget.timeline != widget.timeline ||
-        oldWidget.playbackSpeed != widget.playbackSpeed ||
-        oldWidget.looping != widget.looping) {
-      unawaited(_applyTimelineSettings());
+    } else {
+      if (oldWidget.timeline != widget.timeline ||
+          oldWidget.playbackSpeed != widget.playbackSpeed ||
+          oldWidget.looping != widget.looping) {
+        unawaited(_applyTimelineSettings());
+      }
+      if (oldWidget.externalPlayheadSeconds != widget.externalPlayheadSeconds ||
+          oldWidget.externalPlaying != widget.externalPlaying) {
+        unawaited(_syncExternalPlayback());
+      }
+    }
+  }
+
+  Future<void> _syncExternalPlayback({bool forceSeek = false}) async {
+    if (!_sourceReady || _error != null) return;
+    final extPlayhead = widget.externalPlayheadSeconds;
+    final extPlaying = widget.externalPlaying;
+    if (extPlayhead == null && extPlaying == null) return;
+
+    try {
+      if (extPlayhead != null && extPlayhead.isFinite) {
+        final trimStartMs = widget.timeline?.trimStartMs ?? 0;
+        final rawMs = (extPlayhead * 1000).round() + trimStartMs;
+        final durMs = _player.duration?.inMilliseconds;
+        final targetMs = durMs != null && durMs > 0
+            ? rawMs.clamp(0, durMs)
+            : (rawMs < 0 ? 0 : rawMs);
+        final currentMs = _player.position.inMilliseconds;
+        final driftThresholdMs = extPlaying == true ? 120 : 30;
+        if (forceSeek || (currentMs - targetMs).abs() > driftThresholdMs) {
+          await _player.seek(Duration(milliseconds: targetMs));
+        }
+      }
+      if (extPlaying != null) {
+        if (extPlaying && !_player.playing) {
+          unawaited(_player.play());
+        } else if (!extPlaying && _player.playing) {
+          await _player.pause();
+        }
+      }
+    } catch (_) {
+      // Ignore transient platform audio sync errors when uninitialized or disposed.
     }
   }
 
