@@ -700,3 +700,145 @@ class RemoteCursor {
     );
   }
 }
+
+/// Wire presence payload shared between collaborators in a room.
+///
+/// Advertises [crdtProtocolVersion] so mixed-version rooms can safely gate
+/// Wave 0 v2 document-level CRDT operations when pre-Wave-0 clients are connected.
+class CollaboratorPresence {
+  static const int defaultCrdtProtocolVersion = 1;
+  static const int currentCrdtProtocolVersion = 2;
+
+  final String userId;
+  final String? sessionId;
+  final String userName;
+  final Color userColor;
+  final double x;
+  final double y;
+  final Set<String> selectedNodeIds;
+  final String? activeNodeId;
+  final bool editing;
+  final double viewportX;
+  final double viewportY;
+  final double viewportZoom;
+  final int crdtProtocolVersion;
+  final DateTime lastActive;
+
+  const CollaboratorPresence({
+    required this.userId,
+    this.sessionId,
+    required this.userName,
+    required this.userColor,
+    required this.x,
+    required this.y,
+    this.selectedNodeIds = const {},
+    this.activeNodeId,
+    this.editing = false,
+    this.viewportX = 0,
+    this.viewportY = 0,
+    this.viewportZoom = 1,
+    this.crdtProtocolVersion = defaultCrdtProtocolVersion,
+    required this.lastActive,
+  });
+
+  factory CollaboratorPresence.local({
+    required String userId,
+    String? sessionId,
+    required String userName,
+    required Color userColor,
+    required double x,
+    required double y,
+    Set<String> selectedNodeIds = const {},
+    String? activeNodeId,
+    bool editing = false,
+    double viewportX = 0,
+    double viewportY = 0,
+    double viewportZoom = 1,
+    DateTime? lastActive,
+  }) => CollaboratorPresence(
+    userId: userId,
+    sessionId: sessionId,
+    userName: userName,
+    userColor: userColor,
+    x: x,
+    y: y,
+    selectedNodeIds: selectedNodeIds,
+    activeNodeId: activeNodeId,
+    editing: editing,
+    viewportX: viewportX,
+    viewportY: viewportY,
+    viewportZoom: viewportZoom,
+    crdtProtocolVersion: currentCrdtProtocolVersion,
+    lastActive: lastActive ?? DateTime.now(),
+  );
+
+  static int parseProtocolVersion(Object? raw) {
+    if (raw is num) {
+      final parsed = raw.toInt();
+      if (parsed >= 1) return parsed;
+    }
+    return defaultCrdtProtocolVersion;
+  }
+
+  RemoteCursor toCursor() => RemoteCursor(
+    userId: userId,
+    userName: userName,
+    userColor: userColor,
+    x: x,
+    y: y,
+    selectedNodeId: activeNodeId,
+    selectedNodeIds: selectedNodeIds,
+    lastActive: lastActive,
+  );
+
+  Map<String, dynamic> toJson() => {
+    'userId': userId,
+    if (sessionId != null) 'sessionId': sessionId,
+    'userName': userName,
+    'userColor': userColor.toARGB32(),
+    'x': x,
+    'y': y,
+    'selectedNodeIds': selectedNodeIds.toList(growable: false),
+    'activeNodeId': activeNodeId,
+    'editing': editing,
+    'viewportX': viewportX,
+    'viewportY': viewportY,
+    'viewportZoom': viewportZoom,
+    'crdtProtocolVersion': crdtProtocolVersion,
+    'updatedAt': lastActive.toUtc().toIso8601String(),
+  };
+
+  factory CollaboratorPresence.fromJson(
+    Map<String, dynamic> json, {
+    String? fallbackDisplayName,
+    DateTime? now,
+  }) {
+    final userId = json['userId']?.toString() ?? '';
+    final selected = json['selectedNodeIds'];
+    final displayName = CollaborationDisplayNameGenerator.resolve(
+      stableId: userId,
+      preferredName: json['userName']?.toString() ?? fallbackDisplayName,
+    );
+    return CollaboratorPresence(
+      userId: userId,
+      sessionId: json['sessionId']?.toString(),
+      userName: displayName,
+      userColor: Color((json['userColor'] as num?)?.toInt() ?? 0xFFF97316),
+      x: (json['x'] as num?)?.toDouble() ?? 0.0,
+      y: (json['y'] as num?)?.toDouble() ?? 0.0,
+      selectedNodeIds: selected is List
+          ? selected.map((value) => value.toString()).toSet()
+          : const {},
+      activeNodeId: json['activeNodeId']?.toString(),
+      editing: json['editing'] as bool? ?? false,
+      viewportX: (json['viewportX'] as num?)?.toDouble() ?? 0.0,
+      viewportY: (json['viewportY'] as num?)?.toDouble() ?? 0.0,
+      viewportZoom: (json['viewportZoom'] as num?)?.toDouble() ?? 1.0,
+      crdtProtocolVersion: parseProtocolVersion(json['crdtProtocolVersion']),
+      lastActive:
+          DateTime.tryParse(json['updatedAt']?.toString() ?? '')?.toLocal() ??
+          now ??
+          DateTime.now(),
+    );
+  }
+}

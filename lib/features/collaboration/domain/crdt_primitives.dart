@@ -123,6 +123,13 @@ enum CrdtOperationKind {
   assetDelete,
   tokenUpsert,
   tokenDelete,
+  tokenCollectionUpsert,
+  tokenCollectionDelete,
+  tokenMetaSet,
+  metadataEntrySet,
+  metadataEntryDelete,
+  navigationEntrySet,
+  navigationEntryDelete,
   commentUpsert,
   commentDelete,
   commentReplyInsert,
@@ -130,6 +137,7 @@ enum CrdtOperationKind {
   commentReplyDelete,
   commentReactionSet,
   commentResolveSet,
+  unknown,
 }
 
 enum CrdtApplyStatus { applied, duplicate, buffered, rejected }
@@ -143,6 +151,11 @@ class CrdtOperation {
   final CrdtDot dot;
   final CrdtVersionVector dependencies;
   final CrdtOperationKind kind;
+
+  /// Original wire `kind` string preserved when [kind] is
+  /// [CrdtOperationKind.unknown] so unknown future ops round-trip cleanly and
+  /// remain diagnosable without stalling causal delivery.
+  final String? rawKind;
   final String targetId;
   final String? field;
   final Map<String, dynamic> value;
@@ -153,6 +166,7 @@ class CrdtOperation {
     required this.dot,
     required this.dependencies,
     required this.kind,
+    this.rawKind,
     required this.targetId,
     this.field,
     this.value = const {},
@@ -163,6 +177,7 @@ class CrdtOperation {
     required CrdtDot dot,
     required CrdtVersionVector dependencies,
     required CrdtOperationKind kind,
+    String? rawKind,
     required String targetId,
     String? field,
     Map<String, dynamic> value = const {},
@@ -172,10 +187,15 @@ class CrdtOperation {
     dot: dot,
     dependencies: dependencies,
     kind: kind,
+    rawKind: rawKind,
     targetId: targetId,
     field: field,
     value: value,
   );
+
+  String get wireKind => kind == CrdtOperationKind.unknown && rawKind != null
+      ? rawKind!
+      : kind.name;
 
   Map<String, dynamic> toJson() => {
     'v': 1,
@@ -183,7 +203,7 @@ class CrdtOperation {
     'opId': opId,
     'dot': dot.toJson(),
     'dependencies': dependencies.toJson(),
-    'kind': kind.name,
+    'kind': wireKind,
     'targetId': targetId,
     'field': field,
     'value': value,
@@ -195,7 +215,7 @@ class CrdtOperation {
     'opId': opId,
     'dot': dot.toJson(),
     'dependencies': dependencies.toJson(),
-    'kind': kind.name,
+    'kind': wireKind,
     'targetId': targetId,
     'field': field,
     'value': _persistenceValue(value),
@@ -222,6 +242,7 @@ class CrdtOperation {
         dot: dot,
         dependencies: nextDependencies,
         kind: kind,
+        rawKind: rawKind,
         targetId: targetId,
         field: field,
         value: value,
@@ -235,15 +256,25 @@ class CrdtOperation {
         ? Map<String, dynamic>.from(rawValue)
         : const <String, dynamic>{};
     final dot = CrdtDot.fromJson(Map<String, dynamic>.from(json['dot'] as Map));
+    final rawKindValue = json['kind'];
+    if (rawKindValue is! String || rawKindValue.trim().isEmpty) {
+      throw const FormatException('Missing CRDT operation kind');
+    }
+    CrdtOperationKind? matchedKind;
+    for (final candidate in CrdtOperationKind.values) {
+      if (candidate.name == rawKindValue) {
+        matchedKind = candidate;
+        break;
+      }
+    }
+    final kind = matchedKind ?? CrdtOperationKind.unknown;
     final operation = CrdtOperation(
       projectId: json['projectId'] as String,
       opId: json['opId'] as String? ?? dot.key,
       dot: dot,
       dependencies: CrdtVersionVector.fromJson(json['dependencies']),
-      kind: CrdtOperationKind.values.firstWhere(
-        (value) => value.name == json['kind'],
-        orElse: () => throw const FormatException('Unknown CRDT operation'),
-      ),
+      kind: kind,
+      rawKind: kind == CrdtOperationKind.unknown ? rawKindValue : null,
       targetId: json['targetId'] as String,
       field: json['field'] as String?,
       value: value,

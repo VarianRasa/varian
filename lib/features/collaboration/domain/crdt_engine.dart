@@ -13,9 +13,11 @@ import '../../../domain/models/drawing_paper_payload.dart';
 import '../../../domain/models/node.dart';
 import '../../../domain/models/node_payload.dart';
 import '../../drawing_paper/domain/models/raster_edit_operation.dart';
+import 'crdt_actor_undo_journal.dart';
 import 'crdt_primitives.dart';
 import 'crdt_text_sequence.dart';
 
+export 'crdt_actor_undo_journal.dart';
 export 'crdt_primitives.dart';
 
 const _maxEmbeddedBase64Characters = 64 * 1024;
@@ -71,6 +73,48 @@ Object? _sanitizeCrdtValue(Object? value, {String? key}) {
 /// The engine owns merge semantics. Riverpod and Supabase adapters only move
 /// materialized documents and validated operations across the seam.
 class CrdtDocumentSession {
+  static const int crdtProtocolVersionV1 = 1;
+  static const int crdtProtocolVersionV2 = 2;
+  static const int subkeySplitThresholdBytes = 64 * 1024;
+  static const int _subkeyChunkTargetBytes = 40 * 1024;
+
+  static const Set<String> perUserOnlyMetadataKeys = {'studio'};
+  static const Set<String> perUserOnlyNavigationKeys = {
+    'activePageId',
+    'focusMode',
+  };
+  static const Set<String> sharedMetadataKeys = {
+    'motionTimeline',
+    'devStudio',
+    'guides',
+    'designSystemRef',
+  };
+  static const Set<String> sharedNavigationKeys = {
+    'pages',
+    'sections',
+    'bookmarks',
+    'startViewBookmarkId',
+  };
+
+  static bool canEmitV2DocumentOps(Iterable<int> peerProtocolVersions) {
+    for (final version in peerProtocolVersions) {
+      if (version < crdtProtocolVersionV2) return false;
+    }
+    return true;
+  }
+
+  static bool isPerUserMetadataKey(String key) {
+    final trimmed = key.trim();
+    if (trimmed.isEmpty) return false;
+    return perUserOnlyMetadataKeys.contains(trimmed.split('.').first);
+  }
+
+  static bool isPerUserNavigationKey(String key) {
+    final trimmed = key.trim();
+    if (trimmed.isEmpty) return false;
+    return perUserOnlyNavigationKeys.contains(trimmed.split('.').first);
+  }
+
   final String projectId;
   final String actorId;
   final Map<String, CanvasNode> _nodes;
@@ -78,6 +122,7 @@ class CrdtDocumentSession {
   final Map<String, CanvasComment> _comments = {};
   final Map<String, DocumentAsset> _assets;
   final Map<String, DesignToken> _tokens;
+  final Map<String, DesignTokenCollection> _tokenCollections;
   final Map<String, CrdtTextSequence> _text = {};
   final Set<String> _seededText = {};
   final Map<String, CrdtRegisterValue> _fieldRegisters = {};
@@ -100,8 +145,18 @@ class CrdtDocumentSession {
   final Map<String, CrdtDot> _assetTombstones = {};
   final Map<String, CrdtDot> _tokenDots = {};
   final Map<String, CrdtDot> _tokenTombstones = {};
+  final Map<String, CrdtDot> _tokenCollectionDots = {};
+  final Map<String, CrdtDot> _tokenCollectionTombstones = {};
+  final Map<String, CrdtRegisterValue> _tokenMetaRegisters = {};
+  final Map<String, CrdtDot> _tokenMetaTombstones = {};
+  final Map<String, CrdtRegisterValue> _metadataRegisters = {};
+  final Map<String, CrdtDot> _metadataTombstones = {};
+  final Map<String, CrdtRegisterValue> _navigationRegisters = {};
+  final Map<String, CrdtDot> _navigationTombstones = {};
   int _tokenSetVersion;
   List<String> _tokenModes;
+  String _tokenActiveMode;
+  StackiProjectConfig _tokenStackiProject;
   final Set<String> _seen = {};
   final List<CrdtOperation> _outbound = [];
   final List<CrdtOperation> _causalBuffer = [];
@@ -111,6 +166,9 @@ class CrdtDocumentSession {
   final Map<String, Map<String, Map<String, CrdtDot>>> _rasterOperationDots =
       {};
   final Map<String, Map<String, CrdtDot>> _rasterResetDots = {};
+  final CrdtActorUndoJournal _undoJournal = CrdtActorUndoJournal();
+  bool _applyingUndoRedo = false;
+  bool _capturingTextUndo = false;
 
   CrdtVersionVector _clock = CrdtVersionVector();
   CanvasDocument _baseDocument;
@@ -124,8 +182,14 @@ class CrdtDocumentSession {
        _edges = {for (final edge in document.edges) edge.id: edge},
        _assets = {...document.assets.entries},
        _tokens = {...document.tokens.entries},
+       _tokenCollections = {
+         for (final collection in document.tokens.collections)
+           collection.id: collection,
+       },
        _tokenSetVersion = document.tokens.version,
-       _tokenModes = List<String>.from(document.tokens.modes);
+       _tokenModes = List<String>.from(document.tokens.modes),
+       _tokenActiveMode = document.tokens.activeMode,
+       _tokenStackiProject = document.tokens.stackiProject;
 
   factory CrdtDocumentSession.fromDocument(
     CanvasDocument document, {
@@ -161,6 +225,20 @@ class CrdtDocumentSession {
   int get pendingOperationCount => _outbound.length;
 
   bool get hasCausalBuffer => _causalBuffer.isNotEmpty;
+
+  bool get canUndoLocal => _undoJournal.canUndo;
+
+  bool get canRedoLocal => _undoJournal.canRedo;
+
+  int get localUndoCount => _undoJournal.undoCount;
+
+  int get localRedoCount => _undoJournal.redoCount;
+
+  void beginLocalUndoGroup() => _undoJournal.beginGroup();
+
+  void endLocalUndoGroup() => _undoJournal.endGroup();
+
+  void clearLocalUndoHistory() => _undoJournal.clear();
 
   List<CrdtOperation> drainOutbound() {
     final operations = List<CrdtOperation>.unmodifiable(_outbound);
@@ -235,6 +313,224 @@ class CrdtDocumentSession {
   CrdtOperation deleteToken(String tokenId) =>
       _emit(kind: CrdtOperationKind.tokenDelete, targetId: tokenId);
 
+  CrdtOperation upsertTokenCollection(DesignTokenCollection collection) =>
+      _emit(
+        kind: CrdtOperationKind.tokenCollectionUpsert,
+        targetId: collection.id,
+        value: {'collection': collection.toJson()},
+      );
+
+  CrdtOperation deleteTokenCollection(String collectionId) => _emit(
+    kind: CrdtOperationKind.tokenCollectionDelete,
+    targetId: collectionId,
+  );
+
+  List<CrdtOperation> setTokenMeta({
+    String? activeMode,
+    StackiProjectConfig? stackiProject,
+    List<String>? modes,
+    int? version,
+  }) {
+    final ops = <CrdtOperation>[];
+    final grouped = !_applyingUndoRedo;
+    if (grouped) beginLocalUndoGroup();
+    try {
+      if (activeMode != null && activeMode.trim().isNotEmpty) {
+        ops.add(
+          _emit(
+            kind: CrdtOperationKind.tokenMetaSet,
+            targetId: 'tokenMeta',
+            field: 'activeMode',
+            value: {'value': activeMode.trim()},
+          ),
+        );
+      }
+      if (modes != null) {
+        final cleaned = modes
+            .map((mode) => mode.trim())
+            .where((mode) => mode.isNotEmpty)
+            .toSet()
+            .toList(growable: false);
+        if (cleaned.isNotEmpty) {
+          ops.add(
+            _emit(
+              kind: CrdtOperationKind.tokenMetaSet,
+              targetId: 'tokenMeta',
+              field: 'modes',
+              value: {'value': cleaned},
+            ),
+          );
+        }
+      }
+      if (version != null && version > 0) {
+        ops.add(
+          _emit(
+            kind: CrdtOperationKind.tokenMetaSet,
+            targetId: 'tokenMeta',
+            field: 'version',
+            value: {'value': version},
+          ),
+        );
+      }
+      if (stackiProject != null) {
+        final encoded =
+            _deepCopyJson(stackiProject.toJson()) as Map<String, dynamic>;
+        final rawSize = utf8.encode(jsonEncode(encoded)).length;
+        if (rawSize <= subkeySplitThresholdBytes) {
+          ops.add(
+            _emit(
+              kind: CrdtOperationKind.tokenMetaSet,
+              targetId: 'tokenMeta',
+              field: 'stackiProject',
+              value: {'value': encoded},
+            ),
+          );
+        } else {
+          final splitEntries = _splitStackiProject(encoded);
+          final staleFields = <String>[
+            if (_tokenMetaRegisters.containsKey('stackiProject'))
+              'stackiProject',
+            for (final existingKey in _tokenMetaRegisters.keys)
+              if (existingKey.startsWith('stackiProject.') &&
+                  !splitEntries.containsKey(existingKey))
+                existingKey,
+          ]..sort();
+          for (final stale in staleFields) {
+            ops.add(
+              _emit(
+                kind: CrdtOperationKind.tokenMetaSet,
+                targetId: 'tokenMeta',
+                field: stale,
+                value: const {'deleted': true},
+              ),
+            );
+          }
+          final sortedKeys = splitEntries.keys.toList()..sort();
+          for (final subKey in sortedKeys) {
+            ops.add(
+              _emit(
+                kind: CrdtOperationKind.tokenMetaSet,
+                targetId: 'tokenMeta',
+                field: subKey,
+                value: {'value': splitEntries[subKey]},
+              ),
+            );
+          }
+        }
+      }
+    } finally {
+      if (grouped) endLocalUndoGroup();
+    }
+    return List<CrdtOperation>.unmodifiable(ops);
+  }
+
+  List<CrdtOperation> setMetadataEntry(String key, Object? value) {
+    final normalizedKey = key.trim();
+    if (normalizedKey.isEmpty || isPerUserMetadataKey(normalizedKey)) {
+      return const [];
+    }
+    return _emitRegisterMapSet(
+      key: normalizedKey,
+      value: value,
+      setKind: CrdtOperationKind.metadataEntrySet,
+      deleteKind: CrdtOperationKind.metadataEntryDelete,
+      registers: _metadataRegisters,
+      isMotionTimeline: normalizedKey == 'motionTimeline',
+    );
+  }
+
+  CrdtOperation? deleteMetadataEntry(String key) {
+    final normalizedKey = key.trim();
+    if (normalizedKey.isEmpty || isPerUserMetadataKey(normalizedKey)) {
+      return null;
+    }
+    return _emit(
+      kind: CrdtOperationKind.metadataEntryDelete,
+      targetId: normalizedKey,
+    );
+  }
+
+  List<CrdtOperation> setNavigationEntry(String key, Object? value) {
+    final normalizedKey = key.trim();
+    if (normalizedKey.isEmpty || isPerUserNavigationKey(normalizedKey)) {
+      return const [];
+    }
+    return _emitRegisterMapSet(
+      key: normalizedKey,
+      value: value,
+      setKind: CrdtOperationKind.navigationEntrySet,
+      deleteKind: CrdtOperationKind.navigationEntryDelete,
+      registers: _navigationRegisters,
+      isMotionTimeline: false,
+    );
+  }
+
+  CrdtOperation? deleteNavigationEntry(String key) {
+    final normalizedKey = key.trim();
+    if (normalizedKey.isEmpty || isPerUserNavigationKey(normalizedKey)) {
+      return null;
+    }
+    return _emit(
+      kind: CrdtOperationKind.navigationEntryDelete,
+      targetId: normalizedKey,
+    );
+  }
+
+  List<CrdtOperation> _emitRegisterMapSet({
+    required String key,
+    required Object? value,
+    required CrdtOperationKind setKind,
+    required CrdtOperationKind deleteKind,
+    required Map<String, CrdtRegisterValue> registers,
+    required bool isMotionTimeline,
+  }) {
+    final sanitized = _deepCopyJson(value);
+    final encodedLength = utf8.encode(jsonEncode(sanitized)).length;
+    final ops = <CrdtOperation>[];
+    final trackUndo =
+        !_applyingUndoRedo &&
+        !(setKind == CrdtOperationKind.metadataEntrySet &&
+            _isMotionTimelineKey(key));
+    if (trackUndo) beginLocalUndoGroup();
+    try {
+      if (encodedLength <= subkeySplitThresholdBytes) {
+        ops.add(
+          _emit(kind: setKind, targetId: key, value: {'value': sanitized}),
+        );
+      } else {
+        final splitEntries = _splitLargeValue(
+          rootKey: key,
+          value: sanitized,
+          isMotionTimeline: isMotionTimeline,
+        );
+        final prefix = '$key.';
+        final staleKeys = <String>[
+          if (registers.containsKey(key)) key,
+          for (final existingKey in registers.keys)
+            if (existingKey.startsWith(prefix) &&
+                !splitEntries.containsKey(existingKey))
+              existingKey,
+        ]..sort();
+        for (final stale in staleKeys) {
+          ops.add(_emit(kind: deleteKind, targetId: stale));
+        }
+        final sortedKeys = splitEntries.keys.toList()..sort();
+        for (final subKey in sortedKeys) {
+          ops.add(
+            _emit(
+              kind: setKind,
+              targetId: subKey,
+              value: {'value': splitEntries[subKey]},
+            ),
+          );
+        }
+      }
+    } finally {
+      if (trackUndo) endLocalUndoGroup();
+    }
+    return List<CrdtOperation>.unmodifiable(ops);
+  }
+
   CrdtOperation setNodeField({
     required String nodeId,
     required String field,
@@ -277,35 +573,56 @@ class CrdtDocumentSession {
     }
 
     final operations = <CrdtOperation>[];
-    final removed = sequence.atomsForRange(
-      prefix,
-      oldCharacters.length - suffix,
-    );
-    for (final atom in removed) {
-      operations.add(
-        _emit(
-          kind: CrdtOperationKind.textDelete,
+    final previousCapturingTextUndo = _capturingTextUndo;
+    _capturingTextUndo = true;
+    try {
+      final removed = sequence.atomsForRange(
+        prefix,
+        oldCharacters.length - suffix,
+      );
+      for (final atom in removed) {
+        operations.add(
+          _emit(
+            kind: CrdtOperationKind.textDelete,
+            targetId: nodeId,
+            field: field,
+            value: {'target': atom.id.toJson()},
+          ),
+        );
+      }
+
+      var after = sequence.visibleIdBefore(prefix);
+      final inserted = newCharacters.sublist(
+        prefix,
+        newCharacters.length - suffix,
+      );
+      for (final character in inserted) {
+        final operation = _emit(
+          kind: CrdtOperationKind.textInsert,
           targetId: nodeId,
           field: field,
-          value: {'target': atom.id.toJson()},
+          value: {'after': after?.toJson(), 'text': character},
+        );
+        operations.add(operation);
+        after = operation.dot;
+      }
+    } finally {
+      _capturingTextUndo = previousCapturingTextUndo;
+    }
+    if (operations.isNotEmpty && !_applyingUndoRedo && !_capturingTextUndo) {
+      _undoJournal.record(
+        CrdtUndoEntry(
+          kind: CrdtUndoTargetKind.text,
+          targetId: nodeId,
+          field: field,
+          beforeExists: true,
+          beforeValue: current,
+          afterExists: true,
+          afterValue: value,
+          lastAppliedDot: operations.last.dot,
+          textAtomDotsAfter: _textSequenceDotKeys(nodeId, field),
         ),
       );
-    }
-
-    var after = sequence.visibleIdBefore(prefix);
-    final inserted = newCharacters.sublist(
-      prefix,
-      newCharacters.length - suffix,
-    );
-    for (final character in inserted) {
-      final operation = _emit(
-        kind: CrdtOperationKind.textInsert,
-        targetId: nodeId,
-        field: field,
-        value: {'after': after?.toJson(), 'text': character},
-      );
-      operations.add(operation);
-      after = operation.dot;
     }
     return operations;
   }
@@ -461,6 +778,9 @@ class CrdtDocumentSession {
     String? field,
     Map<String, dynamic> value = const {},
   }) {
+    final undoSnapshot = (!_applyingUndoRedo && !_capturingTextUndo)
+        ? _captureUndoBefore(kind: kind, targetId: targetId, field: field)
+        : null;
     final dot = CrdtDot(actorId: actorId, counter: _clock.nextCounter);
     final operation = CrdtOperation.create(
       projectId: projectId,
@@ -478,9 +798,116 @@ class CrdtDocumentSession {
     if (status != CrdtApplyStatus.applied) {
       throw StateError('Local CRDT operation was not applied: $status');
     }
+    if (undoSnapshot != null) {
+      final entry = _finalizeUndoEntry(
+        before: undoSnapshot,
+        operation: operation,
+      );
+      if (entry != null) {
+        _undoJournal.record(entry);
+      }
+    }
     _outbound.add(operation);
     _drainCausalBuffer();
     return operation;
+  }
+
+  /// Pops the latest local transaction and emits fresh compensating CRDT
+  /// operations for every untouched target. Targets overwritten by a newer
+  /// remote dot are skipped and reported in [CrdtUndoResult.skippedConflictTargets].
+  CrdtUndoResult undoLocal() {
+    final transaction = _undoJournal.popUndo();
+    if (transaction == null) return const CrdtUndoResult();
+
+    final emitted = <CrdtOperation>[];
+    final skipped = <String>[];
+    final redoEntries = <CrdtUndoEntry>[];
+
+    final previousApplying = _applyingUndoRedo;
+    _applyingUndoRedo = true;
+    try {
+      for (final entry in transaction.entries.reversed) {
+        if (_hasUndoRedoConflict(entry)) {
+          skipped.add(entry.conflictLabel);
+          continue;
+        }
+        final compensating = _applyUndoRedoTarget(
+          entry: entry,
+          restoreExists: entry.beforeExists,
+          restoreValue: entry.beforeValue,
+        );
+        if (compensating.isEmpty) continue;
+        emitted.addAll(compensating);
+        redoEntries.add(
+          entry.withNextApplication(
+            dot: compensating.last.dot,
+            textAtomDotsAfter: entry.kind == CrdtUndoTargetKind.text
+                ? _textSequenceDotKeys(entry.targetId, entry.field!)
+                : null,
+          ),
+        );
+      }
+    } finally {
+      _applyingUndoRedo = previousApplying;
+    }
+
+    if (redoEntries.isNotEmpty) {
+      _undoJournal.pushRedo(CrdtUndoTransaction(redoEntries.reversed));
+    }
+
+    return CrdtUndoResult(
+      operations: List<CrdtOperation>.unmodifiable(emitted),
+      skippedConflictTargets: List<String>.unmodifiable(skipped),
+    );
+  }
+
+  /// Re-applies the latest undone local transaction with fresh Lamport dots.
+  /// Targets overwritten by a remote peer since the undo are skipped and
+  /// reported in [CrdtUndoResult.skippedConflictTargets].
+  CrdtUndoResult redoLocal() {
+    final transaction = _undoJournal.popRedo();
+    if (transaction == null) return const CrdtUndoResult();
+
+    final emitted = <CrdtOperation>[];
+    final skipped = <String>[];
+    final undoEntries = <CrdtUndoEntry>[];
+
+    final previousApplying = _applyingUndoRedo;
+    _applyingUndoRedo = true;
+    try {
+      for (final entry in transaction.entries) {
+        if (_hasUndoRedoConflict(entry)) {
+          skipped.add(entry.conflictLabel);
+          continue;
+        }
+        final reapplied = _applyUndoRedoTarget(
+          entry: entry,
+          restoreExists: entry.afterExists,
+          restoreValue: entry.afterValue,
+        );
+        if (reapplied.isEmpty) continue;
+        emitted.addAll(reapplied);
+        undoEntries.add(
+          entry.withNextApplication(
+            dot: reapplied.last.dot,
+            textAtomDotsAfter: entry.kind == CrdtUndoTargetKind.text
+                ? _textSequenceDotKeys(entry.targetId, entry.field!)
+                : null,
+          ),
+        );
+      }
+    } finally {
+      _applyingUndoRedo = previousApplying;
+    }
+
+    if (undoEntries.isNotEmpty) {
+      _undoJournal.pushUndoFromRedo(CrdtUndoTransaction(undoEntries));
+    }
+
+    return CrdtUndoResult(
+      operations: List<CrdtOperation>.unmodifiable(emitted),
+      skippedConflictTargets: List<String>.unmodifiable(skipped),
+    );
   }
 
   CrdtApplyStatus _applyReady(CrdtOperation operation) {
@@ -537,6 +964,20 @@ class CrdtDocumentSession {
         _applyTokenUpsert(operation);
       case CrdtOperationKind.tokenDelete:
         _applyTokenDelete(operation);
+      case CrdtOperationKind.tokenCollectionUpsert:
+        _applyTokenCollectionUpsert(operation);
+      case CrdtOperationKind.tokenCollectionDelete:
+        _applyTokenCollectionDelete(operation);
+      case CrdtOperationKind.tokenMetaSet:
+        _applyTokenMetaSet(operation);
+      case CrdtOperationKind.metadataEntrySet:
+        _applyMetadataEntrySet(operation);
+      case CrdtOperationKind.metadataEntryDelete:
+        _applyMetadataEntryDelete(operation);
+      case CrdtOperationKind.navigationEntrySet:
+        _applyNavigationEntrySet(operation);
+      case CrdtOperationKind.navigationEntryDelete:
+        _applyNavigationEntryDelete(operation);
       case CrdtOperationKind.commentUpsert:
         _applyCommentUpsert(operation);
       case CrdtOperationKind.commentDelete:
@@ -550,6 +991,8 @@ class CrdtDocumentSession {
         _applyCommentReactionSet(operation);
       case CrdtOperationKind.commentResolveSet:
         _applyCommentResolveSet(operation);
+      case CrdtOperationKind.unknown:
+        break;
     }
 
     _seen.add(operation.opId);
@@ -1105,6 +1548,231 @@ class CrdtDocumentSession {
     }
     _tokenTombstones[operation.targetId] = operation.dot;
     _tokens.remove(operation.targetId);
+  }
+
+  void _applyTokenCollectionUpsert(CrdtOperation operation) {
+    final rawCollection = operation.value['collection'];
+    if (rawCollection is! Map) return;
+    final DesignTokenCollection collection;
+    try {
+      collection = DesignTokenCollection.fromJson(
+        Map<String, dynamic>.from(rawCollection),
+      );
+    } catch (_) {
+      return;
+    }
+    if (collection.id != operation.targetId) return;
+    final tombstone = _tokenCollectionTombstones[collection.id];
+    if (tombstone != null && _dotBlocksOperation(tombstone, operation)) {
+      return;
+    }
+    final previous = _tokenCollectionDots[collection.id];
+    if (previous != null && _dotBlocksOperation(previous, operation)) {
+      return;
+    }
+    _tokenCollectionTombstones.remove(collection.id);
+    _tokenCollectionDots[collection.id] = operation.dot;
+    _tokenCollections[collection.id] = collection;
+  }
+
+  void _applyTokenCollectionDelete(CrdtOperation operation) {
+    final previous = _tokenCollectionTombstones[operation.targetId];
+    if (previous != null && _dotBlocksOperation(previous, operation)) {
+      return;
+    }
+    final collectionDot = _tokenCollectionDots[operation.targetId];
+    if (collectionDot != null &&
+        _dotBlocksOperation(collectionDot, operation)) {
+      return;
+    }
+    _tokenCollectionTombstones[operation.targetId] = operation.dot;
+    _tokenCollections.remove(operation.targetId);
+  }
+
+  void _applyTokenMetaSet(CrdtOperation operation) {
+    final field = operation.field?.trim();
+    if (field == null || field.isEmpty) return;
+    final isDelete = operation.value['deleted'] == true;
+    final rootField = field.contains('.') ? field.split('.').first : field;
+
+    if (isDelete) {
+      final previousTombstone = _tokenMetaTombstones[field];
+      if (previousTombstone != null &&
+          _dotBlocksOperation(previousTombstone, operation)) {
+        return;
+      }
+      final existing = _tokenMetaRegisters[field];
+      if (existing != null && _dotBlocksOperation(existing.dot, operation)) {
+        return;
+      }
+      _tokenMetaTombstones[field] = operation.dot;
+      _tokenMetaRegisters.remove(field);
+      if (!field.contains('.')) {
+        final prefix = '$field.';
+        _tokenMetaRegisters.removeWhere(
+          (key, register) =>
+              key.startsWith(prefix) &&
+              register.dot.compareTimestampTo(operation.dot) <= 0,
+        );
+      }
+      return;
+    }
+
+    final fieldTombstone = _tokenMetaTombstones[field];
+    if (fieldTombstone != null &&
+        _dotBlocksOperation(fieldTombstone, operation)) {
+      return;
+    }
+    if (rootField != field) {
+      final rootTombstone = _tokenMetaTombstones[rootField];
+      if (rootTombstone != null &&
+          _dotBlocksOperation(rootTombstone, operation)) {
+        return;
+      }
+    }
+    final previous = _tokenMetaRegisters[field];
+    if (previous != null && _dotBlocksOperation(previous.dot, operation)) {
+      return;
+    }
+    final nextValue = _deepCopyJson(operation.value['value']);
+    _tokenMetaTombstones.remove(field);
+    _tokenMetaRegisters[field] = CrdtRegisterValue(
+      dot: operation.dot,
+      value: nextValue,
+    );
+    if (!field.contains('.')) {
+      final prefix = '$field.';
+      _tokenMetaRegisters.removeWhere(
+        (key, register) =>
+            key.startsWith(prefix) &&
+            register.dot.compareTimestampTo(operation.dot) <= 0,
+      );
+    }
+    if (field == 'activeMode' &&
+        nextValue is String &&
+        nextValue.trim().isNotEmpty) {
+      _tokenActiveMode = nextValue.trim();
+    } else if (field == 'modes' && nextValue is List) {
+      final modes = nextValue
+          .whereType<String>()
+          .map((mode) => mode.trim())
+          .where((mode) => mode.isNotEmpty)
+          .toSet()
+          .toList(growable: false);
+      if (modes.isNotEmpty) _tokenModes = modes;
+    } else if (field == 'version' &&
+        nextValue is num &&
+        nextValue.toInt() > 0) {
+      _tokenSetVersion = nextValue.toInt();
+    }
+  }
+
+  void _applyMetadataEntrySet(CrdtOperation operation) {
+    final key = operation.targetId.trim();
+    if (key.isEmpty || isPerUserMetadataKey(key)) return;
+    _applyRegisterMapEntrySet(
+      key: key,
+      operation: operation,
+      registers: _metadataRegisters,
+      tombstones: _metadataTombstones,
+    );
+  }
+
+  void _applyMetadataEntryDelete(CrdtOperation operation) {
+    final key = operation.targetId.trim();
+    if (key.isEmpty || isPerUserMetadataKey(key)) return;
+    _applyRegisterMapEntryDelete(
+      key: key,
+      operation: operation,
+      registers: _metadataRegisters,
+      tombstones: _metadataTombstones,
+    );
+  }
+
+  void _applyNavigationEntrySet(CrdtOperation operation) {
+    final key = operation.targetId.trim();
+    if (key.isEmpty || isPerUserNavigationKey(key)) return;
+    _applyRegisterMapEntrySet(
+      key: key,
+      operation: operation,
+      registers: _navigationRegisters,
+      tombstones: _navigationTombstones,
+    );
+  }
+
+  void _applyNavigationEntryDelete(CrdtOperation operation) {
+    final key = operation.targetId.trim();
+    if (key.isEmpty || isPerUserNavigationKey(key)) return;
+    _applyRegisterMapEntryDelete(
+      key: key,
+      operation: operation,
+      registers: _navigationRegisters,
+      tombstones: _navigationTombstones,
+    );
+  }
+
+  void _applyRegisterMapEntrySet({
+    required String key,
+    required CrdtOperation operation,
+    required Map<String, CrdtRegisterValue> registers,
+    required Map<String, CrdtDot> tombstones,
+  }) {
+    final tombstone = tombstones[key];
+    if (tombstone != null && _dotBlocksOperation(tombstone, operation)) {
+      return;
+    }
+    final rootKey = key.contains('.') ? key.split('.').first : key;
+    if (rootKey != key) {
+      final rootTombstone = tombstones[rootKey];
+      if (rootTombstone != null &&
+          _dotBlocksOperation(rootTombstone, operation)) {
+        return;
+      }
+    }
+    final previous = registers[key];
+    if (previous != null && _dotBlocksOperation(previous.dot, operation)) {
+      return;
+    }
+    tombstones.remove(key);
+    registers[key] = CrdtRegisterValue(
+      dot: operation.dot,
+      value: _deepCopyJson(operation.value['value']),
+    );
+    if (!key.contains('.')) {
+      final prefix = '$key.';
+      registers.removeWhere(
+        (subKey, register) =>
+            subKey.startsWith(prefix) &&
+            register.dot.compareTimestampTo(operation.dot) <= 0,
+      );
+    }
+  }
+
+  void _applyRegisterMapEntryDelete({
+    required String key,
+    required CrdtOperation operation,
+    required Map<String, CrdtRegisterValue> registers,
+    required Map<String, CrdtDot> tombstones,
+  }) {
+    final previousTombstone = tombstones[key];
+    if (previousTombstone != null &&
+        _dotBlocksOperation(previousTombstone, operation)) {
+      return;
+    }
+    final existing = registers[key];
+    if (existing != null && _dotBlocksOperation(existing.dot, operation)) {
+      return;
+    }
+    tombstones[key] = operation.dot;
+    registers.remove(key);
+    if (!key.contains('.')) {
+      final prefix = '$key.';
+      registers.removeWhere(
+        (subKey, register) =>
+            subKey.startsWith(prefix) &&
+            register.dot.compareTimestampTo(operation.dot) <= 0,
+      );
+    }
   }
 
   _CrdtHandlerDisposition _applyNodeField(CrdtOperation operation) {
@@ -1918,11 +2586,41 @@ class CrdtDocumentSession {
       (id, dot) => MapEntry(id, dot.toJson()),
     ),
     'tokens': _tokens.map((id, token) => MapEntry(id, token.toJson())),
+    'tokenCollections': _tokenCollections.map(
+      (id, collection) => MapEntry(id, collection.toJson()),
+    ),
     'tokenSetVersion': _tokenSetVersion,
     'tokenModes': _tokenModes,
+    'tokenActiveMode': _tokenActiveMode,
+    if (!_tokenStackiProject.isEmpty)
+      'tokenStackiProject': _tokenStackiProject.toJson(),
     'tokenDots': _tokenDots.map((id, dot) => MapEntry(id, dot.toJson())),
     'tokenTombstones': _tokenTombstones.map(
       (id, dot) => MapEntry(id, dot.toJson()),
+    ),
+    'tokenCollectionDots': _tokenCollectionDots.map(
+      (id, dot) => MapEntry(id, dot.toJson()),
+    ),
+    'tokenCollectionTombstones': _tokenCollectionTombstones.map(
+      (id, dot) => MapEntry(id, dot.toJson()),
+    ),
+    'tokenMetaRegisters': _tokenMetaRegisters.map(
+      (key, register) => MapEntry(key, register.toJson()),
+    ),
+    'tokenMetaTombstones': _tokenMetaTombstones.map(
+      (key, dot) => MapEntry(key, dot.toJson()),
+    ),
+    'metadataRegisters': _metadataRegisters.map(
+      (key, register) => MapEntry(key, register.toJson()),
+    ),
+    'metadataTombstones': _metadataTombstones.map(
+      (key, dot) => MapEntry(key, dot.toJson()),
+    ),
+    'navigationRegisters': _navigationRegisters.map(
+      (key, register) => MapEntry(key, register.toJson()),
+    ),
+    'navigationTombstones': _navigationTombstones.map(
+      (key, dot) => MapEntry(key, dot.toJson()),
     ),
     'fieldRegisters': _fieldRegisters.map(
       (key, register) => MapEntry(key, register.toJson()),
@@ -2062,6 +2760,57 @@ class CrdtDocumentSession {
     if (rawTokenVersion is num && rawTokenVersion.toInt() > 0) {
       _tokenSetVersion = rawTokenVersion.toInt();
     }
+    final rawTokenCollections = state['tokenCollections'];
+    if (rawTokenCollections is Map) {
+      final restoredCollections = <String, DesignTokenCollection>{};
+      for (final entry in rawTokenCollections.entries) {
+        if (entry.key is! String || entry.value is! Map) continue;
+        try {
+          final collection = DesignTokenCollection.fromJson(
+            Map<String, dynamic>.from(entry.value as Map),
+          );
+          restoredCollections[collection.id] = collection;
+        } catch (_) {
+          // Preserve valid token collections when one entry is malformed.
+        }
+      }
+      _tokenCollections
+        ..clear()
+        ..addAll(restoredCollections);
+    }
+    final rawTokenActiveMode = state['tokenActiveMode'];
+    if (rawTokenActiveMode is String && rawTokenActiveMode.trim().isNotEmpty) {
+      _tokenActiveMode = rawTokenActiveMode.trim();
+    }
+    if (state.containsKey('tokenStackiProject')) {
+      _tokenStackiProject = StackiProjectConfig.fromJson(
+        state['tokenStackiProject'],
+      );
+    }
+    _tokenCollectionDots
+      ..clear()
+      ..addAll(readDots(state['tokenCollectionDots']));
+    _tokenCollectionTombstones
+      ..clear()
+      ..addAll(readDots(state['tokenCollectionTombstones']));
+    _tokenMetaRegisters
+      ..clear()
+      ..addAll(readRegisters(state['tokenMetaRegisters']));
+    _tokenMetaTombstones
+      ..clear()
+      ..addAll(readDots(state['tokenMetaTombstones']));
+    _metadataRegisters
+      ..clear()
+      ..addAll(readRegisters(state['metadataRegisters']));
+    _metadataTombstones
+      ..clear()
+      ..addAll(readDots(state['metadataTombstones']));
+    _navigationRegisters
+      ..clear()
+      ..addAll(readRegisters(state['navigationRegisters']));
+    _navigationTombstones
+      ..clear()
+      ..addAll(readDots(state['navigationTombstones']));
     _nodeDots
       ..clear()
       ..addAll(readDots(state['nodeDots']));
@@ -2243,17 +2992,1160 @@ class CrdtDocumentSession {
   }
 
   CanvasDocument _materializeDocument() {
+    final materializedMetadata = _materializeRegisterMap(
+      base: _baseDocument.metadata,
+      registers: _metadataRegisters,
+      tombstones: _metadataTombstones,
+      isPerUserKey: isPerUserMetadataKey,
+      isMetadata: true,
+    );
+    final materializedNavigation = _materializeRegisterMap(
+      base: _baseDocument.navigation,
+      registers: _navigationRegisters,
+      tombstones: _navigationTombstones,
+      isPerUserKey: isPerUserNavigationKey,
+      isMetadata: false,
+    );
+    final collections = _tokenCollections.values.toList()
+      ..sort((left, right) {
+        final orderCompare = left.order.compareTo(right.order);
+        return orderCompare != 0 ? orderCompare : left.id.compareTo(right.id);
+      });
+    final activeMode = _materializeActiveMode();
+    final stackiProject = _materializeStackiProject();
+
     return _baseDocument.copyWith(
       nodes: List<CanvasNode>.unmodifiable(_nodes.values),
       edges: List<CanvasEdge>.unmodifiable(_edges.values),
+      metadata: materializedMetadata,
+      navigation: materializedNavigation,
       assets: DocumentAssetManifest(entries: _assets),
       tokens: DesignTokenSet(
         version: _tokenSetVersion,
-        modes: _tokenModes,
-        entries: _tokens,
+        modes: List<String>.unmodifiable(_tokenModes),
+        entries: Map<String, DesignToken>.unmodifiable(_tokens),
+        collections: List<DesignTokenCollection>.unmodifiable(collections),
+        activeMode: activeMode,
+        stackiProject: stackiProject,
       ),
       updatedAt: _baseDocument.updatedAt,
     );
+  }
+
+  String _materializeActiveMode() {
+    final reg = _tokenMetaRegisters['activeMode'];
+    if (reg != null &&
+        reg.value is String &&
+        (reg.value as String).trim().isNotEmpty) {
+      return (reg.value as String).trim();
+    }
+    return _tokenActiveMode;
+  }
+
+  StackiProjectConfig _materializeStackiProject() {
+    final rootTombstone = _tokenMetaTombstones['stackiProject'];
+    final rootReg = _tokenMetaRegisters['stackiProject'];
+    final subkeys = _collectLiveSubkeys(
+      root: 'stackiProject',
+      rootReg: rootReg,
+      rootTombstone: rootTombstone,
+      registers: _tokenMetaRegisters,
+      tombstones: _tokenMetaTombstones,
+    );
+
+    if (rootReg == null && subkeys.isEmpty) {
+      if (rootTombstone != null) return StackiProjectConfig.empty;
+      return _tokenStackiProject;
+    }
+    if (rootReg != null && subkeys.isEmpty) {
+      return StackiProjectConfig.fromJson(rootReg.value);
+    }
+
+    final reassembled = rootReg?.value is Map
+        ? Map<String, dynamic>.from(
+            _deepCopyJson(rootReg!.value) as Map<String, dynamic>,
+          )
+        : <String, dynamic>{};
+
+    // Reassemble selectorKeepList from `stackiProject.selector.<id>` if present.
+    final selectorEntries = <String, String>{};
+    List<String>? selectorOrder;
+    final genericSubkeys = <String, CrdtRegisterValue>{};
+    for (final entry in subkeys.entries) {
+      final suffix = entry.key.substring('stackiProject.'.length);
+      if (suffix == 'selectorOrder' && entry.value.value is List) {
+        selectorOrder = (entry.value.value as List).whereType<String>().toList(
+          growable: false,
+        );
+      } else if (suffix.startsWith('selector.')) {
+        final selectorId = suffix.substring('selector.'.length);
+        if (entry.value.value is String) {
+          selectorEntries[selectorId] = entry.value.value as String;
+        }
+      } else {
+        genericSubkeys[entry.key] = entry.value;
+      }
+    }
+
+    if (genericSubkeys.isNotEmpty) {
+      final merged = _reassembleGenericSubkeys(
+        root: 'stackiProject',
+        baseMap: reassembled,
+        subkeys: genericSubkeys,
+      );
+      if (merged is Map<String, dynamic>) {
+        reassembled
+          ..clear()
+          ..addAll(merged);
+      }
+    }
+
+    if (selectorEntries.isNotEmpty || selectorOrder != null) {
+      final ordered = <String>[];
+      final seen = <String>{};
+      for (final id in selectorOrder ?? const <String>[]) {
+        final value = selectorEntries[id];
+        if (value != null && seen.add(id)) ordered.add(value);
+      }
+      final remainingIds =
+          selectorEntries.keys.where((id) => !seen.contains(id)).toList()
+            ..sort();
+      for (final id in remainingIds) {
+        ordered.add(selectorEntries[id]!);
+      }
+      reassembled['selectorKeepList'] = ordered;
+    }
+
+    return StackiProjectConfig.fromJson(reassembled);
+  }
+
+  Map<String, dynamic> _materializeRegisterMap({
+    required Map<String, dynamic> base,
+    required Map<String, CrdtRegisterValue> registers,
+    required Map<String, CrdtDot> tombstones,
+    required bool Function(String key) isPerUserKey,
+    required bool isMetadata,
+  }) {
+    final result = Map<String, dynamic>.from(
+      _deepCopyJson(base) as Map<String, dynamic>,
+    );
+    final roots = <String>{
+      for (final key in registers.keys) key.split('.').first,
+      for (final key in tombstones.keys) key.split('.').first,
+    }.toList()..sort();
+
+    for (final root in roots) {
+      if (isPerUserKey(root)) continue;
+      final rootTombstone = tombstones[root];
+      final rootReg = registers[root];
+      final subkeys = _collectLiveSubkeys(
+        root: root,
+        rootReg: rootReg,
+        rootTombstone: rootTombstone,
+        registers: registers,
+        tombstones: tombstones,
+      );
+
+      if (rootReg == null && subkeys.isEmpty) {
+        if (rootTombstone != null) result.remove(root);
+        continue;
+      }
+      if (rootReg != null && subkeys.isEmpty) {
+        result[root] = _deepCopyJson(rootReg.value);
+        continue;
+      }
+
+      if (isMetadata &&
+          root == 'motionTimeline' &&
+          _hasMotionTimelineSplitKeys(root, subkeys)) {
+        result[root] = _reassembleMotionTimeline(root, rootReg, subkeys);
+        continue;
+      }
+
+      final baseMap = rootReg?.value is Map
+          ? Map<String, dynamic>.from(
+              _deepCopyJson(rootReg!.value) as Map<String, dynamic>,
+            )
+          : <String, dynamic>{};
+      result[root] = _reassembleGenericSubkeys(
+        root: root,
+        baseMap: baseMap,
+        subkeys: subkeys,
+      );
+    }
+
+    return result;
+  }
+
+  Map<String, CrdtRegisterValue> _collectLiveSubkeys({
+    required String root,
+    required CrdtRegisterValue? rootReg,
+    required CrdtDot? rootTombstone,
+    required Map<String, CrdtRegisterValue> registers,
+    required Map<String, CrdtDot> tombstones,
+  }) {
+    final prefix = '$root.';
+    final keys = registers.keys.where((key) => key.startsWith(prefix)).toList()
+      ..sort();
+    final live = <String, CrdtRegisterValue>{};
+    for (final key in keys) {
+      final reg = registers[key]!;
+      final subTombstone = tombstones[key];
+      if (subTombstone != null &&
+          subTombstone.compareTimestampTo(reg.dot) >= 0) {
+        continue;
+      }
+      if (rootTombstone != null &&
+          rootTombstone.compareTimestampTo(reg.dot) >= 0) {
+        continue;
+      }
+      if (rootReg != null && rootReg.dot.compareTimestampTo(reg.dot) >= 0) {
+        continue;
+      }
+      live[key] = reg;
+    }
+    return live;
+  }
+
+  bool _hasMotionTimelineSplitKeys(
+    String root,
+    Map<String, CrdtRegisterValue> subkeys,
+  ) {
+    final prefix = '$root.';
+    for (final key in subkeys.keys) {
+      final suffix = key.substring(prefix.length);
+      if (suffix == 'settings' ||
+          suffix == 'trackOrder' ||
+          suffix.startsWith('track.')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  Map<String, dynamic> _reassembleMotionTimeline(
+    String root,
+    CrdtRegisterValue? rootReg,
+    Map<String, CrdtRegisterValue> subkeys,
+  ) {
+    final prefix = '$root.';
+    final result = rootReg?.value is Map
+        ? Map<String, dynamic>.from(
+            _deepCopyJson(rootReg!.value) as Map<String, dynamic>,
+          )
+        : <String, dynamic>{};
+    final settingsReg = subkeys['${prefix}settings'];
+    if (settingsReg?.value is Map) {
+      result.addAll(
+        Map<String, dynamic>.from(
+          _deepCopyJson(settingsReg!.value) as Map<String, dynamic>,
+        ),
+      );
+    }
+
+    List<String>? trackOrder;
+    final trackOrderReg = subkeys['${prefix}trackOrder'];
+    if (trackOrderReg?.value is List) {
+      trackOrder = (trackOrderReg!.value as List).whereType<String>().toList(
+        growable: false,
+      );
+    }
+
+    final trackValues = <String, Object?>{};
+    final chunkedTracks = <String, Map<String, CrdtRegisterValue>>{};
+    final otherSubkeys = <String, CrdtRegisterValue>{};
+
+    for (final entry in subkeys.entries) {
+      final suffix = entry.key.substring(prefix.length);
+      if (suffix == 'settings' || suffix == 'trackOrder') continue;
+      if (suffix.startsWith('track.')) {
+        final trackTail = suffix.substring('track.'.length);
+        final chunkMarker = '.__chunk__.';
+        final chunkIndex = trackTail.indexOf(chunkMarker);
+        if (chunkIndex >= 0) {
+          final trackId = trackTail.substring(0, chunkIndex);
+          chunkedTracks.putIfAbsent(trackId, () => {})[entry.key] = entry.value;
+        } else {
+          trackValues[trackTail] = _deepCopyJson(entry.value.value);
+        }
+      } else {
+        otherSubkeys[entry.key] = entry.value;
+      }
+    }
+
+    for (final entry in chunkedTracks.entries) {
+      final trackPrefix = '${prefix}track.${entry.key}';
+      trackValues[entry.key] = _reassembleChunkedEntries(
+        trackPrefix,
+        entry.value,
+      );
+    }
+
+    if (otherSubkeys.isNotEmpty) {
+      final mergedOthers = _reassembleGenericSubkeys(
+        root: root,
+        baseMap: result,
+        subkeys: otherSubkeys,
+      );
+      if (mergedOthers is Map<String, dynamic>) {
+        result
+          ..clear()
+          ..addAll(mergedOthers);
+      }
+    }
+
+    final orderedTracks = <Object?>[];
+    final seen = <String>{};
+    for (final id in trackOrder ?? const <String>[]) {
+      if (trackValues.containsKey(id) && seen.add(id)) {
+        orderedTracks.add(trackValues[id]);
+      }
+    }
+    final remainingIds =
+        trackValues.keys.where((id) => !seen.contains(id)).toList()..sort();
+    for (final id in remainingIds) {
+      orderedTracks.add(trackValues[id]);
+    }
+    result['tracks'] = orderedTracks;
+    return result;
+  }
+
+  Object? _reassembleGenericSubkeys({
+    required String root,
+    required Map<String, dynamic> baseMap,
+    required Map<String, CrdtRegisterValue> subkeys,
+  }) {
+    final directChunkPrefix = '$root.__chunk__.';
+    if (subkeys.keys.every((key) => key.startsWith(directChunkPrefix))) {
+      return _reassembleChunkedEntries(root, subkeys);
+    }
+
+    final map = Map<String, dynamic>.from(baseMap);
+    final chunkGroups = <String, Map<String, CrdtRegisterValue>>{};
+    final sortedKeys = subkeys.keys.toList()..sort();
+
+    for (final fullKey in sortedKeys) {
+      final chunkMarker = '.__chunk__.';
+      final chunkIdx = fullKey.indexOf(chunkMarker);
+      if (chunkIdx >= 0) {
+        final parentPath = fullKey.substring(0, chunkIdx);
+        chunkGroups.putIfAbsent(parentPath, () => {})[fullKey] =
+            subkeys[fullKey]!;
+        continue;
+      }
+      final tail = fullKey.substring(root.length + 1);
+      final segments = tail.split('.').map(_unescapeSubkeySegment).toList();
+      _setNestedMapValue(map, segments, _deepCopyJson(subkeys[fullKey]!.value));
+    }
+
+    final sortedChunkParents = chunkGroups.keys.toList()..sort();
+    for (final parentPath in sortedChunkParents) {
+      final reassembledValue = _reassembleChunkedEntries(
+        parentPath,
+        chunkGroups[parentPath]!,
+      );
+      final tail = parentPath.substring(root.length + 1);
+      final segments = tail.split('.').map(_unescapeSubkeySegment).toList();
+      _setNestedMapValue(map, segments, reassembledValue);
+    }
+
+    return map;
+  }
+
+  Object? _reassembleChunkedEntries(
+    String parentPath,
+    Map<String, CrdtRegisterValue> chunkRegisters,
+  ) {
+    final prefix = '$parentPath.__chunk__.';
+    final orderedKeys = chunkRegisters.keys.toList()..sort();
+    String? chunkKind;
+    final parts = <Object?>[];
+    for (final key in orderedKeys) {
+      if (!key.startsWith(prefix)) continue;
+      final raw = chunkRegisters[key]!.value;
+      if (raw is Map && raw['__kind'] is String && raw.containsKey('data')) {
+        chunkKind ??= raw['__kind'] as String;
+        parts.add(raw['data']);
+      } else {
+        parts.add(raw);
+      }
+    }
+    if (chunkKind == 'string') {
+      return parts.whereType<String>().join();
+    }
+    if (chunkKind == 'list') {
+      final combined = <Object?>[];
+      for (final part in parts) {
+        if (part is List) {
+          combined.addAll(_deepCopyJson(part) as List);
+        }
+      }
+      return combined;
+    }
+    if (chunkKind == 'json') {
+      final joined = parts.whereType<String>().join();
+      try {
+        return jsonDecode(joined);
+      } catch (_) {
+        return joined;
+      }
+    }
+    return parts;
+  }
+
+  Map<String, Object?> _splitLargeValue({
+    required String rootKey,
+    required Object? value,
+    required bool isMotionTimeline,
+  }) {
+    final entries = <String, Object?>{};
+    if (isMotionTimeline && value is Map<String, dynamic>) {
+      final tracks = value['tracks'];
+      if (tracks is List) {
+        final settings = <String, dynamic>{
+          for (final entry in value.entries)
+            if (entry.key != 'tracks') entry.key: entry.value,
+        };
+        _addEntryOrSplit(entries, '$rootKey.settings', settings);
+        final trackOrder = <String>[];
+        final usedIds = <String>{};
+        for (var i = 0; i < tracks.length; i++) {
+          final track = tracks[i];
+          var candidateId =
+              (track is Map &&
+                  track['nodeId'] is String &&
+                  (track['nodeId'] as String).trim().isNotEmpty &&
+                  !(track['nodeId'] as String).contains('.'))
+              ? (track['nodeId'] as String).trim()
+              : i.toString().padLeft(6, '0');
+          if (!usedIds.add(candidateId)) {
+            candidateId = '${candidateId}_$i';
+            usedIds.add(candidateId);
+          }
+          trackOrder.add(candidateId);
+          _addEntryOrSplit(entries, '$rootKey.track.$candidateId', track);
+        }
+        entries['$rootKey.trackOrder'] = trackOrder;
+        return entries;
+      }
+    }
+
+    if (value is Map<String, dynamic>) {
+      final sortedKeys = value.keys.toList()..sort();
+      for (final key in sortedKeys) {
+        final escaped = _escapeSubkeySegment(key);
+        _addEntryOrSplit(entries, '$rootKey.$escaped', value[key]);
+      }
+      return entries;
+    }
+
+    _addChunkedEntries(entries, rootKey, value);
+    return entries;
+  }
+
+  Map<String, Object?> _splitStackiProject(Map<String, dynamic> encoded) {
+    final entries = <String, Object?>{};
+    final rawSelectors = encoded['selectorKeepList'];
+    if (rawSelectors is List) {
+      final selectorOrder = <String>[];
+      for (var i = 0; i < rawSelectors.length; i++) {
+        final selector = rawSelectors[i];
+        if (selector is! String) continue;
+        final id = i.toString().padLeft(4, '0');
+        selectorOrder.add(id);
+        entries['stackiProject.selector.$id'] = selector;
+      }
+      entries['stackiProject.selectorOrder'] = selectorOrder;
+    }
+    for (final key in const ['variables', 'breakpoints', 'customFonts']) {
+      if (!encoded.containsKey(key)) continue;
+      _addEntryOrSplit(entries, 'stackiProject.$key', encoded[key]);
+    }
+    return entries;
+  }
+
+  void _addEntryOrSplit(
+    Map<String, Object?> out,
+    String path,
+    Object? value, {
+    int depth = 0,
+  }) {
+    final size = utf8.encode(jsonEncode(value)).length;
+    if (size <= subkeySplitThresholdBytes) {
+      out[path] = value;
+      return;
+    }
+    if (value is Map<String, dynamic> && depth < 3) {
+      final sortedKeys = value.keys.toList()..sort();
+      for (final key in sortedKeys) {
+        final escaped = _escapeSubkeySegment(key);
+        _addEntryOrSplit(out, '$path.$escaped', value[key], depth: depth + 1);
+      }
+      return;
+    }
+    _addChunkedEntries(out, path, value);
+  }
+
+  void _addChunkedEntries(
+    Map<String, Object?> out,
+    String path,
+    Object? value,
+  ) {
+    if (value is String) {
+      var chunkIndex = 0;
+      var offset = 0;
+      while (offset < value.length) {
+        final end = (offset + _subkeyChunkTargetBytes).clamp(0, value.length);
+        out['$path.__chunk__.${chunkIndex.toString().padLeft(4, '0')}'] = {
+          '__kind': 'string',
+          'data': value.substring(offset, end),
+        };
+        offset = end;
+        chunkIndex++;
+      }
+      return;
+    }
+    if (value is List) {
+      var chunkIndex = 0;
+      var currentChunk = <Object?>[];
+      var currentBytes = 2;
+      for (final item in value) {
+        final itemBytes = utf8.encode(jsonEncode(item)).length + 1;
+        if (currentChunk.isNotEmpty &&
+            currentBytes + itemBytes > _subkeyChunkTargetBytes) {
+          out['$path.__chunk__.${chunkIndex.toString().padLeft(4, '0')}'] = {
+            '__kind': 'list',
+            'data': currentChunk,
+          };
+          chunkIndex++;
+          currentChunk = <Object?>[];
+          currentBytes = 2;
+        }
+        if (itemBytes > _subkeyChunkTargetBytes) {
+          if (currentChunk.isNotEmpty) {
+            out['$path.__chunk__.${chunkIndex.toString().padLeft(4, '0')}'] = {
+              '__kind': 'list',
+              'data': currentChunk,
+            };
+            chunkIndex++;
+            currentChunk = <Object?>[];
+            currentBytes = 2;
+          }
+          // Fall back to JSON string chunking for an oversized single element.
+          _addJsonStringChunks(out, path, value);
+          return;
+        }
+        currentChunk.add(item);
+        currentBytes += itemBytes;
+      }
+      if (currentChunk.isNotEmpty || chunkIndex == 0) {
+        out['$path.__chunk__.${chunkIndex.toString().padLeft(4, '0')}'] = {
+          '__kind': 'list',
+          'data': currentChunk,
+        };
+      }
+      return;
+    }
+    _addJsonStringChunks(out, path, value);
+  }
+
+  void _addJsonStringChunks(
+    Map<String, Object?> out,
+    String path,
+    Object? value,
+  ) {
+    // Clear any partial chunks already written for this path before writing JSON chunks.
+    final prefix = '$path.__chunk__.';
+    out.removeWhere((key, _) => key.startsWith(prefix));
+    final encoded = jsonEncode(value);
+    var chunkIndex = 0;
+    var offset = 0;
+    while (offset < encoded.length) {
+      final end = (offset + _subkeyChunkTargetBytes).clamp(0, encoded.length);
+      out['$prefix${chunkIndex.toString().padLeft(4, '0')}'] = {
+        '__kind': 'json',
+        'data': encoded.substring(offset, end),
+      };
+      offset = end;
+      chunkIndex++;
+    }
+  }
+
+  static String _escapeSubkeySegment(String segment) =>
+      segment.replaceAll('%', '%25').replaceAll('.', '%2E');
+
+  static String _unescapeSubkeySegment(String segment) =>
+      segment.replaceAll('%2E', '.').replaceAll('%25', '%');
+
+  static void _setNestedMapValue(
+    Map<String, dynamic> target,
+    List<String> segments,
+    Object? value,
+  ) {
+    var cursor = target;
+    for (var i = 0; i < segments.length - 1; i++) {
+      final segment = segments[i];
+      final next = cursor[segment];
+      if (next is Map<String, dynamic>) {
+        cursor = next;
+      } else if (next is Map) {
+        final copy = Map<String, dynamic>.from(next);
+        cursor[segment] = copy;
+        cursor = copy;
+      } else {
+        final created = <String, dynamic>{};
+        cursor[segment] = created;
+        cursor = created;
+      }
+    }
+    if (segments.isNotEmpty) {
+      cursor[segments.last] = value;
+    }
+  }
+
+  static Object? _deepCopyJson(Object? value) {
+    if (value is Map) {
+      return <String, dynamic>{
+        for (final entry in value.entries)
+          entry.key.toString(): _deepCopyJson(entry.value),
+      };
+    }
+    if (value is List) {
+      return [for (final item in value) _deepCopyJson(item)];
+    }
+    return value;
+  }
+
+  static bool _isMotionTimelineKey(String key) =>
+      key == 'motionTimeline' || key.startsWith('motionTimeline.');
+
+  Set<String> _textSequenceDotKeys(String nodeId, String field) {
+    final sequence = _text['$nodeId|$field'];
+    if (sequence == null) return const {};
+    final dots = <String>{};
+    for (final atom in sequence.atoms) {
+      dots.add('ins:${atom.id.key}');
+      if (atom.deleted && atom.deleteDot != null) {
+        dots.add('del:${atom.id.key}:${atom.deleteDot!.key}');
+      }
+    }
+    return Set<String>.unmodifiable(dots);
+  }
+
+  ({
+    CrdtUndoTargetKind kind,
+    String targetId,
+    String? field,
+    bool beforeExists,
+    Object? beforeValue,
+  })?
+  _captureUndoBefore({
+    required CrdtOperationKind kind,
+    required String targetId,
+    required String? field,
+  }) {
+    switch (kind) {
+      case CrdtOperationKind.nodeUpsert:
+      case CrdtOperationKind.nodeDelete:
+        final existing = _nodes[targetId];
+        return (
+          kind: CrdtUndoTargetKind.node,
+          targetId: targetId,
+          field: null,
+          beforeExists: existing != null,
+          beforeValue: existing?.toPersistenceJson(),
+        );
+      case CrdtOperationKind.nodeFieldSet:
+        if (field == null) return null;
+        final existingNode = _nodes[targetId];
+        if (existingNode == null) return null;
+        return (
+          kind: CrdtUndoTargetKind.nodeField,
+          targetId: targetId,
+          field: field,
+          beforeExists: true,
+          beforeValue: _deepCopyJson(_readNodeField(existingNode, field)),
+        );
+      case CrdtOperationKind.edgeUpsert:
+      case CrdtOperationKind.edgeDelete:
+        final existing = _edges[targetId];
+        return (
+          kind: CrdtUndoTargetKind.edge,
+          targetId: targetId,
+          field: null,
+          beforeExists: existing != null,
+          beforeValue: existing?.toPersistenceJson(),
+        );
+      case CrdtOperationKind.tokenUpsert:
+      case CrdtOperationKind.tokenDelete:
+        final existing = _tokens[targetId];
+        return (
+          kind: CrdtUndoTargetKind.token,
+          targetId: targetId,
+          field: null,
+          beforeExists: existing != null,
+          beforeValue: existing?.toJson(),
+        );
+      case CrdtOperationKind.tokenCollectionUpsert:
+      case CrdtOperationKind.tokenCollectionDelete:
+        final existing = _tokenCollections[targetId];
+        return (
+          kind: CrdtUndoTargetKind.tokenCollection,
+          targetId: targetId,
+          field: null,
+          beforeExists: existing != null,
+          beforeValue: existing?.toJson(),
+        );
+      case CrdtOperationKind.tokenMetaSet:
+        if (field == null || field.isEmpty) return null;
+        final reg = _tokenMetaRegisters[field];
+        if (reg != null) {
+          return (
+            kind: CrdtUndoTargetKind.tokenMeta,
+            targetId: targetId,
+            field: field,
+            beforeExists: true,
+            beforeValue: _deepCopyJson(reg.value),
+          );
+        }
+        if (field == 'activeMode') {
+          return (
+            kind: CrdtUndoTargetKind.tokenMeta,
+            targetId: targetId,
+            field: field,
+            beforeExists: true,
+            beforeValue: _tokenActiveMode,
+          );
+        }
+        if (field == 'modes') {
+          return (
+            kind: CrdtUndoTargetKind.tokenMeta,
+            targetId: targetId,
+            field: field,
+            beforeExists: true,
+            beforeValue: List<String>.from(_tokenModes),
+          );
+        }
+        if (field == 'version') {
+          return (
+            kind: CrdtUndoTargetKind.tokenMeta,
+            targetId: targetId,
+            field: field,
+            beforeExists: true,
+            beforeValue: _tokenSetVersion,
+          );
+        }
+        if (field == 'stackiProject') {
+          return (
+            kind: CrdtUndoTargetKind.tokenMeta,
+            targetId: targetId,
+            field: field,
+            beforeExists: !_tokenStackiProject.isEmpty,
+            beforeValue: _tokenStackiProject.isEmpty
+                ? null
+                : _deepCopyJson(_tokenStackiProject.toJson()),
+          );
+        }
+        return (
+          kind: CrdtUndoTargetKind.tokenMeta,
+          targetId: targetId,
+          field: field,
+          beforeExists: false,
+          beforeValue: null,
+        );
+      case CrdtOperationKind.metadataEntrySet:
+      case CrdtOperationKind.metadataEntryDelete:
+        if (_isMotionTimelineKey(targetId) || isPerUserMetadataKey(targetId)) {
+          return null;
+        }
+        final reg = _metadataRegisters[targetId];
+        if (reg != null) {
+          return (
+            kind: CrdtUndoTargetKind.metadata,
+            targetId: targetId,
+            field: null,
+            beforeExists: true,
+            beforeValue: _deepCopyJson(reg.value),
+          );
+        }
+        final hasBase =
+            !targetId.contains('.') &&
+            !_metadataTombstones.containsKey(targetId) &&
+            _baseDocument.metadata.containsKey(targetId);
+        return (
+          kind: CrdtUndoTargetKind.metadata,
+          targetId: targetId,
+          field: null,
+          beforeExists: hasBase,
+          beforeValue: hasBase
+              ? _deepCopyJson(_baseDocument.metadata[targetId])
+              : null,
+        );
+      case CrdtOperationKind.navigationEntrySet:
+      case CrdtOperationKind.navigationEntryDelete:
+        if (isPerUserNavigationKey(targetId)) return null;
+        final reg = _navigationRegisters[targetId];
+        if (reg != null) {
+          return (
+            kind: CrdtUndoTargetKind.navigation,
+            targetId: targetId,
+            field: null,
+            beforeExists: true,
+            beforeValue: _deepCopyJson(reg.value),
+          );
+        }
+        final hasBase =
+            !targetId.contains('.') &&
+            !_navigationTombstones.containsKey(targetId) &&
+            _baseDocument.navigation.containsKey(targetId);
+        return (
+          kind: CrdtUndoTargetKind.navigation,
+          targetId: targetId,
+          field: null,
+          beforeExists: hasBase,
+          beforeValue: hasBase
+              ? _deepCopyJson(_baseDocument.navigation[targetId])
+              : null,
+        );
+      default:
+        return null;
+    }
+  }
+
+  CrdtUndoEntry? _finalizeUndoEntry({
+    required ({
+      CrdtUndoTargetKind kind,
+      String targetId,
+      String? field,
+      bool beforeExists,
+      Object? beforeValue,
+    })
+    before,
+    required CrdtOperation operation,
+  }) {
+    final bool afterExists;
+    final Object? afterValue;
+    switch (before.kind) {
+      case CrdtUndoTargetKind.node:
+        final current = _nodes[before.targetId];
+        afterExists = current != null;
+        afterValue = current?.toPersistenceJson();
+      case CrdtUndoTargetKind.nodeField:
+        final current = _nodes[before.targetId];
+        afterExists = current != null;
+        afterValue = current == null
+            ? null
+            : _deepCopyJson(_readNodeField(current, before.field!));
+      case CrdtUndoTargetKind.edge:
+        final current = _edges[before.targetId];
+        afterExists = current != null;
+        afterValue = current?.toPersistenceJson();
+      case CrdtUndoTargetKind.token:
+        final current = _tokens[before.targetId];
+        afterExists = current != null;
+        afterValue = current?.toJson();
+      case CrdtUndoTargetKind.tokenCollection:
+        final current = _tokenCollections[before.targetId];
+        afterExists = current != null;
+        afterValue = current?.toJson();
+      case CrdtUndoTargetKind.tokenMeta:
+        final reg = _tokenMetaRegisters[before.field!];
+        afterExists = reg != null;
+        afterValue = reg == null ? null : _deepCopyJson(reg.value);
+      case CrdtUndoTargetKind.metadata:
+        final reg = _metadataRegisters[before.targetId];
+        afterExists = reg != null;
+        afterValue = reg == null ? null : _deepCopyJson(reg.value);
+      case CrdtUndoTargetKind.navigation:
+        final reg = _navigationRegisters[before.targetId];
+        afterExists = reg != null;
+        afterValue = reg == null ? null : _deepCopyJson(reg.value);
+      case CrdtUndoTargetKind.text:
+        return null;
+    }
+    return CrdtUndoEntry(
+      kind: before.kind,
+      targetId: before.targetId,
+      field: before.field,
+      beforeExists: before.beforeExists,
+      beforeValue: before.beforeValue,
+      afterExists: afterExists,
+      afterValue: afterValue,
+      lastAppliedDot: operation.dot,
+    );
+  }
+
+  CrdtDot? _latestDot(CrdtDot? a, CrdtDot? b) {
+    if (a == null) return b;
+    if (b == null) return a;
+    return a.compareTimestampTo(b) >= 0 ? a : b;
+  }
+
+  bool _hasUndoRedoConflict(CrdtUndoEntry entry) {
+    switch (entry.kind) {
+      case CrdtUndoTargetKind.node:
+        final latest = _latestDot(
+          _nodeDots[entry.targetId],
+          _nodeTombstones[entry.targetId],
+        );
+        if (latest != entry.lastAppliedDot) return true;
+        final fieldPrefix = '${entry.targetId}|';
+        for (final fieldEntry in _fieldRegisters.entries) {
+          if (fieldEntry.key.startsWith(fieldPrefix) &&
+              fieldEntry.value.dot.compareTimestampTo(entry.lastAppliedDot) >
+                  0) {
+            return true;
+          }
+        }
+        return false;
+      case CrdtUndoTargetKind.nodeField:
+        final key = '${entry.targetId}|${entry.field}';
+        final registerDot = _fieldRegisters[key]?.dot;
+        if (registerDot != entry.lastAppliedDot) return true;
+        final nodeLatest = _latestDot(
+          _nodeDots[entry.targetId],
+          _nodeTombstones[entry.targetId],
+        );
+        if (nodeLatest != null &&
+            nodeLatest.compareTimestampTo(entry.lastAppliedDot) > 0) {
+          return true;
+        }
+        return false;
+      case CrdtUndoTargetKind.text:
+        final nodeLatest = _latestDot(
+          _nodeDots[entry.targetId],
+          _nodeTombstones[entry.targetId],
+        );
+        if (nodeLatest != null &&
+            nodeLatest.compareTimestampTo(entry.lastAppliedDot) > 0) {
+          return true;
+        }
+        final currentDots = _textSequenceDotKeys(entry.targetId, entry.field!);
+        for (final dotKey in currentDots) {
+          if (!entry.textAtomDotsAfter.contains(dotKey)) return true;
+        }
+        return false;
+      case CrdtUndoTargetKind.edge:
+        return _latestDot(
+              _edgeDots[entry.targetId],
+              _edgeTombstones[entry.targetId],
+            ) !=
+            entry.lastAppliedDot;
+      case CrdtUndoTargetKind.token:
+        return _latestDot(
+              _tokenDots[entry.targetId],
+              _tokenTombstones[entry.targetId],
+            ) !=
+            entry.lastAppliedDot;
+      case CrdtUndoTargetKind.tokenCollection:
+        return _latestDot(
+              _tokenCollectionDots[entry.targetId],
+              _tokenCollectionTombstones[entry.targetId],
+            ) !=
+            entry.lastAppliedDot;
+      case CrdtUndoTargetKind.tokenMeta:
+        final field = entry.field!;
+        final latest = _latestDot(
+          _tokenMetaRegisters[field]?.dot,
+          _tokenMetaTombstones[field],
+        );
+        if (latest != entry.lastAppliedDot) return true;
+        if (field.contains('.')) {
+          final root = field.split('.').first;
+          final rootLatest = _latestDot(
+            _tokenMetaRegisters[root]?.dot,
+            _tokenMetaTombstones[root],
+          );
+          if (rootLatest != null &&
+              rootLatest.compareTimestampTo(entry.lastAppliedDot) > 0) {
+            return true;
+          }
+        }
+        return false;
+      case CrdtUndoTargetKind.metadata:
+        final key = entry.targetId;
+        final latest = _latestDot(
+          _metadataRegisters[key]?.dot,
+          _metadataTombstones[key],
+        );
+        if (latest != entry.lastAppliedDot) return true;
+        if (key.contains('.')) {
+          final root = key.split('.').first;
+          final rootLatest = _latestDot(
+            _metadataRegisters[root]?.dot,
+            _metadataTombstones[root],
+          );
+          if (rootLatest != null &&
+              rootLatest.compareTimestampTo(entry.lastAppliedDot) > 0) {
+            return true;
+          }
+        }
+        return false;
+      case CrdtUndoTargetKind.navigation:
+        final key = entry.targetId;
+        final latest = _latestDot(
+          _navigationRegisters[key]?.dot,
+          _navigationTombstones[key],
+        );
+        if (latest != entry.lastAppliedDot) return true;
+        if (key.contains('.')) {
+          final root = key.split('.').first;
+          final rootLatest = _latestDot(
+            _navigationRegisters[root]?.dot,
+            _navigationTombstones[root],
+          );
+          if (rootLatest != null &&
+              rootLatest.compareTimestampTo(entry.lastAppliedDot) > 0) {
+            return true;
+          }
+        }
+        return false;
+    }
+  }
+
+  List<CrdtOperation> _applyUndoRedoTarget({
+    required CrdtUndoEntry entry,
+    required bool restoreExists,
+    required Object? restoreValue,
+  }) {
+    switch (entry.kind) {
+      case CrdtUndoTargetKind.node:
+        if (!restoreExists) {
+          return [deleteNode(entry.targetId)];
+        }
+        if (restoreValue is Map) {
+          final node = CanvasNode.fromJson(
+            Map<String, dynamic>.from(restoreValue),
+          );
+          return [upsertNode(node)];
+        }
+        return const [];
+      case CrdtUndoTargetKind.nodeField:
+        if (_nodes[entry.targetId] == null || entry.field == null) {
+          return const [];
+        }
+        return [
+          setNodeField(
+            nodeId: entry.targetId,
+            field: entry.field!,
+            value: _deepCopyJson(restoreValue),
+          ),
+        ];
+      case CrdtUndoTargetKind.text:
+        if (_nodes[entry.targetId] == null ||
+            entry.field == null ||
+            restoreValue is! String) {
+          return const [];
+        }
+        return replaceText(
+          nodeId: entry.targetId,
+          field: entry.field!,
+          value: restoreValue,
+        );
+      case CrdtUndoTargetKind.edge:
+        if (!restoreExists) {
+          return [deleteEdge(entry.targetId)];
+        }
+        if (restoreValue is Map) {
+          final edge = CanvasEdge.fromJson(
+            Map<String, dynamic>.from(restoreValue),
+          );
+          return [upsertEdge(edge)];
+        }
+        return const [];
+      case CrdtUndoTargetKind.token:
+        if (!restoreExists) {
+          return [deleteToken(entry.targetId)];
+        }
+        if (restoreValue is Map) {
+          final token = DesignToken.fromJson(
+            Map<String, dynamic>.from(restoreValue),
+          );
+          return [upsertToken(token)];
+        }
+        return const [];
+      case CrdtUndoTargetKind.tokenCollection:
+        if (!restoreExists) {
+          return [deleteTokenCollection(entry.targetId)];
+        }
+        if (restoreValue is Map) {
+          final collection = DesignTokenCollection.fromJson(
+            Map<String, dynamic>.from(restoreValue),
+          );
+          return [upsertTokenCollection(collection)];
+        }
+        return const [];
+      case CrdtUndoTargetKind.tokenMeta:
+        if (entry.field == null) return const [];
+        return [
+          _emit(
+            kind: CrdtOperationKind.tokenMetaSet,
+            targetId: 'tokenMeta',
+            field: entry.field!,
+            value: restoreExists
+                ? {'value': _deepCopyJson(restoreValue)}
+                : const {'deleted': true},
+          ),
+        ];
+      case CrdtUndoTargetKind.metadata:
+        if (!restoreExists) {
+          final op = deleteMetadataEntry(entry.targetId);
+          return op == null ? const [] : [op];
+        }
+        return [
+          _emit(
+            kind: CrdtOperationKind.metadataEntrySet,
+            targetId: entry.targetId,
+            value: {'value': _deepCopyJson(restoreValue)},
+          ),
+        ];
+      case CrdtUndoTargetKind.navigation:
+        if (!restoreExists) {
+          final op = deleteNavigationEntry(entry.targetId);
+          return op == null ? const [] : [op];
+        }
+        return [
+          _emit(
+            kind: CrdtOperationKind.navigationEntrySet,
+            targetId: entry.targetId,
+            value: {'value': _deepCopyJson(restoreValue)},
+          ),
+        ];
+    }
+  }
+
+  Object? _readNodeField(CanvasNode node, String field) {
+    switch (field) {
+      case 'x':
+        return node.x;
+      case 'y':
+        return node.y;
+      case 'width':
+        return node.width;
+      case 'height':
+        return node.height;
+      case 'rotation':
+        return node.rotation;
+      case 'opacity':
+        return node.opacity;
+      case 'zIndex':
+        return node.zIndex;
+      case 'visible':
+        return node.visible;
+      case 'locked':
+        return node.locked;
+      case 'parentId':
+        return node.parentId;
+      case 'name':
+        return node.name;
+      case 'payload':
+        return node.payload.toPersistenceJson();
+    }
+    if (field.startsWith('payload.')) {
+      final subField = field.substring('payload.'.length);
+      return node.payload.toJson()[subField];
+    }
+    return null;
   }
 
   String? _readTextField(CanvasNode node, String field) {
@@ -2321,6 +4213,18 @@ class CrdtDocumentSession {
             ),
           );
         }
+    }
+    if (field.startsWith('payload.')) {
+      final subField = field.substring('payload.'.length);
+      final payloadJson = Map<String, dynamic>.from(node.payload.toJson());
+      payloadJson[subField] = value;
+      try {
+        return node.copyWith(
+          payload: NodePayload.fromJson(node.type, payloadJson),
+        );
+      } catch (_) {
+        return node;
+      }
     }
     return node;
   }
