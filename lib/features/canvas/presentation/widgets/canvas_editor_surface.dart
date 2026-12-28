@@ -11099,6 +11099,15 @@ class _CanvasEditorSurfaceState extends ConsumerState<CanvasEditorSurface>
           fileName = 'varian-deck.pdf';
           mimeType = 'application/pdf';
           dialogTitle = 'Export Deck as PDF';
+        case DeckExportFormat.vectorPdf:
+          bytes = await DeckExportService.exportDeckVectorPdf(
+            allPageNodes: pageNodes,
+            bleedPt: 9.0,
+            includeCropMarks: true,
+          );
+          fileName = 'varian-deck-print.pdf';
+          mimeType = 'application/pdf';
+          dialogTitle = 'Export Print Vector PDF';
         case DeckExportFormat.pptx:
           bytes = await DeckExportService.exportDeckPptx(
             allPageNodes: pageNodes,

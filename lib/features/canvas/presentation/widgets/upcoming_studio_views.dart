@@ -7,6 +7,7 @@ import 'package:varian/app/theme.dart';
 import 'package:varian/app/widgets/ui_primitives.dart';
 import 'package:varian/domain/models/node.dart';
 import 'package:varian/domain/models/node_payload.dart';
+import 'package:varian/domain/models/workspace_design_system.dart';
 import 'package:varian/features/canvas/domain/canva_template_catalog.dart';
 import 'package:varian/features/canvas/domain/deck_template_composer.dart';
 import 'package:varian/features/canvas/domain/dev_framework_codegen.dart';
@@ -14,13 +15,14 @@ import 'package:varian/features/canvas/presentation/widgets/canva_template_brows
 import 'package:varian/features/canvas/presentation/widgets/decks_studio_panels.dart';
 import 'package:varian/features/canvas/state/tool_provider.dart';
 import 'package:varian/features/canvas/state/workspace_studio_provider.dart';
+import 'package:varian/features/components/state/design_system_provider.dart';
 import 'package:varian/features/dev_studio/presentation/dev_studio_rail_panel.dart';
 
 export 'decks_studio_panels.dart';
 export 'motion_timeline_dock.dart';
 
 /// Output format options for multi-slide Canva & Decks export.
-enum DeckExportFormat { pdf, pngZip, pptx }
+enum DeckExportFormat { pdf, vectorPdf, pngZip, pptx }
 
 /// Right-hand Dev Studio inspector, Code-to-Canvas builder, Tokens, Handoff,
 /// and Audit rail sitting beside the live canvas.
@@ -111,6 +113,10 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
   final ValueChanged<bool>? onAutoSequenceBuilds;
   final ValueChanged<DeckExportFormat>? onExportDeck;
   final bool isExportingDeck;
+  final VoidCallback? onGenerateDeck;
+  final VoidCallback? onSyncSlideMasters;
+  final void Function(WorkspaceBrandKit brandKit, {required bool applyAll})?
+  onApplyBrandKit;
 
   const DecksFormatToolbarStrip({
     super.key,
@@ -135,6 +141,9 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
     this.onAutoSequenceBuilds,
     this.onExportDeck,
     this.isExportingDeck = false,
+    this.onGenerateDeck,
+    this.onSyncSlideMasters,
+    this.onApplyBrandKit,
   });
 
   @override
@@ -143,6 +152,14 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
     final activeFormat = ref.watch(workspaceDeckFormatProvider);
     final activeTemplate = ref.watch(workspaceDeckTemplateProvider);
     final activeTheme = ref.watch(workspaceDeckThemeProvider);
+    final activeBrandKit = ref.watch(activeBrandKitProvider);
+    final loadedSystems =
+        ref.watch(workspaceDesignSystemsProvider).valueOrNull ??
+        const <WorkspaceDesignSystem>[];
+    final availableBrandKits = <WorkspaceBrandKit>[
+      for (final system in loadedSystems) ...system.brandKits,
+      ...WorkspaceBrandKit.builtInStarterKits(),
+    ];
     final sorterOpen = ref.watch(decksSlideSorterOpenProvider);
     final notesOpen = ref.watch(decksSpeakerNotesOpenProvider);
     final frames = DeckTemplateComposer.sortedSlideFrames(nodes);
@@ -246,6 +263,51 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
                 ),
               ),
             ),
+            if (onGenerateDeck != null) ...[
+              const SizedBox(width: AppSpacing.xs),
+              UiPressable(
+                key: const ValueKey('decks-studio-generate-deck-btn'),
+                borderRadius: BorderRadius.circular(tokens.controlRadius),
+                onTap: onGenerateDeck,
+                child: Tooltip(
+                  message:
+                      'Generate a multi-slide deck from notes, outline, or captures',
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                      vertical: AppSpacing.xs + 1,
+                    ),
+                    decoration: BoxDecoration(
+                      color: tokens.panel,
+                      borderRadius: BorderRadius.circular(tokens.controlRadius),
+                      border: Border.all(
+                        color: tokens.accent.withValues(alpha: 0.4),
+                        width: AppBorder.thin,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          LucideIcons.sparkles,
+                          size: 13,
+                          color: tokens.accent,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          'Generate Deck',
+                          style: Theme.of(context).textTheme.labelSmall
+                              ?.copyWith(
+                                color: tokens.text,
+                                fontWeight: FontWeight.w600,
+                              ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
             if (onImportPowerPoint != null) ...[
               const SizedBox(width: AppSpacing.xs),
               UiPressable(
@@ -677,6 +739,50 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
               ),
               const SizedBox(width: 2),
             ],
+            if (onApplyBrandKit != null) ...[
+              UiMenuButton<({WorkspaceBrandKit kit, bool applyAll})>(
+                buttonKey: const ValueKey('decks-studio-brand-kit-btn'),
+                icon: LucideIcons.sparkles,
+                tooltip: 'Brand Kit (${activeBrandKit.name})',
+                items: [
+                  for (final kit in availableBrandKits)
+                    UiMenuAction<({WorkspaceBrandKit kit, bool applyAll})>(
+                      key: ValueKey('decks-studio-brand-kit-${kit.id}'),
+                      value: (kit: kit, applyAll: false),
+                      icon: LucideIcons.palette,
+                      label: kit.isBuiltInStarter
+                          ? 'Starter: ${kit.name}'
+                          : 'Brand Kit: ${kit.name}',
+                      selected: kit.id == activeBrandKit.id,
+                    ),
+                  if (frames.isNotEmpty)
+                    UiMenuAction<({WorkspaceBrandKit kit, bool applyAll})>(
+                      key: const ValueKey('decks-studio-brand-kit-apply-all'),
+                      separatorBefore: true,
+                      value: (kit: activeBrandKit, applyAll: true),
+                      icon: LucideIcons.layers,
+                      label:
+                          'Cascade "${activeBrandKit.name}" to All ${frames.length} Slides',
+                    ),
+                ],
+                onSelected: (choice) {
+                  ref.read(selectedBrandKitIdProvider.notifier).state =
+                      choice.kit.id;
+                  onApplyBrandKit!(choice.kit, applyAll: choice.applyAll);
+                },
+              ),
+              const SizedBox(width: 2),
+            ],
+            if (frames.isNotEmpty && onSyncSlideMasters != null) ...[
+              UiIconButton(
+                key: const ValueKey('decks-studio-sync-masters-btn'),
+                icon: LucideIcons.refreshCw,
+                tooltip: 'Cascade Slide Master Headers, Footers & Numbers',
+                size: UiButtonSize.sm,
+                onPressed: onSyncSlideMasters,
+              ),
+              const SizedBox(width: 2),
+            ],
             if (frames.isNotEmpty && onApplyTheme != null) ...[
               UiMenuButton<bool>(
                 buttonKey: const ValueKey('decks-studio-apply-theme-btn'),
@@ -843,13 +949,19 @@ class DecksFormatToolbarStrip extends ConsumerWidget {
                 enabled: !isExportingDeck,
                 tooltip: isExportingDeck
                     ? 'Exporting Deck...'
-                    : 'Export Deck (PDF / PPTX / PNG Zip)',
+                    : 'Export Deck (PDF / Vector Print PDF / PPTX / PNG Zip)',
                 items: const [
                   UiMenuAction<DeckExportFormat>(
                     key: ValueKey('decks-studio-export-pdf'),
                     value: DeckExportFormat.pdf,
                     icon: LucideIcons.fileText,
                     label: 'Export Multi-Page PDF (.pdf)',
+                  ),
+                  UiMenuAction<DeckExportFormat>(
+                    key: ValueKey('decks-studio-export-vector-pdf'),
+                    value: DeckExportFormat.vectorPdf,
+                    icon: LucideIcons.printer,
+                    label: 'Export Print Vector PDF (.pdf)',
                   ),
                   UiMenuAction<DeckExportFormat>(
                     key: ValueKey('decks-studio-export-pptx'),

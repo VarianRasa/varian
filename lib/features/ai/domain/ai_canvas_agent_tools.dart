@@ -617,6 +617,84 @@ const aiCanvasAgentTools = <AICanvasAgentToolDefinition>[
       'additionalProperties': false,
     },
   ),
+  AICanvasAgentToolDefinition(
+    name: 'generate_deck',
+    description:
+        'Generate a multi-slide presentation deck from markdown notes or a structured slide outline, styled with the active Workspace Brand Kit, and add the slides to the active canvas.',
+    inputSchema: {
+      'type': 'object',
+      'properties': {
+        'markdown': {
+          'type': 'string',
+          'maxLength': 20000,
+          'description':
+              'Markdown document with headings, bullets, KPI lines, quotes, and optional speaker notes.',
+        },
+        'title': {'type': 'string', 'maxLength': 200},
+        'subtitle': {'type': 'string', 'maxLength': 300},
+        'slides': {
+          'type': 'array',
+          'maxItems': 40,
+          'items': {
+            'type': 'object',
+            'properties': {
+              'title': {'type': 'string', 'minLength': 1, 'maxLength': 200},
+              'subtitle': {'type': 'string', 'maxLength': 300},
+              'bullets': {
+                'type': 'array',
+                'maxItems': 12,
+                'items': {'type': 'string', 'maxLength': 400},
+              },
+              'metrics': {
+                'type': 'array',
+                'maxItems': 4,
+                'items': {
+                  'type': 'object',
+                  'properties': {
+                    'metric': {'type': 'string', 'maxLength': 60},
+                    'label': {'type': 'string', 'maxLength': 120},
+                  },
+                  'required': ['metric', 'label'],
+                  'additionalProperties': false,
+                },
+              },
+              'quote': {'type': 'string', 'maxLength': 600},
+              'quoteAttribution': {'type': 'string', 'maxLength': 160},
+              'speakerNotes': {'type': 'string', 'maxLength': 2000},
+              'layout': {
+                'type': 'string',
+                'enum': [
+                  'title',
+                  'section',
+                  'bullets',
+                  'twoColumn',
+                  'kpi',
+                  'quote',
+                ],
+              },
+            },
+            'required': ['title'],
+            'additionalProperties': false,
+          },
+        },
+        'format': {
+          'type': 'string',
+          'enum': [
+            'slide16x9',
+            'bannerWide',
+            'socialSquare',
+            'portraitPoster',
+            'instagramStory',
+            'linkedInCarousel',
+            'youtubeThumbnail',
+          ],
+        },
+        'brandKitId': {'type': 'string', 'maxLength': 128},
+        'description': {'type': 'string', 'maxLength': 500},
+      },
+      'additionalProperties': false,
+    },
+  ),
 ];
 
 List<Map<String, dynamic>> get aiCanvasAgentOpenAiTools =>

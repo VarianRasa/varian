@@ -18,6 +18,11 @@ import '../../../../domain/models/viewport.dart';
 import '../../domain/deck_template_composer.dart';
 import '../../domain/motion_timeline_engine.dart';
 import '../../../export/deck_export_service.dart';
+import '../../../export/video_export_worker.dart';
+import '../../../presentation/domain/audience_session.dart';
+import '../../../presentation/domain/presenter_remote_controller.dart';
+import '../../../presentation/domain/remote_presenter_control.dart';
+import '../../../presentation/domain/talktrack_recording.dart';
 import '../../utils/canvas_image_cache.dart';
 import '../painters/canvas_painter.dart';
 import '../painters/grid_painter.dart';
@@ -34,6 +39,15 @@ class DeckPresentOverlay extends StatefulWidget {
   final DesignTokenSet? designTokens;
   final CanvasImageCache? imageCache;
   final MotionTimelineState? motionTimeline;
+  final PresenterRemoteSession? remoteSession;
+  final Stream<PresenterRemoteCommand>? remoteCommands;
+  final ValueChanged<PresenterRemoteCommandResult>? onRemoteCommand;
+  final TalktrackRecording? initialTalktrack;
+  final ValueChanged<TalktrackRecording>? onTalktrackRecorded;
+  final Future<VideoExportResult?> Function(TalktrackRecording recording)?
+  onExportTalktrackVideo;
+  final VideoExportWorker? videoExportWorker;
+  final AudienceSessionController? audienceController;
   final ValueChanged<int>? onIndexChanged;
   final ValueChanged<CanvasNode>? onFocusOnCanvas;
   final VoidCallback onClose;
@@ -47,14 +61,103 @@ class DeckPresentOverlay extends StatefulWidget {
     this.designTokens,
     this.imageCache,
     this.motionTimeline,
+    this.remoteSession,
+    this.remoteCommands,
+    this.onRemoteCommand,
+    this.initialTalktrack,
+    this.onTalktrackRecorded,
+    this.onExportTalktrackVideo,
+    this.videoExportWorker,
+    this.audienceController,
     this.onIndexChanged,
     this.onFocusOnCanvas,
     required this.onClose,
   });
 
+  /// Exports a recorded [TalktrackRecording] into a video file via Wave 0's
+  /// [VideoExportWorker] using [DeckExportService.rasterizeSlideToPng].
+  static Future<VideoExportResult> exportTalktrackToVideo({
+    required TalktrackRecording recording,
+    required List<CanvasNode> slides,
+    required List<CanvasNode> allPageNodes,
+    List<CanvasEdge> edges = const [],
+    required CanvasRenderTokens renderTokens,
+    DesignTokenSet? designTokens,
+    CanvasImageCache? imageCache,
+    VideoExportWorker? videoExportWorker,
+    VideoExportFormat format = VideoExportFormat.mp4,
+    int fps = 2,
+    double pixelRatio = 1.0,
+  }) async {
+    if (slides.isEmpty) {
+      return VideoExportResult.failure(
+        format: format,
+        errorMessage: 'Deck has no slides to export.',
+      );
+    }
+    final worker = videoExportWorker ?? createPlatformVideoExportWorker();
+    final topIds = slides.map((s) => s.id).toSet();
+    final slidesById = <String, CanvasNode>{for (final s in slides) s.id: s};
+
+    final referenceSlide = slides.first;
+    final evenW = clampEvenDimension(referenceSlide.width.round());
+    final evenH = clampEvenDimension(referenceSlide.height.round());
+    final safeFps = math.max(1, fps);
+    final durationMs = math.max(1000, recording.durationMs);
+    final frameCount = math.max(1, ((durationMs / 1000.0) * safeFps).ceil());
+    final pngCache = <String, Uint8List>{};
+
+    CanvasNode slideForTimestamp(int ms) {
+      if (recording.keyframes.isEmpty) return referenceSlide;
+      TalktrackKeyframe active = recording.keyframes.first;
+      for (final kf in recording.keyframes) {
+        if (kf.timestampMs <= ms) {
+          active = kf;
+        } else {
+          break;
+        }
+      }
+      final id = active.frameId;
+      if (id != null && slidesById.containsKey(id)) {
+        return slidesById[id]!;
+      }
+      return referenceSlide;
+    }
+
+    return worker.exportVideo(
+      VideoExportRequest(
+        width: evenW,
+        height: evenH,
+        fps: safeFps,
+        frameCount: frameCount,
+        format: format,
+        renderFramePng: (frameIndex) async {
+          final tsMs = ((frameIndex / safeFps) * 1000).round();
+          final slide = slideForTimestamp(tsMs);
+          final cached = pngCache[slide.id];
+          if (cached != null) return cached;
+          final raster = await DeckExportService.rasterizeSlideToPng(
+            slide: slide,
+            allPageNodes: allPageNodes,
+            edges: edges,
+            topLevelSlideIds: topIds,
+            renderTokens: renderTokens,
+            designTokens: designTokens,
+            imageCache: imageCache,
+            pixelRatio: pixelRatio,
+          );
+          pngCache[slide.id] = raster.pngBytes;
+          return raster.pngBytes;
+        },
+      ),
+    );
+  }
+
   @override
   State<DeckPresentOverlay> createState() => _DeckPresentOverlayState();
 }
+
+enum _PresenterConsoleTab { console, audience }
 
 class _DeckPresentOverlayState extends State<DeckPresentOverlay>
     with TickerProviderStateMixin {
@@ -74,13 +177,32 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
   bool _showShortcutsHelp = false;
   bool _showSpeakerNotes = false;
   bool _presenterConsole = false;
+  _PresenterConsoleTab _consoleTab = _PresenterConsoleTab.console;
   double _notesFontSize = 13.5;
   bool _isFullscreen = false;
 
-  // Dual-window audience projector bridge (Web BroadcastChannel + popup).
+  // Dual-window audience projector bridge (Web BroadcastChannel or Desktop loopback HTTP/SSE).
   late final PresenterProjectorBridge _projectorBridge;
   bool _projectorActive = false;
+  String? _projectorUrl;
   int _projectorSyncSeq = 0;
+
+  // Remote clicker session state (unified with PresentationScreen).
+  PresenterRemoteCommandController? _remoteController;
+  StreamSubscription<PresenterRemoteCommand>? _remoteCommandSubscription;
+  bool _remotePaused = false;
+
+  // Talktrack recording & Wave 0 VideoExportWorker state.
+  final TalktrackRecorderController _talktrackRecorder =
+      TalktrackRecorderController();
+  TalktrackRecording? _latestTalktrack;
+  bool _isRecordingTalktrack = false;
+  bool _isExportingTalktrackVideo = false;
+  String? _talktrackStatusMessage;
+
+  // Live Audience Q&A, polls, reactions & slide dwell analytics.
+  AudienceSessionController? _ownedAudienceController;
+  AudienceSessionController? _boundAudienceController;
 
   // Presentation elapsed timer state.
   Timer? _elapsedTimer;
@@ -104,21 +226,107 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
       <String, List<DeckPresenterStroke>>{};
   DeckPresenterStroke? _activeStroke;
 
+  AudienceSessionController get _effectiveAudienceController {
+    final external = widget.audienceController;
+    if (external != null) return external;
+    return _ownedAudienceController ??= AudienceSessionController(
+      sessionId: 'deck-audience-${DateTime.now().microsecondsSinceEpoch}',
+    );
+  }
+
   @override
   void initState() {
     super.initState();
     _index = _clampIndex(widget.initialIndex);
     _focusNode = FocusNode(debugLabel: 'deck-present-overlay-focus');
     _isFullscreen = isBrowserFullscreenActive;
+    _latestTalktrack = widget.initialTalktrack;
     _projectorBridge = createPresenterProjectorBridge(
       'deck-${DateTime.now().microsecondsSinceEpoch}',
     );
+    _setupRemoteController();
+    _bindAudienceController(widget.audienceController);
+    if (widget.slides.isNotEmpty) {
+      final firstSlide = widget.slides[_index];
+      final payload = firstSlide.payload as FramePayload;
+      _boundAudienceController?.enterSlide(
+        _index,
+        slideId: firstSlide.id,
+        slideTitle: payload.name,
+      );
+    }
     _startElapsedTimer();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         _focusNode.requestFocus();
       }
     });
+  }
+
+  void _setupRemoteController() {
+    _remoteCommandSubscription?.cancel();
+    _remoteCommandSubscription = null;
+    if (widget.remoteSession != null || widget.remoteCommands != null) {
+      _remoteController = PresenterRemoteCommandController(
+        session: widget.remoteSession,
+        currentFrameIndex: _index,
+        paused: _remotePaused,
+      );
+      _remoteCommandSubscription = widget.remoteCommands?.listen(
+        _handleRemoteCommand,
+      );
+    } else {
+      _remoteController = null;
+    }
+  }
+
+  void _handleRemoteCommand(PresenterRemoteCommand command) {
+    final controller = _remoteController;
+    if (!mounted || controller == null || widget.slides.isEmpty) return;
+    final result = controller.apply(
+      command,
+      now: DateTime.now().toUtc(),
+      frameCount: widget.slides.length,
+    );
+    widget.onRemoteCommand?.call(result);
+    if (!result.applied) return;
+    switch (command.action) {
+      case PresenterRemoteAction.next:
+      case PresenterRemoteAction.previous:
+      case PresenterRemoteAction.jump:
+        _goTo(result.frameIndex);
+      case PresenterRemoteAction.pause:
+        setState(() {
+          _remotePaused = true;
+          _blackout = true;
+        });
+        if (_projectorActive) {
+          unawaited(_syncProjectorSlide());
+        }
+      case PresenterRemoteAction.resume:
+        setState(() {
+          _remotePaused = false;
+          _blackout = false;
+        });
+        if (_projectorActive) {
+          unawaited(_syncProjectorSlide());
+        }
+      case PresenterRemoteAction.stop:
+        widget.onClose();
+    }
+  }
+
+  void _bindAudienceController(AudienceSessionController? next) {
+    if (identical(_boundAudienceController, next)) return;
+    _boundAudienceController?.removeListener(_onAudienceChanged);
+    _boundAudienceController = next;
+    _boundAudienceController?.addListener(_onAudienceChanged);
+  }
+
+  void _onAudienceChanged() {
+    if (mounted) {
+      setState(() {});
+    }
   }
 
   @override
@@ -138,6 +346,20 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
     } else if (oldWidget.motionTimeline != widget.motionTimeline) {
       _resetSlideMotion();
     }
+    if (oldWidget.remoteSession != widget.remoteSession ||
+        oldWidget.remoteCommands != widget.remoteCommands) {
+      _setupRemoteController();
+    }
+    if (oldWidget.initialTalktrack != widget.initialTalktrack &&
+        widget.initialTalktrack != null &&
+        !_isRecordingTalktrack) {
+      _latestTalktrack = widget.initialTalktrack;
+    }
+    if (oldWidget.audienceController != widget.audienceController) {
+      _bindAudienceController(
+        widget.audienceController ?? _ownedAudienceController,
+      );
+    }
     if (_projectorActive) {
       unawaited(_syncProjectorSlide());
     }
@@ -146,6 +368,10 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
   @override
   void dispose() {
     _elapsedTimer?.cancel();
+    _remoteCommandSubscription?.cancel();
+    _boundAudienceController?.removeListener(_onAudienceChanged);
+    _boundAudienceController?.finalizeCurrentSlideDwell();
+    _ownedAudienceController?.dispose();
     _laserTicker?.dispose();
     _motionTicker?.dispose();
     _focusNode.dispose();
@@ -272,12 +498,142 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
     });
     if (slideChanged) {
       _resetSlideMotion();
+      _remoteController?.syncLocalFrame(clamped, widget.slides.length);
+      final targetSlide = widget.slides[clamped];
+      final targetPayload = targetSlide.payload as FramePayload;
+      _boundAudienceController?.enterSlide(
+        clamped,
+        slideId: targetSlide.id,
+        slideTitle: targetPayload.name,
+      );
+      if (_isRecordingTalktrack) {
+        _talktrackRecorder.recordViewport(
+          _viewportForSlide(targetSlide),
+          frameId: targetSlide.id,
+          caption: targetPayload.name,
+        );
+      }
     }
     widget.onIndexChanged?.call(clamped);
     if (_projectorActive) {
       unawaited(_syncProjectorSlide());
       _syncProjectorOverlay();
     }
+  }
+
+  Viewport _viewportForSlide(CanvasNode slide) =>
+      Viewport(x: -slide.x, y: -slide.y, zoom: 1.0);
+
+  void _toggleTalktrackRecording() {
+    if (widget.slides.isEmpty) return;
+    final currentSlide = widget.slides[_index];
+    final currentPayload = currentSlide.payload as FramePayload;
+    if (_isRecordingTalktrack) {
+      _talktrackRecorder.stop();
+      final recording = _talktrackRecorder.buildRecording(
+        id: 'deck-talktrack-${DateTime.now().toUtc().millisecondsSinceEpoch}',
+        title: '${currentPayload.name} Talktrack',
+      );
+      setState(() {
+        _isRecordingTalktrack = false;
+        _latestTalktrack = recording;
+        _talktrackStatusMessage =
+            'Recorded ${recording.keyframes.length} slide keyframes';
+      });
+      widget.onTalktrackRecorded?.call(recording);
+      return;
+    }
+    _talktrackRecorder.start(
+      initialViewport: _viewportForSlide(currentSlide),
+      frameId: currentSlide.id,
+      caption: currentPayload.name,
+    );
+    setState(() {
+      _isRecordingTalktrack = true;
+      _talktrackStatusMessage = 'Recording Talktrack...';
+    });
+  }
+
+  Future<void> _exportTalktrackVideo() async {
+    final recording = _latestTalktrack;
+    if (recording == null ||
+        _isExportingTalktrackVideo ||
+        widget.slides.isEmpty) {
+      return;
+    }
+    setState(() {
+      _isExportingTalktrackVideo = true;
+      _talktrackStatusMessage = 'Exporting Talktrack video...';
+    });
+    try {
+      VideoExportResult? result;
+      if (widget.onExportTalktrackVideo != null) {
+        result = await widget.onExportTalktrackVideo!(recording);
+      } else {
+        result = await _renderTalktrackWithVideoWorker(recording);
+      }
+      if (!mounted) return;
+      setState(() {
+        if (result == null) {
+          _talktrackStatusMessage = 'Talktrack export finished';
+        } else if (result.isSuccess) {
+          _talktrackStatusMessage =
+              'Exported ${result.extension.toUpperCase()} (${result.frameCount} frames)';
+        } else {
+          _talktrackStatusMessage =
+              result.errorMessage ?? 'Video export unavailable';
+        }
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _talktrackStatusMessage = 'Talktrack export failed: $error';
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _isExportingTalktrackVideo = false);
+      }
+    }
+  }
+
+  Future<VideoExportResult> _renderTalktrackWithVideoWorker(
+    TalktrackRecording recording,
+  ) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final renderTokens = isDark
+        ? CanvasRenderTokens.dark
+        : CanvasRenderTokens.light;
+    return DeckPresentOverlay.exportTalktrackToVideo(
+      recording: recording,
+      slides: widget.slides,
+      allPageNodes: widget.allPageNodes,
+      edges: widget.edges,
+      renderTokens: renderTokens,
+      designTokens: widget.designTokens,
+      imageCache: widget.imageCache,
+      videoExportWorker: widget.videoExportWorker,
+    );
+  }
+
+  void _openAudienceConsole() {
+    final controller = _effectiveAudienceController;
+    _bindAudienceController(controller);
+    if (widget.slides.isNotEmpty && controller.activeSlideIndex == null) {
+      final current = widget.slides[_index];
+      controller.enterSlide(
+        _index,
+        slideId: current.id,
+        slideTitle: (current.payload as FramePayload).name,
+      );
+    }
+    setState(() {
+      if (_presenterConsole && _consoleTab == _PresenterConsoleTab.audience) {
+        _presenterConsole = false;
+      } else {
+        _presenterConsole = true;
+        _consoleTab = _PresenterConsoleTab.audience;
+      }
+    });
   }
 
   int _maxBuildStepForSlide(CanvasNode slide) =>
@@ -333,7 +689,10 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
   void _toggleProjectorWindow() {
     if (_projectorActive) {
       _projectorBridge.closeProjectorWindow();
-      setState(() => _projectorActive = false);
+      setState(() {
+        _projectorActive = false;
+        _projectorUrl = null;
+      });
       return;
     }
     _projectorBridge.openProjectorWindow(
@@ -346,8 +705,16 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
     setState(() {
       _projectorActive = true;
       _presenterConsole = true;
+      _projectorUrl = _projectorBridge.projectorUrl;
     });
+    unawaited(_resolveProjectorUrl());
     unawaited(_syncProjectorSlide());
+  }
+
+  Future<void> _resolveProjectorUrl() async {
+    final url = await _projectorBridge.waitUntilProjectorReady();
+    if (!mounted || !_projectorActive || url == null) return;
+    setState(() => _projectorUrl = url);
   }
 
   Future<void> _syncProjectorSlide() async {
@@ -966,6 +1333,63 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
                                       onLongPress: _resetTimer,
                                     ),
                                   ],
+                                  if (widget.remoteSession != null &&
+                                      !isCompactWidth) ...[
+                                    const SizedBox(width: AppSpacing.xs),
+                                    UiBadge(
+                                      _remotePaused
+                                          ? 'Remote Paused'
+                                          : 'Remote Live',
+                                      key: const ValueKey(
+                                        'deck-present-remote-badge',
+                                      ),
+                                      variant: UiBadgeVariant.secondary,
+                                    ),
+                                  ],
+                                  if (_projectorActive &&
+                                      _projectorUrl != null &&
+                                      !isCompactWidth) ...[
+                                    const SizedBox(width: AppSpacing.xs),
+                                    Tooltip(
+                                      message:
+                                          'Copy Desktop Projector URL ($_projectorUrl)',
+                                      child: UiPressable(
+                                        key: const ValueKey(
+                                          'deck-present-projector-url-chip',
+                                        ),
+                                        borderRadius: BorderRadius.circular(
+                                          AppRadius.pill,
+                                        ),
+                                        onTap: () => Clipboard.setData(
+                                          ClipboardData(text: _projectorUrl!),
+                                        ),
+                                        child: UiBadge(
+                                          'Projector Ready',
+                                          variant: UiBadgeVariant.secondary,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                  if (_talktrackStatusMessage != null &&
+                                      !isCompactWidth) ...[
+                                    const SizedBox(width: AppSpacing.xs),
+                                    Flexible(
+                                      child: Text(
+                                        _talktrackStatusMessage!,
+                                        key: const ValueKey(
+                                          'deck-present-talktrack-status',
+                                        ),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .labelSmall
+                                            ?.copyWith(
+                                              color: stageTokens.textMuted,
+                                            ),
+                                      ),
+                                    ),
+                                  ],
                                 ],
                               ),
                             ),
@@ -974,6 +1398,61 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
                                   ? AppSpacing.xs
                                   : AppSpacing.sm,
                             ),
+                            if (!isVeryCompact) ...[
+                              UiIconButton(
+                                key: const ValueKey(
+                                  'deck-present-talktrack-record-btn',
+                                ),
+                                icon: _isRecordingTalktrack
+                                    ? shadcn.LucideIcons.square
+                                    : shadcn.LucideIcons.circleDot,
+                                size: isCompactWidth
+                                    ? UiButtonSize.sm
+                                    : UiButtonSize.md,
+                                tooltip: _isRecordingTalktrack
+                                    ? 'Stop Talktrack Recording'
+                                    : 'Record Talktrack Walkthrough',
+                                selected: _isRecordingTalktrack,
+                                onPressed: _toggleTalktrackRecording,
+                              ),
+                              const SizedBox(width: AppSpacing.xxs),
+                              if (_latestTalktrack != null) ...[
+                                UiIconButton(
+                                  key: const ValueKey(
+                                    'deck-present-talktrack-export-btn',
+                                  ),
+                                  icon: shadcn.LucideIcons.film,
+                                  size: isCompactWidth
+                                      ? UiButtonSize.sm
+                                      : UiButtonSize.md,
+                                  tooltip: _isExportingTalktrackVideo
+                                      ? 'Exporting Talktrack Video...'
+                                      : 'Export Talktrack Video (.mp4)',
+                                  selected: _isExportingTalktrackVideo,
+                                  onPressed: _isExportingTalktrackVideo
+                                      ? null
+                                      : () =>
+                                            unawaited(_exportTalktrackVideo()),
+                                ),
+                                const SizedBox(width: AppSpacing.xxs),
+                              ],
+                              UiIconButton(
+                                key: const ValueKey(
+                                  'deck-present-audience-btn',
+                                ),
+                                icon: shadcn.LucideIcons.users,
+                                size: isCompactWidth
+                                    ? UiButtonSize.sm
+                                    : UiButtonSize.md,
+                                tooltip: 'Live Audience Q&A, Polls & Analytics',
+                                selected:
+                                    _presenterConsole &&
+                                    _consoleTab ==
+                                        _PresenterConsoleTab.audience,
+                                onPressed: _openAudienceConsole,
+                              ),
+                              const SizedBox(width: AppSpacing.xxs),
+                            ],
                             UiIconButton(
                               key: const ValueKey('deck-present-console-btn'),
                               icon: shadcn.LucideIcons.panelRight,
@@ -983,13 +1462,23 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
                               tooltip: _presenterConsole
                                   ? 'Hide Presenter Console (D)'
                                   : 'Presenter Console: Next Slide & Notes (D)',
-                              selected: _presenterConsole,
-                              onPressed: () => setState(
-                                () => _presenterConsole = !_presenterConsole,
-                              ),
+                              selected:
+                                  _presenterConsole &&
+                                  _consoleTab == _PresenterConsoleTab.console,
+                              onPressed: () => setState(() {
+                                if (_presenterConsole &&
+                                    _consoleTab ==
+                                        _PresenterConsoleTab.console) {
+                                  _presenterConsole = false;
+                                } else {
+                                  _presenterConsole = true;
+                                  _consoleTab = _PresenterConsoleTab.console;
+                                }
+                              }),
                             ),
                             const SizedBox(width: AppSpacing.xxs),
-                            if (isProjectorWindowSupported) ...[
+                            if (isProjectorWindowSupported &&
+                                !isVeryCompact) ...[
                               UiIconButton(
                                 key: const ValueKey(
                                   'deck-present-projector-btn',
@@ -1006,7 +1495,8 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
                               ),
                               const SizedBox(width: AppSpacing.xxs),
                             ],
-                            if (isBrowserFullscreenSupported) ...[
+                            if (isBrowserFullscreenSupported &&
+                                !isVeryCompact) ...[
                               UiIconButton(
                                 key: const ValueKey(
                                   'deck-present-fullscreen-btn',
@@ -1489,6 +1979,29 @@ class _DeckPresentOverlayState extends State<DeckPresentOverlay>
                                     }
                                     final consolePanel =
                                         _PresenterConsoleSidebar(
+                                          activeTab: _consoleTab,
+                                          onSelectTab: (tab) {
+                                            if (tab ==
+                                                _PresenterConsoleTab.audience) {
+                                              final ctrl =
+                                                  _effectiveAudienceController;
+                                              _bindAudienceController(ctrl);
+                                              if (widget.slides.isNotEmpty &&
+                                                  ctrl.activeSlideIndex ==
+                                                      null) {
+                                                ctrl.enterSlide(
+                                                  _index,
+                                                  slideId: slide.id,
+                                                  slideTitle: slidePayload.name,
+                                                );
+                                              }
+                                            }
+                                            setState(() => _consoleTab = tab);
+                                          },
+                                          audienceController:
+                                              _boundAudienceController ??
+                                              widget.audienceController,
+                                          currentSlideIndex: _index,
                                           nextSlide: nextPreviewSlide,
                                           nextNodes: nextPreviewNodes,
                                           edges: widget.edges,
@@ -2515,7 +3028,11 @@ class _ShortcutsHelpModal extends StatelessWidget {
   }
 }
 
-class _PresenterConsoleSidebar extends StatelessWidget {
+class _PresenterConsoleSidebar extends StatefulWidget {
+  final _PresenterConsoleTab activeTab;
+  final ValueChanged<_PresenterConsoleTab> onSelectTab;
+  final AudienceSessionController? audienceController;
+  final int currentSlideIndex;
   final CanvasNode? nextSlide;
   final List<CanvasNode> nextNodes;
   final List<CanvasEdge> edges;
@@ -2530,6 +3047,10 @@ class _PresenterConsoleSidebar extends StatelessWidget {
   final CanvasImageCache? imageCache;
 
   const _PresenterConsoleSidebar({
+    required this.activeTab,
+    required this.onSelectTab,
+    required this.audienceController,
+    required this.currentSlideIndex,
     required this.nextSlide,
     required this.nextNodes,
     required this.edges,
@@ -2545,12 +3066,29 @@ class _PresenterConsoleSidebar extends StatelessWidget {
   });
 
   @override
+  State<_PresenterConsoleSidebar> createState() =>
+      _PresenterConsoleSidebarState();
+}
+
+class _PresenterConsoleSidebarState extends State<_PresenterConsoleSidebar> {
+  final TextEditingController _questionInputController =
+      TextEditingController();
+
+  @override
+  void dispose() {
+    _questionInputController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     final tokens = context.appTokens;
-    final trimmed = speakerNotes.trim();
+    final trimmed = widget.speakerNotes.trim();
     final now = TimeOfDay.now();
     final clockText =
         '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+    final audience = widget.audienceController;
+    final unansweredCount = audience?.unansweredQuestionCount ?? 0;
 
     return LayoutBuilder(
       key: const ValueKey('deck-present-console-panel'),
@@ -2573,177 +3111,554 @@ class _PresenterConsoleSidebar extends StatelessWidget {
             children: [
               Row(
                 children: [
-                  Text(
-                    'NEXT UP',
-                    style: AppTypography.overline(
-                      context,
-                      fontSize: AppTypography.compactMetadataSize,
-                      color: tokens.textMuted,
+                  Expanded(
+                    child: UiButton(
+                      key: const ValueKey('deck-present-console-tab-console'),
+                      variant: widget.activeTab == _PresenterConsoleTab.console
+                          ? UiButtonVariant.secondary
+                          : UiButtonVariant.ghost,
+                      size: UiButtonSize.xs,
+                      onPressed: () =>
+                          widget.onSelectTab(_PresenterConsoleTab.console),
+                      child: const Text('Console'),
                     ),
-                  ),
-                  const Spacer(),
-                  Text(
-                    '$clockText · $elapsedLabel',
-                    style: AppTypography.mono(
-                      context,
-                      fontSize: AppTypography.compactMetadataSize,
-                      color: tokens.accent,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: AppSpacing.xs),
-              Text(
-                nextLabel,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                  color: tokens.text,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: AppSpacing.xs),
-              Container(
-                key: const ValueKey('deck-present-next-preview'),
-                height: previewHeight,
-                decoration: BoxDecoration(
-                  color: tokens.canvas,
-                  borderRadius: BorderRadius.circular(AppRadius.control),
-                  border: Border.all(
-                    color: tokens.panelBorder,
-                    width: AppBorder.thin,
-                  ),
-                ),
-                padding: const EdgeInsets.all(AppSpacing.xs),
-                child: nextSlide == null
-                    ? Center(
-                        child: Text(
-                          'End of presentation',
-                          style: Theme.of(context).textTheme.bodySmall
-                              ?.copyWith(
-                                color: tokens.textMuted,
-                                fontStyle: FontStyle.italic,
-                              ),
-                        ),
-                      )
-                    : LayoutBuilder(
-                        builder: (ctx, box) {
-                          final tw = math.max(40.0, box.maxWidth);
-                          final th = math.max(30.0, box.maxHeight);
-                          final z = math
-                              .min(
-                                tw / math.max(1.0, nextSlide!.width),
-                                th / math.max(1.0, nextSlide!.height),
-                              )
-                              .clamp(Viewport.minZoom, Viewport.maxZoom);
-                          final pw = nextSlide!.width * z;
-                          final ph = nextSlide!.height * z;
-                          return Center(
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(4),
-                              child: SizedBox(
-                                width: pw,
-                                height: ph,
-                                child: CustomPaint(
-                                  size: Size(pw, ph),
-                                  painter: CanvasPainter(
-                                    nodes: nextNodes,
-                                    edges: edges,
-                                    viewport: Viewport(
-                                      x: -nextSlide!.x * z,
-                                      y: -nextSlide!.y * z,
-                                      zoom: z,
-                                    ),
-                                    selectedNodeIds: const <String>{},
-                                    renderTokens: renderTokens,
-                                    designTokens: designTokens,
-                                    renderEdges: true,
-                                    renderNodes: true,
-                                    renderForeground: false,
-                                    showQuickCreateHandles: false,
-                                    showEditorGuides: false,
-                                    imageCache: imageCache,
-                                  ),
-                                ),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-              ),
-              SizedBox(
-                height: constraints.maxHeight < 320
-                    ? AppSpacing.xs
-                    : AppSpacing.md,
-              ),
-              Row(
-                children: [
-                  Icon(
-                    shadcn.LucideIcons.fileText,
-                    size: AppIconSize.compact,
-                    color: tokens.accent,
                   ),
                   const SizedBox(width: AppSpacing.xs),
                   Expanded(
-                    child: Text(
-                      'Speaker Notes',
-                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                        color: tokens.text,
-                        fontWeight: FontWeight.w600,
+                    child: UiButton(
+                      key: const ValueKey('deck-present-console-tab-audience'),
+                      variant: widget.activeTab == _PresenterConsoleTab.audience
+                          ? UiButtonVariant.secondary
+                          : UiButtonVariant.ghost,
+                      size: UiButtonSize.xs,
+                      onPressed: () =>
+                          widget.onSelectTab(_PresenterConsoleTab.audience),
+                      child: Text(
+                        unansweredCount > 0
+                            ? 'Audience ($unansweredCount)'
+                            : 'Audience',
                       ),
                     ),
                   ),
-                  UiButton(
-                    key: const ValueKey('deck-present-notes-font-dec'),
-                    variant: UiButtonVariant.ghost,
-                    size: UiButtonSize.xs,
-                    onPressed: onDecreaseNotesFont,
-                    child: const Text('A-'),
-                  ),
-                  UiButton(
-                    key: const ValueKey('deck-present-notes-font-inc'),
-                    variant: UiButtonVariant.ghost,
-                    size: UiButtonSize.xs,
-                    onPressed: onIncreaseNotesFont,
-                    child: const Text('A+'),
-                  ),
                 ],
               ),
-              const SizedBox(height: AppSpacing.xs),
-              Expanded(
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(AppSpacing.sm),
+              const SizedBox(height: AppSpacing.sm),
+              if (widget.activeTab == _PresenterConsoleTab.audience)
+                Expanded(
+                  child: _buildAudienceTab(
+                    context,
+                    tokens: tokens,
+                    controller: audience,
+                  ),
+                )
+              else ...[
+                Row(
+                  children: [
+                    Text(
+                      'NEXT UP',
+                      style: AppTypography.overline(
+                        context,
+                        fontSize: AppTypography.compactMetadataSize,
+                        color: tokens.textMuted,
+                      ),
+                    ),
+                    const Spacer(),
+                    Text(
+                      '$clockText · ${widget.elapsedLabel}',
+                      style: AppTypography.mono(
+                        context,
+                        fontSize: AppTypography.compactMetadataSize,
+                        color: tokens.accent,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Text(
+                  widget.nextLabel,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: tokens.text,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Container(
+                  key: const ValueKey('deck-present-next-preview'),
+                  height: previewHeight,
                   decoration: BoxDecoration(
-                    color: tokens.panel,
+                    color: tokens.canvas,
                     borderRadius: BorderRadius.circular(AppRadius.control),
                     border: Border.all(
                       color: tokens.panelBorder,
                       width: AppBorder.thin,
                     ),
                   ),
-                  child: SingleChildScrollView(
-                    child: Text(
-                      trimmed.isEmpty
-                          ? 'No speaker notes for this slide.'
-                          : trimmed,
-                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        fontSize: notesFontSize,
-                        height: 1.45,
-                        color: trimmed.isEmpty ? tokens.textMuted : tokens.text,
-                        fontStyle: trimmed.isEmpty
-                            ? FontStyle.italic
-                            : FontStyle.normal,
+                  padding: const EdgeInsets.all(AppSpacing.xs),
+                  child: widget.nextSlide == null
+                      ? Center(
+                          child: Text(
+                            'End of presentation',
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(
+                                  color: tokens.textMuted,
+                                  fontStyle: FontStyle.italic,
+                                ),
+                          ),
+                        )
+                      : LayoutBuilder(
+                          builder: (ctx, box) {
+                            final tw = math.max(40.0, box.maxWidth);
+                            final th = math.max(30.0, box.maxHeight);
+                            final z = math
+                                .min(
+                                  tw / math.max(1.0, widget.nextSlide!.width),
+                                  th / math.max(1.0, widget.nextSlide!.height),
+                                )
+                                .clamp(Viewport.minZoom, Viewport.maxZoom);
+                            final pw = widget.nextSlide!.width * z;
+                            final ph = widget.nextSlide!.height * z;
+                            return Center(
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(4),
+                                child: SizedBox(
+                                  width: pw,
+                                  height: ph,
+                                  child: CustomPaint(
+                                    size: Size(pw, ph),
+                                    painter: CanvasPainter(
+                                      nodes: widget.nextNodes,
+                                      edges: widget.edges,
+                                      viewport: Viewport(
+                                        x: -widget.nextSlide!.x * z,
+                                        y: -widget.nextSlide!.y * z,
+                                        zoom: z,
+                                      ),
+                                      selectedNodeIds: const <String>{},
+                                      renderTokens: widget.renderTokens,
+                                      designTokens: widget.designTokens,
+                                      renderEdges: true,
+                                      renderNodes: true,
+                                      renderForeground: false,
+                                      showQuickCreateHandles: false,
+                                      showEditorGuides: false,
+                                      imageCache: widget.imageCache,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                ),
+                SizedBox(
+                  height: constraints.maxHeight < 320
+                      ? AppSpacing.xs
+                      : AppSpacing.md,
+                ),
+                Row(
+                  children: [
+                    Icon(
+                      shadcn.LucideIcons.fileText,
+                      size: AppIconSize.compact,
+                      color: tokens.accent,
+                    ),
+                    const SizedBox(width: AppSpacing.xs),
+                    Expanded(
+                      child: Text(
+                        'Speaker Notes',
+                        style: Theme.of(context).textTheme.labelMedium
+                            ?.copyWith(
+                              color: tokens.text,
+                              fontWeight: FontWeight.w600,
+                            ),
+                      ),
+                    ),
+                    UiButton(
+                      key: const ValueKey('deck-present-notes-font-dec'),
+                      variant: UiButtonVariant.ghost,
+                      size: UiButtonSize.xs,
+                      onPressed: widget.onDecreaseNotesFont,
+                      child: const Text('A-'),
+                    ),
+                    UiButton(
+                      key: const ValueKey('deck-present-notes-font-inc'),
+                      variant: UiButtonVariant.ghost,
+                      size: UiButtonSize.xs,
+                      onPressed: widget.onIncreaseNotesFont,
+                      child: const Text('A+'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                Expanded(
+                  child: Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(AppSpacing.sm),
+                    decoration: BoxDecoration(
+                      color: tokens.panel,
+                      borderRadius: BorderRadius.circular(AppRadius.control),
+                      border: Border.all(
+                        color: tokens.panelBorder,
+                        width: AppBorder.thin,
+                      ),
+                    ),
+                    child: SingleChildScrollView(
+                      child: Text(
+                        trimmed.isEmpty
+                            ? 'No speaker notes for this slide.'
+                            : trimmed,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          fontSize: widget.notesFontSize,
+                          height: 1.45,
+                          color: trimmed.isEmpty
+                              ? tokens.textMuted
+                              : tokens.text,
+                          fontStyle: trimmed.isEmpty
+                              ? FontStyle.italic
+                              : FontStyle.normal,
+                        ),
                       ),
                     ),
                   ),
                 ),
-              ),
+              ],
             ],
           ),
         );
       },
+    );
+  }
+
+  Widget _buildAudienceTab(
+    BuildContext context, {
+    required AppTokens tokens,
+    required AudienceSessionController? controller,
+  }) {
+    if (controller == null) {
+      return Center(
+        child: Text(
+          'Live Audience session not active.',
+          style: Theme.of(
+            context,
+          ).textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+        ),
+      );
+    }
+    final questions = controller.questions;
+    final poll = controller.activePoll;
+    final metrics = controller.orderedSlideMetrics;
+
+    return ListView(
+      key: const ValueKey('deck-present-audience-panel'),
+      children: [
+        // Quick reactions bar
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(
+              'REACTIONS',
+              style: AppTypography.overline(
+                context,
+                fontSize: AppTypography.compactMetadataSize,
+                color: tokens.textMuted,
+              ),
+            ),
+            Text(
+              '${controller.recentReactions.length} total',
+              style: Theme.of(
+                context,
+              ).textTheme.labelSmall?.copyWith(color: tokens.textMuted),
+            ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        Wrap(
+          spacing: AppSpacing.xs,
+          runSpacing: AppSpacing.xs,
+          children: [
+            for (final emoji in const ['👏', '🔥', '❤️', '💡'])
+              UiButton(
+                key: ValueKey('deck-present-reaction-$emoji'),
+                variant: UiButtonVariant.ghost,
+                size: UiButtonSize.xs,
+                onPressed: () => controller.sendReaction(
+                  emoji,
+                  slideIndex: widget.currentSlideIndex,
+                ),
+                child: Text(emoji),
+              ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.md),
+        // Live Poll section
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                'LIVE POLL',
+                style: AppTypography.overline(
+                  context,
+                  fontSize: AppTypography.compactMetadataSize,
+                  color: tokens.textMuted,
+                ),
+              ),
+            ),
+            if (poll == null)
+              UiButton(
+                key: const ValueKey('deck-present-create-quick-poll-btn'),
+                variant: UiButtonVariant.ghost,
+                size: UiButtonSize.xs,
+                onPressed: () => controller.createPoll(
+                  question: 'How is the pacing?',
+                  options: const ['Great', 'Go deeper', 'Move faster'],
+                ),
+                child: const Text('+ Quick Poll'),
+              ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        if (poll != null)
+          Container(
+            padding: const EdgeInsets.all(AppSpacing.sm),
+            decoration: BoxDecoration(
+              color: tokens.panel,
+              borderRadius: BorderRadius.circular(AppRadius.control),
+              border: Border.all(
+                color: tokens.panelBorder,
+                width: AppBorder.thin,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  poll.question,
+                  style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                    color: tokens.text,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+                for (final option in poll.options) ...[
+                  UiPressable(
+                    key: ValueKey('audience-poll-option-${option.id}'),
+                    borderRadius: BorderRadius.circular(AppRadius.control),
+                    onTap: poll.isOpen
+                        ? () => controller.votePoll(
+                            pollId: poll.id,
+                            optionId: option.id,
+                          )
+                        : null,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              option.label,
+                              style: Theme.of(context).textTheme.bodySmall
+                                  ?.copyWith(color: tokens.text),
+                            ),
+                          ),
+                          Text(
+                            '${option.votes} (${(poll.percentageFor(option.id) * 100).round()}%)',
+                            style: AppTypography.mono(
+                              context,
+                              fontSize: AppTypography.compactMetadataSize,
+                              color: tokens.accent,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        const SizedBox(height: AppSpacing.md),
+        // Q&A Queue
+        Text(
+          'Q&A QUEUE (${questions.length})',
+          style: AppTypography.overline(
+            context,
+            fontSize: AppTypography.compactMetadataSize,
+            color: tokens.textMuted,
+          ),
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        Row(
+          children: [
+            Expanded(
+              child: TextField(
+                key: const ValueKey('deck-present-audience-q-input'),
+                controller: _questionInputController,
+                style: Theme.of(
+                  context,
+                ).textTheme.bodySmall?.copyWith(color: tokens.text),
+                decoration: InputDecoration(
+                  isDense: true,
+                  hintText: 'Add audience question...',
+                  hintStyle: Theme.of(
+                    context,
+                  ).textTheme.bodySmall?.copyWith(color: tokens.textMuted),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.sm,
+                    vertical: AppSpacing.xs,
+                  ),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(AppRadius.control),
+                  ),
+                ),
+                onSubmitted: (value) {
+                  if (value.trim().isEmpty) return;
+                  controller.submitQuestion(
+                    text: value.trim(),
+                    slideIndex: widget.currentSlideIndex,
+                  );
+                  _questionInputController.clear();
+                },
+              ),
+            ),
+            const SizedBox(width: AppSpacing.xs),
+            UiIconButton(
+              key: const ValueKey('deck-present-audience-q-submit'),
+              icon: shadcn.LucideIcons.send,
+              size: UiButtonSize.sm,
+              tooltip: 'Submit Question',
+              onPressed: () {
+                final text = _questionInputController.text.trim();
+                if (text.isEmpty) return;
+                controller.submitQuestion(
+                  text: text,
+                  slideIndex: widget.currentSlideIndex,
+                );
+                _questionInputController.clear();
+              },
+            ),
+          ],
+        ),
+        const SizedBox(height: AppSpacing.xs),
+        if (questions.isEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: AppSpacing.sm),
+            child: Text(
+              'No questions yet.',
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: tokens.textMuted,
+                fontStyle: FontStyle.italic,
+              ),
+            ),
+          )
+        else
+          for (final q in questions)
+            Container(
+              key: ValueKey('audience-question-card-${q.id}'),
+              margin: const EdgeInsets.only(bottom: AppSpacing.xs),
+              padding: const EdgeInsets.all(AppSpacing.sm),
+              decoration: BoxDecoration(
+                color: tokens.panel,
+                borderRadius: BorderRadius.circular(AppRadius.control),
+                border: Border.all(
+                  color: q.pinned ? tokens.accent : tokens.panelBorder,
+                  width: AppBorder.thin,
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    q.text,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: q.answered ? tokens.textMuted : tokens.text,
+                      decoration: q.answered
+                          ? TextDecoration.lineThrough
+                          : TextDecoration.none,
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.xs),
+                  Row(
+                    children: [
+                      Text(
+                        q.authorName,
+                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                          color: tokens.textMuted,
+                        ),
+                      ),
+                      const Spacer(),
+                      UiButton(
+                        key: ValueKey('audience-q-upvote-${q.id}'),
+                        variant: UiButtonVariant.ghost,
+                        size: UiButtonSize.xs,
+                        onPressed: () => controller.upvoteQuestion(q.id),
+                        child: Text('▲ ${q.upvotes}'),
+                      ),
+                      UiIconButton(
+                        key: ValueKey('audience-q-pin-${q.id}'),
+                        icon: shadcn.LucideIcons.pin,
+                        size: UiButtonSize.xs,
+                        selected: q.pinned,
+                        tooltip: q.pinned ? 'Unpin question' : 'Pin question',
+                        onPressed: () => controller.togglePinQuestion(q.id),
+                      ),
+                      UiIconButton(
+                        key: ValueKey('audience-q-answer-${q.id}'),
+                        icon: shadcn.LucideIcons.check,
+                        size: UiButtonSize.xs,
+                        selected: q.answered,
+                        tooltip: q.answered ? 'Mark open' : 'Mark answered',
+                        onPressed: () => controller.markQuestionAnswered(
+                          q.id,
+                          answered: !q.answered,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+        if (metrics.isNotEmpty) ...[
+          const SizedBox(height: AppSpacing.md),
+          Text(
+            'SLIDE ENGAGEMENT',
+            style: AppTypography.overline(
+              context,
+              fontSize: AppTypography.compactMetadataSize,
+              color: tokens.textMuted,
+            ),
+          ),
+          const SizedBox(height: AppSpacing.xs),
+          for (final metric in metrics)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 4),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      metric.slideTitle ?? 'Slide ${metric.slideIndex + 1}',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(
+                        context,
+                      ).textTheme.labelSmall?.copyWith(color: tokens.text),
+                    ),
+                  ),
+                  Text(
+                    '${metric.viewCount}v · ${(controller.effectiveDwellMsForSlide(metric.slideIndex) / 1000).toStringAsFixed(1)}s',
+                    style: AppTypography.mono(
+                      context,
+                      fontSize: AppTypography.compactMetadataSize,
+                      color: tokens.textMuted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ],
     );
   }
 }

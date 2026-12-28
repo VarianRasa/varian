@@ -5,12 +5,16 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../domain/models/node.dart';
 import '../../../domain/models/node_payload.dart';
+import '../../../domain/models/workspace_design_system.dart';
+import '../../canvas/domain/deck_outline_generator.dart';
+import '../../canvas/domain/deck_template_composer.dart';
 import '../../canvas/state/design_token_provider.dart';
 import '../../canvas/state/document_edges_provider.dart';
 import '../../canvas/state/document_nodes_provider.dart';
 import '../../canvas/state/motion_timeline_provider.dart';
 import '../../canvas/state/selection_provider.dart';
 import '../../canvas/state/workspace_studio_provider.dart';
+import '../../components/state/design_system_provider.dart';
 import '../../dev_studio/domain/dev_assets_and_schemas.dart';
 import '../../dev_studio/state/dev_studio_provider.dart';
 import '../data/ai_canvas_actions.dart';
@@ -476,6 +480,8 @@ Future<Map<String, dynamic>> _defaultExternalCanvasHandler(
         });
       }
       return {'ok': true, 'notes': notes};
+    case 'generate_deck':
+      return _handleGenerateDeckTool(ref, arguments);
     default:
       final actionWireType = _externalCanvasToolToActionWireType[toolName];
       if (actionWireType != null) {
@@ -546,3 +552,193 @@ Map<String, dynamic> _summarizeNode(CanvasNode node) => {
   'locked': node.locked,
   if (node.parentId != null) 'parentId': node.parentId,
 };
+
+Map<String, dynamic> _handleGenerateDeckTool(
+  Ref ref,
+  Map<String, dynamic> arguments,
+) {
+  final markdown = arguments['markdown'] is String
+      ? (arguments['markdown'] as String).trim()
+      : '';
+  final rawTitle = arguments['title'] is String
+      ? (arguments['title'] as String).trim()
+      : '';
+  final rawSubtitle = arguments['subtitle'] is String
+      ? (arguments['subtitle'] as String).trim()
+      : '';
+  final rawSlides = arguments['slides'];
+
+  if (markdown.isEmpty &&
+      rawTitle.isEmpty &&
+      (rawSlides is! List || rawSlides.isEmpty)) {
+    return const {
+      'ok': false,
+      'error': 'invalid_arguments',
+      'message':
+          'Provide either "markdown" or "title"/"slides" to generate a deck.',
+    };
+  }
+
+  final rawFormat = arguments['format']?.toString().trim();
+  final format = WorkspaceDeckFormat.values.firstWhere(
+    (value) => value.name == rawFormat,
+    orElse: () => WorkspaceDeckFormat.slide16x9,
+  );
+
+  final requestedBrandKitId = arguments['brandKitId']?.toString().trim();
+  WorkspaceBrandKit brandKit = ref.read(activeBrandKitProvider);
+  if (requestedBrandKitId != null && requestedBrandKitId.isNotEmpty) {
+    WorkspaceBrandKit? matched;
+    final systems =
+        ref.read(workspaceDesignSystemsProvider).valueOrNull ??
+        const <WorkspaceDesignSystem>[];
+    for (final system in systems) {
+      for (final kit in system.brandKits) {
+        if (kit.id == requestedBrandKitId) {
+          matched = kit;
+          break;
+        }
+      }
+      if (matched != null) break;
+    }
+    matched ??= WorkspaceBrandKit.starterById(requestedBrandKitId);
+    if (matched != null) {
+      brandKit = matched;
+    }
+  }
+
+  final existingNodes = ref.read(documentNodesProvider);
+  final existingFrames = DeckTemplateComposer.sortedSlideFrames(existingNodes);
+
+  final List<CanvasNode> generatedNodes;
+  final String resolvedDeckTitle;
+  if (markdown.isNotEmpty) {
+    final spec = DeckOutlineGenerator.parseMarkdown(markdown);
+    resolvedDeckTitle = spec.deckTitle;
+    generatedNodes = DeckOutlineGenerator.fromOutline(
+      spec,
+      brandKit: brandKit,
+      format: format,
+      existingFrames: existingFrames,
+    );
+  } else {
+    final parsedSlides = <DeckOutlineSlideSpec>[];
+    if (rawSlides is List) {
+      for (final entry in rawSlides) {
+        if (entry is! Map) continue;
+        final slideMap = Map<String, dynamic>.from(entry);
+        final slideTitle = slideMap['title']?.toString().trim() ?? '';
+        if (slideTitle.isEmpty) continue;
+        final slideSubtitle = slideMap['subtitle']?.toString().trim();
+        final bullets = <String>[
+          if (slideMap['bullets'] is List)
+            for (final b in slideMap['bullets'] as List)
+              if (b != null && b.toString().trim().isNotEmpty)
+                b.toString().trim(),
+        ];
+        final metrics = <({String metric, String label})>[
+          if (slideMap['metrics'] is List)
+            for (final m in slideMap['metrics'] as List)
+              if (m is Map &&
+                  m['metric'] != null &&
+                  m['label'] != null &&
+                  m['metric'].toString().trim().isNotEmpty)
+                (
+                  metric: m['metric'].toString().trim(),
+                  label: m['label'].toString().trim(),
+                ),
+        ];
+        final quote = slideMap['quote']?.toString().trim();
+        final quoteAttr = slideMap['quoteAttribution']?.toString().trim();
+        final notes = slideMap['speakerNotes']?.toString().trim() ?? '';
+        final rawLayout = slideMap['layout']?.toString().trim();
+        final layout = DeckOutlineSlideLayout.values.firstWhere(
+          (value) => value.name == rawLayout,
+          orElse: () {
+            if (quote != null && quote.isNotEmpty) {
+              return DeckOutlineSlideLayout.quote;
+            }
+            if (metrics.length >= 2) return DeckOutlineSlideLayout.kpi;
+            if (bullets.length >= 6) return DeckOutlineSlideLayout.twoColumn;
+            return DeckOutlineSlideLayout.bullets;
+          },
+        );
+        final mid = (bullets.length / 2).ceil();
+        parsedSlides.add(
+          DeckOutlineSlideSpec(
+            title: slideTitle,
+            subtitle: (slideSubtitle == null || slideSubtitle.isEmpty)
+                ? null
+                : slideSubtitle,
+            bullets: bullets,
+            metrics: metrics,
+            quote: (quote == null || quote.isEmpty) ? null : quote,
+            quoteAttribution: (quoteAttr == null || quoteAttr.isEmpty)
+                ? null
+                : quoteAttr,
+            speakerNotes: notes,
+            layout: layout,
+            leftBullets: layout == DeckOutlineSlideLayout.twoColumn
+                ? bullets.sublist(0, mid)
+                : const [],
+            rightBullets: layout == DeckOutlineSlideLayout.twoColumn
+                ? bullets.sublist(mid)
+                : const [],
+          ),
+        );
+      }
+    }
+    resolvedDeckTitle = rawTitle.isNotEmpty
+        ? rawTitle
+        : (parsedSlides.isNotEmpty
+              ? parsedSlides.first.title
+              : 'Generated Deck');
+    final spec = DeckOutlineSpec(
+      deckTitle: resolvedDeckTitle,
+      subtitle: rawSubtitle.isEmpty ? null : rawSubtitle,
+      slides: parsedSlides.isEmpty
+          ? [
+              DeckOutlineSlideSpec(
+                title: resolvedDeckTitle,
+                subtitle: rawSubtitle.isEmpty ? null : rawSubtitle,
+                layout: DeckOutlineSlideLayout.title,
+              ),
+            ]
+          : parsedSlides,
+    );
+    generatedNodes = DeckOutlineGenerator.fromOutline(
+      spec,
+      brandKit: brandKit,
+      format: format,
+      existingFrames: existingFrames,
+    );
+  }
+
+  final nodesNotifier = ref.read(documentNodesProvider.notifier);
+  nodesNotifier.beginTransaction(name: 'Generate Deck');
+  for (final node in generatedNodes) {
+    nodesNotifier.addNode(node, adoptContainedNodes: false);
+  }
+  nodesNotifier.commitTransaction();
+
+  final slideIds = [
+    for (final node in generatedNodes)
+      if (node.type == NodeType.frame && node.parentId == null) node.id,
+  ];
+  if (slideIds.isNotEmpty) {
+    ref.read(selectionProvider.notifier).select(slideIds.first);
+  }
+
+  return {
+    'ok': true,
+    'status': 'completed',
+    'deckTitle': resolvedDeckTitle,
+    'format': format.name,
+    'brandKitId': brandKit.id,
+    'brandKitName': brandKit.name,
+    'slideCount': slideIds.length,
+    'nodeCount': generatedNodes.length,
+    'slideIds': slideIds,
+    'affectedNodeIds': [for (final n in generatedNodes) n.id],
+  };
+}
