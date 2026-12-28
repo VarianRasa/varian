@@ -51,6 +51,91 @@ class CanvasSection {
   static const Object _sentinel = Object();
 }
 
+class CanvasPageLocaleOverride {
+  final String title;
+  final String metaDescription;
+  final String slug;
+  final Map<String, String> textOverrides;
+
+  const CanvasPageLocaleOverride({
+    this.title = '',
+    this.metaDescription = '',
+    this.slug = '',
+    this.textOverrides = const {},
+  });
+
+  bool get isEmpty =>
+      title.isEmpty &&
+      metaDescription.isEmpty &&
+      slug.isEmpty &&
+      textOverrides.isEmpty;
+
+  CanvasPageLocaleOverride copyWith({
+    String? title,
+    String? metaDescription,
+    String? slug,
+    Map<String, String>? textOverrides,
+  }) => CanvasPageLocaleOverride(
+    title: title ?? this.title,
+    metaDescription: metaDescription ?? this.metaDescription,
+    slug: slug ?? this.slug,
+    textOverrides: textOverrides ?? this.textOverrides,
+  );
+
+  Map<String, dynamic> toJson() => {
+    if (title.isNotEmpty) 'title': title,
+    if (metaDescription.isNotEmpty) 'metaDescription': metaDescription,
+    if (slug.isNotEmpty) 'slug': slug,
+    if (textOverrides.isNotEmpty) 'textOverrides': textOverrides,
+  };
+
+  factory CanvasPageLocaleOverride.fromJson(Map<String, dynamic> json) {
+    final rawText = json['textOverrides'];
+    final overrides = <String, String>{};
+    if (rawText is Map) {
+      for (final entry in rawText.entries) {
+        final k = entry.key.toString().trim();
+        final v = entry.value?.toString();
+        if (k.isNotEmpty && v != null) {
+          overrides[k] = v;
+        }
+      }
+    }
+    return CanvasPageLocaleOverride(
+      title: json['title']?.toString() ?? '',
+      metaDescription: json['metaDescription']?.toString() ?? '',
+      slug: json['slug']?.toString() ?? '',
+      textOverrides: Map<String, String>.unmodifiable(overrides),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    if (other is! CanvasPageLocaleOverride) return false;
+    if (title != other.title ||
+        metaDescription != other.metaDescription ||
+        slug != other.slug ||
+        textOverrides.length != other.textOverrides.length) {
+      return false;
+    }
+    for (final entry in textOverrides.entries) {
+      if (other.textOverrides[entry.key] != entry.value) return false;
+    }
+    return true;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    title,
+    metaDescription,
+    slug,
+    Object.hashAllUnordered(
+      textOverrides.entries.map((e) => Object.hash(e.key, e.value)),
+    ),
+  );
+}
+
 class CanvasPage {
   final String id;
   final String name;
@@ -65,6 +150,9 @@ class CanvasPage {
   final String schemaJsonLd;
   final String headCode;
   final String footerCode;
+  final String? collectionSlug;
+  final String? routePattern;
+  final Map<String, CanvasPageLocaleOverride> locales;
 
   const CanvasPage({
     required this.id,
@@ -80,7 +168,14 @@ class CanvasPage {
     this.schemaJsonLd = '',
     this.headCode = '',
     this.footerCode = '',
+    this.collectionSlug,
+    this.routePattern,
+    this.locales = const {},
   });
+
+  bool get isDynamicCollectionPage =>
+      (collectionSlug?.trim().isNotEmpty ?? false) ||
+      (routePattern?.contains(':') ?? false);
 
   CanvasPage copyWith({
     String? id,
@@ -96,6 +191,9 @@ class CanvasPage {
     String? schemaJsonLd,
     String? headCode,
     String? footerCode,
+    Object? collectionSlug = _sentinel,
+    Object? routePattern = _sentinel,
+    Map<String, CanvasPageLocaleOverride>? locales,
   }) => CanvasPage(
     id: id ?? this.id,
     name: name ?? this.name,
@@ -110,6 +208,13 @@ class CanvasPage {
     schemaJsonLd: schemaJsonLd ?? this.schemaJsonLd,
     headCode: headCode ?? this.headCode,
     footerCode: footerCode ?? this.footerCode,
+    collectionSlug: collectionSlug == _sentinel
+        ? this.collectionSlug
+        : collectionSlug as String?,
+    routePattern: routePattern == _sentinel
+        ? this.routePattern
+        : routePattern as String?,
+    locales: locales ?? this.locales,
   );
 
   Map<String, dynamic> toJson() => {
@@ -126,23 +231,49 @@ class CanvasPage {
     'schemaJsonLd': schemaJsonLd,
     'headCode': headCode,
     'footerCode': footerCode,
+    if (collectionSlug != null) 'collectionSlug': collectionSlug,
+    if (routePattern != null) 'routePattern': routePattern,
+    if (locales.isNotEmpty)
+      'locales': {
+        for (final entry in locales.entries) entry.key: entry.value.toJson(),
+      },
   };
 
-  factory CanvasPage.fromJson(Map<String, dynamic> json) => CanvasPage(
-    id: json['id']?.toString() ?? '',
-    name: json['name']?.toString() ?? 'Untitled page',
-    sectionId: json['sectionId']?.toString(),
-    order: (json['order'] as num?)?.toInt() ?? 0,
-    archived: json['archived'] as bool? ?? false,
-    slug: json['slug']?.toString() ?? '',
-    title: json['title']?.toString() ?? '',
-    metaDescription: json['metaDescription']?.toString() ?? '',
-    excludeFromSearch: json['excludeFromSearch'] as bool? ?? false,
-    isUtility: json['isUtility'] as bool? ?? false,
-    schemaJsonLd: json['schemaJsonLd']?.toString() ?? '',
-    headCode: json['headCode']?.toString() ?? '',
-    footerCode: json['footerCode']?.toString() ?? '',
-  );
+  factory CanvasPage.fromJson(Map<String, dynamic> json) {
+    final rawLocales = json['locales'];
+    final parsedLocales = <String, CanvasPageLocaleOverride>{};
+    if (rawLocales is Map) {
+      for (final entry in rawLocales.entries) {
+        final code = entry.key.toString().trim();
+        final value = entry.value;
+        if (code.isNotEmpty && value is Map) {
+          parsedLocales[code] = CanvasPageLocaleOverride.fromJson(
+            Map<String, dynamic>.from(value),
+          );
+        }
+      }
+    }
+    return CanvasPage(
+      id: json['id']?.toString() ?? '',
+      name: json['name']?.toString() ?? 'Untitled page',
+      sectionId: json['sectionId']?.toString(),
+      order: (json['order'] as num?)?.toInt() ?? 0,
+      archived: json['archived'] as bool? ?? false,
+      slug: json['slug']?.toString() ?? '',
+      title: json['title']?.toString() ?? '',
+      metaDescription: json['metaDescription']?.toString() ?? '',
+      excludeFromSearch: json['excludeFromSearch'] as bool? ?? false,
+      isUtility: json['isUtility'] as bool? ?? false,
+      schemaJsonLd: json['schemaJsonLd']?.toString() ?? '',
+      headCode: json['headCode']?.toString() ?? '',
+      footerCode: json['footerCode']?.toString() ?? '',
+      collectionSlug: json['collectionSlug']?.toString(),
+      routePattern: json['routePattern']?.toString(),
+      locales: Map<String, CanvasPageLocaleOverride>.unmodifiable(
+        parsedLocales,
+      ),
+    );
+  }
 
   static const Object _sentinel = Object();
 }

@@ -15,7 +15,9 @@ import '../../dev_studio/domain/dev_ast_code_importer.dart';
 import '../../dev_studio/domain/dev_layout_ir.dart';
 import '../../dev_studio/domain/dev_recursive_codegen.dart';
 import '../../dev_studio/domain/dev_studio_models.dart';
+import '../../media/domain/content_collections.dart';
 import '../state/workspace_studio_provider.dart';
+import 'canvas_navigation.dart';
 import 'motion_timeline_engine.dart';
 
 /// UI blueprints users can materialize directly onto the Canvas in [WorkspaceStudioMode.dev].
@@ -354,6 +356,12 @@ fun ComposeCard() {
   );
   static final RegExp _cssVarKeyPattern = RegExp(r'^--[A-Za-z0-9_-]+$');
   static final RegExp _safeModeAttrPattern = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
+  static final RegExp _safeLangPattern = RegExp(
+    r'^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$',
+  );
+  static final RegExp _cmsTokenPattern = RegExp(
+    r'\{\{\s*([A-Za-z][A-Za-z0-9_]{0,63})\s*\}\}',
+  );
 
   static final Set<String> _defaultCssLines = StackiStyle.empty
       .toCssText()
@@ -394,7 +402,9 @@ fun ComposeCard() {
   }
 
   /// Generates a complete, sanitized responsive HTML5 + CSS document from
-  /// [nodes], [tokenSet], optional [assetManifest], and optional [motionTracks].
+  /// [nodes], [tokenSet], optional [assetManifest], optional [motionTracks],
+  /// optional CMS bindings ([cmsData], [activeCmsEntry]), optional
+  /// [formSubmitEndpoint], and optional locale / hreflang metadata.
   static String generateAtelierPageHtmlCss({
     required List<CanvasNode> nodes,
     DesignTokenSet tokenSet = const DesignTokenSet(),
@@ -406,6 +416,16 @@ fun ComposeCard() {
     String schemaJsonLd = '',
     String headCode = '',
     String footerCode = '',
+    Map<String, List<VarianCollectionEntry>> cmsData = const {},
+    VarianCollectionEntry? activeCmsEntry,
+    String? activeCmsCollectionSlug,
+    String? formSubmitEndpoint,
+    String? projectId,
+    String? pageId,
+    String htmlLang = 'en',
+    CanvasPageLocaleOverride? localeOverride,
+    Map<String, String> alternateLinks = const {},
+    Map<String, String> assetUrlOverrides = const {},
   }) {
     final generatedClassById = _assignGeneratedClasses(nodes);
     final usedClasses = generatedClassById.values.toSet();
@@ -422,6 +442,7 @@ fun ComposeCard() {
       }
     }
 
+    final safeFormEndpoint = _sanitizeSafeUrl(formSubmitEndpoint);
     final renderedNodes =
         <
           ({
@@ -463,7 +484,11 @@ fun ComposeCard() {
           singleBodyRoot.id,
           motionTracks,
         );
-        final participates = activeIx.isNotEmpty || hasMotion;
+        final hasParallax = _parseParallaxConfig(singleBodyRoot) != null;
+        final hasSpring =
+            _parseSpringConfig(singleBodyRoot, motionTracks) != null;
+        final participates =
+            activeIx.isNotEmpty || hasMotion || hasParallax || hasSpring;
         renderedNodes.add((
           node: singleBodyRoot,
           selector: selector,
@@ -477,8 +502,12 @@ fun ComposeCard() {
           assetManifest: assetManifest,
           extraClasses: [
             if (hasMotion && activeIx.isEmpty) 'atelier-motion-$generatedClass',
+            if (hasParallax) 'atelier-scroll-parallax',
           ],
           atelierIxId: participates ? generatedClass : null,
+          currentCmsEntry: activeCmsEntry,
+          formSubmitEndpoint: safeFormEndpoint,
+          assetUrlOverrides: assetUrlOverrides,
         );
         bodyOpenTag = attrStr.isEmpty ? '<body>' : '<body $attrStr>';
         final bodyChildren = childrenByParent[singleBodyRoot.id] ?? const [];
@@ -495,6 +524,13 @@ fun ComposeCard() {
             tokenSet: tokenSet,
             assetManifest: assetManifest,
             motionTracks: motionTracks,
+            cmsData: cmsData,
+            currentCmsEntry: activeCmsEntry,
+            formSubmitEndpoint: safeFormEndpoint,
+            projectId: projectId,
+            pageId: pageId,
+            localeOverride: localeOverride,
+            assetUrlOverrides: assetUrlOverrides,
           );
         }
       }
@@ -512,6 +548,13 @@ fun ComposeCard() {
           tokenSet: tokenSet,
           assetManifest: assetManifest,
           motionTracks: motionTracks,
+          cmsData: cmsData,
+          currentCmsEntry: activeCmsEntry,
+          formSubmitEndpoint: safeFormEndpoint,
+          projectId: projectId,
+          pageId: pageId,
+          localeOverride: localeOverride,
+          assetUrlOverrides: assetUrlOverrides,
         );
       }
     }
@@ -526,8 +569,24 @@ fun ComposeCard() {
       motionTracks: motionTracks,
     );
 
-    final safeTitle = _escapeHtml(
-      pageTitle.trim().isEmpty ? 'Atelier Page' : pageTitle.trim(),
+    final rawTitle =
+        localeOverride != null && localeOverride.title.trim().isNotEmpty
+        ? localeOverride.title.trim()
+        : pageTitle.trim();
+    final interpolatedTitle = _interpolateCmsTokens(
+      rawTitle.isEmpty ? 'Atelier Page' : rawTitle,
+      activeCmsEntry,
+    );
+    final safeTitle = _escapeHtml(interpolatedTitle);
+
+    final rawDescription =
+        localeOverride != null &&
+            localeOverride.metaDescription.trim().isNotEmpty
+        ? localeOverride.metaDescription.trim()
+        : metaDescription.trim();
+    final trimmedDescription = _interpolateCmsTokens(
+      rawDescription,
+      activeCmsEntry,
     );
 
     final headBuffer = StringBuffer()
@@ -536,7 +595,6 @@ fun ComposeCard() {
         '  <meta name="viewport" content="width=device-width, initial-scale=1.0">',
       )
       ..writeln('  <title>$safeTitle</title>');
-    final trimmedDescription = metaDescription.trim();
     if (trimmedDescription.isNotEmpty) {
       headBuffer.writeln(
         '  <meta name="description" content="${_escapeAttr(trimmedDescription)}">',
@@ -544,6 +602,17 @@ fun ComposeCard() {
     }
     if (excludePageFromSearch) {
       headBuffer.writeln('  <meta name="robots" content="noindex">');
+    }
+    if (alternateLinks.isNotEmpty) {
+      final sortedAltKeys = alternateLinks.keys.toList()..sort();
+      for (final key in sortedAltKeys) {
+        final safeHreflang = _sanitizeHreflang(key);
+        final safeHref = _sanitizeSafeUrl(alternateLinks[key]);
+        if (safeHreflang == null || safeHref == null) continue;
+        headBuffer.writeln(
+          '  <link rel="alternate" hreflang="$safeHreflang" href="${_escapeAttr(safeHref)}">',
+        );
+      }
     }
     final trimmedSchema = schemaJsonLd.trim();
     if (trimmedSchema.isNotEmpty) {
@@ -564,10 +633,11 @@ fun ComposeCard() {
       headBuffer.writeln(trimmedHeadCode);
     }
 
+    final safeLang = _sanitizeLangTag(htmlLang);
     final trimmedFooterCode = footerCode.trim();
     final htmlBuffer = StringBuffer()
       ..writeln('<!DOCTYPE html>')
-      ..writeln('<html lang="en">')
+      ..writeln('<html lang="$safeLang">')
       ..writeln('<head>')
       ..write(headBuffer.toString())
       ..writeln('</head>')
@@ -682,6 +752,13 @@ fun ComposeCard() {
     DocumentAssetManifest? assetManifest,
     required Map<String, NodeMotionTrack> motionTracks,
     Set<String> activeComponentKeys = const {},
+    Map<String, List<VarianCollectionEntry>> cmsData = const {},
+    VarianCollectionEntry? currentCmsEntry,
+    String? formSubmitEndpoint,
+    String? projectId,
+    String? pageId,
+    CanvasPageLocaleOverride? localeOverride,
+    Map<String, String> assetUrlOverrides = const {},
   }) {
     if (!visited.add(node.id)) return;
     final style = node.payload.effectiveStackiStyle;
@@ -712,7 +789,10 @@ fun ComposeCard() {
     );
     final activeIx = _exportableInteractions(node);
     final hasMotion = _hasExportableMotionTrack(node.id, motionTracks);
-    final participates = activeIx.isNotEmpty || hasMotion;
+    final hasParallax = _parseParallaxConfig(node) != null;
+    final hasSpring = _parseSpringConfig(node, motionTracks) != null;
+    final participates =
+        activeIx.isNotEmpty || hasMotion || hasParallax || hasSpring;
     renderedNodes.add((
       node: node,
       selector: selector,
@@ -728,9 +808,13 @@ fun ComposeCard() {
       extraClasses: [
         ?variantClass,
         if (hasMotion && activeIx.isEmpty) 'atelier-motion-$generatedClass',
+        if (hasParallax) 'atelier-scroll-parallax',
       ],
       resolvedIdOverride: resolvedCompId,
       atelierIxId: participates ? generatedClass : null,
+      currentCmsEntry: currentCmsEntry,
+      formSubmitEndpoint: formSubmitEndpoint,
+      assetUrlOverrides: assetUrlOverrides,
     );
     final pad = ' ' * indent;
     final openTag = attrStr.isEmpty ? '<$tag>' : '<$tag $attrStr>';
@@ -741,6 +825,67 @@ fun ComposeCard() {
     }
 
     final canvasChildren = childrenByParent[node.id] ?? const [];
+
+    // Atelier CMS Collection List expansion (`data-cms-collection`).
+    final cmsCollectionSlug = _attrValueOf(attrs, 'data-cms-collection');
+    if (cmsCollectionSlug != null && cmsData.containsKey(cmsCollectionSlug)) {
+      final rawLimit = int.tryParse(
+        _attrValueOf(attrs, 'data-cms-limit') ?? '',
+      );
+      final limit = (rawLimit ?? 100).clamp(1, 200);
+      final publishedEntries = cmsData[cmsCollectionSlug]!
+          .where((entry) => !entry.draft)
+          .take(limit)
+          .toList(growable: false);
+      if (publishedEntries.isNotEmpty) {
+        out.writeln('$pad$openTag');
+        for (final entry in publishedEntries) {
+          final itemPad = ' ' * (indent + 2);
+          final safeEntryId = _escapeAttr(entry.id);
+          out.writeln(
+            '$itemPad<div class="atelier-cms-item" data-cms-item-id="$safeEntryId">',
+          );
+          if (canvasChildren.isNotEmpty) {
+            final itemVisited = <String>{};
+            for (final child in canvasChildren) {
+              _renderNodeHtml(
+                node: child,
+                indent: indent + 4,
+                childrenByParent: childrenByParent,
+                generatedClassById: generatedClassById,
+                usedClasses: usedClasses,
+                visited: itemVisited,
+                renderedNodes: renderedNodes,
+                out: out,
+                tokenSet: tokenSet,
+                assetManifest: assetManifest,
+                motionTracks: motionTracks,
+                activeComponentKeys: activeComponentKeys,
+                cmsData: cmsData,
+                currentCmsEntry: entry,
+                formSubmitEndpoint: formSubmitEndpoint,
+                projectId: projectId,
+                pageId: pageId,
+                localeOverride: localeOverride,
+                assetUrlOverrides: assetUrlOverrides,
+              );
+            }
+          } else {
+            final fieldName = _attrValueOf(attrs, 'data-cms-field');
+            final val = fieldName == null
+                ? null
+                : _resolveCmsFieldValue(entry, fieldName);
+            if (val != null && val.isNotEmpty) {
+              out.writeln('$itemPad  ${_escapeHtml(val)}');
+            }
+          }
+          out.writeln('$itemPad</div>');
+        }
+        out.writeln('$pad</$tag>');
+        return;
+      }
+    }
+
     final compKey = compPayload == null
         ? null
         : (compPayload.masterComponentId.isNotEmpty
@@ -758,15 +903,30 @@ fun ComposeCard() {
     final syntheticWidgetHtml = !hasComponentBody && canvasChildren.isEmpty
         ? _syntheticWidgetInnerHtml(attrs, indent: indent + 2)
         : null;
+    final formHiddenMarkup =
+        tag == 'form' &&
+            formSubmitEndpoint != null &&
+            formSubmitEndpoint.isNotEmpty
+        ? _buildFormHiddenFieldsMarkup(
+            node: node,
+            attrs: attrs,
+            projectId: projectId,
+            pageId: pageId,
+            indent: indent + 2,
+          )
+        : null;
     final hasChildren =
         canvasChildren.isNotEmpty ||
         hasComponentBody ||
-        syntheticWidgetHtml != null;
+        syntheticWidgetHtml != null ||
+        formHiddenMarkup != null;
 
     final innerText = _resolveInnerText(
       node,
       tag: tag,
       hasChildren: hasChildren,
+      currentCmsEntry: currentCmsEntry,
+      localeOverride: localeOverride,
     );
 
     if (!hasChildren) {
@@ -779,6 +939,9 @@ fun ComposeCard() {
     }
 
     out.writeln('$pad$openTag');
+    if (formHiddenMarkup != null) {
+      out.write(formHiddenMarkup);
+    }
     if (innerText != null && innerText.isNotEmpty) {
       out.writeln('$pad  $innerText');
     }
@@ -833,6 +996,13 @@ fun ComposeCard() {
             assetManifest: assetManifest,
             motionTracks: motionTracks,
             activeComponentKeys: nextActiveKeys,
+            cmsData: cmsData,
+            currentCmsEntry: currentCmsEntry,
+            formSubmitEndpoint: formSubmitEndpoint,
+            projectId: projectId,
+            pageId: pageId,
+            localeOverride: localeOverride,
+            assetUrlOverrides: assetUrlOverrides,
           );
         }
       }
@@ -875,6 +1045,13 @@ fun ComposeCard() {
         assetManifest: assetManifest,
         motionTracks: motionTracks,
         activeComponentKeys: activeComponentKeys,
+        cmsData: cmsData,
+        currentCmsEntry: currentCmsEntry,
+        formSubmitEndpoint: formSubmitEndpoint,
+        projectId: projectId,
+        pageId: pageId,
+        localeOverride: localeOverride,
+        assetUrlOverrides: assetUrlOverrides,
       );
     }
     out.writeln('$pad</$tag>');
@@ -920,6 +1097,9 @@ fun ComposeCard() {
     List<String> extraClasses = const [],
     String? resolvedIdOverride,
     String? atelierIxId,
+    VarianCollectionEntry? currentCmsEntry,
+    String? formSubmitEndpoint,
+    Map<String, String> assetUrlOverrides = const {},
   }) {
     final style = node.payload.effectiveStackiStyle;
     final attrs = style.settingsAttributes;
@@ -967,11 +1147,23 @@ fun ComposeCard() {
         (payload is LinkPayload ||
             payload is FramePayload ||
             payload is TextPayload)) {
-      final rawHref = payload is LinkPayload
-          ? (attrs.linkDestination.trim().isNotEmpty
-                ? attrs.linkDestination
-                : payload.url)
-          : attrs.linkDestination;
+      String? cmsHref;
+      if (currentCmsEntry != null) {
+        final hrefField = _attrValueOf(attrs, 'data-cms-href-field');
+        final linkPattern = _attrValueOf(attrs, 'data-cms-link-pattern');
+        if (hrefField != null) {
+          cmsHref = _resolveCmsFieldValue(currentCmsEntry, hrefField);
+        } else if (linkPattern != null) {
+          cmsHref = _expandCmsRoutePattern(linkPattern, currentCmsEntry);
+        }
+      }
+      final rawHref = cmsHref != null && cmsHref.trim().isNotEmpty
+          ? cmsHref
+          : (payload is LinkPayload
+                ? (attrs.linkDestination.trim().isNotEmpty
+                      ? attrs.linkDestination
+                      : payload.url)
+                : attrs.linkDestination);
       final safeHref = _sanitizeSafeUrl(
         StackiSettingsAttributes.safeLinkDestination(rawHref),
       );
@@ -988,8 +1180,25 @@ fun ComposeCard() {
           emittedAttrs.add('rel');
         }
       }
-    } else if (payload is ImagePayload && tag == 'img') {
-      final safeSrc = _sanitizeSafeUrl(payload.url, allowImageDataUri: true);
+    } else if (tag == 'img') {
+      String? cmsImageSrc;
+      if (currentCmsEntry != null) {
+        final cmsField = _attrValueOf(attrs, 'data-cms-field');
+        if (cmsField != null) {
+          cmsImageSrc = _resolveCmsFieldValue(currentCmsEntry, cmsField);
+        }
+      }
+      final assetOverride = payload is ImagePayload
+          ? (payload.assetId != null
+                    ? assetUrlOverrides[payload.assetId!]
+                    : null) ??
+                assetUrlOverrides[payload.url]
+          : null;
+      final candidateSrc =
+          cmsImageSrc ??
+          assetOverride ??
+          (payload is ImagePayload ? payload.url : null);
+      final safeSrc = _sanitizeSafeUrl(candidateSrc, allowImageDataUri: true);
       if (safeSrc != null) {
         parts.add('src="${_escapeAttr(safeSrc)}"');
       }
@@ -1004,17 +1213,21 @@ fun ComposeCard() {
         }
       }
       final captionAlt =
-          payload.caption != null && payload.caption!.trim().isNotEmpty
+          payload is ImagePayload &&
+              payload.caption != null &&
+              payload.caption!.trim().isNotEmpty
           ? payload.caption!.trim()
           : null;
       final descAlt =
-          payload.description != null && payload.description!.trim().isNotEmpty
+          payload is ImagePayload &&
+              payload.description != null &&
+              payload.description!.trim().isNotEmpty
           ? payload.description!.trim()
           : null;
-      final manifestAltRaw = payload.assetId == null
-          ? null
-          : assetManifest?.entries[payload.assetId!]?.metadata['alt']
-                ?.toString();
+      final manifestAltRaw = payload is ImagePayload && payload.assetId != null
+          ? assetManifest?.entries[payload.assetId!]?.metadata['alt']
+                ?.toString()
+          : null;
       final manifestAlt =
           manifestAltRaw != null && manifestAltRaw.trim().isNotEmpty
           ? manifestAltRaw.trim()
@@ -1030,7 +1243,9 @@ fun ComposeCard() {
 
     if (tag == 'form') {
       final rawAction =
-          _attrValueOf(attrs, 'data-action') ?? _attrValueOf(attrs, 'action');
+          _attrValueOf(attrs, 'data-action') ??
+          _attrValueOf(attrs, 'action') ??
+          formSubmitEndpoint;
       final safeAction = _sanitizeSafeUrl(rawAction);
       if (safeAction != null) {
         parts.add('action="${_escapeAttr(safeAction)}"');
@@ -1039,6 +1254,9 @@ fun ComposeCard() {
       final rawMethod = _attrValueOf(attrs, 'method')?.toLowerCase();
       if (rawMethod == 'get' || rawMethod == 'post') {
         parts.add('method="$rawMethod"');
+        emittedAttrs.add('method');
+      } else if (safeAction != null && formSubmitEndpoint != null) {
+        parts.add('method="post"');
         emittedAttrs.add('method');
       }
     }
@@ -1144,7 +1362,28 @@ fun ComposeCard() {
     CanvasNode node, {
     required String tag,
     required bool hasChildren,
+    VarianCollectionEntry? currentCmsEntry,
+    CanvasPageLocaleOverride? localeOverride,
   }) {
+    final attrs = node.payload.effectiveStackiStyle.settingsAttributes;
+    if (currentCmsEntry != null && tag != 'img') {
+      final cmsField = _attrValueOf(attrs, 'data-cms-field');
+      if (cmsField != null) {
+        final bound = _resolveCmsFieldValue(currentCmsEntry, cmsField);
+        if (bound != null && bound.isNotEmpty) {
+          return _escapeHtml(bound);
+        }
+      }
+    }
+    if (localeOverride != null && localeOverride.textOverrides.isNotEmpty) {
+      final i18nKey = _attrValueOf(attrs, 'data-i18n');
+      final localized =
+          (i18nKey != null ? localeOverride.textOverrides[i18nKey] : null) ??
+          localeOverride.textOverrides[node.id];
+      if (localized != null && localized.isNotEmpty) {
+        return _escapeHtml(localized);
+      }
+    }
     final payload = node.payload;
     if (payload is TextPayload) {
       return payload.text.isEmpty ? null : _escapeHtml(payload.text);
@@ -1486,15 +1725,38 @@ fun ComposeCard() {
     required Map<String, NodeMotionTrack> motionTracks,
   }) {
     var hasAnyMotionOrIx = false;
+    var hasAnyParallax = false;
     for (final item in renderedNodes) {
+      if (_parseParallaxConfig(item.node) != null) {
+        hasAnyParallax = true;
+        hasAnyMotionOrIx = true;
+      }
       if (_exportableInteractions(item.node).isNotEmpty ||
           _hasExportableMotionTrack(item.node.id, motionTracks) ||
+          _parseSpringConfig(item.node, motionTracks) != null ||
           _atelierWidgetKind(item.node) != null) {
         hasAnyMotionOrIx = true;
-        break;
       }
     }
     if (!hasAnyMotionOrIx) return;
+
+    if (hasAnyParallax) {
+      blocks.add('''
+.atelier-scroll-parallax {
+  will-change: transform;
+  transform: translate3d(
+    calc(var(--atelier-scroll-progress, 0) * var(--atelier-parallax-x, 0px)),
+    calc(var(--atelier-scroll-progress, 0) * var(--atelier-parallax-y, 0px)),
+    0
+  );
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .atelier-scroll-parallax {
+    transform: none !important;
+  }
+}''');
+    }
 
     blocks.add('''
 .atelier-tabs-list {
@@ -1752,10 +2014,20 @@ fun ComposeCard() {
     }
 
     final nodesConfig = <String, Map<String, dynamic>>{};
+    final parallaxConfig = <String, Map<String, dynamic>>{};
+    final springsConfig = <String, Map<String, dynamic>>{};
     var hasWidgets = false;
     for (final item in renderedNodes) {
       if (_atelierWidgetKind(item.node) != null) {
         hasWidgets = true;
+      }
+      final parallax = _parseParallaxConfig(item.node);
+      if (parallax != null) {
+        parallaxConfig[item.generatedClass] = parallax;
+      }
+      final spring = _parseSpringConfig(item.node, motionTracks);
+      if (spring != null) {
+        springsConfig[item.generatedClass] = spring;
       }
       final activeIx = _exportableInteractions(item.node);
       final hasTrack = _hasExportableMotionTrack(item.node.id, motionTracks);
@@ -1786,11 +2058,162 @@ fun ComposeCard() {
       };
     }
 
-    if (nodesConfig.isEmpty && !hasWidgets) return '';
+    if (nodesConfig.isEmpty &&
+        parallaxConfig.isEmpty &&
+        springsConfig.isEmpty &&
+        !hasWidgets) {
+      return '';
+    }
 
-    final safeJson = _escapeJsonForScriptTag(
-      jsonEncode({'nodes': nodesConfig}),
-    );
+    final payloadMap = <String, dynamic>{
+      'nodes': nodesConfig,
+      if (parallaxConfig.isNotEmpty) 'parallax': parallaxConfig,
+      if (springsConfig.isNotEmpty) 'springs': springsConfig,
+    };
+    final safeJson = _escapeJsonForScriptTag(jsonEncode(payloadMap));
+
+    final hasScrollOrSpring =
+        parallaxConfig.isNotEmpty || springsConfig.isNotEmpty;
+    final scrollAndSpringJs = hasScrollOrSpring
+        ? '''
+
+  var prefersReducedMotion =
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function rk4SpringStep(state, target, stiffness, damping, mass, dt) {
+    var k = stiffness;
+    var c = damping;
+    var m = mass > 0.01 ? mass : 1;
+    function accel(x, v) {
+      return (-k * (x - target) - c * v) / m;
+    }
+    var k1v = accel(state.x, state.v);
+    var k1x = state.v;
+    var k2v = accel(state.x + 0.5 * dt * k1x, state.v + 0.5 * dt * k1v);
+    var k2x = state.v + 0.5 * dt * k1v;
+    var k3v = accel(state.x + 0.5 * dt * k2x, state.v + 0.5 * dt * k2v);
+    var k3x = state.v + 0.5 * dt * k2v;
+    var k4v = accel(state.x + dt * k3x, state.v + dt * k3v);
+    var k4x = state.v + dt * k3v;
+    state.x = state.x + (dt / 6) * (k1x + 2 * k2x + 2 * k3x + k4x);
+    state.v = state.v + (dt / 6) * (k1v + 2 * k2v + 2 * k3v + k4v);
+  }
+
+  function animateRk4Spring(el, cfg, toTarget) {
+    var stiffness = Number(cfg.stiffness) || 260;
+    var damping = Number(cfg.damping) || 22;
+    var mass = Number(cfg.mass) || 1;
+    var goal = toTarget ? 1 : 0;
+    var tx = Number(cfg.translateX) || 0;
+    var ty = Number(cfg.translateY) || 0;
+    var scaleDelta = Number(cfg.scaleDelta) || 0;
+
+    function applyProgress(p) {
+      var x = tx * p;
+      var y = ty * p;
+      var s = 1 + scaleDelta * p;
+      el.style.transform =
+        'translate3d(' + x.toFixed(2) + 'px, ' + y.toFixed(2) + 'px, 0) scale(' + s.toFixed(4) + ')';
+    }
+
+    if (prefersReducedMotion || typeof window.requestAnimationFrame !== 'function') {
+      el._atelierSpringState = { x: goal, v: 0 };
+      applyProgress(goal);
+      return;
+    }
+
+    var state = el._atelierSpringState || { x: toTarget ? 0 : 1, v: 0 };
+    el._atelierSpringState = state;
+    if (el._atelierSpringRaf) {
+      window.cancelAnimationFrame(el._atelierSpringRaf);
+    }
+    var lastTs = performance.now();
+    function tick(now) {
+      var dt = Math.min(0.032, Math.max(0.001, (now - lastTs) / 1000));
+      lastTs = now;
+      rk4SpringStep(state, goal, stiffness, damping, mass, dt);
+      applyProgress(state.x);
+      if (Math.abs(state.x - goal) < 0.001 && Math.abs(state.v) < 0.001) {
+        state.x = goal;
+        state.v = 0;
+        applyProgress(goal);
+        el._atelierSpringRaf = 0;
+        return;
+      }
+      el._atelierSpringRaf = window.requestAnimationFrame(tick);
+    }
+    el._atelierSpringRaf = window.requestAnimationFrame(tick);
+  }
+
+  var springsMap = config && config.springs;
+  if (springsMap && typeof springsMap === 'object') {
+    for (var spId in springsMap) {
+      if (!Object.prototype.hasOwnProperty.call(springsMap, spId)) continue;
+      (function (id, cfg) {
+        var el = document.querySelector('[data-atelier-ix-id="' + id + '"]');
+        if (!el) return;
+        if (cfg.trigger === 'hover') {
+          el.addEventListener('mouseenter', function () {
+            animateRk4Spring(el, cfg, true);
+          });
+          el.addEventListener('mouseleave', function () {
+            animateRk4Spring(el, cfg, false);
+          });
+        } else {
+          animateRk4Spring(el, cfg, true);
+        }
+      })(spId, springsMap[spId]);
+    }
+  }
+
+  var parallaxMap = config && config.parallax;
+  if (parallaxMap && typeof parallaxMap === 'object') {
+    var parallaxItems = [];
+    for (var pId in parallaxMap) {
+      if (!Object.prototype.hasOwnProperty.call(parallaxMap, pId)) continue;
+      var pEl = document.querySelector('[data-atelier-ix-id="' + pId + '"]');
+      if (!pEl) continue;
+      var pCfg = parallaxMap[pId];
+      var pxX = Number(pCfg.rangeX) || 0;
+      var pxY = Number(pCfg.rangeY) || 0;
+      pEl.style.setProperty('--atelier-parallax-x', pxX + 'px');
+      pEl.style.setProperty('--atelier-parallax-y', pxY + 'px');
+      parallaxItems.push({ el: pEl, cfg: pCfg });
+    }
+    if (parallaxItems.length > 0) {
+      var scrollRafPending = false;
+      function updateScrollProgress() {
+        scrollRafPending = false;
+        var vh = window.innerHeight || document.documentElement.clientHeight || 1;
+        for (var idx = 0; idx < parallaxItems.length; idx++) {
+          var targetEl = parallaxItems[idx].el;
+          var rect = targetEl.getBoundingClientRect();
+          var raw = (vh - rect.top) / (vh + rect.height || 1);
+          var clamped = Math.max(0, Math.min(1, raw));
+          targetEl.style.setProperty(
+            '--atelier-scroll-progress',
+            prefersReducedMotion ? '0' : clamped.toFixed(4)
+          );
+        }
+      }
+      function scheduleScrollProgress() {
+        if (scrollRafPending) return;
+        scrollRafPending = true;
+        if (typeof window.requestAnimationFrame === 'function') {
+          window.requestAnimationFrame(updateScrollProgress);
+        } else {
+          updateScrollProgress();
+        }
+      }
+      updateScrollProgress();
+      if (!prefersReducedMotion) {
+        window.addEventListener('scroll', scheduleScrollProgress, { passive: true });
+        window.addEventListener('resize', scheduleScrollProgress, { passive: true });
+      }
+    }
+  }'''
+        : '';
 
     return '''  <script type="application/json" id="atelier-ix-data">
 $safeJson
@@ -2167,7 +2590,7 @@ $safeJson
         hideOverlay(dlg);
       }
     });
-  }
+  }$scrollAndSpringJs
 })();
   </script>''';
   }
@@ -2422,4 +2845,188 @@ $safeJson
 
   static String _escapeAttr(String raw) =>
       _escapeHtml(raw.replaceAll(RegExp(r'[\x00-\x1F\x7F]'), ' '));
+
+  static String? _resolveCmsFieldValue(
+    VarianCollectionEntry entry,
+    String fieldName,
+  ) {
+    final trimmed = fieldName.trim();
+    if (trimmed.isEmpty) return null;
+    if (trimmed == 'id') return entry.id;
+    final raw = entry.values[trimmed];
+    if (raw == null) return null;
+    return raw.toString();
+  }
+
+  static String _interpolateCmsTokens(
+    String template,
+    VarianCollectionEntry? entry,
+  ) {
+    if (entry == null || !template.contains('{{')) return template;
+    return template.replaceAllMapped(_cmsTokenPattern, (match) {
+      final key = match.group(1)!;
+      final value = _resolveCmsFieldValue(entry, key);
+      return value ?? match.group(0)!;
+    });
+  }
+
+  static String _expandCmsRoutePattern(
+    String pattern,
+    VarianCollectionEntry entry,
+  ) {
+    return pattern.replaceAllMapped(RegExp(r':([A-Za-z][A-Za-z0-9_]*)'), (m) {
+      final key = m.group(1)!;
+      final value = _resolveCmsFieldValue(entry, key);
+      if (value == null || value.trim().isEmpty) return entry.id;
+      return Uri.encodeComponent(value.trim());
+    });
+  }
+
+  static String _buildFormHiddenFieldsMarkup({
+    required CanvasNode node,
+    required StackiSettingsAttributes attrs,
+    required String? projectId,
+    required String? pageId,
+    required int indent,
+  }) {
+    final pad = ' ' * indent;
+    final formName =
+        _attrValueOf(attrs, 'data-form-name') ??
+        _attrValueOf(attrs, 'name') ??
+        (node.name?.trim().isNotEmpty == true ? node.name!.trim() : 'contact');
+    final buf = StringBuffer()
+      ..writeln(
+        '$pad<input type="text" name="_varian_hp" tabindex="-1" autocomplete="off" aria-hidden="true" style="position:absolute;left:-9999px;width:1px;height:1px;opacity:0;pointer-events:none">',
+      )
+      ..writeln(
+        '$pad<input type="hidden" name="form_name" value="${_escapeAttr(formName)}">',
+      );
+    if (projectId != null && projectId.trim().isNotEmpty) {
+      buf.writeln(
+        '$pad<input type="hidden" name="project_id" value="${_escapeAttr(projectId.trim())}">',
+      );
+    }
+    if (pageId != null && pageId.trim().isNotEmpty) {
+      buf.writeln(
+        '$pad<input type="hidden" name="page_id" value="${_escapeAttr(pageId.trim())}">',
+      );
+    }
+    return buf.toString();
+  }
+
+  static String _sanitizeLangTag(String raw) {
+    final trimmed = raw.trim();
+    if (_safeLangPattern.hasMatch(trimmed)) return trimmed;
+    return 'en';
+  }
+
+  static String? _sanitizeHreflang(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed == 'x-default') return 'x-default';
+    if (_safeLangPattern.hasMatch(trimmed)) return trimmed;
+    return null;
+  }
+
+  static Map<String, dynamic>? _parseParallaxConfig(CanvasNode node) {
+    final attrs = node.payload.effectiveStackiStyle.settingsAttributes;
+    final rawParallax = _attrValueOf(attrs, 'data-scroll-parallax');
+    final rawProgress = _attrValueOf(attrs, 'data-atelier-scroll-progress');
+    if (rawParallax == null && rawProgress == null) return null;
+    if (rawParallax?.toLowerCase() == 'false' && rawProgress == null) {
+      return null;
+    }
+
+    final speedStr = _attrValueOf(attrs, 'data-parallax-speed') ?? rawParallax;
+    final parsedSpeed = double.tryParse(speedStr ?? '');
+    final rangePx = (parsedSpeed != null && parsedSpeed.isFinite)
+        ? (parsedSpeed.abs() <= 2.0 ? parsedSpeed * 100.0 : parsedSpeed).clamp(
+            -400.0,
+            400.0,
+          )
+        : 48.0;
+    final axis = _attrValueOf(attrs, 'data-parallax-axis')?.toLowerCase();
+    return {
+      'rangeX': axis == 'x' ? rangePx : 0.0,
+      'rangeY': axis == 'x' ? 0.0 : rangePx,
+    };
+  }
+
+  static Map<String, dynamic>? _parseSpringConfig(
+    CanvasNode node,
+    Map<String, NodeMotionTrack> motionTracks,
+  ) {
+    final attrs = node.payload.effectiveStackiStyle.settingsAttributes;
+    final rawSpring = _attrValueOf(attrs, 'data-atelier-spring');
+    final track = motionTracks[node.id];
+    final hasSpringTrack =
+        track != null &&
+        track.keyframes.length >= 2 &&
+        track.keyframes.any((kf) => kf.easing == MotionEasing.spring);
+
+    if (rawSpring == null && !hasSpringTrack) return null;
+    if (rawSpring?.toLowerCase() == 'false' && !hasSpringTrack) return null;
+
+    var stiffness = 260.0;
+    var damping = 22.0;
+    var mass = 1.0;
+    var translateX = 0.0;
+    var translateY = -12.0;
+    var scaleDelta = 0.0;
+    var trigger = 'mount';
+
+    if (rawSpring != null && rawSpring.contains(':')) {
+      for (final segment in rawSpring.split(',')) {
+        final parts = segment.split(':');
+        if (parts.length != 2) continue;
+        final k = parts[0].trim().toLowerCase();
+        final v = parts[1].trim();
+        final numVal = double.tryParse(v);
+        if (k == 'stiffness' && numVal != null) {
+          stiffness = numVal.clamp(20.0, 1200.0);
+        } else if (k == 'damping' && numVal != null) {
+          damping = numVal.clamp(2.0, 200.0);
+        } else if (k == 'mass' && numVal != null) {
+          mass = numVal.clamp(0.1, 20.0);
+        } else if (k == 'x' && numVal != null) {
+          translateX = numVal.clamp(-400.0, 400.0);
+        } else if (k == 'y' && numVal != null) {
+          translateY = numVal.clamp(-400.0, 400.0);
+        } else if (k == 'scale' && numVal != null) {
+          scaleDelta = (numVal - 1.0).clamp(-0.8, 1.5);
+        } else if (k == 'trigger' && (v == 'hover' || v == 'mount')) {
+          trigger = v;
+        }
+      }
+    }
+
+    final attrStiffness = double.tryParse(
+      _attrValueOf(attrs, 'data-spring-stiffness') ?? '',
+    );
+    final attrDamping = double.tryParse(
+      _attrValueOf(attrs, 'data-spring-damping') ?? '',
+    );
+    final attrMass = double.tryParse(
+      _attrValueOf(attrs, 'data-spring-mass') ?? '',
+    );
+    if (attrStiffness != null) stiffness = attrStiffness.clamp(20.0, 1200.0);
+    if (attrDamping != null) damping = attrDamping.clamp(2.0, 200.0);
+    if (attrMass != null) mass = attrMass.clamp(0.1, 20.0);
+
+    if (hasSpringTrack) {
+      final last = track.keyframes.last;
+      translateX = last.dx;
+      translateY = last.dy;
+      scaleDelta = last.scale - 1.0;
+    }
+
+    return {
+      'stiffness': stiffness,
+      'damping': damping,
+      'mass': mass,
+      'translateX': translateX,
+      'translateY': translateY,
+      'scaleDelta': scaleDelta,
+      'trigger': trigger,
+    };
+  }
 }
